@@ -938,7 +938,12 @@ export class YudisiumService {
    * midpoint rentang agar IPS/IPK (Σ indeks×sks / Σ sks) tetap konsisten.
    * TIDAK menghapus nilai komponen/sub di bawahnya (hierarki non-destruktif).
    */
-  static async saveNilaiHurufLegacy(krsId: number, kelasKuliahId: number, hurufRaw: string) {
+  static async saveNilaiHurufLegacy(
+    krsId: number,
+    kelasKuliahId: number,
+    hurufRaw: string,
+    options: { allowLocked?: boolean } = {},
+  ) {
     const huruf = String(hurufRaw ?? '')
       .trim()
       .toUpperCase();
@@ -952,7 +957,7 @@ export class YudisiumService {
     if (!foundKelas) {
       throw new Error('Kelas kuliah tidak ditemukan.');
     }
-    if (foundKelas.isLocked) {
+    if (foundKelas.isLocked && !options.allowLocked) {
       throw new Error('Nilai kelas ini telah dikunci dan tidak dapat diubah.');
     }
 

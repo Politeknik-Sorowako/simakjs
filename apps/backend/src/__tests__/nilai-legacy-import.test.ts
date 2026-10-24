@@ -166,4 +166,89 @@ describe('Impor nilai legacy (huruf mutu)', () => {
     expect(data.successCount).toBe(1);
     expect(data.errors).toHaveLength(0);
   });
+
+  it('mengimpor nilai dengan mode AUTO periode lintas semester dan angkatan', async () => {
+    // 1. Siapkan mahasiswa angkatan 2023 (NIM 22302001)
+    const [prodiPF] = await db
+      .insert(programStudi)
+      .values({ kode: 'PF', nama: 'Pengolahan Fabrikasi', jenjang: 'D3' })
+      .returning();
+
+    await db.insert(mahasiswa).values({
+      nim: '22302001',
+      nama: 'Budi Santoso',
+      email: 'budi@test.com',
+      programStudiId: prodiPF.id,
+      angkatan: '2023',
+      status: 'aktif',
+      jenisKelamin: 'L',
+    });
+
+    // 2. Siapkan mata kuliah Semester 2 PM (2016PM1T) dan Semester 3 PF (328PF1T)
+    const [mkSem2] = await db
+      .insert(mataKuliah)
+      .values({ kode: '2016PM1T', nama: 'Mekanika Teknik 2', sksTotal: 2, programStudiId: prodiId })
+      .returning();
+
+    const [mkSem3] = await db
+      .insert(mataKuliah)
+      .values({ kode: '328PF1T', nama: 'Fabrikasi Lanjut', sksTotal: 3, programStudiId: prodiPF.id })
+      .returning();
+
+    // 3. CSV 3 kolom tanpa kolom periode
+    const csv = [
+      'NIM,KodeMatakuliah,Nilai',
+      '22401001,1001PM1T,A-', // 2024 + Sem 1 -> Periode 20241
+      '22401001,2016PM1T,B+', // 2024 + Sem 2 -> Periode 20242
+      '22302001,328PF1T,B', // 2023 + Sem 3 -> Periode 20241 (2023 + 1, ganjil)
+    ].join('\n');
+
+    const result = await CsvImportService.importNilaiLegacy(csv);
+    expect(result.successCount).toBe(3);
+    expect(result.errors).toHaveLength(0);
+
+    // Verifikasi kelas dan KRS terpetakan ke periode yang tepat & berstatus locked
+    const [kelasSem1] = await db
+      .select()
+      .from(kelasKuliah)
+      .where(and(eq(kelasKuliah.mataKuliahId, mkId), eq(kelasKuliah.periodeId, '20241')));
+    expect(kelasSem1).toBeDefined();
+    expect(kelasSem1.isLocked).toBe(true);
+
+    const [kelasSem2] = await db
+      .select()
+      .from(kelasKuliah)
+      .where(and(eq(kelasKuliah.mataKuliahId, mkSem2.id), eq(kelasKuliah.periodeId, '20242')));
+    expect(kelasSem2).toBeDefined();
+    expect(kelasSem2.isLocked).toBe(true);
+
+    const [kelasSem3] = await db
+      .select()
+      .from(kelasKuliah)
+      .where(and(eq(kelasKuliah.mataKuliahId, mkSem3.id), eq(kelasKuliah.periodeId, '20241')));
+    expect(kelasSem3).toBeDefined();
+    expect(kelasSem3.isLocked).toBe(true);
+  });
+
+  it('endpoint POST /yudisium/import-nilai-legacy tanpa periodeId menjalankan auto-resolusi', async () => {
+    const formData = new FormData();
+    formData.append(
+      'file',
+      new File(['NIM,KodeMatakuliah,Nilai\n22401001,1001PM1T,B\n'], 'nilai.csv', { type: 'text/csv' }),
+    );
+    // Tidak menyertakan periodeId atau periodeId='AUTO'
+
+    const response = await app.handle(
+      new Request('http://localhost/yudisium/import-nilai-legacy', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: formData,
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as { successCount: number; errors: unknown[] };
+    expect(data.successCount).toBe(1);
+    expect(data.errors).toHaveLength(0);
+  });
 });

@@ -312,10 +312,12 @@ export interface PullApplyResult {
 }
 
 export const khsController = {
-  async importNilaiLegacy(file: File, periodeId: string, namaKelas?: string): Promise<LegacyImportResult> {
+  async importNilaiLegacy(file: File, periodeId?: string, namaKelas?: string): Promise<LegacyImportResult> {
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('periodeId', periodeId);
+    if (periodeId && periodeId.trim() && periodeId.trim().toUpperCase() !== 'AUTO') {
+      formData.append('periodeId', periodeId.trim());
+    }
     if (namaKelas) formData.append('namaKelas', namaKelas);
     return fetchApi<LegacyImportResult>('/yudisium/import-nilai-legacy', {
       method: 'POST',
