@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { TtdMassalTable } from '../components/khs/TtdMassalTable';
+import LegacyNilaiImportModal from '../components/LegacyNilaiImportModal';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -27,6 +28,7 @@ export default function Khs() {
 
   const [activeTab, setActiveTab] = createSignal<'khs' | 'transkrip' | 'konversi' | 'ttd'>('khs');
   const [selectedPeriode, setSelectedPeriode] = createSignal(''); // Dynamic Period selection
+  const [showLegacyImport, setShowLegacyImport] = createSignal(false);
 
   // Konversi Nilai states
   const [showKonversiModal, setShowKonversiModal] = createSignal(false);
@@ -627,17 +629,31 @@ export default function Khs() {
             </p>
           </div>
 
-          <Tabs
-            size="lg"
-            active={activeTab()}
-            onChange={setActiveTab}
-            tabs={[
-              { key: 'khs', label: 'KHS Semester' },
-              { key: 'transkrip', label: 'Transkrip Nilai' },
-              ...(role() === 'admin' ? [{ key: 'konversi' as const, label: 'Aturan Konversi Nilai' }] : []),
-              ...(canSignMassal() ? [{ key: 'ttd' as const, label: 'TTD Massal' }] : []),
-            ]}
-          />
+          <div class="flex flex-wrap items-center gap-3">
+            <Show when={role() === 'admin' || role() === 'prodi' || role() === 'kaprodi'}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowLegacyImport(true)}
+                class="flex items-center gap-1.5"
+              >
+                <span>📜</span>
+                <span>Impor Nilai Legacy</span>
+              </Button>
+            </Show>
+
+            <Tabs
+              size="lg"
+              active={activeTab()}
+              onChange={setActiveTab}
+              tabs={[
+                { key: 'khs', label: 'KHS Semester' },
+                { key: 'transkrip', label: 'Transkrip Nilai' },
+                ...(role() === 'admin' ? [{ key: 'konversi' as const, label: 'Aturan Konversi Nilai' }] : []),
+                ...(canSignMassal() ? [{ key: 'ttd' as const, label: 'TTD Massal' }] : []),
+              ]}
+            />
+          </div>
         </div>
 
         {/* Admin/Dosen Student Selector */}
@@ -2051,6 +2067,14 @@ export default function Khs() {
             <div class="text-center py-8 text-secondary-400 dark:text-secondary-300">Rincian nilai tidak tersedia.</div>
           </Show>
         </Modal>
+
+        <LegacyNilaiImportModal
+          show={showLegacyImport()}
+          onClose={() => setShowLegacyImport(false)}
+          onSuccess={() => {
+            toast.showToast('Nilai legacy berhasil diimpor.', 'success');
+          }}
+        />
       </div>
     </MainLayout>
   );
