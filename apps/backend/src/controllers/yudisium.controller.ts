@@ -416,20 +416,21 @@ export class YudisiumController {
     try {
       const formData = await request.formData();
       const file = formData.get('file') as File | null;
-      const periodeId = String(formData.get('periodeId') ?? '').trim();
+      const rawPeriode = formData.get('periodeId');
+      const periodeId = rawPeriode ? String(rawPeriode).trim() : undefined;
       const namaKelas = String(formData.get('namaKelas') ?? '').trim() || undefined;
 
       if (!file) {
         set.status = 400;
         return { error: 'File CSV tidak ditemukan.' };
       }
-      if (!periodeId) {
-        set.status = 400;
-        return { error: 'Parameter periodeId wajib diisi.' };
-      }
 
       const text = await file.text();
-      const result = await CsvImportService.importNilaiLegacy(text, periodeId, { namaKelas });
+      const result = await CsvImportService.importNilaiLegacy(
+        text,
+        periodeId && periodeId.toUpperCase() !== 'AUTO' ? periodeId : undefined,
+        { namaKelas },
+      );
       return result;
     } catch (e: unknown) {
       set.status = 500;

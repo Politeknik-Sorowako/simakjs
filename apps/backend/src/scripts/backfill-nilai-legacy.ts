@@ -113,10 +113,6 @@ async function main(): Promise<void> {
   }
 
   if (args.nilai) {
-    if (!args.periodeId) {
-      console.error('--periodeId wajib disertakan bila --nilai digunakan.');
-      process.exit(1);
-    }
     const text = await loadText(args.nilai);
     await report(
       'NILAI LEGACY',

@@ -20,7 +20,7 @@ export default function LegacyNilaiImportModal(props: LegacyNilaiImportModalProp
     return res.data;
   });
 
-  const [periodeId, setPeriodeId] = createSignal('');
+  const [periodeId, setPeriodeId] = createSignal('AUTO');
   const [namaKelas, setNamaKelas] = createSignal('LEGACY');
   const [file, setFile] = createSignal<File | null>(null);
   const [loading, setLoading] = createSignal(false);
@@ -28,7 +28,7 @@ export default function LegacyNilaiImportModal(props: LegacyNilaiImportModalProp
   const [result, setResult] = createSignal<LegacyImportResult | null>(null);
 
   const reset = () => {
-    setPeriodeId('');
+    setPeriodeId('AUTO');
     setNamaKelas('LEGACY');
     setFile(null);
     setLoading(false);
@@ -49,16 +49,16 @@ export default function LegacyNilaiImportModal(props: LegacyNilaiImportModalProp
       setErrorMsg('Pilih berkas CSV terlebih dahulu.');
       return;
     }
-    if (!currentPeriode) {
-      setErrorMsg('Pilih periode akademik terlebih dahulu.');
-      return;
-    }
 
     setLoading(true);
     setErrorMsg('');
     setResult(null);
     try {
-      const res = await khsController.importNilaiLegacy(currentFile, currentPeriode, namaKelas().trim() || undefined);
+      const res = await khsController.importNilaiLegacy(
+        currentFile,
+        currentPeriode || 'AUTO',
+        namaKelas().trim() || undefined,
+      );
       setResult(res);
       if (res.successCount > 0) props.onSuccess?.();
     } catch (e: unknown) {
@@ -73,7 +73,8 @@ export default function LegacyNilaiImportModal(props: LegacyNilaiImportModalProp
       <div class="space-y-5 text-[15px] text-[#1d1d1f] dark:text-white">
         <p class="text-[15px] leading-[1.47] tracking-[-0.01em] text-[#7a7a7a] dark:text-neutral-400">
           Format CSV: <span class="font-medium text-[#1d1d1f] dark:text-white">NIM,KodeMatakuliah,Nilai</span>. Nilai
-          berupa huruf mutu (A, A-, B+, ... E). Master mahasiswa, mata kuliah, dan periode harus sudah tersedia.
+          berupa huruf mutu (A, A-, B+, ... E). Tidak perlu mendefinisikan KRS atau kelas kuliah secara manual — sistem
+          akan menyiapkan kelas legacy dan KRS otomatis.
         </p>
 
         <div class="space-y-1.5">
@@ -86,11 +87,15 @@ export default function LegacyNilaiImportModal(props: LegacyNilaiImportModalProp
             value={periodeId()}
             onChange={(e) => setPeriodeId(e.currentTarget.value)}
           >
-            <option value="">— Pilih periode —</option>
+            <option value="AUTO">✨ Otomatis (Berdasarkan Angkatan Mahasiswa & Semester MK)</option>
             <For each={periodes() ?? []}>
               {(p: { id: string; nama: string }) => <option value={p.id}>{`${p.nama} (${p.id})`}</option>}
             </For>
           </select>
+          <p class="text-[12px] text-[#7a7a7a] dark:text-neutral-400">
+            Pilih "Otomatis" untuk data lintas angkatan/semester, atau pilih periode tertentu jika semua baris ditujukan
+            untuk 1 semester.
+          </p>
         </div>
 
         <div class="space-y-1.5">

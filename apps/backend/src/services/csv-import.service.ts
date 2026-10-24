@@ -9,6 +9,7 @@ import {
   kompensasiBayar,
   kompensasiManual,
   krs,
+  kurikulumMataKuliah,
   mahasiswa,
   mataKuliah,
   pasalPelanggaran,
@@ -1533,9 +1534,93 @@ export class CsvImportService {
    * Kelas legacy akan dibuat otomatis per (mata kuliah, periode) bila belum ada.
    * Duplikat (NIM,KodeMatakuliah) dalam satu file: entri terakhir menang.
    */
+  /**
+   * Helper: Memastikan record periode akademik tersedia di database.
+   * Jika belum ada, otomatis daftarkan periode tersebut agar relasi foreign key kelas_kuliah valid.
+   */
+  private static async ensurePeriodeAkademik(periodeId: string): Promise<void> {
+    const [existing] = await db
+      .select({ id: periodeAkademik.id })
+      .from(periodeAkademik)
+      .where(eq(periodeAkademik.id, periodeId))
+      .limit(1);
+
+    if (!existing) {
+      const tahunAwal = parseInt(periodeId.slice(0, 4), 10);
+      const termNum = parseInt(periodeId.slice(4, 5), 10) || 1;
+      const namaTerm = termNum === 1 ? 'Ganjil' : 'Genap';
+      const nama = `Semester ${namaTerm} ${tahunAwal}/${tahunAwal + 1}`;
+      await db
+        .insert(periodeAkademik)
+        .values({
+          id: periodeId,
+          nama,
+          aktif: false,
+        })
+        .onConflictDoNothing({ target: periodeAkademik.id });
+    }
+  }
+
+  /**
+   * Helper: Menentukan tahun angkatan mahasiswa dari field angkatan atau ekstraksi NIM.
+   */
+  private static resolveAngkatanTahun(mhs: { angkatan: string | null }, nim: string): number | null {
+    if (mhs.angkatan) {
+      const parsed = parseInt(mhs.angkatan.trim(), 10);
+      if (!Number.isNaN(parsed) && parsed >= 1990 && parsed <= 2100) {
+        return parsed;
+      }
+    }
+    const trimmedNim = nim.trim();
+    const match = trimmedNim.match(/^2(\d{2})/);
+    if (match) {
+      return 2000 + parseInt(match[1], 10);
+    }
+    return null;
+  }
+
+  /**
+   * Helper: Menentukan nomor semester mata kuliah dari kurikulum_mata_kuliah atau digit pertama kode MK.
+   */
+  private static async resolveSemesterMataKuliah(mkId: number, kode: string): Promise<number | null> {
+    const [kmk] = await db
+      .select({ semester: kurikulumMataKuliah.semester })
+      .from(kurikulumMataKuliah)
+      .where(eq(kurikulumMataKuliah.mataKuliahId, mkId))
+      .limit(1);
+
+    if (kmk?.semester && kmk.semester >= 1 && kmk.semester <= 8) {
+      return kmk.semester;
+    }
+
+    const trimmed = kode.trim();
+    const firstChar = trimmed.charAt(0);
+    if (firstChar >= '1' && firstChar <= '8') {
+      return parseInt(firstChar, 10);
+    }
+
+    return null;
+  }
+
+  /**
+   * Helper: Menghitung target periodeId berdasarkan tahun angkatan dan nomor semester.
+   */
+  private static calculatePeriodeId(angkatanTahun: number, semester: number): string {
+    const offsetTahun = Math.floor((semester - 1) / 2);
+    const term = semester % 2 === 1 ? 1 : 2;
+    return `${angkatanTahun + offsetTahun}${term}`;
+  }
+
+  /**
+   * Impor nilai riwayat/legacy (huruf mutu: A, A-, B+, ...) menjadi KRS + nilai akhir.
+   * Jika periodeId tidak diberikan atau 'AUTO', periode akan dihitung otomatis per baris
+   * berdasarkan tahun angkatan mahasiswa dan semester mata kuliah.
+   * Kelas LEGACY yang disiapkan otomatis berstatus isLocked: true agar nilai langsung tampil di KHS & Transkrip.
+   * Duplikat (NIM,KodeMatakuliah) dalam satu file: entri terakhir menang.
+   */
   static async importNilaiLegacy(
     csvText: string,
-    periodeId: string,
+    periodeId?: string | null,
     options: { namaKelas?: string } = {},
   ): Promise<ImportResult> {
     const rows = this.parseCsvLines(csvText);
@@ -1553,6 +1638,9 @@ export class CsvImportService {
     if (kodeIdx === -1) kodeIdx = headers.indexOf('kode_mata_kuliah');
     if (kodeIdx === -1) kodeIdx = headers.indexOf('kode');
     const nilaiIdx = headers.indexOf('nilai');
+    let periodeIdx = headers.indexOf('periode');
+    if (periodeIdx === -1) periodeIdx = headers.indexOf('periode_id');
+    if (periodeIdx === -1) periodeIdx = headers.indexOf('periodeid');
 
     if (nimIdx === -1 || kodeIdx === -1 || nilaiIdx === -1) {
       return {
@@ -1564,24 +1652,29 @@ export class CsvImportService {
 
     const result: ImportResult = { successCount: 0, skippedCount: 0, errors: [] };
 
-    const periodeVal = periodeId.trim();
-    const [periode] = await db
-      .select({ id: periodeAkademik.id })
-      .from(periodeAkademik)
-      .where(eq(periodeAkademik.id, periodeVal))
-      .limit(1);
-    if (!periode) {
-      return {
-        successCount: 0,
-        skippedCount: 0,
-        errors: [{ line: 1, error: `Periode akademik "${periodeVal}" tidak ditemukan.` }],
-      };
+    const trimmedPeriode = periodeId?.trim() ?? '';
+    const isAutoPeriode = !trimmedPeriode || trimmedPeriode.toUpperCase() === 'AUTO';
+
+    // Jika periode eksplisit diberikan (bukan auto), validasi eksistensinya
+    if (!isAutoPeriode) {
+      const [periode] = await db
+        .select({ id: periodeAkademik.id })
+        .from(periodeAkademik)
+        .where(eq(periodeAkademik.id, trimmedPeriode))
+        .limit(1);
+      if (!periode) {
+        return {
+          successCount: 0,
+          skippedCount: 0,
+          errors: [{ line: 1, error: `Periode akademik "${trimmedPeriode}" tidak ditemukan.` }],
+        };
+      }
     }
 
     const namaKelas = (options.namaKelas ?? 'LEGACY').trim() || 'LEGACY';
 
     // Pre-pass: validasi kolom + dedupe (NIM|Kode), entri terakhir menang.
-    const deduped = new Map<string, { line: number; nim: string; kode: string; huruf: string }>();
+    const deduped = new Map<string, { line: number; nim: string; kode: string; huruf: string; rowPeriode?: string }>();
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i];
       const lineNum = i + 1;
@@ -1592,23 +1685,36 @@ export class CsvImportService {
       const nimVal = (row[nimIdx] ?? '').trim();
       const kodeVal = (row[kodeIdx] ?? '').trim();
       const hurufVal = (row[nilaiIdx] ?? '').trim().toUpperCase();
+      const rowPeriode = periodeIdx !== -1 && row[periodeIdx] ? (row[periodeIdx] ?? '').trim() : undefined;
+
       if (!nimVal || !kodeVal || !hurufVal) {
         result.errors.push({ line: lineNum, error: 'Kolom NIM, KodeMatakuliah, dan Nilai wajib diisi.' });
         continue;
       }
-      deduped.set(`${nimVal}|${kodeVal}`, { line: lineNum, nim: nimVal, kode: kodeVal, huruf: hurufVal });
+      deduped.set(`${nimVal}|${kodeVal}`, {
+        line: lineNum,
+        nim: nimVal,
+        kode: kodeVal,
+        huruf: hurufVal,
+        rowPeriode,
+      });
     }
 
-    const mhsCache = new Map<string, { id: number; programStudiId: number | null } | null>();
+    const mhsCache = new Map<string, { id: number; programStudiId: number | null; angkatan: string | null } | null>();
     const kelasCache = new Map<string, { id: number; isLocked: boolean } | null>();
+    const ensuredPeriodes = new Set<string>();
 
     for (const entry of deduped.values()) {
-      const { line: lineNum, nim: nimVal, kode: kodeVal, huruf: hurufVal } = entry;
+      const { line: lineNum, nim: nimVal, kode: kodeVal, huruf: hurufVal, rowPeriode } = entry;
       try {
         let mhs = mhsCache.get(nimVal);
         if (mhs === undefined) {
           const [found] = await db
-            .select({ id: mahasiswa.id, programStudiId: mahasiswa.programStudiId })
+            .select({
+              id: mahasiswa.id,
+              programStudiId: mahasiswa.programStudiId,
+              angkatan: mahasiswa.angkatan,
+            })
             .from(mahasiswa)
             .where(eq(mahasiswa.nim, nimVal))
             .limit(1);
@@ -1645,7 +1751,32 @@ export class CsvImportService {
           throw new Error(`Mata kuliah dengan kode "${kodeVal}" tidak ditemukan.`);
         }
 
-        const kelasKey = `${mkId}|${namaKelas}`;
+        // Tentukan target periodeId untuk baris ini
+        let targetPeriodeId: string;
+        if (rowPeriode) {
+          targetPeriodeId = rowPeriode;
+        } else if (!isAutoPeriode && trimmedPeriode) {
+          targetPeriodeId = trimmedPeriode;
+        } else {
+          // Auto-resolusi berdasarkan angkatan mahasiswa dan semester mata kuliah
+          const angkatanTahun = this.resolveAngkatanTahun(mhs, nimVal);
+          if (!angkatanTahun) {
+            throw new Error(`Tidak dapat menentukan tahun angkatan untuk mahasiswa "${nimVal}".`);
+          }
+          const semester = await this.resolveSemesterMataKuliah(mkId, kodeVal);
+          if (!semester) {
+            throw new Error(`Tidak dapat menentukan semester untuk mata kuliah "${kodeVal}".`);
+          }
+          targetPeriodeId = this.calculatePeriodeId(angkatanTahun, semester);
+        }
+
+        // Pastikan periode akademik terdaftar di DB
+        if (!ensuredPeriodes.has(targetPeriodeId)) {
+          await this.ensurePeriodeAkademik(targetPeriodeId);
+          ensuredPeriodes.add(targetPeriodeId);
+        }
+
+        const kelasKey = `${mkId}|${targetPeriodeId}|${namaKelas}`;
         let kelas = kelasCache.get(kelasKey);
         if (kelas === undefined) {
           const [found] = await db
@@ -1654,17 +1785,21 @@ export class CsvImportService {
             .where(
               and(
                 eq(kelasKuliah.mataKuliahId, mkId),
-                eq(kelasKuliah.periodeId, periodeVal),
+                eq(kelasKuliah.periodeId, targetPeriodeId),
                 eq(kelasKuliah.namaKelas, namaKelas),
               ),
             )
             .limit(1);
           if (found) {
+            if (!found.isLocked) {
+              await db.update(kelasKuliah).set({ isLocked: true }).where(eq(kelasKuliah.id, found.id));
+              found.isLocked = true;
+            }
             kelas = found;
           } else {
             const [created] = await db
               .insert(kelasKuliah)
-              .values({ mataKuliahId: mkId, periodeId: periodeVal, namaKelas })
+              .values({ mataKuliahId: mkId, periodeId: targetPeriodeId, namaKelas, isLocked: true })
               .returning({ id: kelasKuliah.id, isLocked: kelasKuliah.isLocked });
             kelas = created ?? null;
           }
@@ -1672,9 +1807,6 @@ export class CsvImportService {
         }
         if (!kelas) {
           throw new Error(`Kelas "${namaKelas}" untuk MK "${kodeVal}" tidak dapat disiapkan.`);
-        }
-        if (kelas.isLocked) {
-          throw new Error(`Kelas "${namaKelas}" untuk MK "${kodeVal}" telah dikunci.`);
         }
 
         const [existingKrs] = await db
@@ -1695,7 +1827,7 @@ export class CsvImportService {
           throw new Error('Gagal menyiapkan KRS untuk nilai legacy.');
         }
 
-        await YudisiumService.saveNilaiHurufLegacy(krsId, kelas.id, hurufVal);
+        await YudisiumService.saveNilaiHurufLegacy(krsId, kelas.id, hurufVal, { allowLocked: true });
         result.successCount++;
       } catch (err: unknown) {
         result.errors.push({
