@@ -1,3 +1,4 @@
+import { useSearchParams } from '@solidjs/router';
 import { createEffect, createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { MarkdownViewer } from '../components/ui/MarkdownViewer';
@@ -19,7 +20,7 @@ import { mahasiswaController } from '../controllers/mahasiswaController';
 import { KompensasiDetailResponse, presensiController } from '../controllers/presensiController';
 import { prodiController } from '../controllers/prodiController';
 import { settingsController } from '../controllers/settingsController';
-import { API_URL } from '../utils/api';
+import { API_URL, fetchApi } from '../utils/api';
 import { fmtTanggal, fmtWaktu, getTodayString } from '../utils/format';
 
 interface SesiDetailModalProps {
@@ -228,10 +229,37 @@ function SesiDetailModal(props: SesiDetailModalProps) {
 export default function Bimbingan() {
   const auth = useAuth();
   const user = () => auth.user();
+  const [searchParams] = useSearchParams();
 
   // Selected student for Dosen/Admin view
   const [selectedMhsId, setSelectedMhsId] = createSignal<number | null>(null);
   const [selectedMhsNama, setSelectedMhsNama] = createSignal<string>('');
+
+  // Handle URL searchParams deep-link (?mhsId=... or ?id=...)
+  createEffect(async () => {
+    if (!auth.hasRole(['dosen', 'admin', 'prodi', 'super_admin'])) return;
+
+    if (searchParams.mhsId) {
+      const parsed = parseInt(searchParams.mhsId);
+      if (!isNaN(parsed) && selectedMhsId() !== parsed) {
+        setSelectedMhsId(parsed);
+      }
+    } else if (searchParams.id) {
+      const parsedId = parseInt(searchParams.id);
+      if (!isNaN(parsedId)) {
+        try {
+          const lookup = await fetchApi<{ id: number; mahasiswaId: number; periodeId: string }>(
+            `/bimbingan/lookup/${parsedId}`,
+          );
+          if (lookup?.mahasiswaId && selectedMhsId() !== lookup.mahasiswaId) {
+            setSelectedMhsId(lookup.mahasiswaId);
+          }
+        } catch {
+          // ignore lookup error
+        }
+      }
+    }
+  });
 
   // Search & Filter for Dosen/Admin monitoring list
   const [searchFilter, setSearchFilter] = createSignal('');
@@ -573,6 +601,17 @@ export default function Bimbingan() {
     } else {
       setRingkasanText('');
       setIsApprovedStatus(false);
+    }
+  });
+
+  // Sync selectedMhsNama when selectedMhsId changes via URL or monitoringList
+  createEffect(() => {
+    const id = selectedMhsId();
+    if (id && !selectedMhsNama()) {
+      const found = monitoringList()?.find((item) => item.id === id);
+      if (found) {
+        setSelectedMhsNama(found.nama);
+      }
     }
   });
 
