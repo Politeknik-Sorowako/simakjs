@@ -19,6 +19,13 @@ export type UserRole =
   | 'wadir3'
   | 'direktur';
 
+export interface ImpersonatorPayload {
+  id: number;
+  email: string;
+  nama: string;
+  role: UserRole;
+}
+
 export interface UserPayload {
   id: number;
   email: string;
@@ -29,6 +36,7 @@ export interface UserPayload {
   roles: UserRole[];
   mustChangePassword?: boolean;
   isGlobalScope?: boolean;
+  impersonator?: ImpersonatorPayload;
 }
 
 /**

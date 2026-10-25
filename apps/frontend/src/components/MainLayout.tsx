@@ -1,4 +1,5 @@
 import { createSignal, JSX, Show } from 'solid-js';
+import { ImpersonationBanner } from './ImpersonationBanner';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
 
@@ -45,6 +46,9 @@ export function MainLayout(props: { children: JSX.Element }) {
 
       {/* Main Body */}
       <div class="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+        {/* Active Impersonation Alert Banner */}
+        <ImpersonationBanner />
+
         {/* Navbar */}
         <Navbar
           onToggleSidebar={() => setIsOpen(!isOpen())}

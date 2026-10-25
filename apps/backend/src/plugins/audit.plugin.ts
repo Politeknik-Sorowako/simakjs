@@ -41,6 +41,8 @@ type EntityInfo = {
   parts: string[];
 };
 
+import type { UserPayload } from '../utils/types';
+
 /**
  * Minimal hook context used by the audit handlers.
  * Registered inline on the root app (`.onBeforeHandle/.onAfterResponse`) because Elysia
@@ -49,7 +51,7 @@ type EntityInfo = {
 export interface AuditHookContext {
   request: Request;
   set?: { status?: number | string };
-  getCurrentUser?: () => Promise<{ id: number; nama: string; role: string; roles?: string[] } | null>;
+  getCurrentUser?: () => Promise<UserPayload | null>;
   responseValue?: unknown;
 }
 
@@ -445,7 +447,17 @@ export async function auditAfterResponse(ctx: AuditHookContext): Promise<void> {
   }
 
   let actionType = 'UPDATE';
-  if (method === 'POST') actionType = path.includes('/auth/login') ? 'LOGIN' : 'CREATE';
+  if (method === 'POST') {
+    if (path.includes('/auth/login')) {
+      actionType = 'LOGIN';
+    } else if (path.includes('/auth/impersonate/stop')) {
+      actionType = 'IMPERSONATE_STOP';
+    } else if (path.includes('/auth/impersonate')) {
+      actionType = 'IMPERSONATE_START';
+    } else {
+      actionType = 'CREATE';
+    }
+  }
   if (method === 'DELETE') actionType = 'DELETE';
   if (path.includes('/auth/logout')) actionType = 'LOGOUT';
 
@@ -494,6 +506,9 @@ export async function auditAfterResponse(ctx: AuditHookContext): Promise<void> {
     });
     if (summary?.kind === 'bulk') {
       description = `${description} ${formatBulkSentence(summary)}`;
+    }
+    if (user?.impersonator) {
+      description = `${description} [Penyamaran oleh Super Admin: ${user.impersonator.nama} (${user.impersonator.email})]`;
     }
 
     const detailParts: string[] = [...entityParts];
