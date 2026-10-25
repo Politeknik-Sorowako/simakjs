@@ -159,4 +159,24 @@ export const authController = {
       }>,
     );
   },
+
+  async impersonate(userId: number): Promise<{ message: string; user: User; token: string }> {
+    return unwrap<{ message: string; user: User; token: string }>(
+      eden.auth.impersonate.post({ userId }) as unknown as GenericEden<{
+        message: string;
+        user: User;
+        token: string;
+      }>,
+    );
+  },
+
+  async stopImpersonate(): Promise<{ message: string; user: User; token: string }> {
+    return unwrap<{ message: string; user: User; token: string }>(
+      eden.auth.impersonate.stop.post() as unknown as GenericEden<{
+        message: string;
+        user: User;
+        token: string;
+      }>,
+    );
+  },
 };

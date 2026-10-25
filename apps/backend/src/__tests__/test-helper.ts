@@ -60,6 +60,12 @@ import {
   pembimbingMahasiswa,
   pengajuanCuti,
   pengajuanYudisium,
+  pengumuman,
+  pengumumanDibaca,
+  pengumumanLampiran,
+  pengumumanTargetKelas,
+  pengumumanTargetProdi,
+  pengumumanTargetRombel,
   periodeAkademik,
   presensi,
   presensiApel,
@@ -84,6 +90,15 @@ import {
   systemSettings,
   tagihan,
   transaksiPembayaran,
+  tugasAkhir,
+  tugasAkhirAnggota,
+  tugasAkhirLogbook,
+  tugasAkhirNilaiDetail,
+  tugasAkhirPembimbing,
+  tugasAkhirPenguji,
+  tugasAkhirRubrikKriteria,
+  tugasAkhirSidang,
+  tugasAkhirStatusLog,
   userProdiScopes,
   userRoles,
   users,
@@ -214,11 +229,26 @@ export async function clearDatabase() {
   await db.delete(mataKuliah);
   await db.delete(mahasiswa);
   await db.delete(dosen);
+  await db.delete(tugasAkhirNilaiDetail);
+  await db.delete(tugasAkhirPenguji);
+  await db.delete(tugasAkhirRubrikKriteria);
+  await db.delete(tugasAkhirSidang);
+  await db.delete(tugasAkhirLogbook);
+  await db.delete(tugasAkhirStatusLog);
+  await db.delete(tugasAkhirPembimbing);
+  await db.delete(tugasAkhirAnggota);
+  await db.delete(tugasAkhir);
   await db.delete(periodeAkademik);
   await db.delete(programStudi);
   await db.delete(userProdiScopes);
   await db.delete(userRoles);
   await db.delete(passwordResets);
+  await db.delete(pengumumanDibaca);
+  await db.delete(pengumumanLampiran);
+  await db.delete(pengumumanTargetKelas);
+  await db.delete(pengumumanTargetRombel);
+  await db.delete(pengumumanTargetProdi);
+  await db.delete(pengumuman);
   await db.delete(systemSettings);
   await db.delete(documentSignatures);
   await db.delete(emailVerificationCodes);

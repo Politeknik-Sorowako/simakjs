@@ -133,4 +133,67 @@ export class AuthService {
   static async hashPassword(password: string) {
     return await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 12 });
   }
+
+  static async getUserForImpersonation(userId: number) {
+    const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    if (!user) return null;
+    const roles = await AuthService.getRolesForUser(user.id);
+    return {
+      id: user.id,
+      email: user.email,
+      nama: user.nama,
+      role: user.role,
+      roles,
+      isActive: user.isActive,
+      isGlobalScope: user.isGlobalScope,
+      mustChangePassword: user.mustChangePassword,
+      theme: user.theme,
+      avatar: user.avatar,
+      twoFactorEnabled: user.twoFactorEnabled,
+    };
+  }
+
+  static async getSuperAdminById(superAdminId: number) {
+    if (!superAdminId || Number.isNaN(Number(superAdminId))) return null;
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, Number(superAdminId)))
+      .limit(1);
+    if (!user) return null;
+    const roles = await AuthService.getRolesForUser(user.id);
+    return {
+      id: user.id,
+      email: user.email,
+      nama: user.nama,
+      role: user.role,
+      roles,
+      isActive: user.isActive,
+      isGlobalScope: user.isGlobalScope,
+      mustChangePassword: user.mustChangePassword,
+      theme: user.theme,
+      avatar: user.avatar,
+      twoFactorEnabled: user.twoFactorEnabled,
+    };
+  }
+
+  static async getSuperAdminByEmail(email: string) {
+    if (!email) return null;
+    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    if (!user) return null;
+    const roles = await AuthService.getRolesForUser(user.id);
+    return {
+      id: user.id,
+      email: user.email,
+      nama: user.nama,
+      role: user.role,
+      roles,
+      isActive: user.isActive,
+      isGlobalScope: user.isGlobalScope,
+      mustChangePassword: user.mustChangePassword,
+      theme: user.theme,
+      avatar: user.avatar,
+      twoFactorEnabled: user.twoFactorEnabled,
+    };
+  }
 }

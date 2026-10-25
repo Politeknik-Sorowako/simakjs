@@ -18,6 +18,13 @@ async function fetchMe(): Promise<MeResponse | null> {
   }
 }
 
+export interface ImpersonatorInfo {
+  id: number;
+  email: string;
+  nama: string;
+  role: UserRole;
+}
+
 export interface User {
   id: number;
   email: string;
@@ -45,6 +52,7 @@ export interface User {
   theme?: string;
   avatar?: string;
   twoFactorEnabled?: boolean;
+  impersonator?: ImpersonatorInfo;
 }
 
 export type UserRole = User['role'];
@@ -59,6 +67,9 @@ interface AuthContextType {
   theme: () => string;
   setTheme: (newTheme: string) => void;
   hasRole: (allowedRoles: UserRole[]) => boolean;
+  isImpersonating: () => boolean;
+  impersonator: () => ImpersonatorInfo | undefined;
+  stopImpersonating: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>();
@@ -256,10 +267,50 @@ export function AuthProvider(props: { children: JSX.Element }) {
     const roles = current.roles && current.roles.length > 0 ? current.roles : [current.role];
     return roles.some((r) => allowedRoles.includes(r));
   };
+  const isImpersonating = () => !!user()?.impersonator;
+  const impersonator = () => user()?.impersonator;
+
+  const stopImpersonating = async () => {
+    try {
+      const res = await fetch(`${API_URL}/auth/impersonate/stop`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Gagal mengakhiri sesi penyamaran');
+      }
+      const data = (await res.json()) as { message?: string; user?: User };
+      if (data.user) {
+        login(data.user);
+      } else {
+        const me = await fetchMe();
+        if (me?.user) login(me.user);
+      }
+      toast.showToast(data.message || 'Berhasil kembali ke akun Administrator', 'success');
+      window.location.href = '/pengguna';
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal mengakhiri penyamaran', 'error');
+    }
+  };
 
   return (
     <AuthContext.Provider
-      value={{ user, bootstrapped, isAuthenticated, login, logout, updateUser, theme, setTheme, hasRole }}
+      value={{
+        user,
+        bootstrapped,
+        isAuthenticated,
+        login,
+        logout,
+        updateUser,
+        theme,
+        setTheme,
+        hasRole,
+        isImpersonating,
+        impersonator,
+        stopImpersonating,
+      }}
     >
       {props.children}
     </AuthContext.Provider>

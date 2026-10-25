@@ -93,7 +93,11 @@ export function isStaff(user: { role: UserRole } | null | undefined): boolean {
   return hasRole(user, STAFF_ROLES);
 }
 
-export function isSuperAdminOrAdmin(user: { role: UserRole } | null | undefined): boolean {
+export function isSuperAdmin(user: { role: UserRole; roles?: UserRole[] } | null | undefined): boolean {
+  return hasRole(user, ['super_admin']);
+}
+
+export function isSuperAdminOrAdmin(user: { role: UserRole; roles?: UserRole[] } | null | undefined): boolean {
   return hasRole(user, ['super_admin', 'admin']);
 }
 
