@@ -1,4 +1,4 @@
-# SIMAK Vokasi (Sistem Informasi Akademik Vokasi)
+# SIMAK Vokasi (Sistem Informasi Akademik Vokasi) v1.1.0
 
 ## Maksud Pembuatan Aplikasi
 
@@ -154,6 +154,10 @@ Database menggunakan PostgreSQL dengan tabel-tabel utama:
 21. **`anggota_aktivitas_mbkm`**, **`bimbing_aktivitas_mbkm`**, **`konversi_aktivitas_mbkm`** — Peserta, dosen pembimbing, dan rekognisi SKS ke mata kuliah
 22. **`aktivitas_mbkm_status_log`** — Jejak override status persetujuan MBKM beserta alasan dan pelakunya
 23. **`document_signatures`** — Tanda tangan elektronik (TTE) dokumen cetak via QR signed-hash
+24. **`tugas_akhir`**, **`ta_rubrik_penilaian`**, **`ta_sidang`** — Siklus pengajuan Tugas Akhir, rubrik penilaian, sidang, pengesahan, dan kartu kendali
+25. **`pelanggaran_tindak_lanjut`**, **`pelanggaran_tindak_lanjut_persetujuan`** — Tindak lanjut kedisiplinan berjenjang (BPA Pasal 32 Level 1–4) & persetujuan berjenjang
+26. **`pengumuman`**, **`pengumuman_role_targets`** — Pengumuman kampus berbasis multi-role target & modal pop-up
+27. **`skpi_kegiatan_mahasiswa`** — Dokumen SKPI (Surat Keterangan Pendamping Ijazah)
 
 > **Catatan migrasi:** setiap file `apps/backend/drizzle/*.sql` **wajib** terdaftar di `drizzle/meta/_journal.json`. `drizzle-kit migrate` hanya menjalankan entri yang ada di journal — file SQL yang tidak terdaftar akan dilewati **tanpa error**, sehingga tabel tidak pernah dibuat di staging/produksi meskipun deploy "sukses". Dijaga oleh test `apps/backend/src/__tests__/drizzle-journal.test.ts`.
 
@@ -169,6 +173,9 @@ Database menggunakan PostgreSQL dengan tabel-tabel utama:
 - **[✅] Fase 8 (Penetapan Pembimbing):** Penetapan pembimbing PKL/magang dan Tugas Akhir 1 & 2, termasuk pembimbing lapangan eksternal/industri.
 - **[✅] Fase 9 (Aktivitas MBKM):** Modul magang/KKP dengan anggota, pembimbing, rekognisi SKS ke mata kuliah, auto-taut bimbingan PKL ke rekap BKD, serta override status persetujuan oleh admin/prodi/kaprodi yang tercatat permanen.
 - **[✅] Fase 10 (PDDIKTI Neo Feeder):** Konfigurasi & uji koneksi, write guard, penarikan data referensi/master, data transaksional (kelas, KRS & nilai, transkrip, aktivitas MBKM), dan penugasan dosen pengajar. `FEEDER_PASSWORD` disimpan terenkripsi at-rest.
+- **[✅] Fase 11 (Tugas Akhir & SKPI):** Siklus proposal/judul TA, rubrik penilaian bertingkat, sidang kelulusan, berita acara, pengesahan, dan penerbitan SKPI mahasiswa.
+- **[✅] Fase 12 (Kedisiplinan & Tindak Lanjut Berjenjang BPA):** Sanksi TXLY, pembinaan coaching s.d. sidang etik kampus berjenjang (Kaprodi $\rightarrow$ Wadir $\rightarrow$ Direktur), Rich Markdown Editor, dan TTE QR verifikasi pembinaan.
+- **[✅] Fase 13 (KHS Nilai Sikap & Migrasi Legacy):** Sinkronisasi degradasi sikap semester BPA 2025 Pasal 20, backfill `periode_id`, dan impor nilai KHS legacy dengan chunked batching bebas timeout 504.
 
 ## Daftar API Endpoints
 
@@ -186,23 +193,27 @@ Backend berjalan pada `http://localhost:3000`. Swagger docs: `http://localhost:3
 - `/mata-kuliah/*` — CRUD Mata Kuliah
 - `/kelas-kuliah/*` — Kelas kuliah & plotting dosen
 
-### Akademik
+### Akademik & Pembimbingan
 - `/krs/*` — Pengambilan mata kuliah & approval Dosen PA
 - `/bap/*` & `/presensi/*` — Berita Acara Perkuliahan & absensi
 - `/bimbingan/*` — Chat interaktif Dosen PA & Mahasiswa
-- `/pelanggaran/*` — Catatan kedisiplinan
+- `/pelanggaran/*` — Catatan kedisiplinan & rekapitulasi poin TXLY
+- `/pelanggaran-tindak-lanjut/*` — Form pembinaan (Coaching, Pemanggilan Ortu, Sidang Disiplin), approval berjenjang, dan QR verifikasi pembinaan
 - `/kurikulum/*` — Manajemen kurikulum
 - `/rps/*` — Rencana Pembelajaran Semester
 - `/pembimbing/*` — Penetapan pembimbing PKL/magang & Tugas Akhir (set, bulk, impor CSV, nonaktifkan)
 - `/aktivitas-mbkm/*` — Kegiatan MBKM: anggota, pembimbing, rekognisi SKS, alur `ajukan → setujui/tolak → selesai`, `POST /:id/override-status` (admin/prodi/kaprodi), dan `GET /:id/status-log`
+- `/tugas-akhir/*` — Pengajuan proposal/judul, pembimbing/penguji, sidang, rubrik penilaian bertingkat, dan berita acara
+- `/skpi/*` — Manajemen pencatatan dan verifikasi kegiatan SKPI serta penerbitan dokumen
+- `/pengumuman/*` — Pengumuman kampus berbasis role-target dan modal pop-up on login
 
 ### Tanda Tangan & Verifikasi
 - `/document-signatures/*` — TTE QR signed-hash (KHS), termasuk `GET /verify/:uuid` **publik** (tanpa sesi)
 
 ### Evaluasi & Keuangan
 - `/tagihan/*` — SPP/UKT Mahasiswa
-- `/khs/*` — Kelayakan ujian & rekap KHS
-- `/yudisium/*` — Komponen nilai, input nilai, locking kelas
+- `/khs/*` — Kelayakan ujian, rekap KHS, dan cetak KHS dengan Nilai Sikap BPA Pasal 20
+- `/yudisium/*` — Komponen nilai, input nilai, locking kelas, dan impor nilai KHS legacy (`POST /yudisium/import-nilai-legacy`)
 - `/pddikti/*` — Neo Feeder: `POST /test-connection`, `GET /pull/entities`, `GET /pull/preview`, `POST /pull/apply`, `POST /sync`
 
 ## Cara Setup & Menjalankan
