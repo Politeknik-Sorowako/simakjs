@@ -2752,7 +2752,6 @@ export default function InputNilai() {
                           label: 'Impor Nilai Legacy (KHS)',
                           icon: '📜',
                           onClick: () => setShowLegacyImport(true),
-                          disabled: isClassLocked(),
                         },
                       ]
                     : []),

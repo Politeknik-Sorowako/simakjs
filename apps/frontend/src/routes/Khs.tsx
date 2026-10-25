@@ -1,10 +1,12 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { TtdMassalTable } from '../components/khs/TtdMassalTable';
+import LegacyNilaiImportModal from '../components/LegacyNilaiImportModal';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { SearchableSelect, type SelectOption } from '../components/ui/SearchableSelect';
+import { Tabs } from '../components/ui/Tabs';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
@@ -26,6 +28,7 @@ export default function Khs() {
 
   const [activeTab, setActiveTab] = createSignal<'khs' | 'transkrip' | 'konversi' | 'ttd'>('khs');
   const [selectedPeriode, setSelectedPeriode] = createSignal(''); // Dynamic Period selection
+  const [showLegacyImport, setShowLegacyImport] = createSignal(false);
 
   // Konversi Nilai states
   const [showKonversiModal, setShowKonversiModal] = createSignal(false);
@@ -626,35 +629,30 @@ export default function Khs() {
             </p>
           </div>
 
-          <div class="flex gap-2">
-            <button
-              onClick={() => setActiveTab('khs')}
-              class={`px-4 py-2 rounded-xl text-base font-bold transition-all ${activeTab() === 'khs' ? 'bg-action text-white' : 'bg-secondary-100 text-secondary-600 hover:bg-secondary-200'}`}
-            >
-              KHS Semester
-            </button>
-            <button
-              onClick={() => setActiveTab('transkrip')}
-              class={`px-4 py-2 rounded-xl text-base font-bold transition-all ${activeTab() === 'transkrip' ? 'bg-action text-white' : 'bg-secondary-100 text-secondary-600 hover:bg-secondary-200'}`}
-            >
-              Transkrip Nilai
-            </button>
-            <Show when={role() === 'admin'}>
-              <button
-                onClick={() => setActiveTab('konversi')}
-                class={`px-4 py-2 rounded-xl text-base font-bold transition-all ${activeTab() === 'konversi' ? 'bg-action text-white' : 'bg-secondary-100 text-secondary-600 hover:bg-secondary-200'}`}
+          <div class="flex flex-wrap items-center gap-3">
+            <Show when={role() === 'admin' || role() === 'prodi' || role() === 'kaprodi'}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowLegacyImport(true)}
+                class="flex items-center gap-1.5"
               >
-                Aturan Konversi Nilai
-              </button>
+                <span>📜</span>
+                <span>Impor Nilai Legacy</span>
+              </Button>
             </Show>
-            <Show when={canSignMassal()}>
-              <button
-                onClick={() => setActiveTab('ttd')}
-                class={`px-4 py-2 rounded-xl text-base font-bold transition-all ${activeTab() === 'ttd' ? 'bg-action text-white' : 'bg-secondary-100 text-secondary-600 hover:bg-secondary-200'}`}
-              >
-                TTD Massal
-              </button>
-            </Show>
+
+            <Tabs
+              size="lg"
+              active={activeTab()}
+              onChange={setActiveTab}
+              tabs={[
+                { key: 'khs', label: 'KHS Semester' },
+                { key: 'transkrip', label: 'Transkrip Nilai' },
+                ...(role() === 'admin' ? [{ key: 'konversi' as const, label: 'Aturan Konversi Nilai' }] : []),
+                ...(canSignMassal() ? [{ key: 'ttd' as const, label: 'TTD Massal' }] : []),
+              ]}
+            />
           </div>
         </div>
 
@@ -2069,6 +2067,14 @@ export default function Khs() {
             <div class="text-center py-8 text-secondary-400 dark:text-secondary-300">Rincian nilai tidak tersedia.</div>
           </Show>
         </Modal>
+
+        <LegacyNilaiImportModal
+          show={showLegacyImport()}
+          onClose={() => setShowLegacyImport(false)}
+          onSuccess={() => {
+            toast.showToast('Nilai legacy berhasil diimpor.', 'success');
+          }}
+        />
       </div>
     </MainLayout>
   );
