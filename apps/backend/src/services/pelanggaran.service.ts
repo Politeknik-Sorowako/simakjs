@@ -484,17 +484,24 @@ export class PelanggaranService {
    * Narasi: "{Sebutan} ({AM,2 desimal})".
    */
   static async getNilaiSikap(mahasiswaId: number, periodeId?: string) {
-    const conditions = [eq(pelanggaran.mahasiswaId, mahasiswaId)];
-    if (periodeId) conditions.push(eq(pelanggaran.periodeId, periodeId));
-
     const rows = await db
-      .select({ jenisSanksi: pelanggaran.jenisSanksi })
+      .select({
+        jenisSanksi: pelanggaran.jenisSanksi,
+        periodeId: pelanggaran.periodeId,
+        tanggal: pelanggaran.tanggal,
+      })
       .from(pelanggaran)
-      .where(and(...conditions));
+      .where(eq(pelanggaran.mahasiswaId, mahasiswaId));
+
+    const targetRows = rows.filter((r) => {
+      if (!periodeId) return true;
+      const pid = r.periodeId || resolvePeriodeIdFromTanggal(r.tanggal);
+      return pid === periodeId;
+    });
 
     let lisan = 0;
     let tertulis = 0;
-    for (const r of rows) {
+    for (const r of targetRows) {
       if (r.jenisSanksi === 1) lisan += 1;
       else if (r.jenisSanksi === 4) tertulis += 1;
     }
@@ -506,15 +513,26 @@ export class PelanggaranService {
     const am = Math.max(0, Number((4.0 - degradasi).toFixed(2)));
 
     let sebutan: string;
-    if (am === 4.0) sebutan = 'Istimewa';
-    else if (am > 3.0) sebutan = 'Sangat Baik';
-    else if (am > 2.0) sebutan = 'Baik';
-    else sebutan = 'Cukup';
+    let huruf: string;
+    if (am === 4.0) {
+      sebutan = 'Istimewa';
+      huruf = 'A';
+    } else if (am > 3.0) {
+      sebutan = 'Sangat Baik';
+      huruf = 'A-';
+    } else if (am > 2.0) {
+      sebutan = 'Baik';
+      huruf = 'B';
+    } else {
+      sebutan = 'Cukup';
+      huruf = 'C';
+    }
 
     return {
       am,
       degradasi,
       sebutan,
+      huruf,
       narasi: `${sebutan} (${am.toFixed(2).replace('.', ',')})`,
       lisan: sanksi.lisan,
       tertulis: sanksi.tertulis,

@@ -74,6 +74,7 @@ export interface KhsResponse {
     am: number;
     degradasi: number;
     sebutan: string;
+    huruf?: string;
     narasi: string;
     lisan: number;
     tertulis: number;
