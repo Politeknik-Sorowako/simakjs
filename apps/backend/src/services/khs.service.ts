@@ -1198,4 +1198,111 @@ export class KhsService {
 
     return { message: 'Nilai yang dipakai untuk IPK berhasil diperbarui.' };
   }
+
+  static async autoSetBestGrades(mahasiswaId: number) {
+    const allKrs = await db
+      .select({
+        id: krs.id,
+        mataKuliahId: mataKuliah.id,
+        nilaiIndeks: krs.nilaiIndeks,
+        periodeId: kelasKuliah.periodeId,
+        useInGpa: krs.useInGpa,
+      })
+      .from(krs)
+      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(krs.isApproved, true), isNotNull(krs.nilaiIndeks)));
+
+    const mkMap = new Map<number, typeof allKrs>();
+    for (const item of allKrs) {
+      const list = mkMap.get(item.mataKuliahId) || [];
+      list.push(item);
+      mkMap.set(item.mataKuliahId, list);
+    }
+
+    const toEnable: number[] = [];
+    const toDisable: number[] = [];
+
+    for (const [_, attempts] of mkMap.entries()) {
+      if (attempts.length <= 1) {
+        if (!attempts[0].useInGpa) toEnable.push(attempts[0].id);
+        continue;
+      }
+
+      let best = attempts[0];
+      for (let i = 1; i < attempts.length; i++) {
+        const current = attempts[i];
+        const bestScore = parseFloat(best.nilaiIndeks || '0');
+        const currScore = parseFloat(current.nilaiIndeks || '0');
+
+        if (currScore > bestScore) {
+          best = current;
+        } else if (currScore === bestScore) {
+          if (current.periodeId > best.periodeId) {
+            best = current;
+          }
+        }
+      }
+
+      for (const att of attempts) {
+        if (att.id === best.id) {
+          if (!att.useInGpa) toEnable.push(att.id);
+        } else {
+          if (att.useInGpa) toDisable.push(att.id);
+        }
+      }
+    }
+
+    let updatedCount = 0;
+    await db.transaction(async (tx) => {
+      if (toDisable.length > 0) {
+        await tx.update(krs).set({ useInGpa: false, updatedAt: new Date() }).where(inArray(krs.id, toDisable));
+        updatedCount += toDisable.length;
+      }
+      if (toEnable.length > 0) {
+        await tx.update(krs).set({ useInGpa: true, updatedAt: new Date() }).where(inArray(krs.id, toEnable));
+        updatedCount += toEnable.length;
+      }
+    });
+
+    return {
+      message: `Sinkronisasi nilai terbaik selesai. ${updatedCount} entri diperbarui.`,
+      updatedCount,
+    };
+  }
+
+  static async getRiwayatNilaiMk(mataKuliahId: number, mahasiswaId: number) {
+    const attempts = await db
+      .select({
+        id: krs.id,
+        periodeId: kelasKuliah.periodeId,
+        namaKelas: kelasKuliah.namaKelas,
+        nilaiAngka: krs.nilaiAngka,
+        nilaiHuruf: krs.nilaiHuruf,
+        nilaiIndeks: krs.nilaiIndeks,
+        useInGpa: krs.useInGpa,
+        isApproved: krs.isApproved,
+        isLocked: kelasKuliah.isLocked,
+        mataKuliahKode: mataKuliah.kode,
+        mataKuliahNama: mataKuliah.nama,
+        mataKuliahSks: mataKuliah.sksTotal,
+      })
+      .from(krs)
+      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(mataKuliah.id, mataKuliahId), eq(krs.isApproved, true)))
+      .orderBy(asc(kelasKuliah.periodeId));
+
+    return {
+      mataKuliah: attempts[0]
+        ? {
+            id: mataKuliahId,
+            kode: attempts[0].mataKuliahKode,
+            nama: attempts[0].mataKuliahNama,
+            sksTotal: attempts[0].mataKuliahSks,
+          }
+        : null,
+      attempts,
+    };
+  }
 }
