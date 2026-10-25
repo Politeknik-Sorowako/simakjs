@@ -195,6 +195,64 @@ export class KhsController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async autoSetBestGrades({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu.' };
+    }
+    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'instruktur'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const mahasiswaId = parseInt(params.mhsId);
+    if (isNaN(mahasiswaId)) {
+      set.status = 400;
+      return { error: 'ID Mahasiswa tidak valid.' };
+    }
+
+    try {
+      return await KhsService.autoSetBestGrades(mahasiswaId);
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal melakukan sinkronisasi nilai terbaik.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getRiwayatNilaiMk({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu.' };
+    }
+
+    const mahasiswaId = parseInt(params.mhsId);
+    const mataKuliahId = parseInt(params.mataKuliahId);
+    if (isNaN(mahasiswaId) || isNaN(mataKuliahId)) {
+      set.status = 400;
+      return { error: 'Parameter tidak valid.' };
+    }
+
+    // RBAC: mahasiswa hanya bisa melihat riwayat MK miliknya sendiri; staf bebas.
+    if (hasRole(user, ['mahasiswa'])) {
+      const myMhsId = await MahasiswaService.getMahasiswaIdByEmail(user.email);
+      if (!myMhsId || myMhsId !== mahasiswaId) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+    }
+
+    try {
+      return await KhsService.getRiwayatNilaiMk(mataKuliahId, mahasiswaId);
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal mengambil riwayat nilai mata kuliah.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getTranskrip({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {

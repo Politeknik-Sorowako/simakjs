@@ -197,6 +197,68 @@ export const pilihNilaiSchema = {
   },
 };
 
+export const autoSetBestGradesSchema = {
+  detail: {
+    tags: ['KHS & Transkrip'],
+    summary: 'Sinkronisasi Otomatis Nilai Terbaik untuk IPK (Best Grade)',
+    description:
+      'Secara otomatis mengevaluasi seluruh mata kuliah yang memiliki multiple attempt (mengulang) dan memilih nilai dengan indeks tertinggi untuk diperhitungkan ke IPK.',
+  },
+  params: t.Object({
+    mhsId: t.Numeric(),
+  }),
+  response: {
+    200: t.Object({
+      message: t.Optional(t.String()),
+      updatedCount: t.Optional(t.Integer()),
+    }),
+  },
+};
+
+export const getRiwayatNilaiMkSchema = {
+  detail: {
+    tags: ['KHS & Transkrip'],
+    summary: 'Riwayat Seluruh Attempt Nilai Mata Kuliah Mahasiswa',
+    description:
+      'Mengambil daftar seluruh attempt perkuliahan untuk suatu mata kuliah milik mahasiswa guna perbandingan nilai.',
+  },
+  params: t.Object({
+    mhsId: t.Numeric(),
+    mataKuliahId: t.Numeric(),
+  }),
+  response: {
+    200: t.Object({
+      mataKuliah: t.Optional(
+        t.Union([
+          t.Object({
+            id: t.Integer(),
+            kode: t.String(),
+            nama: t.String(),
+            sksTotal: t.Integer(),
+          }),
+          t.Null(),
+        ]),
+      ),
+      attempts: t.Array(
+        t.Object({
+          id: t.Integer(),
+          periodeId: t.String(),
+          namaKelas: t.String(),
+          nilaiAngka: t.Union([t.String(), t.Null()]),
+          nilaiHuruf: t.Union([t.String(), t.Null()]),
+          nilaiIndeks: t.Union([t.String(), t.Null()]),
+          useInGpa: t.Boolean(),
+          isApproved: t.Boolean(),
+          isLocked: t.Boolean(),
+          mataKuliahKode: t.String(),
+          mataKuliahNama: t.String(),
+          mataKuliahSks: t.Integer(),
+        }),
+      ),
+    }),
+  },
+};
+
 export const getTranskripSchema = {
   detail: {
     tags: ['KHS & Transkrip'],
