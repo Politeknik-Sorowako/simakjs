@@ -251,4 +251,57 @@ describe('Impor nilai legacy (huruf mutu)', () => {
     expect(data.successCount).toBe(1);
     expect(data.errors).toHaveLength(0);
   });
+
+  it('mampu memproses impor massal 1.000 baris secara cepat tanpa timeout (< 5 detik)', async () => {
+    // Siapkan 50 mahasiswa dan 20 mata kuliah
+    const mhsInserts = [];
+    for (let i = 1; i <= 50; i++) {
+      const nim = `22409${String(i).padStart(3, '0')}`;
+      mhsInserts.push({
+        nim,
+        nama: `Mhs Bulk ${i}`,
+        email: `bulk${i}@test.com`,
+        programStudiId: prodiId,
+        status: 'aktif',
+        jenisKelamin: 'L',
+        angkatan: '2024',
+      });
+    }
+    await db.insert(mahasiswa).values(mhsInserts);
+
+    const mkInserts = [];
+    for (let i = 1; i <= 20; i++) {
+      mkInserts.push({
+        kode: `20${String(i).padStart(2, '0')}PM1T`,
+        nama: `MK Bulk ${i}`,
+        sksTotal: 2,
+        programStudiId: prodiId,
+      });
+    }
+    await db.insert(mataKuliah).values(mkInserts);
+
+    // Buat 1.000 baris CSV (50 mhs x 20 mk)
+    const lines = ['NIM,KodeMatakuliah,Nilai'];
+    const grades = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C'];
+    let gIdx = 0;
+    for (let i = 1; i <= 50; i++) {
+      const nim = `22409${String(i).padStart(3, '0')}`;
+      for (let j = 1; j <= 20; j++) {
+        const kode = `20${String(j).padStart(2, '0')}PM1T`;
+        const nilai = grades[gIdx % grades.length];
+        lines.push(`${nim},${kode},${nilai}`);
+        gIdx++;
+      }
+    }
+    const csvContent = lines.join('\n');
+
+    const start = performance.now();
+    const result = await CsvImportService.importNilaiLegacy(csvContent);
+    const elapsed = performance.now() - start;
+
+    expect(result.successCount).toBe(1000);
+    expect(result.errors).toHaveLength(0);
+    // Verifikasi performa: 1.000 baris selesai dalam < 3.000ms (3 detik)
+    expect(elapsed).toBeLessThan(3000);
+  });
 });
