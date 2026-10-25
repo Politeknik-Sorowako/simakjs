@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   dosen,
   dosenPengajarKelas,
@@ -8,6 +8,7 @@ import {
   ketidakhadiranMahasiswa,
   kompensasiBayar,
   kompensasiManual,
+  konversiNilai,
   krs,
   kurikulumMataKuliah,
   mahasiswa,
@@ -1700,141 +1701,345 @@ export class CsvImportService {
       });
     }
 
-    const mhsCache = new Map<string, { id: number; programStudiId: number | null; angkatan: string | null } | null>();
-    const kelasCache = new Map<string, { id: number; isLocked: boolean } | null>();
-    const ensuredPeriodes = new Set<string>();
+    if (deduped.size === 0) {
+      return result;
+    }
+
+    // 1. Pre-load aturan konversi nilai global (/khs) sekali saja
+    const allRules = await db.select().from(konversiNilai);
+    const globalRules = allRules.filter((r) => r.programStudiId === null);
+    const ruleMap = new Map<string, { midpoint: string; indeks: string }>();
+    for (const rule of globalRules) {
+      const h = String(rule.nilaiHuruf).trim().toUpperCase();
+      const min = parseFloat(String(rule.nilaiMin));
+      const max = parseFloat(String(rule.nilaiMax));
+      const midpoint = Number.isFinite(min) && Number.isFinite(max) ? parseFloat(((min + max) / 2).toFixed(2)) : 0;
+      const indeks = parseFloat(String(rule.bobotIndeks));
+      ruleMap.set(h, { midpoint: midpoint.toFixed(2), indeks: indeks.toFixed(2) });
+    }
+
+    // 2. Pre-fetch Mahasiswa berdasarkan NIM unik dalam batch
+    const uniqueNims = Array.from(new Set(Array.from(deduped.values()).map((e) => e.nim)));
+    const mhsMap = new Map<string, { id: number; programStudiId: number | null; angkatan: string | null }>();
+    for (let i = 0; i < uniqueNims.length; i += 1000) {
+      const chunk = uniqueNims.slice(i, i + 1000);
+      const found = await db
+        .select({
+          id: mahasiswa.id,
+          nim: mahasiswa.nim,
+          programStudiId: mahasiswa.programStudiId,
+          angkatan: mahasiswa.angkatan,
+        })
+        .from(mahasiswa)
+        .where(inArray(mahasiswa.nim, chunk));
+      for (const m of found) {
+        mhsMap.set(m.nim, m);
+      }
+    }
+
+    // 3. Pre-fetch Mata Kuliah berdasarkan kode unik dalam batch
+    const uniqueKodes = Array.from(new Set(Array.from(deduped.values()).map((e) => e.kode)));
+    const mkByKodeAndProdi = new Map<string, number>();
+    const mkCandidatesByKode = new Map<string, Array<{ id: number; programStudiId: number | null }>>();
+    const allMkIds = new Set<number>();
+
+    for (let i = 0; i < uniqueKodes.length; i += 1000) {
+      const chunk = uniqueKodes.slice(i, i + 1000);
+      const found = await db
+        .select({
+          id: mataKuliah.id,
+          kode: mataKuliah.kode,
+          programStudiId: mataKuliah.programStudiId,
+        })
+        .from(mataKuliah)
+        .where(inArray(mataKuliah.kode, chunk));
+
+      for (const mk of found) {
+        allMkIds.add(mk.id);
+        if (mk.programStudiId !== null) {
+          mkByKodeAndProdi.set(`${mk.kode}|${mk.programStudiId}`, mk.id);
+        }
+        const list = mkCandidatesByKode.get(mk.kode) ?? [];
+        list.push(mk);
+        mkCandidatesByKode.set(mk.kode, list);
+      }
+    }
+
+    // 4. Pre-fetch Kurikulum Mata Kuliah untuk penentuan semester otomatis
+    const kmkSemesterMap = new Map<number, number>();
+    const mkIdArr = Array.from(allMkIds);
+    for (let i = 0; i < mkIdArr.length; i += 1000) {
+      const chunk = mkIdArr.slice(i, i + 1000);
+      const foundKmk = await db
+        .select({
+          mataKuliahId: kurikulumMataKuliah.mataKuliahId,
+          semester: kurikulumMataKuliah.semester,
+        })
+        .from(kurikulumMataKuliah)
+        .where(inArray(kurikulumMataKuliah.mataKuliahId, chunk));
+      for (const kmk of foundKmk) {
+        if (kmk.semester && kmk.semester >= 1 && kmk.semester <= 8) {
+          kmkSemesterMap.set(kmk.mataKuliahId, kmk.semester);
+        }
+      }
+    }
+
+    // 5. Validasi dan resolusi memori setiap baris
+    interface ValidEntry {
+      line: number;
+      mahasiswaId: number;
+      mataKuliahId: number;
+      targetPeriodeId: string;
+      nilaiAngka: string;
+      nilaiHuruf: string;
+      nilaiIndeks: string;
+    }
+    const validEntries: ValidEntry[] = [];
+    const neededPeriodeIds = new Set<string>();
+    const neededClassKeys = new Set<string>();
 
     for (const entry of deduped.values()) {
       const { line: lineNum, nim: nimVal, kode: kodeVal, huruf: hurufVal, rowPeriode } = entry;
-      try {
-        let mhs = mhsCache.get(nimVal);
-        if (mhs === undefined) {
-          const [found] = await db
-            .select({
-              id: mahasiswa.id,
-              programStudiId: mahasiswa.programStudiId,
-              angkatan: mahasiswa.angkatan,
-            })
-            .from(mahasiswa)
-            .where(eq(mahasiswa.nim, nimVal))
-            .limit(1);
-          mhs = found ?? null;
-          mhsCache.set(nimVal, mhs);
-        }
-        if (!mhs) {
-          throw new Error(`Mahasiswa dengan NIM "${nimVal}" tidak ditemukan.`);
-        }
 
-        // Resolusi mata kuliah: utamakan prodi mahasiswa, fallback kode unik global.
-        let mkId: number | null = null;
-        if (mhs.programStudiId !== null) {
-          const [mkByProdi] = await db
-            .select({ id: mataKuliah.id })
-            .from(mataKuliah)
-            .where(and(eq(mataKuliah.kode, kodeVal), eq(mataKuliah.programStudiId, mhs.programStudiId)))
-            .limit(1);
-          if (mkByProdi) mkId = mkByProdi.id;
-        }
-        if (mkId === null) {
-          const mkCandidates = await db
-            .select({ id: mataKuliah.id })
-            .from(mataKuliah)
-            .where(eq(mataKuliah.kode, kodeVal))
-            .limit(2);
-          if (mkCandidates.length === 1) {
-            mkId = mkCandidates[0].id;
-          } else if (mkCandidates.length > 1) {
-            throw new Error(`Mata kuliah "${kodeVal}" ambigu antar-program studi.`);
-          }
-        }
-        if (mkId === null) {
-          throw new Error(`Mata kuliah dengan kode "${kodeVal}" tidak ditemukan.`);
-        }
-
-        // Tentukan target periodeId untuk baris ini
-        let targetPeriodeId: string;
-        if (rowPeriode) {
-          targetPeriodeId = rowPeriode;
-        } else if (!isAutoPeriode && trimmedPeriode) {
-          targetPeriodeId = trimmedPeriode;
-        } else {
-          // Auto-resolusi berdasarkan angkatan mahasiswa dan semester mata kuliah
-          const angkatanTahun = this.resolveAngkatanTahun(mhs, nimVal);
-          if (!angkatanTahun) {
-            throw new Error(`Tidak dapat menentukan tahun angkatan untuk mahasiswa "${nimVal}".`);
-          }
-          const semester = await this.resolveSemesterMataKuliah(mkId, kodeVal);
-          if (!semester) {
-            throw new Error(`Tidak dapat menentukan semester untuk mata kuliah "${kodeVal}".`);
-          }
-          targetPeriodeId = this.calculatePeriodeId(angkatanTahun, semester);
-        }
-
-        // Pastikan periode akademik terdaftar di DB
-        if (!ensuredPeriodes.has(targetPeriodeId)) {
-          await this.ensurePeriodeAkademik(targetPeriodeId);
-          ensuredPeriodes.add(targetPeriodeId);
-        }
-
-        const kelasKey = `${mkId}|${targetPeriodeId}|${namaKelas}`;
-        let kelas = kelasCache.get(kelasKey);
-        if (kelas === undefined) {
-          const [found] = await db
-            .select({ id: kelasKuliah.id, isLocked: kelasKuliah.isLocked })
-            .from(kelasKuliah)
-            .where(
-              and(
-                eq(kelasKuliah.mataKuliahId, mkId),
-                eq(kelasKuliah.periodeId, targetPeriodeId),
-                eq(kelasKuliah.namaKelas, namaKelas),
-              ),
-            )
-            .limit(1);
-          if (found) {
-            if (!found.isLocked) {
-              await db.update(kelasKuliah).set({ isLocked: true }).where(eq(kelasKuliah.id, found.id));
-              found.isLocked = true;
-            }
-            kelas = found;
-          } else {
-            const [created] = await db
-              .insert(kelasKuliah)
-              .values({ mataKuliahId: mkId, periodeId: targetPeriodeId, namaKelas, isLocked: true })
-              .returning({ id: kelasKuliah.id, isLocked: kelasKuliah.isLocked });
-            kelas = created ?? null;
-          }
-          kelasCache.set(kelasKey, kelas);
-        }
-        if (!kelas) {
-          throw new Error(`Kelas "${namaKelas}" untuk MK "${kodeVal}" tidak dapat disiapkan.`);
-        }
-
-        const [existingKrs] = await db
-          .select({ id: krs.id })
-          .from(krs)
-          .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, kelas.id)))
-          .limit(1);
-
-        let krsId = existingKrs?.id ?? null;
-        if (krsId === null) {
-          const [created] = await db
-            .insert(krs)
-            .values({ mahasiswaId: mhs.id, kelasKuliahId: kelas.id, isApproved: true, useInGpa: true })
-            .returning({ id: krs.id });
-          krsId = created?.id ?? null;
-        }
-        if (krsId === null) {
-          throw new Error('Gagal menyiapkan KRS untuk nilai legacy.');
-        }
-
-        await YudisiumService.saveNilaiHurufLegacy(krsId, kelas.id, hurufVal, { allowLocked: true });
-        result.successCount++;
-      } catch (err: unknown) {
+      const rule = ruleMap.get(hurufVal);
+      if (!rule) {
         result.errors.push({
           line: lineNum,
-          error: err instanceof Error ? err.message : 'Unknown error',
+          error: `Huruf mutu "${hurufVal}" tidak ditemukan pada aturan konversi nilai global (/khs).`,
         });
+        continue;
       }
+
+      const mhs = mhsMap.get(nimVal);
+      if (!mhs) {
+        result.errors.push({
+          line: lineNum,
+          error: `Mahasiswa dengan NIM "${nimVal}" tidak ditemukan.`,
+        });
+        continue;
+      }
+
+      let mkId: number | null = null;
+      if (mhs.programStudiId !== null) {
+        mkId = mkByKodeAndProdi.get(`${kodeVal}|${mhs.programStudiId}`) ?? null;
+      }
+      if (mkId === null) {
+        const candidates = mkCandidatesByKode.get(kodeVal) ?? [];
+        if (candidates.length === 1) {
+          mkId = candidates[0].id;
+        } else if (candidates.length > 1) {
+          result.errors.push({
+            line: lineNum,
+            error: `Mata kuliah "${kodeVal}" ambigu antar-program studi.`,
+          });
+          continue;
+        }
+      }
+      if (mkId === null) {
+        result.errors.push({
+          line: lineNum,
+          error: `Mata kuliah dengan kode "${kodeVal}" tidak ditemukan.`,
+        });
+        continue;
+      }
+
+      let targetPeriodeId: string;
+      if (rowPeriode) {
+        targetPeriodeId = rowPeriode;
+      } else if (!isAutoPeriode && trimmedPeriode) {
+        targetPeriodeId = trimmedPeriode;
+      } else {
+        const angkatanTahun = this.resolveAngkatanTahun(mhs, nimVal);
+        if (!angkatanTahun) {
+          result.errors.push({
+            line: lineNum,
+            error: `Tidak dapat menentukan tahun angkatan untuk mahasiswa "${nimVal}".`,
+          });
+          continue;
+        }
+        let semester = kmkSemesterMap.get(mkId) ?? null;
+        if (!semester) {
+          const firstChar = kodeVal.trim().charAt(0);
+          if (firstChar >= '1' && firstChar <= '8') {
+            semester = parseInt(firstChar, 10);
+          }
+        }
+        if (!semester) {
+          result.errors.push({
+            line: lineNum,
+            error: `Tidak dapat menentukan semester untuk mata kuliah "${kodeVal}".`,
+          });
+          continue;
+        }
+        targetPeriodeId = this.calculatePeriodeId(angkatanTahun, semester);
+      }
+
+      neededPeriodeIds.add(targetPeriodeId);
+      neededClassKeys.add(`${mkId}|${targetPeriodeId}`);
+
+      validEntries.push({
+        line: lineNum,
+        mahasiswaId: mhs.id,
+        mataKuliahId: mkId,
+        targetPeriodeId,
+        nilaiAngka: rule.midpoint,
+        nilaiHuruf: hurufVal,
+        nilaiIndeks: rule.indeks,
+      });
+    }
+
+    if (validEntries.length === 0) {
+      return result;
+    }
+
+    // 6. Batch ensure periodeAkademik
+    const neededPeriodeList = Array.from(neededPeriodeIds);
+    if (neededPeriodeList.length > 0) {
+      const existingPeriodes = await db
+        .select({ id: periodeAkademik.id })
+        .from(periodeAkademik)
+        .where(inArray(periodeAkademik.id, neededPeriodeList));
+      const existingPeriodeSet = new Set(existingPeriodes.map((p) => p.id));
+      const missingPeriodes = neededPeriodeList.filter((p) => !existingPeriodeSet.has(p));
+
+      if (missingPeriodes.length > 0) {
+        const periodeInserts = missingPeriodes.map((pId) => {
+          const tahunAwal = parseInt(pId.slice(0, 4), 10);
+          const termNum = parseInt(pId.slice(4, 5), 10) || 1;
+          const namaTerm = termNum === 1 ? 'Ganjil' : 'Genap';
+          return {
+            id: pId,
+            nama: `Semester ${namaTerm} ${tahunAwal}/${tahunAwal + 1}`,
+            aktif: false,
+          };
+        });
+        await db.insert(periodeAkademik).values(periodeInserts).onConflictDoNothing({ target: periodeAkademik.id });
+      }
+    }
+
+    // 7. Batch ensure kelasKuliah (LEGACY) dengan status isLocked: true
+    const classMkIds = Array.from(new Set(validEntries.map((e) => e.mataKuliahId)));
+    const kelasMap = new Map<string, number>();
+
+    if (classMkIds.length > 0 && neededPeriodeList.length > 0) {
+      for (let i = 0; i < classMkIds.length; i += 500) {
+        const mkChunk = classMkIds.slice(i, i + 500);
+        const existingClasses = await db
+          .select({
+            id: kelasKuliah.id,
+            mataKuliahId: kelasKuliah.mataKuliahId,
+            periodeId: kelasKuliah.periodeId,
+            isLocked: kelasKuliah.isLocked,
+          })
+          .from(kelasKuliah)
+          .where(
+            and(
+              inArray(kelasKuliah.mataKuliahId, mkChunk),
+              inArray(kelasKuliah.periodeId, neededPeriodeList),
+              eq(kelasKuliah.namaKelas, namaKelas),
+            ),
+          );
+
+        const unlockIds: number[] = [];
+        for (const kc of existingClasses) {
+          const kKey = `${kc.mataKuliahId}|${kc.periodeId}`;
+          kelasMap.set(kKey, kc.id);
+          if (!kc.isLocked) {
+            unlockIds.push(kc.id);
+          }
+        }
+        if (unlockIds.length > 0) {
+          await db.update(kelasKuliah).set({ isLocked: true }).where(inArray(kelasKuliah.id, unlockIds));
+        }
+      }
+
+      const missingClasses: Array<{
+        mataKuliahId: number;
+        periodeId: string;
+        namaKelas: string;
+        isLocked: boolean;
+      }> = [];
+
+      for (const kKey of neededClassKeys) {
+        if (!kelasMap.has(kKey)) {
+          const [mkStr, pId] = kKey.split('|');
+          missingClasses.push({
+            mataKuliahId: parseInt(mkStr, 10),
+            periodeId: pId,
+            namaKelas,
+            isLocked: true,
+          });
+        }
+      }
+
+      if (missingClasses.length > 0) {
+        for (let i = 0; i < missingClasses.length; i += 500) {
+          const chunk = missingClasses.slice(i, i + 500);
+          const inserted = await db.insert(kelasKuliah).values(chunk).returning({
+            id: kelasKuliah.id,
+            mataKuliahId: kelasKuliah.mataKuliahId,
+            periodeId: kelasKuliah.periodeId,
+          });
+          for (const inc of inserted) {
+            kelasMap.set(`${inc.mataKuliahId}|${inc.periodeId}`, inc.id);
+          }
+        }
+      }
+    }
+
+    // 8. Batch upsert KRS (idempoten terhadap duplikat kelas/mahasiswa)
+    const krsUniqueMap = new Map<
+      string,
+      {
+        mahasiswaId: number;
+        kelasKuliahId: number;
+        nilaiAngka: string;
+        nilaiHuruf: string;
+        nilaiIndeks: string;
+        isApproved: boolean;
+        useInGpa: boolean;
+      }
+    >();
+
+    for (const entry of validEntries) {
+      const kKey = `${entry.mataKuliahId}|${entry.targetPeriodeId}`;
+      const kelasId = kelasMap.get(kKey);
+      if (!kelasId) {
+        result.errors.push({
+          line: entry.line,
+          error: `Gagal menyiapkan kelas untuk mata kuliah ID ${entry.mataKuliahId}.`,
+        });
+        continue;
+      }
+      krsUniqueMap.set(`${entry.mahasiswaId}|${kelasId}`, {
+        mahasiswaId: entry.mahasiswaId,
+        kelasKuliahId: kelasId,
+        nilaiAngka: entry.nilaiAngka,
+        nilaiHuruf: entry.nilaiHuruf,
+        nilaiIndeks: entry.nilaiIndeks,
+        isApproved: true,
+        useInGpa: true,
+      });
+    }
+
+    const finalKrsRows = Array.from(krsUniqueMap.values());
+    for (let i = 0; i < finalKrsRows.length; i += 500) {
+      const chunk = finalKrsRows.slice(i, i + 500);
+      await db
+        .insert(krs)
+        .values(chunk)
+        .onConflictDoUpdate({
+          target: [krs.mahasiswaId, krs.kelasKuliahId],
+          set: {
+            nilaiAngka: sql`excluded.nilai_angka`,
+            nilaiHuruf: sql`excluded.nilai_huruf`,
+            nilaiIndeks: sql`excluded.nilai_indeks`,
+            isApproved: true,
+            useInGpa: true,
+            updatedAt: new Date(),
+          },
+        });
+      result.successCount += chunk.length;
     }
 
     return result;
