@@ -35,6 +35,36 @@ Daftar item keamanan yang teridentifikasi tapi belum diimplementasikan. Dikelomp
 - [x] **Race sliding refresh**: JWT stateless — tidak ada rotasi/invalidasi token lama server-side; dua token hasil refresh independen dan keduanya valid penuh sampai `exp` masing-masing. Tidak ada shared mutable state yang diperebutkan, sehingga mutex per-user tidak relevan. Tidak ada degradasi masa berlaku.
 - [x] **Idle timer drift**: Pasca-PR #416, `sessionExp` frontend disinkronkan via event `simak:token-refresh` tiap respons membawa `X-Refresh-Token`, lalu timer dijadwalkan ulang. Sisa skenario (slide tepat antara respons terakhir & fire timer) berakibat fail-closed ke logout beberapa detik lebih awal — aman, tanpa kebocoran sesi.
 
+## Selesai (PR #631 — feat/bpa-nilai-sikap-khs-and-periode-backfill)
+
+- [x] Sinkronisasi nilai sikap KHS dengan Buku Pedoman Akademik (BPA) 2025 Pasal 20 berdasarkan akumulasi pelanggaran dan status SP mahasiswa yang ter-filter per semester/periode akademik.
+- [x] Migrasi `0099_backfill_pelanggaran_periode_id.sql` untuk memastikan integritas relasi `periode_id` pada seluruh data pelanggaran historis.
+- [x] Menampilkan badge nilai sikap (A, B, C, D) dan keterangan resmi pada kartu ringkasan KHS mahasiswa dan preview cetak.
+
+## Selesai (PR #629 — fix/legacy-grade-import-batching-504)
+
+- [x] Optimasi impor nilai legacy masif dengan batching 50 mahasiswa per sub-request, mengatasi HTTP 504 Gateway Timeout pada reverse proxy Nginx.
+- [x] Komponen frontend dengan real-time progress bar dan retry handling per batch.
+
+## Selesai (PR #627, #628 — feat/khs-legacy-grade-import)
+
+- [x] Otomatisasi impor nilai transkrip/KHS mahasiswa lama tanpa memerlukan definisi KRS atau kelas perkuliahan terlebih dahulu.
+- [x] Tombol dan modal impor nilai legacy langsung pada antarmuka KHS untuk admin/prodi.
+
+## Selesai (PR #626 — feat/capsule-tabs-standardization)
+
+- [x] Standarisasi tab navigasi menggunakan Capsule Tabs berestetika Apple di seluruh modul aplikasi.
+
+## Selesai (PR #624 — feat/executive-roles-wadir-direktur)
+
+- [x] Penambahan role eksekutif kampus `wadir1`, `wadir2`, `wadir3`, dan `direktur` beserta permission groups dan scoping data institusi.
+
+## Selesai (PR #620, #622 — feat/pelanggaran-tindak-lanjut-berjenjang-tte)
+
+- [x] Alur tindak lanjut kedisiplinan dan SP berjenjang sesuai BPA 2025 Pasal 32 (Dosen Pembina $\rightarrow$ Kaprodi $\rightarrow$ Wadir 3 $\rightarrow$ Direktur).
+- [x] Rich text editor (HTML) untuk penerbitan surat keputusan resmi tindak lanjut kedisiplinan.
+- [x] Integrasi stempel tanda tangan elektronik (TTE) berbasis QR signed-hash idempoten.
+
 ## Selesai (PR #450 — feat/email-from-postman)
 
 - [x] Sender email Resend tidak lagi memakai sandbox `onboarding@resend.dev` — kini `EMAIL_FROM` (default `SIMAK <postman@politekniksorowako.ac.id>`) pada aktivasi akun & reset password, dengan helper terpusat `getEmailFrom()` (`utils/email.ts`). Domain kampus terverifikasi di Resend sehingga SPF/DKIM proper (anti-spoofing & deliverability lebih baik).

@@ -23,7 +23,7 @@ import { isCutiGlobal } from '../utils/cuti-guard';
 import { db } from '../utils/db';
 import { parseNamaGelar } from '../utils/nama-gelar';
 import { JENIS_FULL_DAY, JENIS_KOMPEN, type JenisKompen } from './kompensasi-manual.service';
-import { PelanggaranService } from './pelanggaran.service';
+import { PelanggaranService, resolvePeriodeIdFromTanggal } from './pelanggaran.service';
 import { SystemParameterService } from './system-parameter.service';
 import { YudisiumService } from './yudisium.service';
 
@@ -1045,6 +1045,8 @@ export class CsvImportService {
           continue;
         }
 
+        const targetPeriodeId = resolvePeriodeIdFromTanggal(tanggalVal);
+
         if (mode === 'update') {
           const [existing] = await db
             .select({ id: pelanggaran.id })
@@ -1061,6 +1063,7 @@ export class CsvImportService {
                 pasalId,
                 jenisSanksi,
                 pelapor: pelaporVal || undefined,
+                periodeId: targetPeriodeId,
               })
               .where(eq(pelanggaran.id, existing.id));
             result.successCount++;
@@ -1079,6 +1082,7 @@ export class CsvImportService {
             jenisSanksi,
             pelapor: pelaporVal || 'Petugas Kedisiplinan',
             dibuatOleh: userId ?? null,
+            periodeId: targetPeriodeId,
           })
           .returning();
         result.successCount++;
