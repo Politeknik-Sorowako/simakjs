@@ -8,43 +8,65 @@ Nilai versi dibaca otomatis dari `package.json`.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-10-25
+
 ### Added
+- **Sinkronisasi Nilai Sikap KHS Mahasiswa (BPA 2025 Pasal 20)**:
+  - Perhitungan dinamis Nilai Sikap pada Kartu Hasil Studi (`/khs` dan `/khs/cetak/:mhsId/:periodeId`) berbasis degradasi sikap semester dari rekap pelanggaran mahasiswa:
+    - Peringatan Lisan: degradasi $-0,25$ per sanksi.
+    - Peringatan Tertulis: degradasi $-1,0$ per sanksi.
+    - Angka Mutu: $AM = \max(0, 4.0 - \text{degradasi})$.
+    - Klasifikasi: Istimewa ($AM = 4,0$), Sangat Baik ($3,0 < AM < 4,0$), Baik ($2,0 < AM \le 3,0$), dan Cukup ($AM \le 2,0$).
+    - Huruf Mutu: `A`, `A-`, `B`, dan `C`.
+    - Narasi KHS terformat konsisten `${sebutan} (${am.toFixed(2).replace('.', ',')})`.
+  - Penanganan fallback tanggal dinamis (`resolvePeriodeIdFromTanggal`) saat `periode_id` pada catatan pelanggaran bernilai `NULL`.
+  - Migrasi idempotent `0099_backfill_pelanggaran_periode_id.sql` untuk backfill `periode_id` pada seluruh data pelanggaran historis.
+  - Pengisian otomatis `periodeId` saat insert dan update pelanggaran via impor CSV (`CsvImportService.importPelanggaran`).
+- **Modul Tugas Akhir (TA)**:
+  - Manajemen pengajuan judul, proposal, dan seminar/sidang tugas akhir (`/tugas-akhir`).
+  - Rubrik penilaian tugas akhir bertingkat (`ta_rubrik_penilaian`), sidang (`ta_sidang`), kartu kendali bimbingan, pengesahan, dan berita acara kelulusan. Migrasi `0092_tugas_akhir.sql` dan `0093_ta_rubrik_kategori.sql`.
+- **Modul Tindak Lanjut Kedisiplinan Berjenjang (BPA Pasal 32)**:
+  - Alur tindak lanjut berjenjang Level 1 s.d. Level 4 (Coaching Dosen PA, Pemanggilan Orang Tua, hingga Sidang Disiplin Kampus).
+  - Formulir pembinaan dilengkapi Rich Markdown Editor dan TTE QR Verification untuk validasi dokumen pembinaan fisik/digital.
+  - Alur persetujuan berjenjang: Dosen PA $\rightarrow$ Kaprodi $\rightarrow$ Wadir 1/Wadir 3 $\rightarrow$ Direktur. Migrasi `0097_pelanggaran_tindak_lanjut.sql`.
+- **Role Pimpinan & Matriks Akses Multi-Role**:
+  - Penambahan role baru: `wadir1` (Bidang Akademik), `wadir2` (Bidang Keuangan & Administrasi), `wadir3` (Bidang Kemahasiswaan & Kerjasama), `direktur`, `lppm`, dan `kemahasiswaan` pada enum `user_role` dan tabel `role_groups`. Migrasi `0096` dan `0098`.
+- **Modul Pengumuman Berbasis Peran**:
+  - Manajemen pengumuman kampus (`/pengumuman`) dengan penargetan multi-role (`pengumuman_role_targets`), pop-up modal pengumuman wajib baca saat login pertama kali, dan banner quick menu. Migrasi `0094` dan `0095`.
+- **Modul SKPI (Surat Keterangan Pendamping Ijazah)**:
+  - Pencatatan kegiatan mahasiswa mandiri & verifikasi staf prodi/kemahasiswaan, format penomoran SKPI otomatis berbasis parameter sistem, dan cetak dokumen SKPI. Migrasi `0084` dan `0086`.
+- **Impor & Migrasi Nilai KHS Legacy**:
+  - Endpoint `POST /yudisium/import-nilai-legacy` untuk migrasi otomatis nilai mahasiswa lama tanpa kewajiban mendefinisikan KRS atau kelas kuliah secara manual.
+  - Tombol modal impor nilai legacy langsung pada antarmuka KHS (`/khs`).
+  - Optimasi pemrosesan *chunked batching* per 50 mahasiswa untuk mengeliminasi HTTP 504 Gateway Timeout pada pemrosesan ribuan data.
 - **Modul Aktivitas MBKM (Magang & Kuliah Kerja Praktik)**:
   - Tabel `jenis_aktivitas_mbkm`, `aktivitas_mbkm`, `anggota_aktivitas_mbkm`, `bimbing_aktivitas_mbkm`, dan `konversi_aktivitas_mbkm` (cerminan entitas `aktivitas_mahasiswa` Neo Feeder). Migrasi `0088_aktivitas_mbkm.sql`.
   - Alur persetujuan `draft → diajukan → disetujui/ditolak → selesai` dengan prasyarat: periode akademik, SKS > 0, minimal satu anggota, dan minimal satu pembimbing.
   - Auto-taut bimbingan kategori `MAGANG` saat aktivitas disetujui (idempoten) sehingga sesi bimbingan PKL tercatat dan ter-kredit ke rekap BKD.
   - Rekognisi SKS ke mata kuliah (unik per aktivitas × MK, total tidak melebihi SKS aktivitas).
   - Halaman `/aktivitas-mbkm`: form periode semester terisi otomatis dari periode aktif, dropdown dengan pencarian untuk daftar panjang, ubah isian (status draft), hapus aktivitas (draft/ditolak tanpa bimbingan tertaut), serta tambah/hapus rekognisi SKS.
-- **Override status persetujuan MBKM** (`POST /aktivitas-mbkm/:id/override-status`): `admin`/`super_admin`/`prodi`/`kaprodi` dapat memaksa status ke salah satu dari 5 status di luar alur normal. Alasan **wajib** (10–500 karakter) dan tersimpan permanen di tabel `aktivitas_mbkm_status_log` (migrasi `0089`), karena audit log otomatis hanya mencatat pelaku dan endpoint. Riwayat dapat dibaca via `GET /aktivitas-mbkm/:id/status-log` dan ditampilkan di modal detail.
-- **Modul Penetapan Pembimbing** (migrasi `0087_pembimbing_mahasiswa.sql`): tabel `pembimbing_mahasiswa` untuk slot `PKL`, `TA_UTAMA`, dan `TA_PENDAMPING`; mendukung pembimbing internal (`dosenId`) maupun eksternal (nama + instansi). Endpoint `/pembimbing/*` (set, bulk, impor CSV, nonaktifkan).
-- **Penarikan data PDDIKTI Neo Feeder**: `POST /pddikti/test-connection`, `GET /pddikti/pull/entities`, `GET /pddikti/pull/preview`, `POST /pddikti/pull/apply`. Alur **preview → apply** yang idempoten terhadap kunci `idPddikti`, mencakup data referensi/master, data transaksional (kelas, KRS & nilai, transkrip, aktivitas MBKM), dan penugasan dosen pengajar kelas.
-- Halaman **About & Versioning**: seksi Changelog kini dimuat dinamis dari `CHANGELOG.md` melalui endpoint baru `GET /system/changelog` (tidak lagi hardcoded).
-- Akses **Peringatan/Kedisiplinan** untuk admin, dosen, instruktur, dan prodi. Dropdown mahasiswa pada panel tambah peringatan kini memakai `SearchableSelect` dengan pencarian server-side, filter status aktif, dan lazy-load. Dosen dapat membuat peringatan ke **seluruh mahasiswa aktif**, termasuk yang bukan bimbingan PA (param `allStudents`).
+- **Override status persetujuan MBKM** (`POST /aktivitas-mbkm/:id/override-status`): `admin`/`super_admin`/`prodi`/`kaprodi` dapat memaksa status ke salah satu dari 5 status di luar alur normal. Alasan **wajib** (10–500 karakter) dan tersimpan permanen di tabel `aktivitas_mbkm_status_log` (migrasi `0089`).
+- **Modul Penetapan Pembimbing** (migrasi `0087_pembimbing_mahasiswa.sql`): tabel `pembimbing_mahasiswa` untuk slot `PKL`, `TA_UTAMA`, dan `TA_PENDAMPING`; mendukung pembimbing internal (`dosenId`) maupun eksternal (nama + instansi).
+- **Penarikan data PDDIKTI Neo Feeder**: `POST /pddikti/test-connection`, `GET /pddikti/pull/entities`, `GET /pddikti/pull/preview`, `POST /pddikti/pull/apply`. Alur **preview → apply** yang idempoten terhadap kunci `idPddikti`.
 - **Tanda Tangan Elektronik (TTE) Fase 1 — QR Signed-Hash internal** untuk dokumen cetak (prioritas KHS):
-  - Tabel baru `document_signatures` (multi-tenant) menyimpan `doc_hash` (SHA-256 kanonik snapshot payload), `signature` (HMAC-SHA256 dari `<kid>:<docHash>`), `kid`, `verify_uuid` unik, identitas penandatangan, `payload_snapshot` (jsonb), dan `revoked_at`.
-  - Endpoint publik `GET /document-signatures/verify/:uuid` (tanpa sesi) mengembalikan `VALID` / `REVOKED` (410) / `TAMPERED` / `NOT_FOUND` (404) dengan PII di-mask; endpoint terproteksi `POST /document-signatures/khs/:mhsId/:periodeId/sign` (idempoten), `GET /document-signatures/khs/:mhsId/:periodeId`, dan `POST /document-signatures/:uuid/revoke`.
-  - Halaman verifikasi publik `/verifikasi/:uuid` & `/v/:uuid`; blok QR + hash + penandatangan pada cetak KHS.
-  - Util `utils/document-signing.ts` (`canonicalJson`, `sha256Hex`, `hmacSign`, `getSigningKeyConfig`, `getVerifyBaseUrl`, `maskNama`, `maskNim`); env baru `SIGN_HMAC_KEYS`, `SIGN_ACTIVE_KID`, `VERIFY_BASE_URL` (default `https://verify.politekniksorowako.ac.id`).
-  - Migrasi `0079_document_signatures.sql`; dependensi `qrcode` (backend & frontend).
-- Test `apps/backend/src/__tests__/drizzle-journal.test.ts` yang gagal bila ada file migrasi lebih baru yang tidak terdaftar di `_journal.json`, atau entri journal tanpa file.
+  - Tabel `document_signatures` menyimpan hash kanonik SHA-256 dan HMAC-SHA256, verify UUID unik, identitas signer, dan snapshot payload.
+  - Endpoint publik verifikasi dokumen `/document-signatures/verify/:uuid` dan halaman `/v/:uuid`.
+  - Migrasi `0079_document_signatures.sql`.
 
 ### Changed
-- **Rebrand global sesuai `DESIGN.md`**: aksen interaktif tunggal Action Blue (`#0066cc`, fokus `#0071e3`, `#2997ff` di dark), tombol pill, hairline divider tanpa shadow pada chrome, micro-interaction `active:scale-95`. Token lama `brand-*`/`accent-*` dipertahankan untuk chrome sidebar dan identitas kampus.
-- **Enkripsi parameter rahasia at-rest** (`SETTINGS_SECRET_KEY`, AES-256-GCM): `FEEDER_PASSWORD` kini disimpan dengan prefix `enc:v1:`; nilai plaintext lama tetap terbaca (fallback pass-through) agar deploy tidak memutus koneksi Feeder. Bila env tidak tersedia, penyimpanan jatuh ke plaintext dengan satu warning (tidak memblokir boot).
-- **Guard parameter env-only**: key `SETTINGS_SECRET_KEY`, `JWT_SECRET`, `SIGN_*`, `VERIFY_BASE_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, dan `FEEDER_*` kini **ditolak (400)** bila ditulis via `PUT /system/parameters/:key`, agar admin tidak menyangka nilai dari UI berpengaruh.
-- **Write guard PDDIKTI**: operasi tulis ke Feeder dibatasi lewat konfigurasi, sehingga penarikan data tidak otomatis mengubah data di Feeder.
-- **Access Control**: dosen/instruktur hanya dapat mengelola RPS, BAP, nilai/komponen, dan presensi untuk kelas yang mereka ampu (`dosen_pengajar_kelas`). Admin/super_admin/prodi tetap akses penuh.
-- **Access Control**: menu & route `/penetapan-pembimbing` tidak lagi dibuka untuk role `dosen` murni; dosen yang juga memegang role `admin`/`kaprodi`/`prodi` tetap punya akses.
-- Laporan kompensasi (`getLaporanKompensasi` / `getLaporanKompensasiStats`) dibatasi kembali ke admin & dosen karena agregatnya mencakup sumber global (apel/manual) yang tidak bisa di-scope per kelas.
-- **Email Sender (Resend)**: pengirim email aktivasi & reset password kini memakai `SIMAK <postman@politekniksorowako.ac.id>` (via env `EMAIL_FROM`, default di helper `getEmailFrom()` di `utils/email.ts`), menggantikan sender sandbox `onboarding@resend.dev`.
+- **Rebrand global sesuai `DESIGN.md`**: aksen interaktif tunggal Action Blue (`#0066cc`, fokus `#0071e3`, `#2997ff` di dark), tombol pill, hairline divider tanpa shadow pada chrome, micro-interaction `active:scale-95`.
+- **Standarisasi Capsule Tabs**: seluruh tab navigasi di berbagai modul telah diseragamkan menggunakan format *Capsule Tabs*.
+- **Sidebar Menu Highlighting**: indikator rute aktif diperbaiki menggunakan evaluasi `prop end` agar menu induk tidak tersorot ganda saat submenu aktif.
+- **Input Nilai Save Modes**: opsi pemilihan mode simpan nilai (Auto Save instan vs Batch Save manual) untuk kenyamanan dosen pada koneksi lab/kantor yang fluktuatif.
+- **Enkripsi parameter rahasia at-rest** (`SETTINGS_SECRET_KEY`, AES-256-GCM): `FEEDER_PASSWORD` kini disimpan dengan prefix `enc:v1:`.
+- **Guard parameter env-only**: key sensitif sistem ditolak (400) bila ditulis via `PUT /system/parameters/:key`.
+- **Email Sender (Resend)**: pengirim email transaksional kini terpusat via `getEmailFrom()` menggunakan domain kampus terverifikasi `SIMAK <postman@politekniksorowako.ac.id>`.
 
 ### Fixed
-- **`GET /aktivitas-mbkm` mengembalikan 500** (`relation "aktivitas_mbkm_status_log" does not exist`): migrasi `0089` sudah ada tetapi tidak terdaftar di `drizzle/meta/_journal.json`, sehingga `drizzle-kit migrate` melewatinya tanpa error dan tabelnya tidak pernah dibuat di staging/produksi. Kini entri journal ditambahkan; `composeItems` juga menghormati `includeHistory` sehingga endpoint list tidak lagi bergantung pada tabel riwayat, dan `getById` memakai `includeHistory: true` agar detail tetap memuat riwayat.
-- **Header tabel tidak sejajar dengan body** pada `/penetapan-pembimbing` dan `/aktivitas-mbkm`: penyebabnya `<tbody>` bersarang (komponen `Table` sudah menyediakan satu `<tbody>`), yang membuat browser membentuk kisi kolom terpisah. Wrapper `<tbody>` dihapus dari route terkait dan `Table` diberi guard saat mode DEV.
-- **`Escape` pada dropdown `SearchableSelect` ikut menutup `Modal`**: `Modal` memasang listener Escape global di `document`, sedangkan SolidJS mendelegasikan `onKeyDown` ke `document` sehingga `stopPropagation()` di dalam handler berjalan terlalu lambat. Event kini dihentikan di fase capture pada container dropdown.
-- Error "resource enroll rombel" (*info.error* bukan fungsi) pada halaman enroll rombel.
-- Panel "Kelas Diampu" pada dashboard dosen kosong karena filter `currentOnly` yang bergantung pada tanggal efektif.
-- Ikon seksi sidebar tidak tampil pada mode collapsed.
+- **Sinkronisasi Nilai Sikap KHS**: Nilai sikap tidak lagi statis `Istimewa (4,00)` melainkan tersinkronisasi 100% dengan degradasi sanksi semester dari rekap pelanggaran mahasiswa.
+- **Predikat Sanksi TXLY Kedisiplinan**: Setiap kelipatan 4 sanksi lisan otomatis dikonversikan menjadi 1 sanksi tertulis pada akumulasi.
+- **Eliminasi 504 Gateway Timeout pada Impor Nilai**: Pemrosesan batching bertahap per 50 mahasiswa mencegah request hang saat mengimpor ribuan data KHS.
+- **Error Agregasi Tanggal Semester Lalu Pelanggaran**: Menggunakan fungsi native PostgreSQL `EXTRACT(MONTH FROM tanggal)` untuk keandalan agregasi periode lampau.
 
 ## [1.0.0] - 2026-08-07
 

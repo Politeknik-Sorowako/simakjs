@@ -1,4 +1,4 @@
-# CODEBASE_CONTEXT.md — SIMAK Vokasi Architectural & Knowledge Base
+# CODEBASE_CONTEXT.md — SIMAK Vokasi Architectural & Knowledge Base (v1.1.0)
 
 ---
 
@@ -13,8 +13,12 @@ Sistem ini mencakup siklus akademik end-to-end:
 - **Manajemen Kelas & Rombel Praktikum** (termasuk Self-Enrollment via QR/Link)
 - **Jurnal Perkuliahan (BAP) & Presensi** (Teori & Praktikum dengan verifikasi presensi unknown dan self-healing)
 - **Sistem Kedisiplinan, Apel & Kompensasi** (Pelanggaran, Apel Lintas Prodi dengan autosave, Hitungan Denda/Poin Menit Alpa dengan Cap 480 Menit/Hari)
+- **Tindak Lanjut Kedisiplinan Berjenjang (BPA Pasal 32)** (Coaching, Pemanggilan Ortu, Sidang Disiplin, approval bertingkat Kaprodi $\rightarrow$ Wadir $\rightarrow$ Direktur, dan QR verification pembinaan)
 - **Bimbingan Akademik & Konseling** (Diskusi dua arah dosen wali-mahasiswa & lampiran berkas)
-- **Penilaian & Kartu Hasil Studi (KHS)** (Multi-metode input M1/M2/M3 & envelope konversi nilai dinamis)
+- **Penilaian & Kartu Hasil Studi (KHS)** (Multi-metode input M1/M2/M3, envelope konversi nilai dinamis, impor nilai legacy dengan batching, dan sinkronisasi Nilai Sikap BPA 2025 Pasal 20)
+- **Tugas Akhir (TA)** (Siklus pengajuan proposal, penetapan pembimbing/penguji, rubrik penilaian seminar & sidang, berita acara, pengesahan, kartu kendali)
+- **Surat Keterangan Pendamping Ijazah (SKPI)** (Pencatatan kegiatan mandiri, verifikasi staf prodi/kemahasiswaan, format nomor otomatis, dan cetak SKPI)
+- **Pengumuman Kampus** (Multi-role targetting, modal pop-up on login, banner quick menu)
 - **Keuangan & Tagihan** (Skema tarif, tagihan UKT/SPP, riwayat pembayaran)
 - **Pengajuan Cuti Akademik & Yudisium/Kelulusan**
 - **Evaluasi Sistem & Feedback Pengguna**
@@ -167,6 +171,23 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
    - `aktivitasMbkmStatusLog` (`aktivitas_mbkm_status_log`): jejak override status manual — `dariStatus`, `keStatus`, `alasan` (wajib), `olehUserId`, `createdAt`. Audit log otomatis tidak menyimpan alasan, sehingga riwayat ini sumber kebenarannya.
    - Tautan `bimbingan.aktivitasMbkmId` (FK `ON DELETE SET NULL`) menandai baris bimbingan kategori `MAGANG` yang dibuat otomatis dari aktivitas MBKM.
 
+11. **Modul Tugas Akhir (TA):**
+    - `tugasAkhir` (`tugas_akhir`): pendaftaran & progres TA mahasiswa — `mahasiswaId`, `dosenPembimbing1Id`, `dosenPembimbing2Id`, `judul`, `status` (`PENGAJUAN`, `DISETUJUI`, `SEMINAR_PROPOSAL`, `SEMINAR_HASIL`, `SIDANG`, `LULUS`, `REVISI`).
+    - `taRubrikKategori`, `taRubrikPenilaian`: rubrik penilaian terstandarisasi untuk seminar dan sidang TA.
+    - `taSidang`, `taPenilaianSidang`: penjadwalan sidang TA (penguji, tanggal, ruangan) dan input nilai rubrik sidang oleh dosen penguji/pembimbing.
+
+12. **Kedisiplinan & Tindak Lanjut Berjenjang:**
+    - `pelanggaranTindakLanjut` (`pelanggaran_tindak_lanjut`): kasus kedisiplinan dan SP mahasiswa — `mahasiswaId`, `pelanggaranId`, `tingkat` (`TEGURAN_LISAN`, `PERINGATAN_TERTULIS_1`, `PERINGATAN_TERTULIS_2`, `SK_SKORSING`, `SK_DO`), `tenggatWaktu`, `statusPenyelesaian`, rich text HTML surat tindak lanjut.
+    - `pelanggaranTindakLanjutPersetujuan`: approval chain berjenjang (Dosen Pembina/Wali $\rightarrow$ Kaprodi $\rightarrow$ Wadir 3/Direktur) dengan TTE digital signature QR stamp.
+
+13. **Pengumuman Kampus:**
+    - `pengumuman` (`pengumuman`): broadcast pengumuman akademik & institusi — `judul`, `konten`, `kategori`, `lampiranUrl`, `isPinned`, `isPublished`.
+    - `pengumumanRoleTargets`, `pengumumanReads`: penargetan peran penerima (mahasiswa, dosen, staf) dan pelacakan status baca per pengguna.
+
+14. **SKPI (Surat Keterangan Pendamping Ijazah):**
+    - `kategoriKegiatanSkpi` (`kategori_kegiatan_skpi`): master kategori capaian prestasi/organisasi/sertifikasi mahasiswa.
+    - `skpiKegiatanMahasiswa` (`skpi_kegiatan_mahasiswa`): portofolio kegiatan mahasiswa beserta bukti sertifikat, status verifikasi prodi/kemahasiswaan, dan poin SKPI.
+
 ---
 
 ## 5. Core Business Logic Reference
@@ -257,6 +278,28 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - Diketahui masih ada satu orphan historis: `0078_add_hadir_to_ketidakhadiran_status.sql` tidak terdaftar di journal (nomor 0078 dilewati). Efeknya tertutupi `ensure-enums.ts` yang menambahkan enum `HADIR` saat runtime.
 - Semua migrasi WAJIB idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, guard constraint) karena `safe-migrate` dapat dijalankan berulang.
 
+### P. Nilai Sikap KHS (BPA 2025 Pasal 20)
+- Nilai sikap pada KHS (`A`, `B`, `C`, `D`) dikalkulasi secara scoped per semester/periode akademik berdasarkan akumulasi poin pelanggaran dan surat peringatan aktif mahasiswa pada periode tersebut sesuai Buku Pedoman Akademik (BPA) 2025 Pasal 20:
+  - **Nilai A (Sangat Baik)**: Mahasiswa tidak memiliki catatan pelanggaran berstatus verifikasi pada semester berjalan (poin pelanggaran = 0).
+  - **Nilai B (Baik)**: Mahasiswa memiliki catatan pelanggaran ringan/sedang dengan sanksi maksimal Teguran Lisan / surat peringatan ringan (SP 1 belum terbit).
+  - **Nilai C (Cukup)**: Mahasiswa mendapatkan sanksi Peringatan Tertulis 1 (SP 1) atau Peringatan Tertulis 2 (SP 2) pada semester berjalan.
+  - **Nilai D (Kurang)**: Mahasiswa dikenai sanksi berat (Skorsing atau Drop Out / D.O.) pada semester berjalan.
+- Helper `hitungNilaiSikap()` di `grade-calc.ts` menerima histori pelanggaran dan tindak lanjut periode terkait. Migrasi `0099_backfill_pelanggaran_periode_id.sql` menjamin seluruh pelanggaran memiliki relasi `periode_id` eksplisit untuk filter periode yang presisi.
+
+### Q. Kedisiplinan & Tindak Lanjut Berjenjang (BPA 2025 Pasal 32)
+- Pelanggaran kedisiplinan mahasiswa yang memerlukan tindak lanjut sanksi diproses melalui modul `PelanggaranTindakLanjutService` dengan alur persetujuan bertingkat (berjenjang) sesuai BPA Pasal 32:
+  - `TEGURAN_LISAN`: Dosen Pembina / Wali $\rightarrow$ Kaprodi.
+  - `PERINGATAN_TERTULIS_1` & `PERINGATAN_TERTULIS_2`: Dosen Pembina $\rightarrow$ Kaprodi $\rightarrow$ Wadir 3 (Bidang Kemahasiswaan).
+  - `SK_SKORSING` & `SK_DO`: Dosen Pembina $\rightarrow$ Kaprodi $\rightarrow$ Wadir 3 $\rightarrow$ Direktur.
+- Setiap persetujuan membubuhkan paraf/tanda tangan digital TTE berbasis QR hash (idempoten per entitas dokumen) dan generate surat resmi HTML format cetak.
+
+### R. Modul Tugas Akhir (TA) & Rubrik Sidang
+- Pengelolaan siklus hidup tugas akhir vokasi mulai dari pendaftaran judul, verifikasi kuota pembimbing utama/pendamping, seminar proposal, seminar hasil, hingga sidang akhir kelulusan.
+- Mendukung konfigurasi komponen rubrik penilaian dinamis (`taRubrikKategori` dan `taRubrikPenilaian`) yang dinilai oleh tim dosen penguji dan dosen pembimbing saat sidang TA.
+
+### S. Batching Impor Data Masif (KHS Legacy & Mitigasi 504 Timeout)
+- Operasi pengunggahan/impor data skala besar (seperti impor nilai KHS legacy mahasiswa angkatan lama via CSV/Excel) wajib diproses dalam batch terpisah (misalnya chunk 50 mahasiswa per sub-request) dengan error handling granular per baris.
+- Mengeliminasi risiko Nginx Reverse Proxy HTTP 504 Gateway Timeout pada server produksi saat memproses ribuan data nilai transkrip sekaligus.
 
 ---
 
