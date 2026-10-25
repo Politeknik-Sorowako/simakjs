@@ -269,6 +269,29 @@ export default function Pengguna() {
     }
   };
 
+  const [impersonatingUser, setImpersonatingUser] = createSignal<UserItem | null>(null);
+  const [showImpersonateModal, setShowImpersonateModal] = createSignal(false);
+  const [isSubmittingImpersonate, setIsSubmittingImpersonate] = createSignal(false);
+
+  const handleStartImpersonate = async () => {
+    const target = impersonatingUser();
+    if (!target) return;
+    setIsSubmittingImpersonate(true);
+    try {
+      const res = await userController.impersonate(target.id);
+      toast.showToast(res.message, 'success');
+      setShowImpersonateModal(false);
+      if (res.user) {
+        auth.login(res.user as unknown as import('../contexts/AuthContext').User);
+      }
+      window.location.href = '/dashboard';
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal melakukan penyamaran', 'error');
+    } finally {
+      setIsSubmittingImpersonate(false);
+    }
+  };
+
   let debounceTimer: ReturnType<typeof setTimeout>;
   const handleSearchInput = (e: Event) => {
     clearTimeout(debounceTimer);
@@ -528,6 +551,28 @@ export default function Pengguna() {
                               loading: clearingEmail() === user.email,
                               onClick: () => handleClearRateLimit(user.email),
                             },
+                            ...(auth.hasRole(['super_admin', 'admin'])
+                              ? ([
+                                  {
+                                    separator: true,
+                                  },
+                                  {
+                                    label: 'Masuk Sebagai Pengguna',
+                                    icon: '🎭',
+                                    disabled:
+                                      user.id === currentUser()?.id ||
+                                      !user.isActive ||
+                                      user.role === 'super_admin' ||
+                                      (user.roles || []).includes('super_admin') ||
+                                      (!auth.hasRole(['super_admin']) &&
+                                        (user.role === 'admin' || (user.roles || []).includes('admin'))),
+                                    onClick: () => {
+                                      setImpersonatingUser(user);
+                                      setShowImpersonateModal(true);
+                                    },
+                                  },
+                                ] as import('../components/ui/DropdownMenu').DropdownMenuItem[])
+                              : []),
                           ]}
                         />
                       </td>
@@ -716,6 +761,64 @@ export default function Pengguna() {
             </Button>
             <Button variant="primary" onClick={handleSaveRoles} disabled={selectedRoles().length === 0}>
               Simpan Peran
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Konfirmasi Masuk Sebagai Pengguna (Impersonation) */}
+      <Modal
+        title="Konfirmasi Masuk Sebagai Pengguna"
+        show={showImpersonateModal()}
+        onClose={() => {
+          if (!isSubmittingImpersonate()) setShowImpersonateModal(false);
+        }}
+      >
+        <div class="flex flex-col gap-4">
+          <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-start gap-3 text-amber-850 dark:text-amber-200 text-xs leading-relaxed">
+            <span class="text-lg shrink-0 mt-0.5">⚠️</span>
+            <div>
+              <p class="font-semibold text-amber-900 dark:text-amber-100 mb-1">Perhatian Keamanan & Audit</p>
+              <p>
+                Anda akan masuk ke dalam sesi pengguna ini untuk keperluan pengujian atau investigasi masalah. Semua
+                aksi yang Anda lakukan akan tercatat di log audit sistem. Anda dapat kembali ke akun Super Admin kapan
+                saja melalui tombol di bagian atas layar.
+              </p>
+            </div>
+          </div>
+
+          <div class="border rounded-xl p-3.5 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/20 text-xs space-y-1.5">
+            <div class="flex justify-between">
+              <span class="text-secondary-500 dark:text-secondary-400">Nama Pengguna:</span>
+              <span class="font-semibold text-secondary-900 dark:text-white">{impersonatingUser()?.nama}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-secondary-500 dark:text-secondary-400">Email:</span>
+              <span class="font-mono text-secondary-900 dark:text-white">{impersonatingUser()?.email}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-secondary-500 dark:text-secondary-400">Peran Sistem:</span>
+              <span class="capitalize font-medium text-action dark:text-action-ondark">
+                {impersonatingUser()?.role?.replace('_', ' ')}
+              </span>
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-3 mt-1">
+            <Button
+              variant="secondary"
+              disabled={isSubmittingImpersonate()}
+              onClick={() => setShowImpersonateModal(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="primary"
+              loading={isSubmittingImpersonate()}
+              disabled={isSubmittingImpersonate()}
+              onClick={handleStartImpersonate}
+            >
+              Masuk Sebagai Pengguna
             </Button>
           </div>
         </div>

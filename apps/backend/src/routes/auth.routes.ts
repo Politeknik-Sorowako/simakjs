@@ -7,10 +7,12 @@ import {
   clearRateLimitSchema,
   forgotPasswordSchema,
   googleCallbackSchema,
+  impersonateSchema,
   loginSchema,
   registerSchema,
   resendActivationSchema,
   resetPasswordSchema,
+  stopImpersonateSchema,
   twoFactorDisableSchema,
   twoFactorEnableSchema,
   twoFactorVerifyLoginSchema,
@@ -57,4 +59,6 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
   })
   .post('/2fa/enable', AuthController.twoFactorEnable, twoFactorEnableSchema)
   .post('/2fa/disable', AuthController.twoFactorDisable, twoFactorDisableSchema)
-  .post('/2fa/verify', AuthController.twoFactorVerifyLogin, twoFactorVerifyLoginSchema);
+  .post('/2fa/verify', AuthController.twoFactorVerifyLogin, twoFactorVerifyLoginSchema)
+  .post('/impersonate', AuthController.impersonate, impersonateSchema)
+  .post('/impersonate/stop', AuthController.stopImpersonate, stopImpersonateSchema);

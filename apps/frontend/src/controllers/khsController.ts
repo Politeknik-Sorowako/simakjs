@@ -14,6 +14,31 @@ export interface KhsKrsItem {
   mataKuliah: { id: number; kode: string; nama: string; sksTotal: number };
 }
 
+export interface RiwayatAttemptItem {
+  id: number;
+  periodeId: string;
+  namaKelas: string;
+  nilaiAngka: string | null;
+  nilaiHuruf: string | null;
+  nilaiIndeks: string | null;
+  useInGpa: boolean;
+  isApproved: boolean;
+  isLocked: boolean;
+  mataKuliahKode: string;
+  mataKuliahNama: string;
+  mataKuliahSks: number;
+}
+
+export interface RiwayatNilaiMkResponse {
+  mataKuliah: {
+    id: number;
+    kode: string;
+    nama: string;
+    sksTotal: number;
+  } | null;
+  attempts: RiwayatAttemptItem[];
+}
+
 export interface TranskripItem {
   id: number;
   nilaiAngka: string | null;
@@ -335,6 +360,16 @@ export const khsController = {
       method: 'POST',
       body: JSON.stringify({ mahasiswaId }),
     });
+  },
+
+  async autoSetBestGrades(mahasiswaId: number): Promise<{ message: string; updatedCount?: number }> {
+    return fetchApi<{ message: string; updatedCount?: number }>(`/khs/mahasiswa/${mahasiswaId}/auto-set-best-grades`, {
+      method: 'POST',
+    });
+  },
+
+  async getRiwayatNilaiMk(mahasiswaId: number, mataKuliahId: number): Promise<RiwayatNilaiMkResponse> {
+    return fetchApi<RiwayatNilaiMkResponse>(`/khs/mahasiswa/${mahasiswaId}/mata-kuliah/${mataKuliahId}/riwayat`);
   },
 
   async getByNim(nim: string, periodeId: string): Promise<KhsResponse> {

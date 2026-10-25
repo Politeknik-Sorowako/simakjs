@@ -307,3 +307,22 @@ export const twoFactorVerifyLoginSchema = {
     isRecovery: t.Optional(t.Boolean({ default: false, description: 'True jika menggunakan kode recovery' })),
   }),
 };
+
+export const impersonateSchema = {
+  detail: {
+    tags: ['Autentikasi'],
+    summary: 'Masuk Sebagai Pengguna Lain (Super Admin Only)',
+    description: 'Mengganti sesi aktif Super Admin menjadi pengguna lain tanpa password untuk troubleshooting.',
+  },
+  body: t.Object({
+    userId: t.Integer({ description: 'ID pengguna yang akan disamarkan' }),
+  }),
+};
+
+export const stopImpersonateSchema = {
+  detail: {
+    tags: ['Autentikasi'],
+    summary: 'Kembali ke Akun Super Admin',
+    description: 'Mengakhiri sesi penyamaran dan memulihkan sesi Super Admin asli.',
+  },
+};

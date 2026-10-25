@@ -2,6 +2,7 @@ import { Elysia } from 'elysia';
 import { KhsController } from '../controllers/khs.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
+  autoSetBestGradesSchema,
   bulkSaveKonversiSchema,
   deleteKonversiSchema,
   deletePredikatSchema,
@@ -17,6 +18,7 @@ import {
   getRekapNilaiSchema,
   getRekapPerProdiSchema,
   getRincianKomponenSchema,
+  getRiwayatNilaiMkSchema,
   getTranskripSchema,
   pilihNilaiSchema,
   saveKonversiNilaiSchema,
@@ -32,6 +34,8 @@ export const khsRoutes = new Elysia({ prefix: '/khs' })
   .get('/by-nim', KhsController.getByNim, getByNimSchema)
   .get('/rincian-komponen', KhsController.getRincianKomponen, getRincianKomponenSchema)
   .post('/pilih-nilai/:krsId', KhsController.pilihNilai, pilihNilaiSchema)
+  .post('/mahasiswa/:mhsId/auto-set-best-grades', KhsController.autoSetBestGrades, autoSetBestGradesSchema)
+  .get('/mahasiswa/:mhsId/mata-kuliah/:mataKuliahId/riwayat', KhsController.getRiwayatNilaiMk, getRiwayatNilaiMkSchema)
 
   // Rekap & Matriks Nilai
   .get('/rekap-nilai/:mhsId', KhsController.getRekapNilai, getRekapNilaiSchema)

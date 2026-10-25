@@ -11,7 +11,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { documentSignatureController, type KhsSignStatusPage } from '../controllers/documentSignatureController';
-import { type KonversiRekap, type KonversiRekapRule, khsController } from '../controllers/khsController';
+import {
+  type KonversiRekap,
+  type KonversiRekapRule,
+  khsController,
+  type RiwayatNilaiMkResponse,
+} from '../controllers/khsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
@@ -482,8 +487,58 @@ export default function Khs() {
       await khsController.pilihNilai(krsId, mhsId);
       toast.showToast('Nilai yang dipakai untuk IPK berhasil diperbarui.', 'success');
       refetchKhs();
+      if (showRiwayatModal()) {
+        const target = riwayatTarget();
+        if (target) void loadRiwayat(target.mataKuliahId, target.mataKuliahNama);
+      }
     } catch (e: unknown) {
       toast.showToast((e as Error).message || 'Gagal memperbarui pilihan nilai.', 'error');
+    }
+  };
+
+  // State untuk Modal Riwayat / Komparasi Nilai MK Mengulang
+  const [showRiwayatModal, setShowRiwayatModal] = createSignal(false);
+  const [riwayatTarget, setRiwayatTarget] = createSignal<{ mataKuliahId: number; mataKuliahNama: string } | null>(null);
+  const [riwayatData, setRiwayatData] = createSignal<RiwayatNilaiMkResponse | null>(null);
+  const [riwayatLoading, setRiwayatLoading] = createSignal(false);
+
+  const loadRiwayat = async (mataKuliahId: number, mataKuliahNama: string) => {
+    const mhsId = selectedMhsId();
+    if (!mhsId) return;
+    setRiwayatTarget({ mataKuliahId, mataKuliahNama });
+    setShowRiwayatModal(true);
+    setRiwayatLoading(true);
+    try {
+      const data = await khsController.getRiwayatNilaiMk(mhsId, mataKuliahId);
+      setRiwayatData(data);
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal memuat riwayat nilai mata kuliah.', 'error');
+    } finally {
+      setRiwayatLoading(false);
+    }
+  };
+
+  // State & handler Sinkronisasi Nilai Terbaik (Best Grade)
+  const [isAutoSyncing, setIsAutoSyncing] = createSignal(false);
+  const handleAutoSetBestGrades = async () => {
+    const mhsId = selectedMhsId();
+    if (!mhsId) return;
+    if (
+      !confirm(
+        'Apakah Anda yakin ingin menyinkronkan seluruh mata kuliah mengulang agar otomatis menggunakan nilai terbaik (indeks tertinggi) untuk perhitungan IPK?',
+      )
+    ) {
+      return;
+    }
+    setIsAutoSyncing(true);
+    try {
+      const res = await khsController.autoSetBestGrades(mhsId);
+      toast.showToast(res.message || 'Sinkronisasi nilai terbaik berhasil diterapkan.', 'success');
+      refetchKhs();
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal menyinkronkan nilai terbaik.', 'error');
+    } finally {
+      setIsAutoSyncing(false);
     }
   };
 
@@ -1168,7 +1223,19 @@ export default function Khs() {
                       <div class="lg:col-span-3 bg-white p-6 rounded-2xl border border-secondary-100 flex flex-col gap-4 overflow-x-auto dark:bg-secondary-900 dark:border-secondary-800">
                         <div class="flex justify-between items-center border-b pb-2">
                           <h3 class="font-bold text-secondary-800 dark:text-white">Rincian Mata Kuliah & Nilai</h3>
-                          <div class="flex gap-2">
+                          <div class="flex flex-wrap gap-2">
+                            <Show when={role() !== 'mahasiswa' && selectedMhsId()}>
+                              <button
+                                type="button"
+                                onClick={() => void handleAutoSetBestGrades()}
+                                disabled={isAutoSyncing() || khsData()?.blocked}
+                                title="Sinkronkan seluruh mata kuliah mengulang agar otomatis menggunakan nilai tertinggi untuk IPK"
+                                class="px-3 py-1.5 bg-secondary-100 text-secondary-700 hover:bg-secondary-200 dark:bg-secondary-800 dark:text-secondary-200 dark:hover:bg-secondary-700 font-bold rounded-xl text-caption active:scale-95 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                              >
+                                <span class="text-xs">⚡</span>
+                                {isAutoSyncing() ? 'Menyinkronkan...' : 'Set Nilai Terbaik'}
+                              </button>
+                            </Show>
                             <button
                               onClick={() => setShowPrintUjian(true)}
                               disabled={khsData()?.blocked}
@@ -1230,12 +1297,24 @@ export default function Khs() {
                                 <tr class="hover:bg-secondary-50/20 dark:hover:bg-secondary-800/20">
                                   <td class="p-3 whitespace-nowrap">{item.mataKuliah?.kode}</td>
                                   <td class="p-3 font-bold text-secondary-800 dark:text-white">
-                                    {item.mataKuliah?.nama}
-                                    <Show when={item.isRetake}>
-                                      <span class="ml-2 px-1.5 py-0.5 rounded text-fine font-bold bg-yellow-50 text-yellow-700 border border-yellow-200">
-                                        Mengulang
-                                      </span>
-                                    </Show>
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                      <span>{item.mataKuliah?.nama}</span>
+                                      <Show when={item.isRetake}>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (item.mataKuliah?.id) {
+                                              void loadRiwayat(item.mataKuliah.id, item.mataKuliah.nama);
+                                            }
+                                          }}
+                                          title="Klik untuk melihat komparasi riwayat nilai mata kuliah ini"
+                                          class="px-1.5 py-0.5 rounded text-fine font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50 flex items-center gap-1 transition-colors cursor-pointer"
+                                        >
+                                          <span>Mengulang</span>
+                                          <span class="text-[10px]">↗</span>
+                                        </button>
+                                      </Show>
+                                    </div>
                                   </td>
                                   <td class="p-3">{item.mataKuliah?.sksTotal}</td>
                                   <td class="p-3">
@@ -1280,23 +1359,45 @@ export default function Khs() {
                                   <Show when={role() !== 'mahasiswa'}>
                                     <td class="p-3">
                                       <Show
-                                        when={!item.useInGpa}
+                                        when={item.isRetake}
                                         fallback={
-                                          <span class="px-2 py-1 rounded-lg text-fine font-bold bg-green-50 text-green-700 border border-green-200">
-                                            Dipakai IPK
-                                          </span>
+                                          <span class="text-secondary-300 dark:text-secondary-600 text-fine">-</span>
                                         }
                                       >
-                                        <button
-                                          type="button"
-                                          onClick={() => void pilihNilai(item.id)}
-                                          class="px-2.5 py-1 bg-action text-white font-bold rounded-lg text-fine hover:bg-action-dark active:scale-95 transition-all dark:bg-action-dark dark:hover:bg-action"
-                                        >
-                                          Pilih untuk IPK
-                                        </button>
+                                        <div class="flex items-center gap-1.5">
+                                          <Show
+                                            when={!item.useInGpa}
+                                            fallback={
+                                              <span class="px-2 py-0.5 rounded-lg text-fine font-bold bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/30 dark:text-green-300 dark:border-green-800/50">
+                                                Dipakai IPK
+                                              </span>
+                                            }
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => void pilihNilai(item.id)}
+                                              class="px-2.5 py-1 bg-action text-white font-bold rounded-lg text-fine hover:bg-action-dark active:scale-95 transition-all dark:bg-action-dark dark:hover:bg-action"
+                                            >
+                                              Pilih untuk IPK
+                                            </button>
+                                          </Show>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (item.mataKuliah?.id) {
+                                                void loadRiwayat(item.mataKuliah.id, item.mataKuliah.nama);
+                                              }
+                                            }}
+                                            title="Bandingkan Riwayat Nilai"
+                                            class="p-1 text-secondary-500 hover:text-action hover:bg-secondary-100 rounded-lg dark:hover:bg-secondary-800 transition-colors"
+                                          >
+                                            <span class="text-xs">📋</span>
+                                          </button>
+                                        </div>
                                       </Show>
                                     </td>
                                   </Show>
+
                                   <Show when={role() === 'mahasiswa'}>
                                     <td class="p-3">
                                       <button
@@ -2066,6 +2167,105 @@ export default function Khs() {
           <Show when={!rincianData.loading && !rincianData()}>
             <div class="text-center py-8 text-secondary-400 dark:text-secondary-300">Rincian nilai tidak tersedia.</div>
           </Show>
+        </Modal>
+
+        {/* Modal Komparasi Riwayat Nilai MK Mengulang */}
+        <Modal
+          show={showRiwayatModal()}
+          onClose={() => setShowRiwayatModal(false)}
+          title={`Riwayat Nilai: ${riwayatTarget()?.mataKuliahNama || 'Mata Kuliah'}`}
+        >
+          <div class="flex flex-col gap-4">
+            <p class="text-caption text-secondary-500 dark:text-secondary-300">
+              Berikut adalah daftar seluruh semester perkuliahan di mana mahasiswa mengambil mata kuliah ini. Pilih
+              salah satu attempt untuk dijadikan nilai resmi yang dihitung ke IPK Kumulatif.
+            </p>
+
+            <Show when={riwayatLoading()}>
+              <div class="py-12 flex justify-center items-center text-action">
+                <span class="animate-spin text-2xl">⏳</span>
+                <span class="ml-2 font-medium text-caption">Memuat riwayat nilai...</span>
+              </div>
+            </Show>
+
+            <Show when={!riwayatLoading() && riwayatData()}>
+              <div class="border border-secondary-100 rounded-xl overflow-hidden dark:border-secondary-800">
+                <table class="w-full text-left text-caption border-collapse">
+                  <thead>
+                    <tr class="bg-secondary-50 dark:bg-secondary-800 text-secondary-500 dark:text-secondary-200 font-bold uppercase text-[11px] tracking-wider border-b border-secondary-100 dark:border-secondary-700">
+                      <th class="p-3">Periode / Semester</th>
+                      <th class="p-3">Kelas</th>
+                      <th class="p-3 text-center">Angka</th>
+                      <th class="p-3 text-center">Huruf</th>
+                      <th class="p-3 text-center">Indeks</th>
+                      <th class="p-3 text-center">Status IPK</th>
+                      <Show when={role() !== 'mahasiswa'}>
+                        <th class="p-3 text-center">Aksi</th>
+                      </Show>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-secondary-100 dark:divide-secondary-800 text-secondary-700 dark:text-secondary-200">
+                    <For
+                      each={riwayatData()?.attempts}
+                      fallback={
+                        <tr>
+                          <td colspan="7" class="p-4 text-center text-secondary-400 italic">
+                            Tidak ada riwayat nilai ditemukan.
+                          </td>
+                        </tr>
+                      }
+                    >
+                      {(att) => (
+                        <tr
+                          class={`hover:bg-secondary-50/40 dark:hover:bg-secondary-800/40 ${att.useInGpa ? 'bg-green-50/30 dark:bg-green-950/20' : ''}`}
+                        >
+                          <td class="p-3 font-semibold text-secondary-800 dark:text-white">{att.periodeId}</td>
+                          <td class="p-3">{att.namaKelas}</td>
+                          <td class="p-3 text-center">{att.nilaiAngka ?? '-'}</td>
+                          <td class="p-3 text-center">
+                            <span class="font-bold text-action">{att.nilaiHuruf ?? '-'}</span>
+                          </td>
+                          <td class="p-3 text-center font-bold text-secondary-800 dark:text-white">
+                            {att.nilaiIndeks ?? '-'}
+                          </td>
+                          <td class="p-3 text-center">
+                            <Show
+                              when={att.useInGpa}
+                              fallback={
+                                <span class="px-2 py-0.5 rounded text-fine text-secondary-400 dark:text-secondary-500">
+                                  Diabaikan
+                                </span>
+                              }
+                            >
+                              <span class="px-2 py-0.5 rounded-full text-fine font-bold bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800/50">
+                                Aktif di IPK
+                              </span>
+                            </Show>
+                          </td>
+                          <Show when={role() !== 'mahasiswa'}>
+                            <td class="p-3 text-center">
+                              <Show
+                                when={!att.useInGpa}
+                                fallback={<span class="text-fine text-green-600 font-bold">✓ Terpilih</span>}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => void pilihNilai(att.id)}
+                                  class="px-2.5 py-1 bg-action text-white font-bold rounded-lg text-fine hover:bg-action-dark active:scale-95 transition-all shadow-sm"
+                                >
+                                  Gunakan Nilai Ini
+                                </button>
+                              </Show>
+                            </td>
+                          </Show>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+          </div>
         </Modal>
 
         <LegacyNilaiImportModal

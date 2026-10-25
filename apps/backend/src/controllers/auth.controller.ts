@@ -13,7 +13,7 @@ import { getEmailFrom } from '../utils/email';
 import { getFrontendBaseUrl } from '../utils/frontend-url';
 import { escapeHtml } from '../utils/html-escape';
 import { PasswordValidationError, validatePassword } from '../utils/password-policy';
-import { isSuperAdminOrAdmin } from '../utils/role';
+import { isSuperAdmin, isSuperAdminOrAdmin } from '../utils/role';
 import { verifyTurnstile } from '../utils/turnstile';
 import type { AuthContext } from '../utils/types';
 
@@ -153,6 +153,9 @@ export class AuthController {
       mustChangePassword: user.mustChangePassword,
       isGlobalScope: user.isGlobalScope ?? false,
     };
+    if (user.impersonator) {
+      userResponse.impersonator = user.impersonator;
+    }
     return { user: userResponse, exp: typeof exp === 'number' ? exp : null };
   }
 
@@ -911,5 +914,211 @@ export class AuthController {
       loginCleared,
       forgotCleared,
     };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async impersonate({ body, jwt, set, cookie, getCurrentUser }: AuthContext & { jwt: any }): Promise<any> {
+    try {
+      const caller = await getCurrentUser();
+      if (!caller) {
+        set.status = 401;
+        return { error: 'Silakan login terlebih dahulu' };
+      }
+
+      if (!isSuperAdminOrAdmin(caller)) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Fitur ini hanya untuk Admin atau Super Admin.' };
+      }
+
+      if (caller.impersonator) {
+        set.status = 403;
+        return { error: 'Tidak dapat melakukan penyamaran bertingkat (nested impersonation).' };
+      }
+
+      const targetId = Number((body as { userId?: number })?.userId);
+      if (!targetId || Number.isNaN(targetId)) {
+        set.status = 400;
+        return { error: 'ID pengguna target wajib diisi.' };
+      }
+
+      if (targetId === caller.id) {
+        set.status = 400;
+        return { error: 'Tidak dapat melakukan penyamaran ke akun sendiri.' };
+      }
+
+      const targetUser = await AuthService.getUserForImpersonation(targetId);
+      if (!targetUser) {
+        set.status = 404;
+        return { error: 'Pengguna target tidak ditemukan.' };
+      }
+
+      if (!targetUser.isActive) {
+        set.status = 400;
+        return { error: 'Akun pengguna target belum diaktifkan.' };
+      }
+
+      const isCallerSuper = isSuperAdmin(caller);
+      const isTargetSuper = targetUser.role === 'super_admin' || targetUser.roles.includes('super_admin');
+      const isTargetAdmin = targetUser.role === 'admin' || targetUser.roles.includes('admin');
+
+      if (isTargetSuper) {
+        set.status = 403;
+        return { error: 'Tidak diizinkan melakukan penyamaran ke sesama Super Admin.' };
+      }
+
+      if (!isCallerSuper && isTargetAdmin) {
+        set.status = 403;
+        return { error: 'Admin tidak diizinkan melakukan penyamaran ke sesama Admin.' };
+      }
+
+      const sessionDurationSeconds = await SystemParameterService.getSessionDurationSeconds();
+      const sessionEpoch = await SystemParameterService.getSessionEpoch();
+      const now = Math.floor(Date.now() / 1000);
+
+      const token = await jwt.sign({
+        id: targetUser.id,
+        email: targetUser.email,
+        nama: targetUser.nama,
+        role: targetUser.role,
+        roles: targetUser.roles,
+        mustChangePassword: false, // Bypass agar tidak terblokir di layar ganti password
+        isGlobalScope: targetUser.isGlobalScope ?? false,
+        impersonator: {
+          id: caller.id,
+          email: caller.email,
+          nama: caller.nama,
+          role: caller.role,
+        },
+        sessEpoch: sessionEpoch,
+        iat: now,
+        exp: now + sessionDurationSeconds,
+      });
+
+      if (cookie?.access_token) {
+        cookie.access_token.set({
+          value: token,
+          httpOnly: true,
+          secure: process.env.NODE_ENV !== 'development',
+          path: '/',
+          sameSite: 'strict',
+          maxAge: sessionDurationSeconds,
+        });
+      }
+
+      set.status = 200;
+      const userResponse: Record<string, unknown> = {
+        id: targetUser.id,
+        email: targetUser.email,
+        nama: targetUser.nama,
+        role: targetUser.role,
+        roles: targetUser.roles,
+        mustChangePassword: false,
+        twoFactorEnabled: targetUser.twoFactorEnabled ?? false,
+        impersonator: {
+          id: caller.id,
+          email: caller.email,
+          nama: caller.nama,
+          role: caller.role,
+        },
+      };
+      if (targetUser.theme) userResponse.theme = targetUser.theme;
+      if (targetUser.avatar) userResponse.avatar = targetUser.avatar;
+
+      return {
+        message: `Berhasil masuk sebagai ${targetUser.nama}`,
+        token,
+        user: userResponse,
+      };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Terjadi kesalahan saat memulai penyamaran' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async stopImpersonate({ jwt, set, cookie, getCurrentUser }: AuthContext & { jwt: any }): Promise<any> {
+    try {
+      const current = await getCurrentUser();
+      if (!current) {
+        set.status = 401;
+        return { error: 'Silakan login terlebih dahulu' };
+      }
+
+      if (!current.impersonator) {
+        set.status = 400;
+        return { error: 'Anda tidak sedang berada dalam sesi penyamaran.' };
+      }
+
+      const adminId = current.impersonator.id;
+      const adminEmail = current.impersonator.email;
+      let adminUser = adminId ? await AuthService.getSuperAdminById(adminId) : null;
+      if (!adminUser && adminEmail) {
+        adminUser = await AuthService.getSuperAdminByEmail(adminEmail);
+      }
+      if (!adminUser) {
+        set.status = 404;
+        return { error: 'Akun Administrator asli tidak ditemukan.' };
+      }
+
+      if (!adminUser.isActive) {
+        set.status = 403;
+        return { error: 'Akun Administrator asli tidak aktif.' };
+      }
+
+      if (!isSuperAdminOrAdmin(adminUser)) {
+        set.status = 403;
+        return { error: 'Akun asal bukan lagi Admin atau Super Admin.' };
+      }
+
+      const sessionDurationSeconds = await SystemParameterService.getSessionDurationSeconds();
+      const sessionEpoch = await SystemParameterService.getSessionEpoch();
+      const now = Math.floor(Date.now() / 1000);
+
+      const token = await jwt.sign({
+        id: adminUser.id,
+        email: adminUser.email,
+        nama: adminUser.nama,
+        role: adminUser.role,
+        roles: adminUser.roles,
+        mustChangePassword: adminUser.mustChangePassword,
+        isGlobalScope: adminUser.isGlobalScope ?? false,
+        sessEpoch: sessionEpoch,
+        iat: now,
+        exp: now + sessionDurationSeconds,
+      });
+
+      if (cookie?.access_token) {
+        cookie.access_token.set({
+          value: token,
+          httpOnly: true,
+          secure: process.env.NODE_ENV !== 'development',
+          path: '/',
+          sameSite: 'strict',
+          maxAge: sessionDurationSeconds,
+        });
+      }
+
+      set.status = 200;
+      const userResponse: Record<string, unknown> = {
+        id: adminUser.id,
+        email: adminUser.email,
+        nama: adminUser.nama,
+        role: adminUser.role,
+        roles: adminUser.roles,
+        mustChangePassword: adminUser.mustChangePassword,
+        twoFactorEnabled: adminUser.twoFactorEnabled ?? false,
+      };
+      if (adminUser.theme) userResponse.theme = adminUser.theme;
+      if (adminUser.avatar) userResponse.avatar = adminUser.avatar;
+
+      return {
+        message: 'Berhasil kembali ke akun Admin',
+        token,
+        user: userResponse,
+      };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Terjadi kesalahan saat mengakhiri penyamaran' };
+    }
   }
 }

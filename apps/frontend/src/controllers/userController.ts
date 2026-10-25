@@ -158,4 +158,17 @@ export const userController = {
       body: JSON.stringify({ quickMenu }),
     });
   },
+
+  async impersonate(userId: number): Promise<{ message: string; user: Record<string, unknown>; token: string }> {
+    return fetchApi<{ message: string; user: Record<string, unknown>; token: string }>('/auth/impersonate', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    });
+  },
+
+  async stopImpersonate(): Promise<{ message: string; user: Record<string, unknown>; token: string }> {
+    return fetchApi<{ message: string; user: Record<string, unknown>; token: string }>('/auth/impersonate/stop', {
+      method: 'POST',
+    });
+  },
 };
