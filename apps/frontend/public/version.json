@@ -1,9 +1,9 @@
 {
   "name": "simak-vokasi",
   "version": "1.0.0",
-  "buildNumber": "20261012.0538",
-  "gitCommitHash": "c66b1c7",
+  "buildNumber": "20261025.1342",
+  "gitCommitHash": "ed7bb8b",
   "environment": "development",
-  "lastUpdated": "2026-10-11T21:38:24.257Z",
+  "lastUpdated": "2026-10-25T05:42:13.905Z",
   "source": "package.json"
 }
