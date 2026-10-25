@@ -50,4 +50,22 @@ export class NotificationController {
       return { error: 'Gagal memperbarui notifikasi' };
     }
   }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async markAllRead({ set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Silakan login terlebih dahulu.' };
+      }
+
+      await db.update(notifications).set({ isRead: true }).where(eq(notifications.userId, user.id));
+
+      return { message: 'Semua notifikasi telah ditandai dibaca' };
+    } catch (error: unknown) {
+      set.status = 500;
+      return { error: 'Gagal memperbarui notifikasi' };
+    }
+  }
 }

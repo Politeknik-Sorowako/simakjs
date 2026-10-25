@@ -47,7 +47,7 @@ export class BimbinganService {
         userId: userRow.id,
         title,
         message,
-        link: `/bimbingan?id=${bimbinganId}`,
+        link: `/bimbingan?mhsId=${mhs.id}&id=${bimbinganId}`,
       });
     } catch (e) {
       console.error('[BimbinganService] Error sending notification to Dosen PA:', e);
@@ -322,6 +322,26 @@ export class BimbinganService {
       .set({ isReadByMahasiswa: true, readAtMahasiswa: now })
       .where(inArray(bimbinganThread.bimbinganId, ids));
 
+    // Kirim notifikasi konfirmasi ke Dosen PA bahwa catatan bimbingan telah dibaca
+    if (ids.length > 0) {
+      try {
+        const [mhs] = await db
+          .select({ id: mahasiswa.id, nama: mahasiswa.nama, nim: mahasiswa.nim })
+          .from(mahasiswa)
+          .where(eq(mahasiswa.id, mahasiswaId));
+        if (mhs) {
+          await this.notifyDosenPa(
+            mhs.id,
+            'Catatan Bimbingan Telah Dibaca',
+            `Mahasiswa ${mhs.nama} (${mhs.nim}) telah membaca dan memahami catatan bimbingan dari Dosen Pembimbing Akademik.`,
+            ids[0],
+          );
+        }
+      } catch (err: unknown) {
+        console.error('[BimbinganService] Error sending read notification to Dosen PA:', err);
+      }
+    }
+
     return { success: true, readAt: now, updated: ids.length };
   }
 
@@ -369,6 +389,7 @@ export class BimbinganService {
       statusBkd: boolean;
       kategoriId?: number | null;
     },
+    isMahasiswa = false,
   ) {
     const topikVal = data.topikBimbingan || data.permasalahan || '';
     const [newSesi] = await db
@@ -382,18 +403,22 @@ export class BimbinganService {
         solusi: data.solusi,
         statusBkd: data.statusBkd,
         kategoriId: data.kategoriId || null,
+        isReadByMahasiswa: !isMahasiswa,
+        isReadByDosen: isMahasiswa ? false : true,
       })
       .returning();
 
-    // Trigger notification to Dosen PA
-    const bimb = await this.getBimbinganById(bimbinganId);
-    if (bimb) {
-      await this.notifyDosenPa(
-        bimb.mahasiswaId,
-        'Pengajuan Sesi Bimbingan Baru',
-        `Mahasiswa mengajukan Sesi Bimbingan Ke-${data.pertemuanKe} dengan topik: "${topikVal}"`,
-        bimbinganId,
-      );
+    // Trigger notification to Dosen PA HANYA jika sesi diajukan oleh mahasiswa
+    if (isMahasiswa) {
+      const bimb = await this.getBimbinganById(bimbinganId);
+      if (bimb) {
+        await this.notifyDosenPa(
+          bimb.mahasiswaId,
+          'Pengajuan Sesi Bimbingan Baru',
+          `Mahasiswa mengajukan Sesi Bimbingan Ke-${data.pertemuanKe} dengan topik: "${topikVal}"`,
+          bimbinganId,
+        );
+      }
     }
 
     return newSesi;

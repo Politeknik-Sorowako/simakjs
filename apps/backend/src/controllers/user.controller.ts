@@ -742,6 +742,7 @@ export class UserController {
           userId: user.id,
           title: 'Pembuatan Akun Massal Selesai',
           message: `Berhasil membuat ${res.successCount} akun. ${res.errors?.length ? `${res.errors.length} gagal.` : ''}`,
+          link: '/kelola-pengguna',
         });
       } catch (err: unknown) {
         const { notifications } = await import('../models/schema');
@@ -749,6 +750,7 @@ export class UserController {
           userId: user.id,
           title: 'Gagal Membuat Akun Massal',
           message: err instanceof Error ? err.message : 'Terjadi kesalahan sistem saat membuat akun massal.',
+          link: '/kelola-pengguna',
         });
       }
     }, 50);

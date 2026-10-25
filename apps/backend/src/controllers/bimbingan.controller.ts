@@ -543,16 +543,21 @@ export class BimbinganController {
     }
 
     try {
+      const isMahasiswa = hasRole(user, ['mahasiswa']);
       const bimb = await BimbinganService.getOrCreateBimbingan(mhsId);
-      const newSesi = await BimbinganService.addSesiBimbingan(bimb.id, {
-        pertemuanKe: body.pertemuanKe,
-        tanggalBimbingan: body.tanggalBimbingan,
-        topikBimbingan: body.topikBimbingan || body.permasalahan,
-        permasalahan: body.permasalahan || body.topikBimbingan,
-        solusi: body.solusi,
-        statusBkd: body.statusBkd ?? true,
-        kategoriId: body.kategoriId ? Number(body.kategoriId) : null,
-      });
+      const newSesi = await BimbinganService.addSesiBimbingan(
+        bimb.id,
+        {
+          pertemuanKe: body.pertemuanKe,
+          tanggalBimbingan: body.tanggalBimbingan,
+          topikBimbingan: body.topikBimbingan || body.permasalahan,
+          permasalahan: body.permasalahan || body.topikBimbingan,
+          solusi: body.solusi,
+          statusBkd: body.statusBkd ?? true,
+          kategoriId: body.kategoriId ? Number(body.kategoriId) : null,
+        },
+        isMahasiswa,
+      );
       set.status = 201;
       return newSesi;
     } catch (e: unknown) {
@@ -833,6 +838,34 @@ export class BimbinganController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal mengambil data monitoring bimbingan.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async lookupBimbingan(ctx: AuthContext<any, any>): Promise<any> {
+    const { params, set, getCurrentUser } = ctx;
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+
+    const id = parseInt(params.id);
+    if (isNaN(id)) {
+      set.status = 400;
+      return { error: 'ID bimbingan tidak valid' };
+    }
+
+    try {
+      const bimb = await BimbinganService.getBimbinganById(id);
+      if (!bimb) {
+        set.status = 404;
+        return { error: 'Data bimbingan tidak ditemukan' };
+      }
+      return { id: bimb.id, mahasiswaId: bimb.mahasiswaId, periodeId: bimb.periodeId };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal mencari bimbingan' };
     }
   }
 }

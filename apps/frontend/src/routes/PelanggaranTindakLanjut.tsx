@@ -1,5 +1,6 @@
+import { useSearchParams } from '@solidjs/router';
 import QRCode from 'qrcode';
-import { createMemo, createResource, createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { MainLayout } from '../components/MainLayout';
 import { Badge } from '../components/ui/Badge';
@@ -27,6 +28,7 @@ export default function PelanggaranTindakLanjut() {
   const auth = useAuth();
   const toast = useToast();
   const user = () => auth.user();
+  const [searchParams] = useSearchParams();
 
   const [activeTab, setActiveTab] = createSignal<'perlu_tindakan' | 'semua' | 'selesai'>('perlu_tindakan');
   const [filterTingkat, setFilterTingkat] = createSignal<string>('');
@@ -49,6 +51,25 @@ export default function PelanggaranTindakLanjut() {
   const [approvalType, setApprovalType] = createSignal<'TTE' | 'MANUAL'>('TTE');
   const [approvalCatatan, setApprovalCatatan] = createSignal('');
   const [rejectAlasan, setRejectAlasan] = createSignal('');
+
+  // Auto open modal detail jika URL membawa query ?id=... (dari notifikasi)
+  createEffect(async () => {
+    const idParam = searchParams.id;
+    if (idParam) {
+      const parsedId = parseInt(idParam);
+      if (!isNaN(parsedId) && selectedKasus()?.id !== parsedId) {
+        try {
+          const detail = await pelanggaranTindakLanjutController.getById(parsedId);
+          if (detail) {
+            setSelectedKasus(detail);
+            setShowDetailModal(true);
+          }
+        } catch {
+          // ignore error
+        }
+      }
+    }
+  });
 
   // Fetch Data
   const [kasusData, { refetch }] = createResource(
