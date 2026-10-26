@@ -694,6 +694,13 @@
       "when": 1789980000000,
       "tag": "0099_backfill_pelanggaran_periode_id",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1789990000000,
+      "tag": "0100_unique_tagihan_mahasiswa_periode",
+      "breakpoints": true
     }
   ]
 }

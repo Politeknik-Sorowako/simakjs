@@ -230,6 +230,102 @@ export class TagihanService {
     return { createdCount, skipped };
   }
 
+  /**
+   * Bersihkan tagihan duplikat (double-billing) pada periode tertentu:
+   * - Menemukan mahasiswa yang memiliki tagihan > 1 di periode yang sama.
+   * - Mempertahankan 1 record utama (yang sudah ada nominalTerbayar > 0 atau ID terkecil).
+   * - Menghapus duplikat sisanya yang masih berstatus belum_bayar dan nominalTerbayar == 0.
+   */
+  static async cleanupDuplicates(periodeId?: string) {
+    return await db.transaction(async (tx) => {
+      const conditions: SQL[] = [];
+      if (periodeId) {
+        conditions.push(eq(tagihan.periodeId, periodeId));
+      }
+
+      // Cari pasangan (mahasiswaId, periodeId) yang count-nya > 1
+      const duplicateGroups = await tx
+        .select({
+          mahasiswaId: tagihan.mahasiswaId,
+          periodeId: tagihan.periodeId,
+          total: count(),
+        })
+        .from(tagihan)
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+        .groupBy(tagihan.mahasiswaId, tagihan.periodeId)
+        .having(sql`count(*) > 1`);
+
+      let totalDeleted = 0;
+      const affectedMahasiswaIds: number[] = [];
+
+      for (const group of duplicateGroups) {
+        // Ambil seluruh tagihan milik mahasiswa ini di periode tersebut
+        const rows = await tx
+          .select()
+          .from(tagihan)
+          .where(and(eq(tagihan.mahasiswaId, group.mahasiswaId), eq(tagihan.periodeId, group.periodeId)))
+          .orderBy(desc(tagihan.nominalTerbayar), asc(tagihan.id));
+
+        if (rows.length <= 1) continue;
+
+        // Baris pertama dipertahankan (prioritas yang ada pembayaran, atau ID terkecil)
+        const keepRow = rows[0];
+        const duplicateRows = rows.slice(1);
+
+        for (const dup of duplicateRows) {
+          // Hanya hapus jika belum pernah ada pembayaran
+          if (Number(dup.nominalTerbayar || 0) === 0 && dup.status === 'belum_bayar') {
+            await tx.delete(tagihan).where(eq(tagihan.id, dup.id));
+            totalDeleted++;
+            if (!affectedMahasiswaIds.includes(group.mahasiswaId)) {
+              affectedMahasiswaIds.push(group.mahasiswaId);
+            }
+          }
+        }
+      }
+
+      return {
+        cleanedCount: totalDeleted,
+        affectedMahasiswaCount: affectedMahasiswaIds.length,
+      };
+    });
+  }
+
+  /**
+   * Pembatalan / penghapusan massal beberapa tagihan terpilih
+   * Khusus tagihan yang belum terbayar (nominalTerbayar == 0)
+   */
+  static async batchDelete(tagihanIds: number[]) {
+    if (!tagihanIds || tagihanIds.length === 0) {
+      throw new Error('Daftar tagihan yang akan dibatalkan kosong');
+    }
+
+    return await db.transaction(async (tx) => {
+      let deletedCount = 0;
+      const rejectedIds: number[] = [];
+
+      for (const id of tagihanIds) {
+        const [tag] = await tx.select().from(tagihan).where(eq(tagihan.id, id)).limit(1);
+        if (!tag) continue;
+
+        // Jangan hapus tagihan yang sudah memiliki cicilan/pembayaran
+        if (Number(tag.nominalTerbayar || 0) > 0 || tag.status === 'lunas' || tag.status === 'cicilan') {
+          rejectedIds.push(id);
+          continue;
+        }
+
+        await tx.delete(tagihan).where(eq(tagihan.id, id));
+        deletedCount++;
+      }
+
+      return {
+        deletedCount,
+        rejectedCount: rejectedIds.length,
+        rejectedIds,
+      };
+    });
+  }
+
   static async updateNominal(tagihanId: number, nominalBaru: number) {
     if (isNaN(nominalBaru) || nominalBaru <= 0) {
       throw new Error('Nominal tagihan baru tidak valid');

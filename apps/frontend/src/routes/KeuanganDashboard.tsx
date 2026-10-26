@@ -34,6 +34,9 @@ export default function KeuanganDashboard() {
   const { page, limit, setPage, setLimit, resetPage } = usePagination();
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   const [isGenerating, setIsGenerating] = createSignal(false);
+  const [isCleaningDuplicates, setIsCleaningDuplicates] = createSignal(false);
+  const [selectedTagihanIds, setSelectedTagihanIds] = createSignal<number[]>([]);
+  const [isBatchDeleting, setIsBatchDeleting] = createSignal(false);
 
   // Modal & Printing Signals
   const [showGenerateModal, setShowGenerateModal] = createSignal(false);
@@ -198,6 +201,59 @@ export default function KeuanganDashboard() {
       toast.showToast((e as Error).message || 'Gagal melakukan generate tagihan massal', 'error');
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleCleanupDuplicates = async () => {
+    if (!selectedPeriode()) {
+      toast.showToast('Silakan pilih periode akademik terlebih dahulu', 'error');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Apakah Anda yakin ingin membersihkan tagihan ganda (double-billing) untuk periode ${selectedPeriode()}?\n\nHanya tagihan duplikat yang BELUM DIBAYAR (Rp 0) yang akan dibersihkan. Tagihan utama dan tagihan yang sudah ada pembayaran tetap aman.`,
+    );
+    if (!confirmed) return;
+
+    setIsCleaningDuplicates(true);
+    try {
+      const res = await tagihanController.cleanupDuplicates(selectedPeriode());
+      if (res.cleanedCount === 0) {
+        toast.showToast('Tidak ditemukan tagihan ganda pada periode ini.', 'info');
+      } else {
+        toast.showToast(res.message, 'success');
+      }
+      setSelectedTagihanIds([]);
+      refetch();
+      refetchStats();
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal membersihkan tagihan ganda', 'error');
+    } finally {
+      setIsCleaningDuplicates(false);
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    const ids = selectedTagihanIds();
+    if (ids.length === 0) {
+      toast.showToast('Pilih setidaknya satu tagihan untuk dibatalkan', 'error');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Batalkan ${ids.length} tagihan terpilih secara massal?\n\nPerhatian: Tagihan yang sudah memiliki riwayat cicilan/pembayaran tidak akan dihapus.`,
+    );
+    if (!confirmed) return;
+
+    setIsBatchDeleting(true);
+    try {
+      const res = await tagihanController.batchDelete(ids);
+      toast.showToast(res.message, 'success');
+      setSelectedTagihanIds([]);
+      refetch();
+      refetchStats();
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal membatalkan tagihan terpilih', 'error');
+    } finally {
+      setIsBatchDeleting(false);
     }
   };
 
@@ -485,6 +541,17 @@ export default function KeuanganDashboard() {
               </Button>
 
               <Button
+                variant="secondary"
+                onClick={handleCleanupDuplicates}
+                disabled={isCleaningDuplicates()}
+                class="w-full md:w-auto py-2 h-[38px] flex items-center justify-center gap-2 whitespace-nowrap text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200 dark:bg-amber-950/30 dark:text-amber-400 dark:border-amber-800"
+              >
+                <span class="text-caption font-bold">
+                  {isCleaningDuplicates() ? 'Membersihkan...' : '🧹 Bersihkan Tagihan Ganda'}
+                </span>
+              </Button>
+
+              <Button
                 variant="primary"
                 onClick={handleGenerate}
                 disabled={isGenerating()}
@@ -621,10 +688,52 @@ export default function KeuanganDashboard() {
           </div>
         </div>
 
+        {/* Batch Action Toolbar for Admin */}
+        <Show when={role() !== 'mahasiswa' && selectedTagihanIds().length > 0}>
+          <div class="flex items-center justify-between bg-rose-50 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-900 px-4 py-2.5 rounded-xl animate-in fade-in duration-150">
+            <span class="text-xs font-semibold text-rose-700 dark:text-rose-300">
+              {selectedTagihanIds().length} tagihan dipilih
+            </span>
+            <div class="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setSelectedTagihanIds([])} class="text-xs">
+                Batal Pilih
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleBatchDelete}
+                disabled={isBatchDeleting()}
+                class="text-xs"
+              >
+                {isBatchDeleting() ? 'Membatalkan...' : '🗑️ Batalkan Tagihan Terpilih'}
+              </Button>
+            </div>
+          </div>
+        </Show>
+
         {/* Table */}
         <Suspense fallback={<TableLoadingFallback />}>
           <Table
             headers={[
+              ...(role() !== 'mahasiswa'
+                ? [
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua tagihan"
+                      checked={
+                        sortedData().length > 0 && sortedData().every((item) => selectedTagihanIds().includes(item.id))
+                      }
+                      onChange={(e) => {
+                        if (e.currentTarget.checked) {
+                          setSelectedTagihanIds(sortedData().map((item) => item.id));
+                        } else {
+                          setSelectedTagihanIds([]);
+                        }
+                      }}
+                      class="rounded border-secondary-300 text-action focus:ring-action cursor-pointer"
+                    />,
+                  ]
+                : []),
               <SortableHeader field="mahasiswa" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
                 Mahasiswa
               </SortableHeader>,
@@ -644,6 +753,23 @@ export default function KeuanganDashboard() {
             <For each={sortedData()}>
               {(item) => (
                 <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
+                  <Show when={role() !== 'mahasiswa'}>
+                    <td class="px-4 py-4 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih tagihan ${item.mahasiswa?.nama || item.id}`}
+                        checked={selectedTagihanIds().includes(item.id)}
+                        onChange={(e) => {
+                          if (e.currentTarget.checked) {
+                            setSelectedTagihanIds([...selectedTagihanIds(), item.id]);
+                          } else {
+                            setSelectedTagihanIds(selectedTagihanIds().filter((id) => id !== item.id));
+                          }
+                        }}
+                        class="rounded border-secondary-300 text-action focus:ring-action cursor-pointer"
+                      />
+                    </td>
+                  </Show>
                   <td class="px-6 py-4">
                     <div class="font-semibold text-secondary-800 dark:text-white">{item.mahasiswa?.nama || '-'}</div>
                     <div class="text-caption text-secondary-400 dark:text-secondary-300 font-mono">
@@ -770,19 +896,33 @@ export default function KeuanganDashboard() {
                     class="border border-secondary-200 rounded-xl px-3 py-2 text-caption focus:outline-none focus:border-action text-secondary-900 dark:border-secondary-700 dark:text-white"
                   />
                 </div>
+                <Show when={isGenerating()}>
+                  <div class="p-3 bg-action-50 dark:bg-action-950/30 border border-action-200 dark:border-action-800 rounded-xl flex items-center gap-3">
+                    <span class="w-4 h-4 border-2 border-action border-t-transparent rounded-full animate-spin" />
+                    <span class="text-xs font-semibold text-action dark:text-action-ondark">
+                      Sedang memproses generate tagihan massal... Mohon tunggu.
+                    </span>
+                  </div>
+                </Show>
+
                 <div class="flex justify-end gap-2 mt-2">
                   <button
                     type="button"
+                    disabled={isGenerating()}
                     onClick={() => setShowGenerateModal(false)}
-                    class="px-3 py-2 text-caption font-bold text-secondary-500 hover:bg-secondary-50 rounded-xl border border-secondary-200 transition-colors dark:border-secondary-700"
+                    class="px-3 py-2 text-caption font-bold text-secondary-500 hover:bg-secondary-50 rounded-xl border border-secondary-200 transition-colors dark:border-secondary-700 disabled:opacity-50"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
-                    class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-xl transition-all dark:bg-action-dark dark:hover:bg-action"
+                    disabled={isGenerating()}
+                    class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-xl transition-all dark:bg-action-dark dark:hover:bg-action disabled:opacity-50 flex items-center gap-2"
                   >
-                    Generate Sekarang
+                    <Show when={isGenerating()}>
+                      <span class="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    </Show>
+                    <span>{isGenerating() ? 'Memproses...' : 'Generate Sekarang'}</span>
                   </button>
                 </div>
               </form>
