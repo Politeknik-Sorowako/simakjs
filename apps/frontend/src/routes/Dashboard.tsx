@@ -742,9 +742,12 @@ function MahasiswaWidgets() {
         />
       </div>
 
-      {/* Row 2: IP Trend + Tagihan */}
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* IP Trend Chart */}
+      {/* Row 2: Pengumuman + IP Trend + Tagihan (3 Kolom) */}
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Kolom 1: Pengumuman Terbaru */}
+        <DashboardPengumumanWidget />
+
+        {/* Kolom 2: IP Trend Chart */}
         <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 p-5 rounded-2xl flex flex-col justify-between">
           <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
             <div>
@@ -981,8 +984,8 @@ export default function Dashboard() {
         {/* Panel Akses Cepat */}
         <QuickMenuWidget />
 
-        {/* Pengumuman Terbaru Widget untuk role non-admin (admin sudah punya di dalam AdminWidgets) */}
-        <Show when={!auth.hasRole(['admin', 'super_admin'])}>
+        {/* Pengumuman Terbaru Widget untuk role non-admin & non-mahasiswa (admin dan mahasiswa sudah memiliki penempatan di dalam widget masing-masing) */}
+        <Show when={!auth.hasRole(['admin', 'super_admin', 'mahasiswa'])}>
           <DashboardPengumumanWidget />
         </Show>
 
