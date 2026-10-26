@@ -1121,4 +1121,63 @@ export class AuthController {
       return { error: e instanceof Error ? e.message : 'Terjadi kesalahan saat mengakhiri penyamaran' };
     }
   }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async verifyInvitation({ query, set }: AuthContext): Promise<any> {
+    try {
+      const token = (query as { token?: string })?.token;
+      if (!token) {
+        set.status = 400;
+        return { error: 'Token undangan wajib disertakan.' };
+      }
+
+      const { UserInvitationService } = await import('../services/user-invitation.service');
+      const user = await UserInvitationService.verifyInvitationToken(token);
+
+      set.status = 200;
+      return {
+        valid: true,
+        user,
+      };
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Token undangan tidak valid atau kedaluwarsa.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async acceptInvitation({ body, set }: AuthContext): Promise<any> {
+    try {
+      const token = (body as { token?: string; password?: string })?.token;
+      const password = (body as { token?: string; password?: string })?.password;
+
+      if (!token) {
+        set.status = 400;
+        return { error: 'Token undangan wajib diisi.' };
+      }
+
+      if (!password) {
+        set.status = 400;
+        return { error: 'Password baru wajib diisi.' };
+      }
+
+      const passwordError = validatePassword(password);
+      if (passwordError) {
+        set.status = 400;
+        return { error: passwordError };
+      }
+
+      const { UserInvitationService } = await import('../services/user-invitation.service');
+      const result = await UserInvitationService.acceptInvitation(token, password);
+
+      set.status = 200;
+      return {
+        message: 'Akun Anda berhasil diaktifkan dan password baru telah disimpan. Silakan masuk.',
+        email: result.email,
+      };
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal memproses aktivasi undangan.' };
+    }
+  }
 }

@@ -116,6 +116,25 @@ export default function Pengguna() {
   const [sortOrder, setSortOrder] = createSignal<'asc' | 'desc'>('asc');
   const [filterRole, setFilterRole] = createSignal('');
   const [filterStatus, setFilterStatus] = createSignal('');
+  const [filterInvitationStatus, setFilterInvitationStatus] = createSignal('');
+
+  // Multi-selection state
+  const [selectedUserIds, setSelectedUserIds] = createSignal<number[]>([]);
+
+  // Bulk Invitation Queue Modal State
+  const [showBulkInviteModal, setShowBulkInviteModal] = createSignal(false);
+  const [bulkInviteFilterRole, setBulkInviteFilterRole] = createSignal('');
+  const [activeJobId, setActiveJobId] = createSignal<string | null>(null);
+  const [jobProgress, setJobProgress] = createSignal<{
+    total: number;
+    processed: number;
+    success: number;
+    failed: number;
+    status: string;
+    errors: string[];
+  } | null>(null);
+  const [isSendingInvitations, setIsSendingInvitations] = createSignal(false);
+
   const toggleSort = (field: string) => {
     if (sortBy() === field) setSortOrder(sortOrder() === 'asc' ? 'desc' : 'asc');
     else {
@@ -135,6 +154,11 @@ export default function Pengguna() {
     resetPage();
   };
 
+  const handleFilterInvitationStatus = (value: string) => {
+    setFilterInvitationStatus(value);
+    resetPage();
+  };
+
   const [usersRes, { refetch }] = createResource(
     () => ({
       page: page(),
@@ -142,11 +166,12 @@ export default function Pengguna() {
       search: search(),
       filterRole: filterRole(),
       filterStatus: filterStatus(),
+      filterInvitationStatus: filterInvitationStatus(),
       sortBy: sortBy(),
       sortOrder: sortOrder(),
     }),
-    ({ page, limit, search, filterRole, filterStatus, sortBy, sortOrder }) =>
-      userController.getAll(page, limit, search, filterRole, filterStatus, sortBy, sortOrder),
+    ({ page, limit, search, filterRole, filterStatus, filterInvitationStatus, sortBy, sortOrder }) =>
+      userController.getAll(page, limit, search, filterRole, filterStatus, filterInvitationStatus, sortBy, sortOrder),
   );
 
   const handleCreateUser = async (e: Event) => {
@@ -269,6 +294,101 @@ export default function Pengguna() {
     }
   };
 
+  const handleSendSingleInvite = async (user: UserItem) => {
+    if (!user.email || !user.email.includes('@')) {
+      toast.showToast('Pengguna tidak memiliki email valid', 'error');
+      return;
+    }
+    setActionLoading(user.id);
+    try {
+      const res = await userController.sendSingleInvitation(user.id);
+      toast.showToast(res.message, 'success');
+      refetch();
+    } catch (err: unknown) {
+      toast.showToast(err instanceof Error ? err.message : 'Gagal mengirim undangan', 'error');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const pollJobProgress = (jobId: string) => {
+    const timer = setInterval(async () => {
+      try {
+        const job = await userController.getInvitationJobStatus(jobId);
+        setJobProgress({
+          total: job.total,
+          processed: job.processed,
+          success: job.success,
+          failed: job.failed,
+          status: job.status,
+          errors: job.errors,
+        });
+
+        if (job.status === 'completed' || job.status === 'failed') {
+          clearInterval(timer);
+          setIsSendingInvitations(false);
+          refetch();
+          toast.showToast(
+            `Pengiriman undangan selesai: ${job.success} berhasil, ${job.failed} gagal.`,
+            job.failed > 0 ? 'error' : 'success',
+          );
+        }
+      } catch {
+        clearInterval(timer);
+        setIsSendingInvitations(false);
+      }
+    }, 1000);
+  };
+
+  const handleStartBatchInvite = async (useSelectedOnly = false) => {
+    setIsSendingInvitations(true);
+    setJobProgress(null);
+    try {
+      const payload: { userIds?: number[]; filterRole?: string; filterInvitationStatus?: string } = {};
+      if (useSelectedOnly && selectedUserIds().length > 0) {
+        payload.userIds = selectedUserIds();
+      } else {
+        if (bulkInviteFilterRole()) payload.filterRole = bulkInviteFilterRole();
+        payload.filterInvitationStatus = 'belum_dikirim';
+      }
+
+      const res = await userController.sendBatchInvitations(payload);
+      setActiveJobId(res.jobId);
+      setShowBulkInviteModal(true);
+      toast.showToast(res.message, 'info');
+      setSelectedUserIds([]);
+      pollJobProgress(res.jobId);
+    } catch (err: unknown) {
+      setIsSendingInvitations(false);
+      toast.showToast(err instanceof Error ? err.message : 'Gagal memulai pengiriman massal', 'error');
+    }
+  };
+
+  const isAllCurrentPageSelected = () => {
+    const list = usersRes()?.data || [];
+    if (list.length === 0) return false;
+    return list.every((u) => selectedUserIds().includes(u.id));
+  };
+
+  const toggleSelectAllCurrentPage = () => {
+    const list = usersRes()?.data || [];
+    if (isAllCurrentPageSelected()) {
+      const pageIds = new Set(list.map((u) => u.id));
+      setSelectedUserIds(selectedUserIds().filter((id) => !pageIds.has(id)));
+    } else {
+      const combined = new Set([...selectedUserIds(), ...list.map((u) => u.id)]);
+      setSelectedUserIds(Array.from(combined));
+    }
+  };
+
+  const toggleSelectUser = (userId: number) => {
+    if (selectedUserIds().includes(userId)) {
+      setSelectedUserIds(selectedUserIds().filter((id) => id !== userId));
+    } else {
+      setSelectedUserIds([...selectedUserIds(), userId]);
+    }
+  };
+
   const [impersonatingUser, setImpersonatingUser] = createSignal<UserItem | null>(null);
   const [showImpersonateModal, setShowImpersonateModal] = createSignal(false);
   const [isSubmittingImpersonate, setIsSubmittingImpersonate] = createSignal(false);
@@ -348,8 +468,31 @@ export default function Pengguna() {
                 <option value="inactive">Belum Aktif</option>
               </select>
             </div>
+            <div class="w-full md:w-48">
+              <select
+                value={filterInvitationStatus()}
+                onChange={(e) => handleFilterInvitationStatus(e.currentTarget.value)}
+                class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-sm text-secondary-900 focus:border-action focus:outline-none dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+              >
+                <option value="">Undangan: Semua</option>
+                <option value="belum_dikirim">Belum Dikirim</option>
+                <option value="terkirim">Terkirim (Menunggu)</option>
+                <option value="teraktivasi">Teraktivasi</option>
+                <option value="kedaluwarsa">Kedaluwarsa</option>
+              </select>
+            </div>
             <Button variant="primary" onClick={() => setShowAddModal(true)}>
               + Tambah Pengguna
+            </Button>
+            <Button
+              variant="secondary"
+              class="!border-action/30 !text-action hover:!bg-action-50 dark:hover:!bg-brand-900/20"
+              onClick={() => {
+                setBulkInviteFilterRole('');
+                setShowBulkInviteModal(true);
+              }}
+            >
+              ✉️ Undangan Massal
             </Button>
             <ExportButtonGroup
               onFetchAll={async () => {
@@ -359,6 +502,7 @@ export default function Pengguna() {
                   search(),
                   filterRole(),
                   filterStatus(),
+                  filterInvitationStatus(),
                   sortBy(),
                   sortOrder(),
                 );
@@ -375,6 +519,31 @@ export default function Pengguna() {
           </div>
         </div>
 
+        {/* Floating Batch Selection Bar */}
+        <Show when={selectedUserIds().length > 0}>
+          <div class="sticky top-20 z-20 flex items-center justify-between gap-4 p-4 bg-white/95 dark:bg-secondary-900/95 backdrop-blur-md rounded-2xl border border-action/30 shadow-lg shadow-action/5 animate-in fade-in slide-in-from-top-2">
+            <div class="flex items-center gap-3">
+              <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-action text-white text-xs font-bold">
+                {selectedUserIds().length}
+              </span>
+              <span class="text-sm font-semibold text-secondary-800 dark:text-secondary-100">pengguna dipilih</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <Button variant="secondary" class="!py-1.5 !px-3 text-xs" onClick={() => setSelectedUserIds([])}>
+                Batal
+              </Button>
+              <Button
+                variant="primary"
+                class="!py-1.5 !px-4 text-xs font-semibold !rounded-full shadow-sm"
+                disabled={isSendingInvitations()}
+                onClick={() => handleStartBatchInvite(true)}
+              >
+                {isSendingInvitations() ? 'Mengirim...' : `✉️ Kirim Undangan (${selectedUserIds().length})`}
+              </Button>
+            </div>
+          </div>
+        </Show>
+
         <ImportCsvModal
           show={showImportModal()}
           onClose={() => setShowImportModal(false)}
@@ -389,6 +558,15 @@ export default function Pengguna() {
             <div class="bg-white rounded-xl border border-secondary-100 overflow-hidden dark:bg-secondary-900 dark:border-secondary-800">
               <Table
                 headers={[
+                  <div class="flex items-center justify-center">
+                    <input
+                      type="checkbox"
+                      checked={isAllCurrentPageSelected()}
+                      onChange={toggleSelectAllCurrentPage}
+                      class="rounded border-secondary-300 text-action focus:ring-action h-4 w-4"
+                      aria-label="Pilih semua pengguna di halaman ini"
+                    />
+                  </div>,
                   <SortableHeader field="nama" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
                     Nama
                   </SortableHeader>,
@@ -399,13 +577,30 @@ export default function Pengguna() {
                     Role / Peran
                   </SortableHeader>,
                   'Scope Prodi',
-                  'Status',
+                  'Status Akun',
+                  <SortableHeader
+                    field="invitationStatus"
+                    sortBy={sortBy()}
+                    sortOrder={sortOrder()}
+                    onSort={toggleSort}
+                  >
+                    Status Undangan
+                  </SortableHeader>,
                   'Aksi',
                 ]}
               >
                 <For each={usersRes()?.data || []}>
                   {(user) => (
                     <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
+                      <td class="whitespace-nowrap px-4 py-4 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedUserIds().includes(user.id)}
+                          onChange={() => toggleSelectUser(user.id)}
+                          class="rounded border-secondary-300 text-action focus:ring-action h-4 w-4"
+                          aria-label={`Pilih ${user.nama}`}
+                        />
+                      </td>
                       <td class="whitespace-nowrap px-6 py-4 font-semibold text-secondary-800 dark:text-white">
                         {user.nama}
                       </td>
@@ -495,6 +690,41 @@ export default function Pengguna() {
                           </Show>
                         </div>
                       </td>
+                      <td class="whitespace-nowrap px-6 py-4 text-xs">
+                        <Show
+                          when={user.invitationStatus === 'teraktivasi'}
+                          fallback={
+                            <Show
+                              when={user.invitationStatus === 'terkirim'}
+                              fallback={
+                                <Show
+                                  when={user.invitationStatus === 'kedaluwarsa'}
+                                  fallback={
+                                    <span class="inline-flex items-center rounded-md bg-secondary-100 px-2 py-1 text-xs font-medium text-secondary-600 dark:bg-secondary-800 dark:text-secondary-300">
+                                      Belum Dikirim
+                                    </span>
+                                  }
+                                >
+                                  <span class="inline-flex items-center rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-900/30 dark:text-amber-400">
+                                    Kedaluwarsa
+                                  </span>
+                                </Show>
+                              }
+                            >
+                              <span
+                                class="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-600/20 dark:bg-blue-900/30 dark:text-blue-300"
+                                title={user.invitationSentAt ? `Dikirim: ${user.invitationSentAt}` : undefined}
+                              >
+                                Terkirim (Menunggu)
+                              </span>
+                            </Show>
+                          }
+                        >
+                          <span class="inline-flex items-center rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-900/30 dark:text-emerald-400">
+                            Teraktivasi
+                          </span>
+                        </Show>
+                      </td>
                       <td class="whitespace-nowrap px-6 py-4 text-sm font-medium">
                         <DropdownMenu
                           triggerAriaLabel={`Aksi untuk ${user.nama}`}
@@ -524,6 +754,14 @@ export default function Pengguna() {
                               disabled: actionLoading() === user.id || user.id === currentUser()?.id,
                               loading: actionLoading() === user.id,
                               onClick: () => handleForcePasswordChange(user),
+                            },
+                            {
+                              label:
+                                user.invitationStatus === 'belum_dikirim' ? 'Kirim Undangan' : 'Kirim Ulang Undangan',
+                              icon: '✉️',
+                              disabled: actionLoading() === user.id || !user.email,
+                              loading: actionLoading() === user.id,
+                              onClick: () => handleSendSingleInvite(user),
                             },
                             {
                               separator: true,
@@ -821,6 +1059,136 @@ export default function Pengguna() {
               Masuk Sebagai Pengguna
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      {/* Modal Kirim Undangan Massal & Monitoring Antrean (Queue) */}
+      <Modal
+        title="Kirim Undangan Aktivasi Massal"
+        show={showBulkInviteModal()}
+        onClose={() => {
+          if (!isSendingInvitations()) {
+            setShowBulkInviteModal(false);
+            setJobProgress(null);
+            setActiveJobId(null);
+          }
+        }}
+      >
+        <div class="flex flex-col gap-4">
+          <Show when={!activeJobId()}>
+            <div class="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50 flex items-start gap-3 text-xs leading-relaxed text-blue-900 dark:text-blue-200">
+              <span class="text-lg shrink-0 mt-0.5">ℹ️</span>
+              <div>
+                <p class="font-semibold mb-1">Pengiriman Undangan Melalui Antrean Latar Belakang</p>
+                <p>
+                  Sistem akan mengirimkan link aktivasi akun & penetapan password ke email masing-masing pengguna.
+                  Proses berjalan bertahap di antrean server untuk memastikan seluruh email terkirim dengan andal.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-secondary-700 dark:text-secondary-300 mb-1.5">
+                Target Role Pengguna (Opsional)
+              </label>
+              <select
+                value={bulkInviteFilterRole()}
+                onChange={(e) => setBulkInviteFilterRole(e.currentTarget.value)}
+                class="w-full rounded-xl border border-secondary-300 bg-white px-3.5 py-2.5 text-sm text-secondary-900 focus:border-action focus:outline-none dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+              >
+                <option value="">Semua Role (yang belum dikirim)</option>
+                <For each={roleOptions()}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
+              </select>
+              <p class="mt-1 text-[11px] text-secondary-500">
+                Secara default, undangan hanya dikirim ke akun yang berstatus <strong>Belum Dikirim</strong>.
+              </p>
+            </div>
+
+            <div class="flex justify-end gap-3 mt-3">
+              <Button
+                variant="secondary"
+                disabled={isSendingInvitations()}
+                onClick={() => setShowBulkInviteModal(false)}
+              >
+                Batal
+              </Button>
+              <Button
+                variant="primary"
+                loading={isSendingInvitations()}
+                disabled={isSendingInvitations()}
+                onClick={() => handleStartBatchInvite(false)}
+              >
+                Mulai Kirim Undangan
+              </Button>
+            </div>
+          </Show>
+
+          {/* Real-time Progress Bar State */}
+          <Show when={activeJobId()}>
+            <div class="py-2 space-y-4">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-secondary-700 dark:text-secondary-200">
+                  {jobProgress()?.status === 'completed'
+                    ? 'Pengiriman Selesai'
+                    : jobProgress()?.status === 'failed'
+                      ? 'Pengiriman Terhenti'
+                      : 'Sedang Mengirim Email...'}
+                </span>
+                <span class="font-mono text-secondary-500">
+                  {jobProgress()?.processed || 0} / {jobProgress()?.total || 0}
+                </span>
+              </div>
+
+              {/* Progress bar container */}
+              <div class="w-full h-3 bg-secondary-100 dark:bg-secondary-800 rounded-full overflow-hidden">
+                <div
+                  class="h-full bg-action transition-all duration-300 rounded-full"
+                  style={{
+                    width: `${
+                      jobProgress()?.total
+                        ? Math.round(((jobProgress()?.processed || 0) / (jobProgress()?.total || 1)) * 100)
+                        : 5
+                    }%`,
+                  }}
+                />
+              </div>
+
+              {/* Stats badges */}
+              <div class="grid grid-cols-2 gap-2 text-center text-xs pt-1">
+                <div class="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/50">
+                  <p class="text-emerald-600 dark:text-emerald-400 font-bold text-lg">{jobProgress()?.success || 0}</p>
+                  <p class="text-secondary-600 dark:text-secondary-400 text-[11px]">Berhasil Terkirim</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200/50">
+                  <p class="text-red-600 dark:text-red-400 font-bold text-lg">{jobProgress()?.failed || 0}</p>
+                  <p class="text-secondary-600 dark:text-secondary-400 text-[11px]">Gagal / Error</p>
+                </div>
+              </div>
+
+              {/* Error list display if any */}
+              <Show when={(jobProgress()?.errors || []).length > 0}>
+                <div class="p-3 rounded-xl bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 text-[11px] max-h-32 overflow-y-auto space-y-1 text-red-600 dark:text-red-400">
+                  <For each={jobProgress()?.errors}>{(err) => <div>• {err}</div>}</For>
+                </div>
+              </Show>
+
+              <Show when={jobProgress()?.status === 'completed' || jobProgress()?.status === 'failed'}>
+                <div class="flex justify-end pt-2">
+                  <Button
+                    variant="primary"
+                    class="!rounded-full px-6"
+                    onClick={() => {
+                      setShowBulkInviteModal(false);
+                      setActiveJobId(null);
+                      setJobProgress(null);
+                    }}
+                  >
+                    Tutup
+                  </Button>
+                </div>
+              </Show>
+            </div>
+          </Show>
         </div>
       </Modal>
     </MainLayout>

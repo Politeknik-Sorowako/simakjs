@@ -179,4 +179,26 @@ export const authController = {
       }>,
     );
   },
+
+  async verifyInvitation(
+    token: string,
+  ): Promise<{ valid: boolean; user: { userId: number; email: string; nama: string; role: string } }> {
+    return unwrap<{ valid: boolean; user: { userId: number; email: string; nama: string; role: string } }>(
+      eden.auth.invitation.verify.get({
+        $query: { token },
+      }) as unknown as GenericEden<{
+        valid: boolean;
+        user: { userId: number; email: string; nama: string; role: string };
+      }>,
+    );
+  },
+
+  async acceptInvitation(token: string, password: string): Promise<{ message: string; email?: string }> {
+    return unwrap<{ message: string; email?: string }>(
+      eden.auth.invitation.accept.post({ token, password }) as unknown as GenericEden<{
+        message: string;
+        email?: string;
+      }>,
+    );
+  },
 };

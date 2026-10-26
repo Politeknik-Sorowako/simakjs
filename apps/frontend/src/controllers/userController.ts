@@ -10,6 +10,9 @@ export interface UserItem {
   isActive: boolean;
   isGlobalScope?: boolean;
   mustChangePassword?: boolean;
+  invitationStatus?: string;
+  invitationSentAt?: string;
+  invitationAcceptedAt?: string;
   createdAt: string;
 }
 
@@ -23,6 +26,18 @@ export interface UserListResponse {
   };
 }
 
+export interface InvitationJobResponse {
+  id: string;
+  total: number;
+  processed: number;
+  success: number;
+  failed: number;
+  errors: string[];
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  startedAt: string;
+  completedAt?: string;
+}
+
 export const userController = {
   async getAll(
     page = 1,
@@ -30,6 +45,7 @@ export const userController = {
     search = '',
     filterRole?: string,
     filterStatus?: string,
+    filterInvitationStatus?: string,
     sortBy?: string,
     sortOrder?: 'asc' | 'desc',
   ): Promise<UserListResponse> {
@@ -39,6 +55,7 @@ export const userController = {
     if (search) params.append('search', search);
     if (filterRole) params.append('filterRole', filterRole);
     if (filterStatus) params.append('filterStatus', filterStatus);
+    if (filterInvitationStatus) params.append('filterInvitationStatus', filterInvitationStatus);
     if (sortBy) params.append('sortBy', sortBy);
     if (sortOrder) params.append('sortOrder', sortOrder);
     return fetchApi<UserListResponse>(`/users?${params.toString()}`);
@@ -170,5 +187,26 @@ export const userController = {
     return fetchApi<{ message: string; user: Record<string, unknown>; token: string }>('/auth/impersonate/stop', {
       method: 'POST',
     });
+  },
+
+  async sendBatchInvitations(data: {
+    userIds?: number[];
+    filterRole?: string;
+    filterInvitationStatus?: string;
+  }): Promise<{ jobId: string; totalQueued: number; message: string }> {
+    return fetchApi<{ jobId: string; totalQueued: number; message: string }>('/users/invitations/send-batch', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async sendSingleInvitation(userId: number): Promise<{ message: string }> {
+    return fetchApi<{ message: string }>(`/users/${userId}/send-invitation`, {
+      method: 'POST',
+    });
+  },
+
+  async getInvitationJobStatus(jobId: string): Promise<InvitationJobResponse> {
+    return fetchApi<InvitationJobResponse>(`/users/invitations/jobs/${jobId}`);
   },
 };

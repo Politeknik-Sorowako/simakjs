@@ -708,6 +708,13 @@
       "when": 1789991000000,
       "tag": "0101_unique_tagihan_mahasiswa_periode",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1789992000000,
+      "tag": "0102_user_invitations",
+      "breakpoints": true
     }
   ]
 }
