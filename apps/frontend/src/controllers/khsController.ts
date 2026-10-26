@@ -131,6 +131,45 @@ export interface KhsPeriodeItem {
   aktif: boolean;
 }
 
+export interface LaporanIpkItem {
+  mahasiswaId: number;
+  nim: string;
+  nama: string;
+  programStudiId: number;
+  programStudiNama: string;
+  programStudiKode: string;
+  angkatan: number;
+  semester: number;
+  sksSemester: number;
+  ips: number;
+  sksKumulatif: number;
+  ipk: number;
+  predikat?: string;
+}
+
+export interface LaporanIpkResponse {
+  data: LaporanIpkItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  summary: {
+    totalMahasiswa: number;
+    rataRataIps: number;
+    rataRataIpk: number;
+    ipkTertinggi: number;
+    ipkTerendah: number;
+    distribusiIpk: {
+      sangatMemuaskan: number;
+      memuaskan: number;
+      cukup: number;
+      kurang: number;
+    };
+  };
+}
+
 export interface PengajuanYudisium {
   id?: number;
   mahasiswaId: number;
@@ -731,5 +770,30 @@ export const khsController = {
     return fetchApi<{ message: string }>(`/khs/predikat/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  // --- LAPORAN IP SEMESTER & IPK ---
+  async getLaporanIpk(params: {
+    periodeId: string;
+    programStudiId?: string;
+    angkatan?: string;
+    search?: string;
+    sortBy?: string;
+    sortOrder?: 'asc' | 'desc';
+    page?: number;
+    limit?: number;
+    exportAll?: boolean;
+  }): Promise<LaporanIpkResponse> {
+    const q = new URLSearchParams();
+    q.set('periodeId', params.periodeId);
+    if (params.programStudiId) q.set('programStudiId', params.programStudiId);
+    if (params.angkatan) q.set('angkatan', params.angkatan);
+    if (params.search) q.set('search', params.search);
+    if (params.sortBy) q.set('sortBy', params.sortBy);
+    if (params.sortOrder) q.set('sortOrder', params.sortOrder);
+    if (params.page) q.set('page', String(params.page));
+    if (params.limit) q.set('limit', String(params.limit));
+    if (params.exportAll) q.set('exportAll', 'true');
+    return fetchApi<LaporanIpkResponse>(`/khs/laporan-ipk?${q.toString()}`);
   },
 };

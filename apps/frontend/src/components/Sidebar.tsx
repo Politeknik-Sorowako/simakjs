@@ -187,6 +187,8 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
   const isProdi = () => auth.hasRole(['prodi']);
   const isKeuangan = () => auth.hasRole(['keuangan']);
   const isKemahasiswaan = () => auth.hasRole(['kemahasiswaan']);
+  const isWadir3 = () => auth.hasRole(['wadir3']);
+  const isWadir1 = () => auth.hasRole(['wadir1']);
   const isInstruktur = () => auth.hasRole(['instruktur']);
   const isCalonMhs = () => auth.hasRole(['calon_mahasiswa']);
   const isSuperAdmin = () => auth.hasRole(['super_admin']);
@@ -960,7 +962,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Input Nilai Kelas
                   </A>
                 </Show>
-                <Show when={isAdmin() || isDosen() || isMahasiswa() || isProdi()}>
+                <Show when={isAdmin() || isDosen() || isMahasiswa() || isProdi() || isKemahasiswaan() || isWadir3()}>
                   <A
                     href="/bimbingan"
                     onClick={() => props.onClose()}
@@ -979,7 +981,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Bimbingan Akademik
                   </A>
                 </Show>
-                <Show when={isAdmin() || isProdi()}>
+                <Show when={isAdmin() || isProdi() || isKemahasiswaan() || isWadir3()}>
                   <A
                     href="/monitoring-bimbingan"
                     onClick={() => props.onClose()}
@@ -992,7 +994,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                         stroke-linecap="round"
                         stroke-linejoin="round"
                         stroke-width="2"
-                        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 002 2h2a2 2 0 002-2z"
                       />
                     </svg>
                     Monitoring Bimbingan
@@ -1099,7 +1101,14 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
               <div class="mt-1 space-y-1 pl-2 border-l border-brand-950/60 ml-3 sidebar-submenu">
                 <Show
                   when={
-                    isAdmin() || isDosen() || isMahasiswa() || isProdi() || isSuperAdmin() || auth.hasRole(['kaprodi'])
+                    isAdmin() ||
+                    isDosen() ||
+                    isMahasiswa() ||
+                    isProdi() ||
+                    isSuperAdmin() ||
+                    auth.hasRole(['kaprodi']) ||
+                    isKemahasiswaan() ||
+                    isWadir3()
                   }
                 >
                   <A
@@ -1180,7 +1189,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
 
             <Show when={isLaporanOpen()}>
               <div class="mt-1 space-y-1 pl-2 border-l border-brand-950/60 ml-3 sidebar-submenu">
-                <Show when={isAdminMgmt() || isProdi() || auth.hasRole(['kaprodi'])}>
+                <Show when={isAdminMgmt() || isProdi() || auth.hasRole(['kaprodi']) || isKemahasiswaan() || isWadir3()}>
                   <A
                     href="/ketidakhadiran-kompensasi"
                     onClick={() => props.onClose()}
@@ -1197,6 +1206,25 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                       />
                     </svg>
                     Ketidakhadiran & Kompensasi
+                  </A>
+                </Show>
+                <Show when={isAdmin() || isProdi() || isDosen() || isKemahasiswaan() || isWadir3() || isWadir1()}>
+                  <A
+                    href="/laporan/ipk"
+                    onClick={() => props.onClose()}
+                    activeClass="text-action-ondark font-semibold"
+                    inactiveClass="hover:text-white text-secondary-200"
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"
+                      />
+                    </svg>
+                    Laporan IP & IPK
                   </A>
                 </Show>
                 <Show when={isAdmin() || isProdi() || isDosen()}>
@@ -1525,7 +1553,9 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
 
             <Show when={isLayananOpen()}>
               <div class="mt-1 space-y-1 pl-2 border-l border-brand-950/60 ml-3 sidebar-submenu">
-                <Show when={isAdmin() || isDosen() || isMahasiswa() || isInstruktur()}>
+                <Show
+                  when={isAdmin() || isDosen() || isMahasiswa() || isInstruktur() || isKemahasiswaan() || isWadir3()}
+                >
                   <A
                     href="/pelanggaran"
                     end={true}
@@ -1590,7 +1620,8 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     isProdi() ||
                     isDosen() ||
                     auth.hasRole(['kaprodi']) ||
-                    isKemahasiswaan()
+                    isKemahasiswaan() ||
+                    isWadir3()
                   }
                 >
                   <A

@@ -49,7 +49,8 @@ export default function Pelanggaran() {
   const auth = useAuth();
   const toast = useToast();
   const user = () => auth.user();
-  const isStaff = () => auth.hasRole(['admin', 'dosen', 'prodi', 'instruktur', 'super_admin']);
+  const isStaff = () =>
+    auth.hasRole(['admin', 'dosen', 'prodi', 'instruktur', 'super_admin', 'kemahasiswaan', 'wadir3']);
   // Kop surat global — dipakai modal SP & popup cetak SP.
   const [kop] = createResource(() => systemController.getKop().catch(() => null));
   const [kopLogoSrc] = createResource(
@@ -424,7 +425,7 @@ export default function Pelanggaran() {
   // Hapus Pelanggaran State
   const [deleteTarget, setDeleteTarget] = createSignal<IPelanggaran | null>(null);
   const [deleting, setDeleting] = createSignal(false);
-  const canDelete = () => auth.hasRole(['admin', 'prodi', 'super_admin']);
+  const canDelete = () => auth.hasRole(['admin', 'prodi', 'super_admin', 'kemahasiswaan', 'wadir3']);
 
   const confirmDelete = async () => {
     const target = deleteTarget();

@@ -1,15 +1,17 @@
 import { CsvImportService } from '../services/csv-import.service';
 import { type JenisKompen, KompensasiManualService } from '../services/kompensasi-manual.service';
-import { type AuthContext, allowed } from '../utils/types';
+import { type AuthContext, allowed, type UserRole } from '../utils/types';
+
+const MANAGE_ROLES: UserRole[] = ['admin', 'super_admin', 'dosen', 'prodi', 'kemahasiswaan', 'wadir3'];
 
 export class KompensasiManualController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   static async createKompensasi({ body, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!user || !allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!user || !allowed(user, MANAGE_ROLES)) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Dosen.' };
+        return { error: 'Akses ditolak.' };
       }
       const result = await KompensasiManualService.createKompensasi({
         mahasiswaId: body.mahasiswaId,
@@ -33,9 +35,9 @@ export class KompensasiManualController {
   static async updateKompensasi({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!allowed(user, MANAGE_ROLES)) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Dosen.' };
+        return { error: 'Akses ditolak.' };
       }
       const updated = await KompensasiManualService.updateKompensasi(parseInt(params.id), body);
       if (!updated) {
@@ -53,9 +55,9 @@ export class KompensasiManualController {
   static async bulkDelete({ body, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!allowed(user, MANAGE_ROLES)) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Dosen.' };
+        return { error: 'Akses ditolak.' };
       }
       const ids: number[] = Array.isArray(body?.ids) ? body.ids.map((id: number) => Number(id)) : [];
       const deleted = await KompensasiManualService.bulkDelete(ids);
@@ -70,9 +72,9 @@ export class KompensasiManualController {
   static async bulkUpdate({ body, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!allowed(user, MANAGE_ROLES)) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Dosen.' };
+        return { error: 'Akses ditolak.' };
       }
       const ids: number[] = Array.isArray(body?.ids) ? body.ids.map((id: number) => Number(id)) : [];
       const updated = await KompensasiManualService.bulkUpdate(ids, {
@@ -90,9 +92,9 @@ export class KompensasiManualController {
   static async deleteKompensasi({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin'])) {
+      if (!allowed(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin.' };
+        return { error: 'Akses ditolak. Hanya Admin atau Kemahasiswaan.' };
       }
       const deleted = await KompensasiManualService.deleteKompensasi(parseInt(params.id));
       if (!deleted) {
@@ -126,7 +128,7 @@ export class KompensasiManualController {
   static async getDuplicateRisk({ query, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!allowed(user, MANAGE_ROLES)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -142,7 +144,7 @@ export class KompensasiManualController {
   static async getStats({ set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!allowed(user, MANAGE_ROLES)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -157,7 +159,7 @@ export class KompensasiManualController {
   static async getAll({ query, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!allowed(user, ['admin', 'super_admin', 'dosen', 'prodi'])) {
+      if (!allowed(user, MANAGE_ROLES)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -180,9 +182,9 @@ export class KompensasiManualController {
   static async importCsv({ request, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!user || !allowed(user, ['admin', 'super_admin', 'prodi'])) {
+      if (!user || !allowed(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan'])) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+        return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
       }
 
       const formData = await request.formData();

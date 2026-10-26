@@ -104,7 +104,7 @@ export function isSuperAdminOrAdmin(user: { role: UserRole; roles?: UserRole[] }
 export function canAccessAllProdi(user: UserPayload | null | undefined): boolean {
   if (!user) return false;
   if (user.isGlobalScope) return true;
-  return hasRole(user, ['super_admin', 'admin']);
+  return hasRole(user, ['super_admin', 'admin', 'kemahasiswaan', 'wadir1', 'wadir2', 'wadir3', 'direktur']);
 }
 
 export const ROLE_LABELS: Record<UserRole, string> = {

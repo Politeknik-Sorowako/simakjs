@@ -95,7 +95,7 @@ export default function KetidakhadiranKompensasi() {
     setSearchParams({ tab: key }, { replace: true });
   };
 
-  const canManage = () => auth.hasRole(['admin', 'super_admin', 'prodi']);
+  const canManage = () => auth.hasRole(['admin', 'super_admin', 'prodi', 'kemahasiswaan', 'wadir3']);
   const activeTab = () => tab();
 
   return (

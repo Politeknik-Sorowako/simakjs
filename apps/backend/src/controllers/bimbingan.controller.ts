@@ -41,6 +41,10 @@ export class BimbinganController {
       return { viewerRole: 'mahasiswa' };
     }
 
+    if (hasRole(user, ['admin', 'prodi', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
+      return { viewerRole: 'staff' };
+    }
+
     if (hasRole(user, ['dosen'])) {
       const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
       const isPa = myDosenId !== null && owner.dosenId === myDosenId;
@@ -53,10 +57,6 @@ export class BimbinganController {
           return { error: 'Akses ditolak. Dosen PA tidak cocok.', status: 403 };
         }
       }
-      return { viewerRole: 'staff' };
-    }
-
-    if (hasRole(user, ['admin', 'prodi', 'super_admin'])) {
       return { viewerRole: 'staff' };
     }
 
@@ -82,23 +82,37 @@ export class BimbinganController {
       return { error: 'ID Mahasiswa tidak valid.' };
     }
 
-    // RBAC check
-    if (hasRole(user, ['mahasiswa'])) {
-      const myMhsId = await BimbinganController.getMahasiswaIdByEmail(user.email);
-      if (!myMhsId || myMhsId !== targetMhsId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Anda hanya dapat mengakses bimbingan Anda sendiri.' };
-      }
-    } else if (hasRole(user, ['dosen'])) {
-      const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
-      const [mhs] = await db
-        .select({ dosenPaId: mahasiswa.dosenPaId })
-        .from(mahasiswa)
-        .where(eq(mahasiswa.id, targetMhsId));
+    // RBAC check: Jika peran staf institusional/prodi, lewati validasi Dosen PA
+    const isElevatedStaff = hasRole(user, [
+      'admin',
+      'super_admin',
+      'prodi',
+      'kaprodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
 
-      if (!myDosenId || !mhs || mhs.dosenPaId !== myDosenId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Dosen PA tidak cocok.' };
+    if (!isElevatedStaff) {
+      if (hasRole(user, ['mahasiswa'])) {
+        const myMhsId = await BimbinganController.getMahasiswaIdByEmail(user.email);
+        if (!myMhsId || myMhsId !== targetMhsId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Anda hanya dapat mengakses bimbingan Anda sendiri.' };
+        }
+      } else if (hasRole(user, ['dosen'])) {
+        const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
+        const [mhs] = await db
+          .select({ dosenPaId: mahasiswa.dosenPaId })
+          .from(mahasiswa)
+          .where(eq(mahasiswa.id, targetMhsId));
+
+        if (!myDosenId || !mhs || mhs.dosenPaId !== myDosenId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Dosen PA tidak cocok.' };
+        }
       }
     }
 
@@ -130,7 +144,7 @@ export class BimbinganController {
       set.status = 400;
       return { error: 'ID Mahasiswa tidak valid.' };
     }
-    let senderRole: 'mahasiswa' | 'dosen' | 'admin' | 'prodi' = 'mahasiswa';
+    let senderRole: 'mahasiswa' | 'dosen' | 'admin' | 'prodi' = 'admin';
 
     // RBAC check
     if (hasRole(user, ['mahasiswa'])) {
@@ -140,6 +154,10 @@ export class BimbinganController {
         return { error: 'Akses ditolak. Anda hanya dapat mengirim pesan ke bimbingan Anda sendiri.' };
       }
       senderRole = 'mahasiswa';
+    } else if (hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
+      senderRole = 'admin';
+    } else if (hasRole(user, ['prodi', 'kaprodi'])) {
+      senderRole = 'prodi';
     } else if (hasRole(user, ['dosen'])) {
       const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
       const [mhs] = await db
@@ -152,10 +170,6 @@ export class BimbinganController {
         return { error: 'Akses ditolak. Dosen PA tidak cocok.' };
       }
       senderRole = 'dosen';
-    } else if (hasRole(user, ['admin'])) {
-      senderRole = 'admin';
-    } else if (hasRole(user, ['prodi'])) {
-      senderRole = 'prodi';
     }
 
     try {
@@ -200,22 +214,36 @@ export class BimbinganController {
       return { error: 'ID Mahasiswa tidak valid.' };
     }
 
-    // Otorisasi: mahasiswa hanya bimbingannya sendiri, dosen hanya binaannya.
-    if (hasRole(user, ['mahasiswa'])) {
-      const myMhsId = await BimbinganController.getMahasiswaIdByEmail(user.email);
-      if (!myMhsId || myMhsId !== targetMhsId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Anda hanya dapat melampirkan pada bimbingan Anda sendiri.' };
-      }
-    } else if (hasRole(user, ['dosen'])) {
-      const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
-      const [mhs] = await db
-        .select({ dosenPaId: mahasiswa.dosenPaId })
-        .from(mahasiswa)
-        .where(eq(mahasiswa.id, targetMhsId));
-      if (!myDosenId || !mhs || mhs.dosenPaId !== myDosenId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Dosen PA tidak cocok.' };
+    // Otorisasi: mahasiswa hanya bimbingannya sendiri, dosen hanya binaannya, staf elevated bebas.
+    const isElevatedStaff = hasRole(user, [
+      'admin',
+      'super_admin',
+      'prodi',
+      'kaprodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
+
+    if (!isElevatedStaff) {
+      if (hasRole(user, ['mahasiswa'])) {
+        const myMhsId = await BimbinganController.getMahasiswaIdByEmail(user.email);
+        if (!myMhsId || myMhsId !== targetMhsId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Anda hanya dapat melampirkan pada bimbingan Anda sendiri.' };
+        }
+      } else if (hasRole(user, ['dosen'])) {
+        const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
+        const [mhs] = await db
+          .select({ dosenPaId: mahasiswa.dosenPaId })
+          .from(mahasiswa)
+          .where(eq(mahasiswa.id, targetMhsId));
+        if (!myDosenId || !mhs || mhs.dosenPaId !== myDosenId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Dosen PA tidak cocok.' };
+        }
       }
     }
 
@@ -438,19 +466,36 @@ export class BimbinganController {
       return { error: 'ID Mahasiswa tidak valid.' };
     }
 
-    // RBAC check: mahasiswa hanya melihat data sendiri; dosen hanya untuk binaannya (Dosen PA).
-    if (hasRole(user, ['mahasiswa'])) {
-      const myMhsId = await BimbinganController.getMahasiswaIdByEmail(user.email);
-      if (!myMhsId || myMhsId !== mhsId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Anda hanya dapat mengakses data akademik Anda sendiri.' };
-      }
-    } else if (hasRole(user, ['dosen'])) {
-      const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
-      const [mhs] = await db.select({ dosenPaId: mahasiswa.dosenPaId }).from(mahasiswa).where(eq(mahasiswa.id, mhsId));
-      if (!myDosenId || !mhs || mhs.dosenPaId !== myDosenId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Anda bukan Dosen PA mahasiswa ini.' };
+    // RBAC check: mahasiswa hanya melihat data sendiri; dosen hanya untuk binaannya (Dosen PA); staf elevated bebas.
+    const isElevatedStaff = hasRole(user, [
+      'admin',
+      'super_admin',
+      'prodi',
+      'kaprodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
+
+    if (!isElevatedStaff) {
+      if (hasRole(user, ['mahasiswa'])) {
+        const myMhsId = await BimbinganController.getMahasiswaIdByEmail(user.email);
+        if (!myMhsId || myMhsId !== mhsId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Anda hanya dapat mengakses data akademik Anda sendiri.' };
+        }
+      } else if (hasRole(user, ['dosen'])) {
+        const myDosenId = await BimbinganController.getDosenIdByEmail(user.email);
+        const [mhs] = await db
+          .select({ dosenPaId: mahasiswa.dosenPaId })
+          .from(mahasiswa)
+          .where(eq(mahasiswa.id, mhsId));
+        if (!myDosenId || !mhs || mhs.dosenPaId !== myDosenId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Anda bukan Dosen PA mahasiswa ini.' };
+        }
       }
     }
 
@@ -810,7 +855,7 @@ export class BimbinganController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
