@@ -1,4 +1,4 @@
--- Migration: 0100_unique_tagihan_mahasiswa_periode
+-- Migration: 0101_unique_tagihan_mahasiswa_periode
 -- Tujuan:
 -- 1. Bersihkan record duplikat lama pada tabel tagihan (pertahankan 1 record dengan nominal_terbayar > 0 atau ID terkecil).
 -- 2. Tambahkan unique constraint / unique index pada (mahasiswa_id, periode_id) agar tidak terjadi race-condition double billing.

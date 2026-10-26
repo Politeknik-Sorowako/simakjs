@@ -47,6 +47,7 @@ import { nilaiPraktikRoutes } from './routes/nilai-praktik.routes';
 import { notificationRoutes } from './routes/notification.routes';
 import { obeReportRoutes } from './routes/obe-report.routes';
 import { pasalPelanggaranRoutes } from './routes/pasal-pelanggaran.routes';
+import { financeRoutes, paymentRoutes } from './routes/payment.routes';
 import { pddiktiRoutes } from './routes/pddikti.routes';
 import { pelanggaranRoutes } from './routes/pelanggaran.routes';
 import { pelanggaranTindakLanjutRoutes } from './routes/pelanggaran-tindak-lanjut.routes';
@@ -77,7 +78,7 @@ const isDevelopment = process.env.NODE_ENV === 'development';
 
 // Endpoint background (polling/health/public) tidak boleh memperpanjang sesi idle.
 // Client dapat meng-opt-out eksplisit lewat header X-Background: 1 untuk endpoint polling lain.
-const NO_SLIDE_PATHS = ['/notifications', '/system/version', '/system/health', '/system/changelog'];
+const NO_SLIDE_PATHS = ['/notifications', '/system/version', '/system/health', '/system/changelog', '/payments/orders'];
 
 function isNoSlideRequest(path: string, headers: Record<string, string | undefined>): boolean {
   if (headers['x-background'] === '1') return true;
@@ -97,6 +98,7 @@ const PUBLIC_NO_SESSION_PATHS = [
   '/rombel/enroll',
   '/rombel-praktikum/public',
   '/document-signatures/verify',
+  '/payments/webhook',
 ];
 
 function isPublicNoSessionPath(path: string): boolean {
@@ -523,6 +525,8 @@ export const app = new Elysia()
   .use(documentSignaturePublicRoutes)
   .use(documentSignatureRoutes)
   .use(mahasiswaKeluarRoutes)
+  .use(paymentRoutes)
+  .use(financeRoutes)
   .use(auditRoutes);
 
 export type App = typeof app;

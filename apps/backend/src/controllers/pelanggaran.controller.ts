@@ -30,9 +30,9 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi', 'instruktur', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'dosen', 'prodi', 'instruktur', 'super_admin', 'kemahasiswaan', 'wadir3'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin, Dosen, Prodi, atau Instruktur.' };
+      return { error: 'Akses ditolak. Hanya Admin, Dosen, Prodi, Instruktur, Kemahasiswaan, atau Wadir 3.' };
     }
 
     try {
@@ -68,26 +68,40 @@ export class PelanggaranController {
       return { error: 'ID Mahasiswa tidak valid.' };
     }
 
-    // RBAC check
-    if (hasRole(user, ['mahasiswa'])) {
-      const myMhsId = await PelanggaranController.getMahasiswaIdByEmail(user.email);
-      if (!myMhsId || myMhsId !== targetMhsId) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Anda hanya dapat melihat riwayat kedisiplinan Anda sendiri.' };
-      }
-    } else if (hasRole(user, ['dosen'])) {
-      const [mhs] = await db
-        .select({ dosenPaId: mahasiswa.dosenPaId })
-        .from(mahasiswa)
-        .where(eq(mahasiswa.id, targetMhsId));
-      if (!mhs) {
-        set.status = 404;
-        return { error: 'Mahasiswa tidak ditemukan.' };
-      }
-      const [dsn] = await db.select({ id: dosen.id }).from(dosen).where(eq(dosen.email, user.email));
-      if (!dsn || mhs.dosenPaId !== dsn.id) {
-        set.status = 403;
-        return { error: 'Akses ditolak. Anda bukan Dosen PA mahasiswa ini.' };
+    // RBAC check: Jika memiliki peran staf/pimpinan institusi atau prodi, izinkan akses langsung
+    const isElevatedStaff = hasRole(user, [
+      'admin',
+      'super_admin',
+      'prodi',
+      'kaprodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
+
+    if (!isElevatedStaff) {
+      if (hasRole(user, ['mahasiswa'])) {
+        const myMhsId = await PelanggaranController.getMahasiswaIdByEmail(user.email);
+        if (!myMhsId || myMhsId !== targetMhsId) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Anda hanya dapat melihat riwayat kedisiplinan Anda sendiri.' };
+        }
+      } else if (hasRole(user, ['dosen'])) {
+        const [mhs] = await db
+          .select({ dosenPaId: mahasiswa.dosenPaId })
+          .from(mahasiswa)
+          .where(eq(mahasiswa.id, targetMhsId));
+        if (!mhs) {
+          set.status = 404;
+          return { error: 'Mahasiswa tidak ditemukan.' };
+        }
+        const [dsn] = await db.select({ id: dosen.id }).from(dosen).where(eq(dosen.email, user.email));
+        if (!dsn || mhs.dosenPaId !== dsn.id) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Anda bukan Dosen PA mahasiswa ini.' };
+        }
       }
     }
 
@@ -107,7 +121,19 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi', 'instruktur', 'super_admin'])) {
+    if (
+      !hasRole(user, [
+        'admin',
+        'dosen',
+        'prodi',
+        'instruktur',
+        'super_admin',
+        'kemahasiswaan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -134,7 +160,19 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi', 'instruktur', 'super_admin'])) {
+    if (
+      !hasRole(user, [
+        'admin',
+        'dosen',
+        'prodi',
+        'instruktur',
+        'super_admin',
+        'kemahasiswaan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -145,7 +183,7 @@ export class PelanggaranController {
       const predikat = query?.predikat;
       const programStudiId = query?.programStudiId ? parseInt(query.programStudiId, 10) : undefined;
 
-      // Scoping prodi: admin/super_admin (global) bebas; dosen/instruktur/prodi
+      // Scoping prodi: admin/super_admin/kemahasiswaan/wadir (global) bebas; dosen/instruktur/prodi
       // dibatasi ke prodi yang menjadi scope-nya sendiri.
       let scopedProdiIds: number[] | null = await ProdiScopeService.getUserAccessibleProdiIds(user);
       if (scopedProdiIds !== null) {
@@ -182,7 +220,19 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi', 'instruktur', 'super_admin'])) {
+    if (
+      !hasRole(user, [
+        'admin',
+        'dosen',
+        'prodi',
+        'instruktur',
+        'super_admin',
+        'kemahasiswaan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -209,7 +259,7 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -230,9 +280,9 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin.' };
+      return { error: 'Akses ditolak. Hanya Admin atau Kemahasiswaan.' };
     }
     try {
       const id = parseInt(params.id);
@@ -256,9 +306,9 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'super_admin', 'kemahasiswaan'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
     }
     try {
       const id = parseInt(params.id);
@@ -286,9 +336,9 @@ export class PelanggaranController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'super_admin', 'kemahasiswaan'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
     }
 
     try {

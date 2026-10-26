@@ -12,15 +12,13 @@ import { hasRole } from '../utils/role';
 import { AuthContext, UserPayload, UserRole } from '../utils/types';
 
 /** Role yang boleh membuat/menjalankan aktivitas MBKM (selalu dalam prodi scope masing-masing). */
-const MANAGER_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan'];
-const APPROVER_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan'];
+const MANAGER_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'wadir3'];
+const APPROVER_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'wadir3'];
 const READER_ROLES: UserRole[] = [...APPROVER_ROLES, 'dosen', 'mahasiswa'];
 /**
- * Role yang boleh memaksa status di luar alur normal. Sengaja TIDAK memuat
- * `kemahasiswaan`: unit kemahasiswaan bekerja pada data mahasiswa/magang,
- * sedangkan koreksi status persetujuan adalah keputusan akademik bertanda tangan.
+ * Role yang boleh memaksa status di luar alur normal.
  */
-const OVERRIDE_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi'];
+const OVERRIDE_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi', 'wadir3'];
 
 export class AktivitasMbkmController {
   private static async getMahasiswaIdByEmail(email: string): Promise<number | null> {

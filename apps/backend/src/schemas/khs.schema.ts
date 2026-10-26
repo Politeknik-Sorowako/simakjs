@@ -538,3 +538,32 @@ export const getRincianKomponenSchema = {
     }),
   },
 };
+
+export const getLaporanIpkSchema = {
+  detail: {
+    tags: ['KHS & Transkrip'],
+    summary: 'Laporan Perolehan IP Semester & IPK Mahasiswa per Periode',
+    description:
+      'Mengambil laporan rekapitulasi IP Semester (IPS) dan IP Kumulatif (IPK) setiap mahasiswa per periode semester, dilengkapi filter prodi, sorting multi-kolom, dan statistik distribusi nilai.',
+  },
+  query: t.Object({
+    periodeId: t.String(),
+    programStudiId: t.Optional(t.String()),
+    angkatan: t.Optional(t.String()),
+    search: t.Optional(t.String()),
+    sortBy: t.Optional(
+      t.Union([
+        t.Literal('ips'),
+        t.Literal('ipk'),
+        t.Literal('nim'),
+        t.Literal('nama'),
+        t.Literal('sksSemester'),
+        t.Literal('sksKumulatif'),
+      ]),
+    ),
+    sortOrder: t.Optional(t.Union([t.Literal('asc'), t.Literal('desc')])),
+    page: t.Optional(t.String()),
+    limit: t.Optional(t.String()),
+    exportAll: t.Optional(t.String()),
+  }),
+};

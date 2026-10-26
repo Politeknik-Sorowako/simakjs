@@ -4194,3 +4194,57 @@ export const tugasAkhirNilaiDetailRelations = relations(tugasAkhirNilaiDetail, (
     references: [tugasAkhirRubrikKriteria.id],
   }),
 }));
+
+// UNIFIED ONLINE & MANUAL PAYMENT ORDERS (UKT & PMB)
+export const paymentOrders = pgTable('payment_orders', {
+  id: serial('id').primaryKey(),
+  orderId: varchar('order_id', { length: 60 }).notNull().unique(),
+  kategori: varchar('kategori', { length: 30 }).notNull(), // 'ukt', 'pmb_pendaftaran', 'pmb_daftar_ulang'
+  tagihanId: integer('tagihan_id').references(() => tagihan.id, { onDelete: 'cascade' }),
+  terminKe: integer('termin_ke'),
+  applicationId: integer('application_id').references(() => applications.id, { onDelete: 'cascade' }),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  mahasiswaId: integer('mahasiswa_id').references(() => mahasiswa.id, { onDelete: 'set null' }),
+  nominal: integer('nominal').notNull(),
+  metodePembayaran: varchar('metode_pembayaran', { length: 30 }).notNull(), // 'qris', 'va', 'transfer_manual', 'kasir'
+  channelKode: varchar('channel_kode', { length: 50 }), // 'gopay', 'bca', 'bni', 'bri', 'mandiri', 'manual'
+  status: varchar('status', { length: 30 }).default('pending').notNull(), // 'pending', 'paid', 'expired', 'failed', 'rejected'
+  qrString: text('qr_string'),
+  vaNumber: varchar('va_number', { length: 60 }),
+  buktiBayarUrl: text('bukti_bayar_url'),
+  catatanPembayar: text('catatan_pembayar'),
+  verifiedBy: integer('verified_by').references(() => users.id, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at'),
+  catatanVerifikasi: text('catatan_verifikasi'),
+  gatewayRef: varchar('gateway_ref', { length: 100 }),
+  paidAt: timestamp('paid_at'),
+  expiredAt: timestamp('expired_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at')
+    .defaultNow()
+    .notNull()
+    .$onUpdate(() => new Date()),
+});
+
+export const paymentOrdersRelations = relations(paymentOrders, ({ one }) => ({
+  tagihan: one(tagihan, {
+    fields: [paymentOrders.tagihanId],
+    references: [tagihan.id],
+  }),
+  application: one(applications, {
+    fields: [paymentOrders.applicationId],
+    references: [applications.id],
+  }),
+  mahasiswa: one(mahasiswa, {
+    fields: [paymentOrders.mahasiswaId],
+    references: [mahasiswa.id],
+  }),
+  user: one(users, {
+    fields: [paymentOrders.userId],
+    references: [users.id],
+  }),
+  verifier: one(users, {
+    fields: [paymentOrders.verifiedBy],
+    references: [users.id],
+  }),
+}));

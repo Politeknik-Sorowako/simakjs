@@ -11,7 +11,7 @@ import { canAccessAllProdi, hasRole } from '../utils/role';
 import { AuthContext, UserPayload, UserRole } from '../utils/types';
 
 /** Role staf yang boleh memverifikasi / mengelola rekaman kegiatan SKPI. */
-const STAFF_VERIFIER_ROLES: UserRole[] = ['super_admin', 'admin', 'prodi', 'kaprodi', 'kemahasiswaan'];
+const STAFF_VERIFIER_ROLES: UserRole[] = ['super_admin', 'admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'wadir3'];
 
 /** Body pencabutan tanda tangan SKPI massal. */
 interface BulkRevokeDokumenBody {
