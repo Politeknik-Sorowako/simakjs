@@ -130,6 +130,30 @@ export const tagihanController = {
     });
   },
 
+  async cleanupDuplicates(
+    periodeId?: string,
+  ): Promise<{ message: string; cleanedCount: number; affectedMahasiswaCount: number }> {
+    return fetchApi<{ message: string; cleanedCount: number; affectedMahasiswaCount: number }>(
+      '/tagihan/cleanup-duplicates',
+      {
+        method: 'POST',
+        body: JSON.stringify({ periodeId }),
+      },
+    );
+  },
+
+  async batchDelete(
+    tagihanIds: number[],
+  ): Promise<{ message: string; deletedCount: number; rejectedCount: number; rejectedIds: number[] }> {
+    return fetchApi<{ message: string; deletedCount: number; rejectedCount: number; rejectedIds: number[] }>(
+      '/tagihan/batch-delete',
+      {
+        method: 'POST',
+        body: JSON.stringify({ tagihanIds }),
+      },
+    );
+  },
+
   async bayar(
     id: number,
     nominalBayar?: number,

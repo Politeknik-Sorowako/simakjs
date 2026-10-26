@@ -254,24 +254,30 @@ export const dosenPengajarKelas = pgTable('dosen_pengajar_kelas', {
     .$onUpdate(() => new Date()),
 });
 
-export const tagihan = pgTable('tagihan', {
-  id: serial('id').primaryKey(),
-  mahasiswaId: integer('mahasiswa_id')
-    .notNull()
-    .references(() => mahasiswa.id, { onDelete: 'cascade' }),
-  periodeId: varchar('periode_id', { length: 5 })
-    .notNull()
-    .references(() => periodeAkademik.id, { onDelete: 'restrict' }),
-  nominal: integer('nominal').notNull(),
-  nominalTerbayar: integer('nominal_terbayar').default(0).notNull(),
-  status: tagihanStatusEnum('status').notNull().default('belum_bayar'),
-  tanggalBayar: timestamp('tanggal_bayar'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at')
-    .defaultNow()
-    .notNull()
-    .$onUpdate(() => new Date()),
-});
+export const tagihan = pgTable(
+  'tagihan',
+  {
+    id: serial('id').primaryKey(),
+    mahasiswaId: integer('mahasiswa_id')
+      .notNull()
+      .references(() => mahasiswa.id, { onDelete: 'cascade' }),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'restrict' }),
+    nominal: integer('nominal').notNull(),
+    nominalTerbayar: integer('nominal_terbayar').default(0).notNull(),
+    status: tagihanStatusEnum('status').notNull().default('belum_bayar'),
+    tanggalBayar: timestamp('tanggal_bayar'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    unq: unique('tagihan_mahasiswa_periode_unique_idx').on(t.mahasiswaId, t.periodeId),
+  }),
+);
 
 export const krs = pgTable(
   'krs',

@@ -2,7 +2,9 @@ import { Elysia } from 'elysia';
 import { TagihanController } from '../controllers/tagihan.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
+  batchDeleteTagihanSchema,
   bayarTagihanSchema,
+  cleanupDuplicatesSchema,
   createTarifSchema,
   deleteTarifSchema,
   generateTagihanSchema,
@@ -22,6 +24,8 @@ export const tagihanRoutes = new Elysia({ prefix: '/tagihan' })
   .get('/stats', TagihanController.getStats, getStatsTagihanSchema)
   .get('/', TagihanController.getAll, getTagihanSchema)
   .post('/generate', TagihanController.generate, generateTagihanSchema)
+  .post('/cleanup-duplicates', TagihanController.cleanupDuplicates, cleanupDuplicatesSchema)
+  .post('/batch-delete', TagihanController.batchDelete, batchDeleteTagihanSchema)
   .post('/:id/bayar', TagihanController.bayar, bayarTagihanSchema)
   .put('/:id', TagihanController.updateNominal, updateNominalSchema)
   .get('/overdue', TagihanController.getOverdue, getOverdueTagihanSchema)

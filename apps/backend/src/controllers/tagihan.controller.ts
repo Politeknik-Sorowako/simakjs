@@ -71,6 +71,55 @@ export class TagihanController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async cleanupDuplicates({ body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['admin', 'keuangan'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+    try {
+      const result = await TagihanService.cleanupDuplicates(body?.periodeId);
+      return {
+        message: `Berhasil membersihkan ${result.cleanedCount} tagihan ganda untuk ${result.affectedMahasiswaCount} mahasiswa`,
+        cleanedCount: result.cleanedCount,
+        affectedMahasiswaCount: result.affectedMahasiswaCount,
+      };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membersihkan tagihan duplikat' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async batchDelete({ body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['admin', 'keuangan'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+    try {
+      const result = await TagihanService.batchDelete(body.tagihanIds);
+      return {
+        message: `Berhasil membatalkan ${result.deletedCount} tagihan${result.rejectedCount > 0 ? ` (${result.rejectedCount} ditolak karena sudah ada pembayaran)` : ''}`,
+        deletedCount: result.deletedCount,
+        rejectedCount: result.rejectedCount,
+        rejectedIds: result.rejectedIds,
+      };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membatalkan tagihan terpilih' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async updateNominal({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {
