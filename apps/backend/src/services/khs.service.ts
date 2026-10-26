@@ -397,6 +397,67 @@ export class KhsService {
       },
     }));
 
+    // Hitung ringkasan per semester (riwayatSemester) untuk grafik tren IP semester & IPK
+    // Ambil semua periodeId unik yang ada di filteredList secara kronologis
+    const uniquePeriodeIds = Array.from(semesterCache.keys()).sort();
+    const periodeMetaList =
+      uniquePeriodeIds.length > 0
+        ? await db
+            .select({ id: periodeAkademik.id, nama: periodeAkademik.nama })
+            .from(periodeAkademik)
+            .where(inArray(periodeAkademik.id, uniquePeriodeIds))
+        : [];
+    const periodeNameMap = new Map<string, string>();
+    for (const p of periodeMetaList) {
+      periodeNameMap.set(p.id, p.nama);
+    }
+
+    let runningCumulativeSks = 0;
+    let runningCumulativeWeightedPoints = 0;
+    const riwayatSemester: Array<{
+      periodeId: string;
+      namaPeriode: string;
+      semester: number | null;
+      sksSemester: number;
+      ips: number;
+      sksKumulatif: number;
+      ipk: number;
+    }> = [];
+
+    for (const pId of uniquePeriodeIds) {
+      const itemsInPeriod = filteredList.filter((item) => item.periodeId === pId);
+      let sksSemester = 0;
+      let weightedPointsSemester = 0;
+
+      for (const item of itemsInPeriod) {
+        if (!item.useInGpa) continue;
+        const sks = item.mataKuliah.sksTotal;
+        const index = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
+        if (index !== null) {
+          sksSemester += sks;
+          weightedPointsSemester += index * sks;
+          runningCumulativeSks += sks;
+          runningCumulativeWeightedPoints += index * sks;
+        }
+      }
+
+      const ips = sksSemester > 0 ? parseFloat((weightedPointsSemester / sksSemester).toFixed(2)) : 0.0;
+      const currentCumulativeIpk =
+        runningCumulativeSks > 0
+          ? parseFloat((runningCumulativeWeightedPoints / runningCumulativeSks).toFixed(2))
+          : 0.0;
+
+      riwayatSemester.push({
+        periodeId: pId,
+        namaPeriode: periodeNameMap.get(pId) || pId,
+        semester: semesterCache.get(pId) ?? null,
+        sksSemester,
+        ips,
+        sksKumulatif: runningCumulativeSks,
+        ipk: currentCumulativeIpk,
+      });
+    }
+
     return {
       mahasiswa: mhsDetail
         ? {
@@ -407,6 +468,7 @@ export class KhsService {
           }
         : undefined,
       transkripList: formattedList,
+      riwayatSemester,
       totalSksLulus: totalSks,
       ipk,
       predikatKelulusan,
