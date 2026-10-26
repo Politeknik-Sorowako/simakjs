@@ -1,8 +1,9 @@
 import { KhsService } from '../services/khs.service';
 import { MahasiswaService } from '../services/mahasiswa.service';
 import { PelanggaranService } from '../services/pelanggaran.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { SystemParameterService } from '../services/system-parameter.service';
-import { hasRole } from '../utils/role';
+import { canAccessAllProdi, hasRole } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
 export class KhsController {
@@ -174,7 +175,7 @@ export class KhsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'instruktur'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'instruktur', 'super_admin', 'kemahasiswaan', 'wadir3'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -201,7 +202,7 @@ export class KhsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'instruktur'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'dosen', 'instruktur', 'super_admin', 'kemahasiswaan', 'wadir3'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -623,6 +624,86 @@ export class KhsController {
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal mengambil detail nilai mata kuliah.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getLaporanIpk({ query, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu.' };
+    }
+    if (
+      !hasRole(user, [
+        'admin',
+        'super_admin',
+        'prodi',
+        'kaprodi',
+        'dosen',
+        'kemahasiswaan',
+        'wadir1',
+        'wadir2',
+        'wadir3',
+        'direktur',
+      ])
+    ) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const q = (query || {}) as Record<string, string | undefined>;
+    const periodeId = q.periodeId;
+    if (!periodeId) {
+      set.status = 400;
+      return { error: 'Periode akademik wajib diisi.' };
+    }
+
+    const requestedProdiId = q.programStudiId ? parseInt(q.programStudiId, 10) : undefined;
+    let allowedProdiIds: number[] | undefined;
+
+    // Scoping prodi jika bukan pemegang akses global
+    if (!canAccessAllProdi(user)) {
+      const userProdis = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (userProdis !== null) {
+        if (requestedProdiId) {
+          if (!userProdis.includes(requestedProdiId)) {
+            set.status = 403;
+            return { error: 'Akses ditolak ke program studi tersebut.' };
+          }
+          allowedProdiIds = [requestedProdiId];
+        } else {
+          allowedProdiIds = userProdis;
+        }
+      } else if (requestedProdiId) {
+        allowedProdiIds = [requestedProdiId];
+      }
+    } else if (requestedProdiId) {
+      allowedProdiIds = [requestedProdiId];
+    }
+
+    const page = q.page ? parseInt(q.page, 10) : 1;
+    const limit = q.limit ? parseInt(q.limit, 10) : 20;
+    const exportAll = q.exportAll === 'true';
+    const sortBy = q.sortBy as 'ips' | 'ipk' | 'nim' | 'nama' | 'sksSemester' | 'sksKumulatif' | undefined;
+    const sortOrder = q.sortOrder as 'asc' | 'desc' | undefined;
+
+    try {
+      return await KhsService.getLaporanIpk({
+        periodeId,
+        programStudiId: requestedProdiId,
+        programStudiIds: allowedProdiIds,
+        angkatan: q.angkatan,
+        search: q.search,
+        sortBy,
+        sortOrder,
+        page,
+        limit,
+        exportAll,
+      });
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal memuat laporan IP semester dan IPK.' };
     }
   }
 }

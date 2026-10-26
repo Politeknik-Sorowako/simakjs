@@ -67,7 +67,19 @@ export class PresensiController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen'])) {
+      if (
+        !hasRole(user, [
+          'admin',
+          'super_admin',
+          'prodi',
+          'kaprodi',
+          'dosen',
+          'kemahasiswaan',
+          'wadir3',
+          'wadir1',
+          'direktur',
+        ])
+      ) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -105,7 +117,19 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen'])) {
+    if (
+      !hasRole(user, [
+        'admin',
+        'super_admin',
+        'prodi',
+        'kaprodi',
+        'dosen',
+        'kemahasiswaan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -119,9 +143,22 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Unauthorized' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'mahasiswa'])) {
+    if (
+      !hasRole(user, [
+        'admin',
+        'super_admin',
+        'prodi',
+        'kaprodi',
+        'dosen',
+        'mahasiswa',
+        'kemahasiswaan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin/Admin Prodi/Kaprodi/Dosen/Mahasiswa.' };
+      return { error: 'Akses ditolak.' };
     }
     const targetMhsId = parseInt(params.mahasiswaId);
     if (isNaN(targetMhsId)) {
@@ -129,8 +166,20 @@ export class PresensiController {
       return { error: 'ID Mahasiswa tidak valid.' };
     }
 
-    // Dosen hanya boleh melihat detail kompensasi mahasiswa binaannya (Dosen PA).
-    if (hasRole(user, ['dosen'])) {
+    const isElevatedStaff = hasRole(user, [
+      'admin',
+      'super_admin',
+      'prodi',
+      'kaprodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
+
+    // Dosen hanya boleh melihat detail kompensasi mahasiswa binaannya (Dosen PA) jika bukan elevated staff.
+    if (!isElevatedStaff && hasRole(user, ['dosen'])) {
       const [mhs] = await db
         .select({ dosenPaId: mahasiswa.dosenPaId })
         .from(mahasiswa)
@@ -244,7 +293,19 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi', 'instruktur', 'super_admin'])) {
+    if (
+      !hasRole(user, [
+        'admin',
+        'dosen',
+        'prodi',
+        'instruktur',
+        'super_admin',
+        'kemahasiswaan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -261,11 +322,11 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
     }
-    if (!hasRole(user, ['admin', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
       await ProdiScopeService.assertMahasiswaInScope(user, [Number(body.mahasiswaId)]);
     }
     const payload = {
@@ -284,13 +345,13 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
     }
     try {
       const id = parseInt(params.id);
-      if (!hasRole(user, ['admin', 'super_admin'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
         const [pay] = await db
           .select({ mahasiswaId: kompensasiBayar.mahasiswaId })
           .from(kompensasiBayar)
@@ -320,9 +381,9 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'keuangan'])) {
+    if (!hasRole(user, ['admin', 'prodi', 'keuangan', 'kemahasiswaan'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin/Admin Prodi/Keuangan.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Keuangan, atau Kemahasiswaan.' };
     }
 
     const formData = await request.formData();
@@ -345,7 +406,9 @@ export class PresensiController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi'])) {
+      if (
+        !hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])
+      ) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -361,7 +424,7 @@ export class PresensiController {
         sortBy: typeof q.sortBy === 'string' ? q.sortBy : undefined,
         sortOrder: typeof q.sortOrder === 'string' ? q.sortOrder : undefined,
       };
-      if (hasRole(user, ['admin', 'super_admin'])) {
+      if (hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
         params.prodiIds = params.prodiId ? [params.prodiId] : undefined;
       } else {
         const scoped = (await ProdiScopeService.getUserAccessibleProdiIds(user)) || undefined;

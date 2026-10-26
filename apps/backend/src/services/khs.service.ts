@@ -1305,4 +1305,285 @@ export class KhsService {
       attempts,
     };
   }
+
+  /**
+   * Laporan Perolehan IP Semester & IPK Tiap Mahasiswa Tiap Periode Semester.
+   * Agregasi SQL efisien per mahasiswa dengan filter prodi, sorting multi-kolom,
+   * dan statistik ringkasan distribusi nilai.
+   */
+  static async getLaporanIpk(params: {
+    periodeId: string;
+    programStudiId?: number;
+    programStudiIds?: number[];
+    angkatan?: string;
+    search?: string;
+    sortBy?: 'ips' | 'ipk' | 'nim' | 'nama' | 'sksSemester' | 'sksKumulatif';
+    sortOrder?: 'asc' | 'desc';
+    page?: number;
+    limit?: number;
+    exportAll?: boolean;
+  }) {
+    const {
+      periodeId,
+      programStudiId,
+      programStudiIds,
+      angkatan,
+      search,
+      sortBy = 'ips',
+      sortOrder = 'desc',
+      page = 1,
+      limit = 20,
+      exportAll = false,
+    } = params;
+
+    // 1. Dapatkan daftar predikat kelulusan untuk mapping predikat berdasarkan IPK
+    const predikats = await db.select().from(skalaPredikatKelulusan);
+
+    // 2. Query mahasiswa yang relevan (memiliki KRS di periode tersebut atau terdaftar aktif)
+    // Filter prodi
+    const prodiConditions = [];
+    if (programStudiId) {
+      prodiConditions.push(eq(mahasiswa.programStudiId, programStudiId));
+    } else if (programStudiIds && programStudiIds.length > 0) {
+      prodiConditions.push(inArray(mahasiswa.programStudiId, programStudiIds));
+    }
+
+    if (angkatan) {
+      prodiConditions.push(eq(mahasiswa.angkatan, angkatan));
+    }
+
+    if (search) {
+      const s = `%${search.trim()}%`;
+      prodiConditions.push(or(ilike(mahasiswa.nim, s), ilike(mahasiswa.nama, s)));
+    }
+
+    // Hanya mahasiswa yang memiliki KRS disetujui pada periode ini
+    // (atau terdaftar dalam KRS periode ini)
+    const mhsWithKrsInPeriod = db
+      .selectDistinct({ mahasiswaId: krs.mahasiswaId })
+      .from(krs)
+      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .where(and(eq(kelasKuliah.periodeId, periodeId), eq(krs.isApproved, true)))
+      .as('mhs_krs_period');
+
+    const baseStudents = await db
+      .select({
+        id: mahasiswa.id,
+        nim: mahasiswa.nim,
+        nama: mahasiswa.nama,
+        angkatan: mahasiswa.angkatan,
+        programStudiId: mahasiswa.programStudiId,
+        programStudiNama: programStudi.nama,
+        programStudiKode: programStudi.kode,
+      })
+      .from(mahasiswa)
+      .innerJoin(programStudi, eq(mahasiswa.programStudiId, programStudi.id))
+      .innerJoin(mhsWithKrsInPeriod, eq(mahasiswa.id, mhsWithKrsInPeriod.mahasiswaId))
+      .where(and(...prodiConditions));
+
+    if (baseStudents.length === 0) {
+      return {
+        data: [],
+        pagination: {
+          page: 1,
+          limit: exportAll ? 0 : limit,
+          total: 0,
+          totalPages: 0,
+        },
+        summary: {
+          totalMahasiswa: 0,
+          rataRataIps: 0,
+          rataRataIpk: 0,
+          ipkTertinggi: 0,
+          ipkTerendah: 0,
+          distribusiIpk: {
+            sangatMemuaskan: 0,
+            memuaskan: 0,
+            cukup: 0,
+            kurang: 0,
+          },
+        },
+      };
+    }
+
+    const studentIds = baseStudents.map((s) => s.id);
+
+    // 3. Agregasi KRS Semester Terpilih: SKS & Mutu (hanya yang useInGpa = true dan isApproved = true)
+    const semesterKrsData = await db
+      .select({
+        mahasiswaId: krs.mahasiswaId,
+        totalSks:
+          sql<string>`COALESCE(SUM(CASE WHEN ${krs.useInGpa} = true THEN ${mataKuliah.sksTotal} ELSE 0 END), 0)`.as(
+            'total_sks',
+          ),
+        weightedPoints:
+          sql<string>`COALESCE(SUM(CASE WHEN ${krs.useInGpa} = true AND ${krs.nilaiIndeks} IS NOT NULL THEN CAST(${krs.nilaiIndeks} AS numeric) * ${mataKuliah.sksTotal} ELSE 0 END), 0)`.as(
+            'weighted_points',
+          ),
+      })
+      .from(krs)
+      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(and(inArray(krs.mahasiswaId, studentIds), eq(kelasKuliah.periodeId, periodeId), eq(krs.isApproved, true)))
+      .groupBy(krs.mahasiswaId);
+
+    const semMap = new Map<number, { sks: number; mutu: number }>();
+    for (const r of semesterKrsData) {
+      semMap.set(r.mahasiswaId, {
+        sks: parseInt(r.totalSks, 10) || 0,
+        mutu: parseFloat(r.weightedPoints) || 0,
+      });
+    }
+
+    // 4. Agregasi KRS Kumulatif (semua periode <= periodeId yang disetujui, useInGpa=true, nilaiIndeks not null)
+    const kumulatifKrsData = await db
+      .select({
+        mahasiswaId: krs.mahasiswaId,
+        totalSksKum: sql<string>`COALESCE(SUM(${mataKuliah.sksTotal}), 0)`.as('total_sks_kum'),
+        weightedPointsKum:
+          sql<string>`COALESCE(SUM(CAST(${krs.nilaiIndeks} AS numeric) * ${mataKuliah.sksTotal}), 0)`.as(
+            'weighted_points_kum',
+          ),
+      })
+      .from(krs)
+      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(
+        and(
+          inArray(krs.mahasiswaId, studentIds),
+          sql`${kelasKuliah.periodeId} <= ${periodeId}`,
+          eq(krs.isApproved, true),
+          eq(krs.useInGpa, true),
+          isNotNull(krs.nilaiIndeks),
+        ),
+      )
+      .groupBy(krs.mahasiswaId);
+
+    const kumMap = new Map<number, { sks: number; mutu: number }>();
+    for (const r of kumulatifKrsData) {
+      kumMap.set(r.mahasiswaId, {
+        sks: parseInt(r.totalSksKum, 10) || 0,
+        mutu: parseFloat(r.weightedPointsKum) || 0,
+      });
+    }
+
+    // 5. Hitung nomor semester secara batch
+    const angkatanMap = new Map(baseStudents.map((s) => [s.id, s.angkatan]));
+    const semesterMap = await this.hitungSemesterBatch(studentIds, periodeId, angkatanMap);
+
+    // 6. Satukan dan hitung IPS & IPK tiap mahasiswa
+    const resolvedData = baseStudents.map((s) => {
+      const sem = semMap.get(s.id) || { sks: 0, mutu: 0 };
+      const kum = kumMap.get(s.id) || { sks: 0, mutu: 0 };
+
+      const ips = sem.sks > 0 ? parseFloat((sem.mutu / sem.sks).toFixed(2)) : 0.0;
+      const ipk = kum.sks > 0 ? parseFloat((kum.mutu / kum.sks).toFixed(2)) : 0.0;
+
+      let predikat = '-';
+      for (const p of predikats) {
+        const min = parseFloat(p.ipkMin);
+        const max = parseFloat(p.ipkMax);
+        if (ipk >= min && ipk <= max) {
+          predikat = p.predikat;
+          break;
+        }
+      }
+
+      return {
+        mahasiswaId: s.id,
+        nim: s.nim,
+        nama: s.nama,
+        programStudiId: s.programStudiId,
+        programStudiNama: s.programStudiNama,
+        programStudiKode: s.programStudiKode,
+        angkatan: s.angkatan ? parseInt(s.angkatan, 10) : 0,
+        semester: semesterMap.get(s.id) ?? 1,
+        sksSemester: sem.sks,
+        ips,
+        sksKumulatif: kum.sks,
+        ipk,
+        predikat,
+      };
+    });
+
+    // 7. Pengurutan data (Sorting)
+    resolvedData.sort((a, b) => {
+      let comp = 0;
+      if (sortBy === 'ips') comp = a.ips - b.ips;
+      else if (sortBy === 'ipk') comp = a.ipk - b.ipk;
+      else if (sortBy === 'nim') comp = a.nim.localeCompare(b.nim);
+      else if (sortBy === 'nama') comp = a.nama.localeCompare(b.nama);
+      else if (sortBy === 'sksSemester') comp = a.sksSemester - b.sksSemester;
+      else if (sortBy === 'sksKumulatif') comp = a.sksKumulatif - b.sksKumulatif;
+      else comp = a.ips - b.ips;
+
+      if (comp === 0) {
+        // Fallback secondary sort ke NIM ascending
+        return a.nim.localeCompare(b.nim);
+      }
+      return sortOrder === 'asc' ? comp : -comp;
+    });
+
+    // 8. Statistik summary
+    const totalMahasiswa = resolvedData.length;
+    let sumIps = 0;
+    let sumIpk = 0;
+    let maxIpk = 0;
+    let minIpk = totalMahasiswa > 0 ? resolvedData[0].ipk : 0;
+    let sangatMemuaskan = 0;
+    let memuaskan = 0;
+    let cukup = 0;
+    let kurang = 0;
+
+    for (const d of resolvedData) {
+      sumIps += d.ips;
+      sumIpk += d.ipk;
+      if (d.ipk > maxIpk) maxIpk = d.ipk;
+      if (d.ipk < minIpk) minIpk = d.ipk;
+
+      if (d.ipk >= 3.5) sangatMemuaskan++;
+      else if (d.ipk >= 3.0) memuaskan++;
+      else if (d.ipk >= 2.5) cukup++;
+      else kurang++;
+    }
+
+    const rataRataIps = totalMahasiswa > 0 ? parseFloat((sumIps / totalMahasiswa).toFixed(2)) : 0;
+    const rataRataIpk = totalMahasiswa > 0 ? parseFloat((sumIpk / totalMahasiswa).toFixed(2)) : 0;
+
+    // 9. Paginasi
+    const total = resolvedData.length;
+    let paginatedData = resolvedData;
+    let totalPages = 1;
+
+    if (!exportAll) {
+      const pageNum = Math.max(1, page);
+      const limitNum = Math.max(1, limit);
+      totalPages = Math.ceil(total / limitNum);
+      const start = (pageNum - 1) * limitNum;
+      paginatedData = resolvedData.slice(start, start + limitNum);
+    }
+
+    return {
+      data: paginatedData,
+      pagination: {
+        page: exportAll ? 1 : page,
+        limit: exportAll ? total : limit,
+        total,
+        totalPages,
+      },
+      summary: {
+        totalMahasiswa,
+        rataRataIps,
+        rataRataIpk,
+        ipkTertinggi: maxIpk,
+        ipkTerendah: minIpk,
+        distribusiIpk: {
+          sangatMemuaskan,
+          memuaskan,
+          cukup,
+          kurang,
+        },
+      },
+    };
+  }
 }

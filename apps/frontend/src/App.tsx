@@ -107,6 +107,7 @@ const LaporanMahasiswaKeluar = lazy(() => import('./routes/reports/LaporanMahasi
 const LaporanPeringatan = lazy(() => import('./routes/reports/LaporanPeringatan'));
 const LaporanPresensiKelas = lazy(() => import('./routes/reports/LaporanPresensiKelas'));
 const LaporanRekapNilai = lazy(() => import('./routes/reports/LaporanRekapNilai'));
+const LaporanIpSemesterIpk = lazy(() => import('./routes/reports/LaporanIpSemesterIpk'));
 const LaporanYudisium = lazy(() => import('./routes/reports/LaporanYudisium'));
 const VisiMisiProdi = lazy(() => import('./routes/VisiMisiProdi'));
 const Yudisium = lazy(() => import('./routes/Yudisium'));
@@ -352,7 +353,18 @@ function AppContent() {
           <Route
             path="/ketidakhadiran-kompensasi"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi']}>
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'wadir1',
+                  'direktur',
+                ]}
+              >
                 <KetidakhadiranKompensasi />
               </ProtectedRoute>
             }
@@ -360,7 +372,7 @@ function AppContent() {
           <Route
             path="/kompensasi-manual"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'instruktur', 'dosen']}>
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'instruktur', 'dosen', 'kemahasiswaan', 'wadir3']}>
                 <KompensasiManual />
               </ProtectedRoute>
             }
@@ -417,7 +429,7 @@ function AppContent() {
           <Route
             path="/kompensasi-saya"
             element={
-              <ProtectedRoute allowedRoles={['mahasiswa', 'admin', 'dosen', 'prodi']}>
+              <ProtectedRoute allowedRoles={['mahasiswa', 'admin', 'dosen', 'prodi', 'kemahasiswaan', 'wadir3']}>
                 <KompensasiMahasiswa />
               </ProtectedRoute>
             }
@@ -425,7 +437,9 @@ function AppContent() {
           <Route
             path="/bimbingan"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'dosen', 'mahasiswa', 'prodi']}>
+              <ProtectedRoute
+                allowedRoles={['admin', 'super_admin', 'dosen', 'mahasiswa', 'prodi', 'kemahasiswaan', 'wadir3']}
+              >
                 <Bimbingan />
               </ProtectedRoute>
             }
@@ -433,7 +447,18 @@ function AppContent() {
           <Route
             path="/monitoring-bimbingan"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'dosen', 'prodi']}>
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'dosen',
+                  'prodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'wadir1',
+                  'direktur',
+                ]}
+              >
                 <MonitoringBimbingan />
               </ProtectedRoute>
             }
@@ -442,7 +467,16 @@ function AppContent() {
             path="/aktivitas-mbkm"
             element={
               <ProtectedRoute
-                allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'dosen', 'mahasiswa']}
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'dosen',
+                  'mahasiswa',
+                ]}
               >
                 <AktivitasMbkm />
               </ProtectedRoute>
@@ -495,7 +529,20 @@ function AppContent() {
           <Route
             path="/pelanggaran"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'dosen', 'mahasiswa', 'instruktur', 'prodi']}>
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'dosen',
+                  'mahasiswa',
+                  'instruktur',
+                  'prodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'wadir1',
+                  'direktur',
+                ]}
+              >
                 <Pelanggaran />
               </ProtectedRoute>
             }
@@ -513,7 +560,7 @@ function AppContent() {
           <Route
             path="/pelanggaran/pasal-bpa"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'prodi', 'super_admin']}>
+              <ProtectedRoute allowedRoles={['admin', 'prodi', 'super_admin', 'kemahasiswaan', 'wadir3']}>
                 <AdminPasalBpa />
               </ProtectedRoute>
             }
@@ -529,7 +576,20 @@ function AppContent() {
           <Route
             path="/khs"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'mahasiswa']}>
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'mahasiswa',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
                 <Khs />
               </ProtectedRoute>
             }
@@ -537,7 +597,20 @@ function AppContent() {
           <Route
             path="/khs/cetak/:mhsId/:periodeId"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'mahasiswa']}>
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'mahasiswa',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
                 <KhsCetak />
               </ProtectedRoute>
             }
@@ -546,7 +619,16 @@ function AppContent() {
             path="/skpi"
             element={
               <ProtectedRoute
-                allowedRoles={['super_admin', 'admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'dosen', 'mahasiswa']}
+                allowedRoles={[
+                  'super_admin',
+                  'admin',
+                  'prodi',
+                  'kaprodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'dosen',
+                  'mahasiswa',
+                ]}
               >
                 <Skpi />
               </ProtectedRoute>
@@ -558,7 +640,9 @@ function AppContent() {
           <Route
             path="/skpi/cetak/:mhsId"
             element={
-              <ProtectedRoute allowedRoles={['super_admin', 'admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'mahasiswa']}>
+              <ProtectedRoute
+                allowedRoles={['super_admin', 'admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'wadir3', 'mahasiswa']}
+              >
                 <SkpiCetak />
               </ProtectedRoute>
             }
@@ -741,6 +825,27 @@ function AppContent() {
           />
 
           {/* Report Pages */}
+          <Route
+            path="/laporan/ipk"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir2',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
+                <LaporanIpSemesterIpk />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/laporan/rekap-nilai"
             element={

@@ -13,6 +13,7 @@ import {
   getExamEligibilitySchema,
   getKhsSchema,
   getKonversiRekapSchema,
+  getLaporanIpkSchema,
   getMatriksNilaiSchema,
   getPeriodeListSchema,
   getRekapNilaiSchema,
@@ -37,7 +38,8 @@ export const khsRoutes = new Elysia({ prefix: '/khs' })
   .post('/mahasiswa/:mhsId/auto-set-best-grades', KhsController.autoSetBestGrades, autoSetBestGradesSchema)
   .get('/mahasiswa/:mhsId/mata-kuliah/:mataKuliahId/riwayat', KhsController.getRiwayatNilaiMk, getRiwayatNilaiMkSchema)
 
-  // Rekap & Matriks Nilai
+  // Rekap & Matriks Nilai & Laporan IPK
+  .get('/laporan-ipk', KhsController.getLaporanIpk, getLaporanIpkSchema)
   .get('/rekap-nilai/:mhsId', KhsController.getRekapNilai, getRekapNilaiSchema)
   .get('/rekap-per-prodi', KhsController.getRekapPerProdi, getRekapPerProdiSchema)
   .get('/matriks-nilai', KhsController.getMatriksNilaiMK, getMatriksNilaiSchema)
