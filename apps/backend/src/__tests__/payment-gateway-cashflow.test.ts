@@ -39,4 +39,16 @@ describe('PaymentGateway & CashFlow Service Unit Tests', () => {
     expect(queue.meta).toBeDefined();
     expect(typeof queue.meta.total).toBe('number');
   });
+
+  it('should reject simulateSuccess in production environment', async () => {
+    const originalEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      expect(PaymentGatewayService.simulateSuccess('UKT-TEST-123')).rejects.toThrow(
+        'Simulasi pembayaran dinonaktifkan pada lingkungan produksi',
+      );
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+    }
+  });
 });

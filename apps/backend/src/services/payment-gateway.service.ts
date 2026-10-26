@@ -315,6 +315,9 @@ export class PaymentGatewayService {
    * Endpoint Sandbox Simulator: Langsung selesaikan order untuk testing
    */
   static async simulateSuccess(orderId: string) {
+    if (process.env.NODE_ENV === 'production' || this.isProduction()) {
+      throw new Error('Simulasi pembayaran dinonaktifkan pada lingkungan produksi');
+    }
     return await this.settleOrder(orderId, undefined, 'Simulasi Pembayaran Berhasil (Sandbox Mode)');
   }
 

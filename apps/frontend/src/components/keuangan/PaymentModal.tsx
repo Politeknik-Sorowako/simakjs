@@ -267,23 +267,25 @@ export function PaymentModal(props: PaymentModalProps) {
               </Show>
             </div>
 
-            {/* Sandbox Simulation Helper */}
-            <div class="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 rounded-xl flex items-center justify-between">
-              <div>
-                <div class="text-xs font-bold text-amber-800 dark:text-amber-300">Mode Uji Coba Sandbox</div>
-                <div class="text-xs text-amber-700 dark:text-amber-400">
-                  Simulasikan pembayaran lunas instan tanpa kartu/rekening nyata.
+            {/* Sandbox Simulation Helper (Non-production only) */}
+            <Show when={!import.meta.env.PROD}>
+              <div class="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 rounded-xl flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-bold text-amber-800 dark:text-amber-300">Mode Uji Coba Sandbox</div>
+                  <div class="text-xs text-amber-700 dark:text-amber-400">
+                    Simulasikan pembayaran lunas instan tanpa kartu/rekening nyata.
+                  </div>
                 </div>
+                <Button
+                  variant="secondary"
+                  onClick={handleSimulatePayment}
+                  disabled={isSimulating()}
+                  class="text-xs py-1.5 px-3 border-amber-300 text-amber-900 hover:bg-amber-100"
+                >
+                  {isSimulating() ? 'Memproses...' : '⚡ Bayar Sekarang (Simulasi)'}
+                </Button>
               </div>
-              <Button
-                variant="secondary"
-                onClick={handleSimulatePayment}
-                disabled={isSimulating()}
-                class="text-xs py-1.5 px-3 border-amber-300 text-amber-900 hover:bg-amber-100"
-              >
-                {isSimulating() ? 'Memproses...' : '⚡ Bayar Sekarang (Simulasi)'}
-              </Button>
-            </div>
+            </Show>
           </div>
         </Show>
 
