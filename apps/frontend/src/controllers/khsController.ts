@@ -115,8 +115,19 @@ export interface KhsResponse {
   };
 }
 
+export interface TranskripSemesterSummary {
+  periodeId: string;
+  namaPeriode: string;
+  semester: number | null;
+  sksSemester: number;
+  ips: number;
+  sksKumulatif: number;
+  ipk: number;
+}
+
 export interface TranskripResponse {
   transkripList: TranskripItem[];
+  riwayatSemester?: TranskripSemesterSummary[];
   summary?: {
     totalSks: number;
     ipk: number;
