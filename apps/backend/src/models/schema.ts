@@ -72,6 +72,9 @@ export const users = pgTable('users', {
   twoFactorEnabled: boolean('two_factor_enabled').default(false).notNull(),
   twoFactorSecret: text('two_factor_secret'),
   twoFactorRecoveryCodes: jsonb('two_factor_recovery_codes').$type<string[]>().default([]),
+  invitationStatus: varchar('invitation_status', { length: 20 }).default('belum_dikirim').notNull(),
+  invitationSentAt: timestamp('invitation_sent_at'),
+  invitationAcceptedAt: timestamp('invitation_accepted_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
     .defaultNow()
@@ -1207,6 +1210,21 @@ export const accountActivations = pgTable('account_activations', {
   email: varchar('email', { length: 255 }).notNull(),
   token: varchar('token', { length: 255 }).notNull().unique(),
   expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const userInvitations = pgTable('user_invitations', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  email: varchar('email', { length: 255 }).notNull(),
+  token: varchar('token', { length: 255 }).notNull().unique(),
+  status: varchar('status', { length: 20 }).default('pending').notNull(), // 'pending', 'accepted', 'expired', 'revoked'
+  expiresAt: timestamp('expires_at').notNull(),
+  sentAt: timestamp('sent_at').defaultNow().notNull(),
+  acceptedAt: timestamp('accepted_at'),
+  sentByUserId: integer('sent_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

@@ -3,6 +3,7 @@ import { AuthController } from '../controllers/auth.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { jwtPlugin } from '../plugins/jwt.plugin';
 import {
+  acceptInvitationSchema,
   activateAccountSchema,
   clearRateLimitSchema,
   forgotPasswordSchema,
@@ -17,6 +18,7 @@ import {
   twoFactorEnableSchema,
   twoFactorVerifyLoginSchema,
   validateResetTokenSchema,
+  verifyInvitationSchema,
 } from '../schemas/auth.schema';
 
 export const authRoutes = new Elysia({ prefix: '/auth' })
@@ -61,4 +63,6 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
   .post('/2fa/disable', AuthController.twoFactorDisable, twoFactorDisableSchema)
   .post('/2fa/verify', AuthController.twoFactorVerifyLogin, twoFactorVerifyLoginSchema)
   .post('/impersonate', AuthController.impersonate, impersonateSchema)
-  .post('/impersonate/stop', AuthController.stopImpersonate, stopImpersonateSchema);
+  .post('/impersonate/stop', AuthController.stopImpersonate, stopImpersonateSchema)
+  .get('/invitation/verify', AuthController.verifyInvitation, verifyInvitationSchema)
+  .post('/invitation/accept', AuthController.acceptInvitation, acceptInvitationSchema);

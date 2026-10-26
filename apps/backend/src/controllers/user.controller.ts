@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, ilike, inArray, or, type SQLWrapper, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, ne, or, type SQLWrapper, sql } from 'drizzle-orm';
 import { roleEnum, userRoles, users } from '../models/schema';
 import { CsvImportService } from '../services/csv-import.service';
 import { db } from '../utils/db';
@@ -36,6 +36,7 @@ export class UserController {
       const search = ((query as Record<string, unknown>)?.search as string) || '';
       const filterRole = ((query as Record<string, unknown>)?.filterRole as string) || '';
       const filterStatus = ((query as Record<string, unknown>)?.filterStatus as string) || '';
+      const filterInvitationStatus = ((query as Record<string, unknown>)?.filterInvitationStatus as string) || '';
       const sortBy = ((query as Record<string, unknown>)?.sortBy as string) || 'nama';
       const sortOrder = ((query as Record<string, unknown>)?.sortOrder as string) || 'asc';
       const offset = (page - 1) * limit;
@@ -72,6 +73,9 @@ export class UserController {
       } else if (filterStatus === 'inactive') {
         conditions.push(eq(users.isActive, false));
       }
+      if (filterInvitationStatus) {
+        conditions.push(eq(users.invitationStatus, filterInvitationStatus));
+      }
 
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -79,6 +83,7 @@ export class UserController {
         nama: users.nama,
         email: users.email,
         role: sql`${users.role}::text`,
+        invitationStatus: users.invitationStatus,
         createdAt: users.createdAt,
       };
       // Guard with Object.hasOwn so prototype keys (e.g. "constructor", "__proto__") fall
@@ -103,6 +108,9 @@ export class UserController {
           mustChangePassword: users.mustChangePassword,
           theme: users.theme,
           avatar: users.avatar,
+          invitationStatus: users.invitationStatus,
+          invitationSentAt: users.invitationSentAt,
+          invitationAcceptedAt: users.invitationAcceptedAt,
           createdAt: users.createdAt,
           updatedAt: users.updatedAt,
         })
@@ -760,5 +768,153 @@ export class UserController {
       message:
         'Proses pembuatan akun massal telah dimulai di latar belakang. Anda akan menerima notifikasi jika telah selesai.',
     };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async sendBatchInvitations({ body, set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Silakan login terlebih dahulu' };
+      }
+      if (!hasRole(user, ['admin', 'super_admin'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia body type inference requires any
+      const userIds = (body as any)?.userIds;
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia body type inference requires any
+      const filterRole = (body as any)?.filterRole;
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia body type inference requires any
+      const filterInvitationStatus = (body as any)?.filterInvitationStatus;
+
+      let targetIds: number[] = [];
+
+      if (Array.isArray(userIds) && userIds.length > 0) {
+        targetIds = userIds;
+      } else {
+        // Query users based on filter
+        const queryConditions = [];
+        if (filterRole) {
+          queryConditions.push(eq(users.role, filterRole));
+        }
+        if (filterInvitationStatus) {
+          queryConditions.push(eq(users.invitationStatus, filterInvitationStatus));
+        } else {
+          // Default: hanya kirim ke akun yang belum teraktivasi
+          queryConditions.push(ne(users.invitationStatus, 'teraktivasi'));
+        }
+
+        const candidateUsers = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(queryConditions.length > 0 ? and(...queryConditions) : undefined);
+
+        targetIds = candidateUsers.map((u) => u.id);
+      }
+
+      if (targetIds.length === 0) {
+        set.status = 400;
+        return { error: 'Tidak ada pengguna yang memenuhi kriteria pengiriman undangan.' };
+      }
+
+      const { InvitationQueueService } = await import('../services/invitation-queue.service');
+      const jobId = InvitationQueueService.startBatchJob(user.id, targetIds);
+
+      set.status = 202;
+      return {
+        jobId,
+        totalQueued: targetIds.length,
+        message: `Pengiriman undangan untuk ${targetIds.length} pengguna sedang diproses di antrean latar belakang.`,
+      };
+    } catch (err: unknown) {
+      set.status = 500;
+      return { error: err instanceof Error ? err.message : 'Gagal memproses pengiriman undangan massal' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async sendSingleInvitation({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Silakan login terlebih dahulu' };
+      }
+      if (!hasRole(user, ['admin', 'super_admin'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+
+      const userId = parseInt(params.id);
+      if (Number.isNaN(userId)) {
+        set.status = 400;
+        return { error: 'ID pengguna tidak valid' };
+      }
+
+      const [targetUser] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+      if (!targetUser) {
+        set.status = 404;
+        return { error: 'Pengguna tidak ditemukan' };
+      }
+
+      if (!targetUser.email || !targetUser.email.includes('@')) {
+        set.status = 400;
+        return { error: 'Pengguna tidak memiliki alamat email yang valid.' };
+      }
+
+      const { UserInvitationService } = await import('../services/user-invitation.service');
+      const rawToken = await UserInvitationService.createInvitation(targetUser.id, targetUser.email, user.id);
+      const sendRes = await UserInvitationService.sendInvitationEmail(
+        targetUser.email,
+        targetUser.nama,
+        targetUser.role,
+        rawToken,
+      );
+
+      if (!sendRes.success) {
+        set.status = 500;
+        return { error: `Gagal mengirim email: ${sendRes.error}` };
+      }
+
+      set.status = 200;
+      return {
+        message: `Link undangan aktivasi berhasil dikirim ke ${targetUser.email}.`,
+      };
+    } catch (err: unknown) {
+      set.status = 500;
+      return { error: err instanceof Error ? err.message : 'Gagal mengirim undangan' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getInvitationJobStatus({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Silakan login terlebih dahulu' };
+      }
+      if (!hasRole(user, ['admin', 'super_admin'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+
+      const jobId = params.jobId;
+      const { InvitationQueueService } = await import('../services/invitation-queue.service');
+      const job = InvitationQueueService.getJobStatus(jobId);
+
+      if (!job) {
+        set.status = 404;
+        return { error: 'Job antrean tidak ditemukan atau sudah kedaluwarsa.' };
+      }
+
+      return job;
+    } catch (err: unknown) {
+      set.status = 500;
+      return { error: err instanceof Error ? err.message : 'Gagal mengambil status antrean' };
+    }
   }
 }
