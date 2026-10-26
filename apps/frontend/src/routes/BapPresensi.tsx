@@ -14,6 +14,7 @@ import { Tabs } from '../components/ui/Tabs';
 import { VerifiedBadge } from '../components/ui/VerifiedBadge';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import { dosenController, Dosen as IDosen } from '../controllers/dosenController';
 import { KelasKuliah, kelasKuliahController } from '../controllers/kelasKuliahController';
 import { krsController } from '../controllers/krsController';
@@ -77,7 +78,10 @@ export default function BapPresensi() {
   const [mainTab, setMainTab] = createSignal<'teori' | 'praktikum' | 'monitoring'>(initialMainTab);
   const [selectedDetailKelasId, setSelectedDetailKelasId] = createSignal<number | null>(null);
   const [searchMonitoring, setSearchMonitoring] = createSignal('');
-  const [selectedPeriodeId, setSelectedPeriodeId] = createSignal<number | null>(null);
+  const workspace = useWorkspace();
+  const [selectedPeriodeId, setSelectedPeriodeId] = createSignal<string | null>(
+    (searchParams.periode as string) || (searchParams.periodeId as string) || null,
+  );
   const [selectedProdiId, setSelectedProdiId] = createSignal<number | null>(null);
 
   // Modals
@@ -160,6 +164,37 @@ export default function BapPresensi() {
   const [prodiData] = createResource(() => prodiController.getAll(undefined, 1, 100));
   const [allMhsData] = createResource(() => mahasiswaController.getAll(undefined, 1, 1000));
 
+  // Auto-set default active period once periodeData is loaded
+  createEffect(() => {
+    const pList = periodeData()?.data;
+    if (pList && pList.length > 0 && !selectedPeriodeId()) {
+      const fromUrl = (searchParams.periode as string) || (searchParams.periodeId as string);
+      const urlMatch = fromUrl && pList.some((p) => p.id === fromUrl) ? fromUrl : null;
+      const ws = workspace.activePeriodeId();
+      const wsMatch = ws && pList.some((p) => p.id === ws) ? ws : null;
+      const active = pList.find((p) => p.aktif)?.id;
+      const fallback = pList[0].id;
+      setSelectedPeriodeId(urlMatch || wsMatch || active || fallback);
+    }
+  });
+
+  const periodeOptions = () => {
+    const list = periodeData()?.data || [];
+    return [...list]
+      .sort((a, b) => b.id.localeCompare(a.id))
+      .map((p) => ({
+        label: `${p.nama}${p.aktif ? ' (Semester Aktif)' : ''}`,
+        value: p.id,
+      }));
+  };
+
+  const handlePeriodeChange = (newPeriodeId: string | null) => {
+    setSelectedPeriodeId(newPeriodeId);
+    setSelectedKelasId(null);
+    setSelectedBapId(null);
+    setSelectedRombelId(null);
+  };
+
   // Monitoring Resource
   const [monitoringData, { refetch: refetchMonitoring }] = createResource(
     () => ({ periodeId: selectedPeriodeId(), prodiId: selectedProdiId() }),
@@ -231,10 +266,17 @@ export default function BapPresensi() {
   const [kelasLoading, setKelasLoading] = createSignal(false);
   let kelasDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const fetchKelas = async (page: number, search: string, append: boolean) => {
+  const fetchKelas = async (page: number, search: string, append: boolean, pid?: string | null) => {
     setKelasLoading(true);
     try {
-      const res = await kelasKuliahController.getAll(search || undefined, page, KELAS_PAGE_SIZE);
+      const activePid = pid !== undefined ? pid : selectedPeriodeId();
+      const res = await kelasKuliahController.getAll(
+        search || undefined,
+        page,
+        KELAS_PAGE_SIZE,
+        undefined,
+        activePid || undefined,
+      );
       setKelasList((prev) => (append ? [...prev, ...res.data] : res.data));
       setKelasPage(page + 1);
       setKelasHasMore(page < (res.meta?.totalPages || 1));
@@ -246,7 +288,19 @@ export default function BapPresensi() {
   };
 
   onMount(() => {
-    fetchKelas(1, '', false);
+    if (selectedPeriodeId()) {
+      fetchKelas(1, '', false, selectedPeriodeId());
+    }
+  });
+
+  // Re-fetch classes whenever selectedPeriodeId changes
+  createEffect(() => {
+    const pid = selectedPeriodeId();
+    if (pid) {
+      setKelasSearch('');
+      setKelasPage(1);
+      fetchKelas(1, '', false, pid);
+    }
   });
 
   onCleanup(() => {
@@ -264,6 +318,14 @@ export default function BapPresensi() {
       fetchKelas(kelasPage(), kelasSearch(), true);
     }
   };
+
+  // Sync selectedPeriodeId when specific kelas detail is loaded (e.g. from URL ?kelas=)
+  createEffect(() => {
+    const detail = selectedKelasDetail();
+    if (detail?.periodeId && selectedPeriodeId() !== detail.periodeId) {
+      setSelectedPeriodeId(detail.periodeId);
+    }
+  });
 
   const [selectedKelasDetail] = createResource(
     () => (selectedKelasId() && !kelasList().some((k) => k.id === selectedKelasId()) ? selectedKelasId() : null),
@@ -1189,11 +1251,23 @@ export default function BapPresensi() {
 
         <Show when={mainTab() === 'teori'}>
           {/* Selection bar */}
-          <div class="bg-white border border-secondary-100 p-6 rounded-2xl grid grid-cols-1 md:grid-cols-2 gap-4 dark:bg-secondary-900 dark:border-secondary-800">
+          <div class="bg-white border border-secondary-100 p-6 rounded-2xl grid grid-cols-1 md:grid-cols-3 gap-4 dark:bg-secondary-900 dark:border-secondary-800">
+            <div>
+              <SearchableSelect
+                label="Periode Semester"
+                placeholder="-- Pilih Periode Semester --"
+                value={selectedPeriodeId()}
+                options={periodeOptions()}
+                onChange={(val) => handlePeriodeChange(val ? String(val) : null)}
+                isLoading={periodeData.loading}
+              />
+            </div>
+
             <div>
               <SearchableSelect
                 label="Pilih Kelas Kuliah"
-                placeholder="-- Cari & Pilih Kelas Kuliah --"
+                placeholder={selectedPeriodeId() ? '-- Cari & Pilih Kelas Kuliah --' : '-- Pilih Periode Dahulu --'}
+                disabled={!selectedPeriodeId()}
                 value={selectedKelasId()}
                 options={kelasOptions().map((kelas) => ({
                   label: `${kelas.mataKuliah?.kode ? `[${kelas.namaKelas}] ` : ''}${kelas.mataKuliah?.nama}`,
@@ -1453,11 +1527,22 @@ export default function BapPresensi() {
 
         <Show when={mainTab() === 'praktikum'}>
           <div class="flex flex-col gap-6">
-            <div class="bg-white border border-secondary-100 p-6 rounded-2xl grid grid-cols-1 md:grid-cols-2 gap-4 dark:bg-secondary-900 dark:border-secondary-800">
+            <div class="bg-white border border-secondary-100 p-6 rounded-2xl grid grid-cols-1 md:grid-cols-3 gap-4 dark:bg-secondary-900 dark:border-secondary-800">
+              <div>
+                <SearchableSelect
+                  label="Periode Semester"
+                  placeholder="-- Pilih Periode Semester --"
+                  value={selectedPeriodeId()}
+                  options={periodeOptions()}
+                  onChange={(val) => handlePeriodeChange(val ? String(val) : null)}
+                  isLoading={periodeData.loading}
+                />
+              </div>
               <div>
                 <SearchableSelect
                   label="Pilih Kelas Kuliah"
-                  placeholder="-- Cari & Pilih Kelas Kuliah --"
+                  placeholder={selectedPeriodeId() ? '-- Cari & Pilih Kelas Kuliah --' : '-- Pilih Periode Dahulu --'}
+                  disabled={!selectedPeriodeId()}
                   value={selectedKelasId()}
                   options={kelasOptions().map((kelas) => ({
                     label: `${kelas.mataKuliah?.kode ? `[${kelas.mataKuliah.kode}] ` : ''}${kelas.mataKuliah?.nama} (Kelas ${kelas.namaKelas})`,
@@ -1711,11 +1796,8 @@ export default function BapPresensi() {
                     <SearchableSelect
                       placeholder="-- Semua Periode --"
                       value={selectedPeriodeId()}
-                      options={(periodeData()?.data || []).map((p) => ({
-                        label: p.nama,
-                        value: Number(p.id),
-                      }))}
-                      onChange={(val) => setSelectedPeriodeId(val ? Number(val) : null)}
+                      options={periodeOptions()}
+                      onChange={(val) => handlePeriodeChange(val ? String(val) : null)}
                     />
                   </div>
                   <div>
