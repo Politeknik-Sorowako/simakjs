@@ -1473,6 +1473,23 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     </svg>
                     Keuangan
                   </A>
+                  <A
+                    href="/laporan/aliran-kas"
+                    onClick={() => props.onClose()}
+                    activeClass="text-action-ondark font-semibold"
+                    inactiveClass="hover:text-white text-secondary-200"
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"
+                      />
+                    </svg>
+                    Aliran Kas
+                  </A>
                 </Show>
                 <Show when={isAdmin() || isProdi() || isDosen()}>
                   <A
