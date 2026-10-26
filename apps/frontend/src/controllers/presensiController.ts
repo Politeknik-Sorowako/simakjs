@@ -571,7 +571,7 @@ export const presensiController = {
     });
   },
 
-  async getMonitoringRps(periodeId?: number, prodiId?: number): Promise<MonitoringRpsItem[]> {
+  async getMonitoringRps(periodeId?: string | number, prodiId?: number): Promise<MonitoringRpsItem[]> {
     const params = new URLSearchParams();
     if (periodeId) params.append('periodeId', String(periodeId));
     if (prodiId) params.append('prodiId', String(prodiId));
