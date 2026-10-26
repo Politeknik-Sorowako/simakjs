@@ -48,8 +48,19 @@ export class MahasiswaController {
     };
 
     const allStudents = query?.allStudents === true || query?.allStudents === 'true';
+    const isElevatedStaff = hasRole(user, [
+      'admin',
+      'super_admin',
+      'prodi',
+      'kaprodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
 
-    if (hasRole(user, ['dosen']) && !allStudents) {
+    if (!isElevatedStaff && hasRole(user, ['dosen']) && !allStudents) {
       const dsnId = await MahasiswaService.getDosenIdByEmail(user.email);
       if (!dsnId) {
         return {

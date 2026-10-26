@@ -2,7 +2,16 @@ import { KompensasiRiwayatService } from '../services/kompensasi-riwayat.service
 import { ProdiScopeService } from '../services/prodi-scope.service';
 import { type AuthContext, allowed, type UserRole } from '../utils/types';
 
-const VIEW_ROLES: UserRole[] = ['admin', 'super_admin', 'prodi', 'kaprodi'];
+const VIEW_ROLES: UserRole[] = [
+  'admin',
+  'super_admin',
+  'prodi',
+  'kaprodi',
+  'kemahasiswaan',
+  'wadir3',
+  'wadir1',
+  'direktur',
+];
 
 function parseQuery(query: Record<string, unknown>) {
   return {
@@ -28,10 +37,10 @@ export class KompensasiRiwayatController {
       const user = await getCurrentUser();
       if (!allowed(user, VIEW_ROLES)) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Admin Prodi/Kaprodi.' };
+        return { error: 'Akses ditolak.' };
       }
       const params = parseQuery((query || {}) as Record<string, unknown>);
-      if (allowed(user, ['admin', 'super_admin'])) {
+      if (allowed(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
         params.prodiIds = params.prodiId ? [params.prodiId] : undefined;
       } else {
         const scoped = (await ProdiScopeService.getUserAccessibleProdiIds(user)) || undefined;
@@ -51,10 +60,10 @@ export class KompensasiRiwayatController {
       const user = await getCurrentUser();
       if (!allowed(user, VIEW_ROLES)) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Admin Prodi/Kaprodi.' };
+        return { error: 'Akses ditolak.' };
       }
       const params = parseQuery((query || {}) as Record<string, unknown>);
-      if (allowed(user, ['admin', 'super_admin'])) {
+      if (allowed(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
         params.prodiIds = params.prodiId ? [params.prodiId] : undefined;
       } else {
         const scoped = (await ProdiScopeService.getUserAccessibleProdiIds(user)) || undefined;
