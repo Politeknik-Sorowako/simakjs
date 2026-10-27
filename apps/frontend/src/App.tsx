@@ -17,6 +17,7 @@ import GoogleCallback from './routes/GoogleCallback';
 // Critical Shell Routes (Synchronous load for instant paint)
 import Login from './routes/Login';
 import ResetPassword from './routes/ResetPassword';
+import SetPassword from './routes/SetPassword';
 
 // Lazy Loaded Protected Routes for Performance Optimization
 const AdminPasalBpa = lazy(() => import('./routes/AdminPasalBpa'));
@@ -101,6 +102,7 @@ const LaporanAkademik = lazy(() => import('./routes/reports/LaporanAkademik'));
 const LaporanBKD = lazy(() => import('./routes/reports/LaporanBKD'));
 const BkdCetak = lazy(() => import('./routes/BkdCetak'));
 const LaporanKeuangan = lazy(() => import('./routes/reports/LaporanKeuangan'));
+const LaporanAliranKas = lazy(() => import('./routes/reports/LaporanAliranKas'));
 const LaporanKRS = lazy(() => import('./routes/reports/LaporanKRS'));
 const LaporanMahasiswaBaru = lazy(() => import('./routes/reports/LaporanMahasiswaBaru'));
 const LaporanMahasiswaKeluar = lazy(() => import('./routes/reports/LaporanMahasiswaKeluar'));
@@ -219,6 +221,7 @@ function AppContent() {
           <Route path="/login" component={Login} />
           <Route path="/forgot-password" component={ForgotPassword} />
           <Route path="/reset-password" component={ResetPassword} />
+          <Route path="/set-password" component={SetPassword} />
           <Route path="/ganti-password" component={ForceChangePassword} />
           <Route path="/aktivasi-akun" component={AktivasiAkun} />
           <Route path="/auth/google/callback" component={GoogleCallback} />
@@ -939,6 +942,14 @@ function AppContent() {
             element={
               <ProtectedRoute allowedRoles={['admin', 'keuangan']}>
                 <LaporanKeuangan />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/laporan/aliran-kas"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'keuangan']}>
+                <LaporanAliranKas />
               </ProtectedRoute>
             }
           />

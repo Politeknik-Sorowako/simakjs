@@ -299,6 +299,19 @@ export const getTranskripSchema = {
           }),
         ),
       ),
+      riwayatSemester: t.Optional(
+        t.Array(
+          t.Object({
+            periodeId: t.String(),
+            namaPeriode: t.String(),
+            semester: t.Union([t.Integer(), t.Null()]),
+            sksSemester: t.Integer(),
+            ips: t.Number(),
+            sksKumulatif: t.Integer(),
+            ipk: t.Number(),
+          }),
+        ),
+      ),
       totalSksLulus: t.Optional(t.Integer({ default: 84 })),
       ipk: t.Optional(t.Number({ default: 3.65 })),
       predikatKelulusan: t.Optional(t.String({ default: '-' })),

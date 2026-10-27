@@ -326,3 +326,26 @@ export const stopImpersonateSchema = {
     description: 'Mengakhiri sesi penyamaran dan memulihkan sesi Super Admin asli.',
   },
 };
+
+export const verifyInvitationSchema = {
+  detail: {
+    tags: ['Autentikasi'],
+    summary: 'Verifikasi Token Undangan',
+    description: 'Memvalidasi token undangan aktivasi akun pengguna.',
+  },
+  query: t.Object({
+    token: t.String({ description: 'Token dari tautan undangan email' }),
+  }),
+};
+
+export const acceptInvitationSchema = {
+  detail: {
+    tags: ['Autentikasi'],
+    summary: 'Terima Undangan & Tetapkan Password',
+    description: 'Mengaktifkan akun dan menyimpan password baru.',
+  },
+  body: t.Object({
+    token: t.String({ description: 'Token dari tautan undangan email' }),
+    password: t.String({ minLength: 8, description: 'Password baru minimal 8 karakter' }),
+  }),
+};

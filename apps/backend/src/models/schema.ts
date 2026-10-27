@@ -72,6 +72,9 @@ export const users = pgTable('users', {
   twoFactorEnabled: boolean('two_factor_enabled').default(false).notNull(),
   twoFactorSecret: text('two_factor_secret'),
   twoFactorRecoveryCodes: jsonb('two_factor_recovery_codes').$type<string[]>().default([]),
+  invitationStatus: varchar('invitation_status', { length: 20 }).default('belum_dikirim').notNull(),
+  invitationSentAt: timestamp('invitation_sent_at'),
+  invitationAcceptedAt: timestamp('invitation_accepted_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
     .defaultNow()
@@ -254,24 +257,30 @@ export const dosenPengajarKelas = pgTable('dosen_pengajar_kelas', {
     .$onUpdate(() => new Date()),
 });
 
-export const tagihan = pgTable('tagihan', {
-  id: serial('id').primaryKey(),
-  mahasiswaId: integer('mahasiswa_id')
-    .notNull()
-    .references(() => mahasiswa.id, { onDelete: 'cascade' }),
-  periodeId: varchar('periode_id', { length: 5 })
-    .notNull()
-    .references(() => periodeAkademik.id, { onDelete: 'restrict' }),
-  nominal: integer('nominal').notNull(),
-  nominalTerbayar: integer('nominal_terbayar').default(0).notNull(),
-  status: tagihanStatusEnum('status').notNull().default('belum_bayar'),
-  tanggalBayar: timestamp('tanggal_bayar'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at')
-    .defaultNow()
-    .notNull()
-    .$onUpdate(() => new Date()),
-});
+export const tagihan = pgTable(
+  'tagihan',
+  {
+    id: serial('id').primaryKey(),
+    mahasiswaId: integer('mahasiswa_id')
+      .notNull()
+      .references(() => mahasiswa.id, { onDelete: 'cascade' }),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'restrict' }),
+    nominal: integer('nominal').notNull(),
+    nominalTerbayar: integer('nominal_terbayar').default(0).notNull(),
+    status: tagihanStatusEnum('status').notNull().default('belum_bayar'),
+    tanggalBayar: timestamp('tanggal_bayar'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    unq: unique('tagihan_mahasiswa_periode_unique_idx').on(t.mahasiswaId, t.periodeId),
+  }),
+);
 
 export const krs = pgTable(
   'krs',
@@ -1201,6 +1210,21 @@ export const accountActivations = pgTable('account_activations', {
   email: varchar('email', { length: 255 }).notNull(),
   token: varchar('token', { length: 255 }).notNull().unique(),
   expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const userInvitations = pgTable('user_invitations', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  email: varchar('email', { length: 255 }).notNull(),
+  token: varchar('token', { length: 255 }).notNull().unique(),
+  status: varchar('status', { length: 20 }).default('pending').notNull(), // 'pending', 'accepted', 'expired', 'revoked'
+  expiresAt: timestamp('expires_at').notNull(),
+  sentAt: timestamp('sent_at').defaultNow().notNull(),
+  acceptedAt: timestamp('accepted_at'),
+  sentByUserId: integer('sent_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -4186,5 +4210,59 @@ export const tugasAkhirNilaiDetailRelations = relations(tugasAkhirNilaiDetail, (
   kriteria: one(tugasAkhirRubrikKriteria, {
     fields: [tugasAkhirNilaiDetail.kriteriaId],
     references: [tugasAkhirRubrikKriteria.id],
+  }),
+}));
+
+// UNIFIED ONLINE & MANUAL PAYMENT ORDERS (UKT & PMB)
+export const paymentOrders = pgTable('payment_orders', {
+  id: serial('id').primaryKey(),
+  orderId: varchar('order_id', { length: 60 }).notNull().unique(),
+  kategori: varchar('kategori', { length: 30 }).notNull(), // 'ukt', 'pmb_pendaftaran', 'pmb_daftar_ulang'
+  tagihanId: integer('tagihan_id').references(() => tagihan.id, { onDelete: 'cascade' }),
+  terminKe: integer('termin_ke'),
+  applicationId: integer('application_id').references(() => applications.id, { onDelete: 'cascade' }),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  mahasiswaId: integer('mahasiswa_id').references(() => mahasiswa.id, { onDelete: 'set null' }),
+  nominal: integer('nominal').notNull(),
+  metodePembayaran: varchar('metode_pembayaran', { length: 30 }).notNull(), // 'qris', 'va', 'transfer_manual', 'kasir'
+  channelKode: varchar('channel_kode', { length: 50 }), // 'gopay', 'bca', 'bni', 'bri', 'mandiri', 'manual'
+  status: varchar('status', { length: 30 }).default('pending').notNull(), // 'pending', 'paid', 'expired', 'failed', 'rejected'
+  qrString: text('qr_string'),
+  vaNumber: varchar('va_number', { length: 60 }),
+  buktiBayarUrl: text('bukti_bayar_url'),
+  catatanPembayar: text('catatan_pembayar'),
+  verifiedBy: integer('verified_by').references(() => users.id, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at'),
+  catatanVerifikasi: text('catatan_verifikasi'),
+  gatewayRef: varchar('gateway_ref', { length: 100 }),
+  paidAt: timestamp('paid_at'),
+  expiredAt: timestamp('expired_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at')
+    .defaultNow()
+    .notNull()
+    .$onUpdate(() => new Date()),
+});
+
+export const paymentOrdersRelations = relations(paymentOrders, ({ one }) => ({
+  tagihan: one(tagihan, {
+    fields: [paymentOrders.tagihanId],
+    references: [tagihan.id],
+  }),
+  application: one(applications, {
+    fields: [paymentOrders.applicationId],
+    references: [applications.id],
+  }),
+  mahasiswa: one(mahasiswa, {
+    fields: [paymentOrders.mahasiswaId],
+    references: [mahasiswa.id],
+  }),
+  user: one(users, {
+    fields: [paymentOrders.userId],
+    references: [users.id],
+  }),
+  verifier: one(users, {
+    fields: [paymentOrders.verifiedBy],
+    references: [users.id],
   }),
 }));

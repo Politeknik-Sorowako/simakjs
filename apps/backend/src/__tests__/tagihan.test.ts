@@ -993,4 +993,79 @@ describe('9. Tagihan (/tagihan)', () => {
     );
     expect(res.status).toBe(400);
   });
+
+  it('harus sukses membersihkan tagihan duplikat dan membatalkan tagihan terpilih secara massal', async () => {
+    const adminToken = await getAuthToken('admin-tagihan-cleanup@test.com', 'admin');
+
+    // 1. Buat skema tarif valid
+    await app.handle(
+      new Request('http://localhost/tagihan/tarif', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          angkatan: '8888',
+          programStudiId: prodiId,
+          periodeId: '20231',
+          nominal: 5000000,
+          termin1JatuhTempo: '2026-01-01',
+          termin2JatuhTempo: '2026-03-01',
+        }),
+      }),
+    );
+
+    // 2. Generate tagihan pertama
+    const gen1 = await app.handle(
+      new Request('http://localhost/tagihan/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ periodeId: '20231' }),
+      }),
+    );
+    expect(gen1.status).toBe(201);
+
+    // Ambil tagihan pertama
+    const listRes1 = await app.handle(
+      new Request('http://localhost/tagihan?periodeId=20231', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    const listBody1 = await listRes1.json();
+    expect(listBody1.data.length).toBe(1);
+    const tagihan1Id = listBody1.data[0].id;
+
+    // 3. Uji batch-delete pada tagihan belum bayar
+    const batchDelRes = await app.handle(
+      new Request('http://localhost/tagihan/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ tagihanIds: [tagihan1Id] }),
+      }),
+    );
+    expect(batchDelRes.status).toBe(200);
+    const batchDelData = await batchDelRes.json();
+    expect(batchDelData.deletedCount).toBe(1);
+
+    // Pastikan terhapus
+    const listResAfterDel = await app.handle(
+      new Request('http://localhost/tagihan?periodeId=20231', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    const listBodyAfterDel = await listResAfterDel.json();
+    expect(listBodyAfterDel.data.length).toBe(0);
+
+    // 4. Uji endpoint cleanup-duplicates
+    const cleanupRes = await app.handle(
+      new Request('http://localhost/tagihan/cleanup-duplicates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ periodeId: '20231' }),
+      }),
+    );
+    expect(cleanupRes.status).toBe(200);
+    const cleanupData = await cleanupRes.json();
+    expect(cleanupData.cleanedCount).toBe(0);
+  });
 });

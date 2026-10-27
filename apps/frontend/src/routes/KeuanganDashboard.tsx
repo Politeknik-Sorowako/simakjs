@@ -1,15 +1,18 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { PieChart, StatCard } from '../components/charts';
+import { PaymentModal } from '../components/keuangan/PaymentModal';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
 import { Pagination } from '../components/ui/Pagination';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { Table } from '../components/ui/Table';
 import { TableLoadingFallback } from '../components/ui/TableLoadingFallback';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { PaymentOrder, paymentController } from '../controllers/paymentController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
 import { systemController } from '../controllers/systemController';
@@ -34,6 +37,9 @@ export default function KeuanganDashboard() {
   const { page, limit, setPage, setLimit, resetPage } = usePagination();
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   const [isGenerating, setIsGenerating] = createSignal(false);
+  const [isCleaningDuplicates, setIsCleaningDuplicates] = createSignal(false);
+  const [selectedTagihanIds, setSelectedTagihanIds] = createSignal<number[]>([]);
+  const [isBatchDeleting, setIsBatchDeleting] = createSignal(false);
 
   // Modal & Printing Signals
   const [showGenerateModal, setShowGenerateModal] = createSignal(false);
@@ -90,6 +96,35 @@ export default function KeuanganDashboard() {
     },
   );
   const [voidNotes, setVoidNotes] = createSignal('');
+
+  // Tab & Online Payment Signals
+  const [activeTab, setActiveTab] = createSignal<'tagihan' | 'verifikasi'>('tagihan');
+  const [showOnlinePayModal, setShowOnlinePayModal] = createSignal(false);
+  const [onlinePayItem, setOnlinePayItem] = createSignal<Tagihan | null>(null);
+
+  // Verification Queue Signals (Admin Keuangan)
+  const [verifPage, setVerifPage] = createSignal(1);
+  const [verifStatus, setVerifStatus] = createSignal('pending');
+  const [verifKategori, setVerifKategori] = createSignal('all');
+  const [verifSearch, setVerifSearch] = createSignal('');
+  const [previewProofOrder, setPreviewProofOrder] = createSignal<PaymentOrder | null>(null);
+  const [rejectModalOrder, setRejectModalOrder] = createSignal<PaymentOrder | null>(null);
+  const [rejectReason, setRejectReason] = createSignal('');
+  const [isVerifying, setIsVerifying] = createSignal(false);
+
+  const [verificationQueue, { refetch: refetchQueue }] = createResource(
+    () => ({
+      page: verifPage(),
+      status: verifStatus(),
+      kategori: verifKategori(),
+      search: verifSearch(),
+      tab: activeTab(),
+    }),
+    async ({ page, status, kategori, search, tab }) => {
+      if (tab !== 'verifikasi') return { data: [], meta: { total: 0, page: 1, limit: 15, totalPages: 0 } };
+      return await paymentController.getVerificationQueue({ page, limit: 15, status, kategori, search });
+    },
+  );
 
   // Fetch Periodes for Select Options
   const [periodes] = createResource(() => periodeAkademikController.getAll('', 1, 100));
@@ -198,6 +233,59 @@ export default function KeuanganDashboard() {
       toast.showToast((e as Error).message || 'Gagal melakukan generate tagihan massal', 'error');
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleCleanupDuplicates = async () => {
+    if (!selectedPeriode()) {
+      toast.showToast('Silakan pilih periode akademik terlebih dahulu', 'error');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Apakah Anda yakin ingin membersihkan tagihan ganda (double-billing) untuk periode ${selectedPeriode()}?\n\nHanya tagihan duplikat yang BELUM DIBAYAR (Rp 0) yang akan dibersihkan. Tagihan utama dan tagihan yang sudah ada pembayaran tetap aman.`,
+    );
+    if (!confirmed) return;
+
+    setIsCleaningDuplicates(true);
+    try {
+      const res = await tagihanController.cleanupDuplicates(selectedPeriode());
+      if (res.cleanedCount === 0) {
+        toast.showToast('Tidak ditemukan tagihan ganda pada periode ini.', 'info');
+      } else {
+        toast.showToast(res.message, 'success');
+      }
+      setSelectedTagihanIds([]);
+      refetch();
+      refetchStats();
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal membersihkan tagihan ganda', 'error');
+    } finally {
+      setIsCleaningDuplicates(false);
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    const ids = selectedTagihanIds();
+    if (ids.length === 0) {
+      toast.showToast('Pilih setidaknya satu tagihan untuk dibatalkan', 'error');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Batalkan ${ids.length} tagihan terpilih secara massal?\n\nPerhatian: Tagihan yang sudah memiliki riwayat cicilan/pembayaran tidak akan dihapus.`,
+    );
+    if (!confirmed) return;
+
+    setIsBatchDeleting(true);
+    try {
+      const res = await tagihanController.batchDelete(ids);
+      toast.showToast(res.message, 'success');
+      setSelectedTagihanIds([]);
+      refetch();
+      refetchStats();
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal membatalkan tagihan terpilih', 'error');
+    } finally {
+      setIsBatchDeleting(false);
     }
   };
 
@@ -485,6 +573,17 @@ export default function KeuanganDashboard() {
               </Button>
 
               <Button
+                variant="secondary"
+                onClick={handleCleanupDuplicates}
+                disabled={isCleaningDuplicates()}
+                class="w-full md:w-auto py-2 h-[38px] flex items-center justify-center gap-2 whitespace-nowrap text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200 dark:bg-amber-950/30 dark:text-amber-400 dark:border-amber-800"
+              >
+                <span class="text-caption font-bold">
+                  {isCleaningDuplicates() ? 'Membersihkan...' : '🧹 Bersihkan Tagihan Ganda'}
+                </span>
+              </Button>
+
+              <Button
                 variant="primary"
                 onClick={handleGenerate}
                 disabled={isGenerating()}
@@ -496,250 +595,539 @@ export default function KeuanganDashboard() {
           </Show>
         </div>
 
-        {/* Summary Stats */}
-        <Suspense fallback={null}>
-          <Show when={role() !== 'mahasiswa' && (tagihanData()?.data?.length || 0) > 0}>
-            <div class="flex flex-col gap-2">
-              <p class="text-caption font-semibold text-secondary-500 dark:text-secondary-300 uppercase tracking-wider">
-                {summaryScopeLabel()}
-              </p>
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <StatCard
-                  title="Total Tagihan"
-                  value={formatRupiah(summaryStats().totalNominal)}
-                  color="brand"
-                  icon={
-                    <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"
-                      />
-                    </svg>
-                  }
-                />
-                <StatCard
-                  title="Telah Terbayar"
-                  value={formatRupiah(summaryStats().totalTerbayar)}
-                  color="green"
-                  icon={
-                    <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                  }
-                />
-                <StatCard
-                  title="Sisa Tunggakan"
-                  value={formatRupiah(summaryStats().totalTunggakan)}
-                  color="rose"
-                  icon={
-                    <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                  }
-                />
-                <StatCard
-                  title="Status Pembayaran"
-                  value={`${summaryStats().lunas}/${summaryStats().total}`}
-                  subtitle={`${summaryStats().cicilan} cicilan, ${summaryStats().belumBayar} belum`}
-                  color="yellow"
-                  icon={
-                    <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                      />
-                    </svg>
-                  }
-                />
-              </div>
-            </div>
-          </Show>
-        </Suspense>
-
-        {/* Search & Filter */}
-        <div class="bg-white p-4 rounded-2xl border border-secondary-100 flex flex-col md:flex-row gap-4 items-center justify-between dark:bg-secondary-900 dark:border-secondary-800">
-          <div class="w-full md:w-80">
-            <Show when={role() !== 'mahasiswa'}>
-              <Input
-                type="text"
-                placeholder="Cari mahasiswa atau NIM..."
-                value={search()}
-                onInput={(e) => {
-                  const value = e.currentTarget.value;
-                  setSearch(value);
-                  clearTimeout(searchDebounceTimer);
-                  searchDebounceTimer = setTimeout(() => {
-                    setDebouncedSearch(value);
-                    resetPage();
-                  }, 400);
-                }}
-                class="w-full"
-              />
-            </Show>
+        {/* Tab Navigation for Admin / Keuangan */}
+        <Show when={role() !== 'mahasiswa'}>
+          <div class="flex items-center gap-2 border-b border-secondary-200 dark:border-secondary-800">
+            <button
+              onClick={() => setActiveTab('tagihan')}
+              class={`px-4 py-2.5 font-bold text-caption border-b-2 transition-all flex items-center gap-2 ${
+                activeTab() === 'tagihan'
+                  ? 'border-action text-action'
+                  : 'border-transparent text-secondary-500 hover:text-secondary-800 dark:text-secondary-400 dark:hover:text-white'
+              }`}
+            >
+              📑 Data Tagihan & SPP
+            </button>
+            <button
+              onClick={() => setActiveTab('verifikasi')}
+              class={`px-4 py-2.5 font-bold text-caption border-b-2 transition-all flex items-center gap-2 ${
+                activeTab() === 'verifikasi'
+                  ? 'border-action text-action'
+                  : 'border-transparent text-secondary-500 hover:text-secondary-800 dark:text-secondary-400 dark:hover:text-white'
+              }`}
+            >
+              🔍 Verifikasi Pembayaran Manual
+            </button>
           </div>
-          <div class="flex items-center gap-2 w-full md:w-auto justify-end">
-            <Show when={role() !== 'mahasiswa'}>
+        </Show>
+
+        <Show when={activeTab() === 'tagihan'}>
+          {/* Summary Stats */}
+          <Suspense fallback={null}>
+            <Show when={role() !== 'mahasiswa' && (tagihanData()?.data?.length || 0) > 0}>
+              <div class="flex flex-col gap-2">
+                <p class="text-caption font-semibold text-secondary-500 dark:text-secondary-300 uppercase tracking-wider">
+                  {summaryScopeLabel()}
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <StatCard
+                    title="Total Tagihan"
+                    value={formatRupiah(summaryStats().totalNominal)}
+                    color="brand"
+                    icon={
+                      <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"
+                        />
+                      </svg>
+                    }
+                  />
+                  <StatCard
+                    title="Telah Terbayar"
+                    value={formatRupiah(summaryStats().totalTerbayar)}
+                    color="green"
+                    icon={
+                      <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+                        />
+                      </svg>
+                    }
+                  />
+                  <StatCard
+                    title="Sisa Tunggakan"
+                    value={formatRupiah(summaryStats().totalTunggakan)}
+                    color="rose"
+                    icon={
+                      <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                        />
+                      </svg>
+                    }
+                  />
+                  <StatCard
+                    title="Status Pembayaran"
+                    value={`${summaryStats().lunas}/${summaryStats().total}`}
+                    subtitle={`${summaryStats().cicilan} cicilan, ${summaryStats().belumBayar} belum`}
+                    color="yellow"
+                    icon={
+                      <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                        />
+                      </svg>
+                    }
+                  />
+                </div>
+              </div>
+            </Show>
+          </Suspense>
+
+          {/* Search & Filter */}
+          <div class="bg-white p-4 rounded-2xl border border-secondary-100 flex flex-col md:flex-row gap-4 items-center justify-between dark:bg-secondary-900 dark:border-secondary-800">
+            <div class="w-full md:w-80">
+              <Show when={role() !== 'mahasiswa'}>
+                <Input
+                  type="text"
+                  placeholder="Cari mahasiswa atau NIM..."
+                  value={search()}
+                  onInput={(e) => {
+                    const value = e.currentTarget.value;
+                    setSearch(value);
+                    clearTimeout(searchDebounceTimer);
+                    searchDebounceTimer = setTimeout(() => {
+                      setDebouncedSearch(value);
+                      resetPage();
+                    }, 400);
+                  }}
+                  class="w-full"
+                />
+              </Show>
+            </div>
+            <div class="flex items-center gap-2 w-full md:w-auto justify-end">
+              <Show when={role() !== 'mahasiswa'}>
+                <span class="text-caption font-semibold text-secondary-400 dark:text-secondary-300 uppercase tracking-wider">
+                  Prodi:
+                </span>
+                <select
+                  class="px-3 py-1.5 text-caption bg-secondary-50 border border-secondary-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-action-focus/25 focus:border-action transition-colors text-secondary-900 font-semibold dark:bg-secondary-800 dark:border-secondary-700 dark:text-white"
+                  value={prodiFilter()}
+                  onChange={(e) => setProdiFilter(e.currentTarget.value)}
+                >
+                  <option value="">Semua Prodi</option>
+                  <For each={prodis()?.data}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
+                </select>
+              </Show>
               <span class="text-caption font-semibold text-secondary-400 dark:text-secondary-300 uppercase tracking-wider">
-                Prodi:
+                Filter Status:
               </span>
               <select
                 class="px-3 py-1.5 text-caption bg-secondary-50 border border-secondary-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-action-focus/25 focus:border-action transition-colors text-secondary-900 font-semibold dark:bg-secondary-800 dark:border-secondary-700 dark:text-white"
-                value={prodiFilter()}
-                onChange={(e) => setProdiFilter(e.currentTarget.value)}
+                value={statusFilter()}
+                onChange={(e) => setStatusFilter(e.currentTarget.value)}
               >
-                <option value="">Semua Prodi</option>
-                <For each={prodis()?.data}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
+                <option value="">Semua</option>
+                <option value="belum_bayar">Belum Bayar</option>
+                <option value="cicilan">Cicilan</option>
+                <option value="lunas">Lunas</option>
               </select>
-            </Show>
-            <span class="text-caption font-semibold text-secondary-400 dark:text-secondary-300 uppercase tracking-wider">
-              Filter Status:
-            </span>
-            <select
-              class="px-3 py-1.5 text-caption bg-secondary-50 border border-secondary-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-action-focus/25 focus:border-action transition-colors text-secondary-900 font-semibold dark:bg-secondary-800 dark:border-secondary-700 dark:text-white"
-              value={statusFilter()}
-              onChange={(e) => setStatusFilter(e.currentTarget.value)}
-            >
-              <option value="">Semua</option>
-              <option value="belum_bayar">Belum Bayar</option>
-              <option value="cicilan">Cicilan</option>
-              <option value="lunas">Lunas</option>
-            </select>
+            </div>
           </div>
-        </div>
 
-        {/* Table */}
-        <Suspense fallback={<TableLoadingFallback />}>
-          <Table
-            headers={[
-              <SortableHeader field="mahasiswa" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
-                Mahasiswa
-              </SortableHeader>,
-              <SortableHeader field="periodeId" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
-                Periode
-              </SortableHeader>,
-              <SortableHeader field="nominal" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
-                Tagihan
-              </SortableHeader>,
-              'Terbayar',
-              'Sisa',
-              'Status',
-              'Tanggal Bayar',
-              'Aksi',
-            ]}
-          >
-            <For each={sortedData()}>
-              {(item) => (
-                <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
-                  <td class="px-6 py-4">
-                    <div class="font-semibold text-secondary-800 dark:text-white">{item.mahasiswa?.nama || '-'}</div>
-                    <div class="text-caption text-secondary-400 dark:text-secondary-300 font-mono">
-                      {item.mahasiswa?.nim || '-'}
-                    </div>
-                  </td>
-                  <td class="px-6 py-4 font-mono text-caption text-secondary-600">{item.periodeId}</td>
-                  <td class="px-6 py-4 font-semibold text-secondary-700">{formatRupiah(item.nominal)}</td>
-                  <td class="px-6 py-4 font-semibold text-action">{formatRupiah(item.nominalTerbayar || 0)}</td>
-                  <td class="px-6 py-4 font-semibold text-rose-500">
-                    {formatRupiah(item.nominal - (item.nominalTerbayar || 0))}
-                  </td>
-                  <td class="px-6 py-4">
-                    <span
-                      class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-caption font-semibold ${
-                        item.status === 'lunas'
-                          ? 'bg-green-50 text-green-700 border border-green-200'
-                          : item.status === 'cicilan'
-                            ? 'bg-action-50 text-action border border-brand-200'
-                            : 'bg-yellow-50 text-yellow-700 border border-yellow-200'
-                      }`}
-                    >
-                      {item.status === 'lunas' ? 'Lunas' : item.status === 'cicilan' ? 'Cicilan' : 'Belum Bayar'}
-                    </span>
-                  </td>
-                  <td class="px-6 py-4 text-caption font-mono text-secondary-500 dark:text-secondary-300">
-                    {item.tanggalBayar ? new Date(item.tanggalBayar).toLocaleString('id-ID') : '-'}
-                  </td>
-                  <td class="px-6 py-4 flex gap-2 items-center">
+          {/* Batch Action Toolbar for Admin */}
+          <Show when={role() !== 'mahasiswa' && selectedTagihanIds().length > 0}>
+            <div class="flex items-center justify-between bg-rose-50 border border-rose-200 dark:bg-rose-950/30 dark:border-rose-900 px-4 py-2.5 rounded-xl animate-in fade-in duration-150">
+              <span class="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                {selectedTagihanIds().length} tagihan dipilih
+              </span>
+              <div class="flex items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setSelectedTagihanIds([])} class="text-xs">
+                  Batal Pilih
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={handleBatchDelete}
+                  disabled={isBatchDeleting()}
+                  class="text-xs"
+                >
+                  {isBatchDeleting() ? 'Membatalkan...' : '🗑️ Batalkan Tagihan Terpilih'}
+                </Button>
+              </div>
+            </div>
+          </Show>
+
+          {/* Table */}
+          <Suspense fallback={<TableLoadingFallback />}>
+            <Table
+              headers={[
+                ...(role() !== 'mahasiswa'
+                  ? [
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua tagihan"
+                        checked={
+                          sortedData().length > 0 &&
+                          sortedData().every((item) => selectedTagihanIds().includes(item.id))
+                        }
+                        onChange={(e) => {
+                          if (e.currentTarget.checked) {
+                            setSelectedTagihanIds(sortedData().map((item) => item.id));
+                          } else {
+                            setSelectedTagihanIds([]);
+                          }
+                        }}
+                        class="rounded border-secondary-300 text-action focus:ring-action cursor-pointer"
+                      />,
+                    ]
+                  : []),
+                <SortableHeader field="mahasiswa" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
+                  Mahasiswa
+                </SortableHeader>,
+                <SortableHeader field="periodeId" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
+                  Periode
+                </SortableHeader>,
+                <SortableHeader field="nominal" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
+                  Tagihan
+                </SortableHeader>,
+                'Terbayar',
+                'Sisa',
+                'Status',
+                'Tanggal Bayar',
+                'Aksi',
+              ]}
+            >
+              <For each={sortedData()}>
+                {(item) => (
+                  <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
                     <Show when={role() !== 'mahasiswa'}>
-                      <Show
-                        when={item.status !== 'lunas'}
-                        fallback={<span class="text-caption font-semibold italic text-action">Lunas</span>}
+                      <td class="px-4 py-4 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih tagihan ${item.mahasiswa?.nama || item.id}`}
+                          checked={selectedTagihanIds().includes(item.id)}
+                          onChange={(e) => {
+                            if (e.currentTarget.checked) {
+                              setSelectedTagihanIds([...selectedTagihanIds(), item.id]);
+                            } else {
+                              setSelectedTagihanIds(selectedTagihanIds().filter((id) => id !== item.id));
+                            }
+                          }}
+                          class="rounded border-secondary-300 text-action focus:ring-action cursor-pointer"
+                        />
+                      </td>
+                    </Show>
+                    <td class="px-6 py-4">
+                      <div class="font-semibold text-secondary-800 dark:text-white">{item.mahasiswa?.nama || '-'}</div>
+                      <div class="text-caption text-secondary-400 dark:text-secondary-300 font-mono">
+                        {item.mahasiswa?.nim || '-'}
+                      </div>
+                    </td>
+                    <td class="px-6 py-4 font-mono text-caption text-secondary-600">{item.periodeId}</td>
+                    <td class="px-6 py-4 font-semibold text-secondary-700">{formatRupiah(item.nominal)}</td>
+                    <td class="px-6 py-4 font-semibold text-action">{formatRupiah(item.nominalTerbayar || 0)}</td>
+                    <td class="px-6 py-4 font-semibold text-rose-500">
+                      {formatRupiah(item.nominal - (item.nominalTerbayar || 0))}
+                    </td>
+                    <td class="px-6 py-4">
+                      <span
+                        class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-caption font-semibold ${
+                          item.status === 'lunas'
+                            ? 'bg-green-50 text-green-700 border border-green-200'
+                            : item.status === 'cicilan'
+                              ? 'bg-action-50 text-action border border-brand-200'
+                              : 'bg-yellow-50 text-yellow-700 border border-yellow-200'
+                        }`}
                       >
-                        <Button variant="primary" onClick={() => handleBayar(item)} class="!py-1 !px-3 text-caption">
-                          Input Bayar
-                        </Button>
+                        {item.status === 'lunas' ? 'Lunas' : item.status === 'cicilan' ? 'Cicilan' : 'Belum Bayar'}
+                      </span>
+                    </td>
+                    <td class="px-6 py-4 text-caption font-mono text-secondary-500 dark:text-secondary-300">
+                      {item.tanggalBayar ? new Date(item.tanggalBayar).toLocaleString('id-ID') : '-'}
+                    </td>
+                    <td class="px-6 py-4 flex gap-2 items-center">
+                      <Show when={role() === 'mahasiswa' && item.status !== 'lunas'}>
+                        <button
+                          onClick={() => {
+                            setOnlinePayItem(item);
+                            setShowOnlinePayModal(true);
+                          }}
+                          class="px-3 py-1 bg-action hover:bg-action-focus text-white font-bold rounded-lg text-caption shadow-sm transition-all flex items-center gap-1 active:scale-95"
+                        >
+                          💳 Bayar Online
+                        </button>
                       </Show>
-                    </Show>
 
-                    <Show when={role() !== 'mahasiswa'}>
+                      <Show when={role() !== 'mahasiswa'}>
+                        <Show
+                          when={item.status !== 'lunas'}
+                          fallback={<span class="text-caption font-semibold italic text-action">Lunas</span>}
+                        >
+                          <Button variant="primary" onClick={() => handleBayar(item)} class="!py-1 !px-3 text-caption">
+                            Input Bayar
+                          </Button>
+                        </Show>
+                      </Show>
+
+                      <Show when={role() !== 'mahasiswa'}>
+                        <button
+                          onClick={() => handleEdit(item)}
+                          class="px-2.5 py-1 bg-action-50 hover:bg-action-100 text-action font-bold rounded-lg text-caption transition-colors flex items-center gap-1 dark:bg-action-ondark/30 dark:text-action dark:text-action-ondark"
+                        >
+                          ⚙️ Edit Nominal
+                        </button>
+                      </Show>
+
                       <button
-                        onClick={() => handleEdit(item)}
-                        class="px-2.5 py-1 bg-action-50 hover:bg-action-100 text-action font-bold rounded-lg text-caption transition-colors flex items-center gap-1 dark:bg-action-ondark/30 dark:text-action dark:text-action-ondark"
+                        onClick={() => handleOpenRiwayat(item)}
+                        class="px-2.5 py-1 bg-action-50 hover:bg-action-100 text-action font-bold rounded-lg text-caption transition-colors flex items-center gap-1 dark:bg-brand-900/30 dark:text-brand-400"
                       >
-                        ⚙️ Edit Nominal
+                        🔎 Riwayat
                       </button>
-                    </Show>
 
-                    <button
-                      onClick={() => handleOpenRiwayat(item)}
-                      class="px-2.5 py-1 bg-action-50 hover:bg-action-100 text-action font-bold rounded-lg text-caption transition-colors flex items-center gap-1 dark:bg-brand-900/30 dark:text-brand-400"
-                    >
-                      🔎 Riwayat
-                    </button>
-
-                    {/* Print buttons accessible to both admin & student */}
-                    <button
-                      onClick={() => handlePrintInvoice(item)}
-                      class="px-2.5 py-1 bg-secondary-100 hover:bg-secondary-200 text-secondary-700 font-bold rounded-lg text-caption transition-colors flex items-center gap-1"
-                    >
-                      📄 Cetak Tagihan
-                    </button>
-                    <Show when={item.status === 'lunas' || item.status === 'cicilan'}>
+                      {/* Print buttons accessible to both admin & student */}
                       <button
-                        onClick={() => handlePrintReceipt(item)}
-                        class="px-2.5 py-1 bg-action-50 hover:bg-action-100 text-action font-bold rounded-lg text-caption transition-colors flex items-center gap-1 dark:bg-action-ondark/30 dark:text-action dark:text-action-ondark"
+                        onClick={() => handlePrintInvoice(item)}
+                        class="px-2.5 py-1 bg-secondary-100 hover:bg-secondary-200 text-secondary-700 font-bold rounded-lg text-caption transition-colors flex items-center gap-1"
                       >
-                        🧾 Struk Bayar
+                        📄 Cetak Tagihan
                       </button>
-                    </Show>
+                      <Show when={item.status === 'lunas' || item.status === 'cicilan'}>
+                        <button
+                          onClick={() => handlePrintReceipt(item)}
+                          class="px-2.5 py-1 bg-action-50 hover:bg-action-100 text-action font-bold rounded-lg text-caption transition-colors flex items-center gap-1 dark:bg-action-ondark/30 dark:text-action dark:text-action-ondark"
+                        >
+                          🧾 Struk Bayar
+                        </button>
+                      </Show>
+                    </td>
+                  </tr>
+                )}
+              </For>
+              <Show when={tagihanData()?.data.length === 0}>
+                <tr>
+                  <td colspan="8" class="px-6 py-10 text-center text-secondary-400 dark:text-secondary-300">
+                    Tidak ada data tagihan ditemukan.
                   </td>
                 </tr>
-              )}
-            </For>
-            <Show when={tagihanData()?.data.length === 0}>
-              <tr>
-                <td colspan="8" class="px-6 py-10 text-center text-secondary-400 dark:text-secondary-300">
-                  Tidak ada data tagihan ditemukan.
-                </td>
-              </tr>
-            </Show>
-          </Table>
+              </Show>
+            </Table>
 
-          {/* Pagination */}
-          <Show when={tagihanData() && tagihanData()!.meta.totalPages > 1}>
-            <Pagination
-              currentPage={page()}
-              totalPages={tagihanData()!.meta.totalPages}
-              total={tagihanData()!.meta.total}
-              limit={limit()}
-              onPageChange={setPage}
-              onLimitChange={setLimit}
-            />
-          </Show>
-        </Suspense>
+            {/* Pagination */}
+            <Show when={tagihanData() && tagihanData()!.meta.totalPages > 1}>
+              <Pagination
+                currentPage={page()}
+                totalPages={tagihanData()!.meta.totalPages}
+                total={tagihanData()!.meta.total}
+                limit={limit()}
+                onPageChange={setPage}
+                onLimitChange={setLimit}
+              />
+            </Show>
+          </Suspense>
+        </Show>
+
+        {/* ─── TAB 2: VERIFIKASI PEMBAYARAN MANUAL ─── */}
+        <Show when={activeTab() === 'verifikasi'}>
+          <div class="flex flex-col gap-4">
+            {/* Filter Bar */}
+            <div class="bg-white p-4 rounded-2xl border border-secondary-100 flex flex-wrap gap-3 items-center justify-between dark:bg-secondary-900 dark:border-secondary-800">
+              <div class="w-full sm:w-72">
+                <Input
+                  type="text"
+                  placeholder="Cari Order ID, Nama, atau NIM..."
+                  value={verifSearch()}
+                  onInput={(e) => {
+                    setVerifSearch(e.currentTarget.value);
+                    setVerifPage(1);
+                  }}
+                  class="w-full"
+                />
+              </div>
+
+              <div class="flex items-center gap-2">
+                <span class="text-caption font-semibold text-secondary-500 uppercase">Kategori:</span>
+                <select
+                  class="px-3 py-1.5 text-caption bg-secondary-50 border border-secondary-200 rounded-lg dark:bg-secondary-800 dark:border-secondary-700 dark:text-white"
+                  value={verifKategori()}
+                  onChange={(e) => {
+                    setVerifKategori(e.currentTarget.value);
+                    setVerifPage(1);
+                  }}
+                >
+                  <option value="all">Semua Kategori</option>
+                  <option value="ukt">UKT Mahasiswa</option>
+                  <option value="pmb_pendaftaran">PMB Pendaftaran</option>
+                  <option value="pmb_daftar_ulang">PMB Daftar Ulang</option>
+                </select>
+
+                <span class="text-caption font-semibold text-secondary-500 uppercase ml-2">Status:</span>
+                <select
+                  class="px-3 py-1.5 text-caption bg-secondary-50 border border-secondary-200 rounded-lg dark:bg-secondary-800 dark:border-secondary-700 dark:text-white"
+                  value={verifStatus()}
+                  onChange={(e) => {
+                    setVerifStatus(e.currentTarget.value);
+                    setVerifPage(1);
+                  }}
+                >
+                  <option value="pending">Menunggu Verifikasi</option>
+                  <option value="paid">Telah Disetujui</option>
+                  <option value="rejected">Ditolak</option>
+                  <option value="all">Semua Status</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Queue Table */}
+            <Table
+              headers={[
+                'Order ID & Waktu',
+                'Kategori',
+                'Pembayar / Mahasiswa',
+                'Metode',
+                'Nominal',
+                'Status',
+                'Bukti Transfer',
+                'Aksi',
+              ]}
+            >
+              <For each={verificationQueue()?.data || []}>
+                {(order) => (
+                  <tr class="hover:bg-secondary-50/50 dark:hover:bg-secondary-800/50 transition-colors">
+                    <td class="px-6 py-4">
+                      <div class="font-mono font-bold text-caption text-secondary-900 dark:text-white">
+                        {order.orderId}
+                      </div>
+                      <div class="text-xs text-secondary-500">{new Date(order.createdAt).toLocaleString('id-ID')}</div>
+                    </td>
+                    <td class="px-6 py-4">
+                      <span class="px-2 py-0.5 rounded-full text-caption font-bold bg-action-50 text-action dark:bg-action/20">
+                        {order.kategori === 'ukt'
+                          ? 'UKT Mahasiswa'
+                          : order.kategori === 'pmb_pendaftaran'
+                            ? 'PMB Pendaftaran'
+                            : 'PMB Daftar Ulang'}
+                      </span>
+                    </td>
+                    <td class="px-6 py-4">
+                      <div class="font-bold text-caption text-secondary-900 dark:text-white">
+                        {order.mahasiswa?.nama || order.application?.namaLengkap || '-'}
+                      </div>
+                      <div class="text-xs text-secondary-500 font-mono">
+                        {order.mahasiswa?.nim || order.application?.noPendaftar || '-'}
+                      </div>
+                    </td>
+                    <td class="px-6 py-4 text-caption font-bold uppercase text-secondary-700 dark:text-secondary-300">
+                      {order.metodePembayaran} {order.channelKode ? `(${order.channelKode})` : ''}
+                    </td>
+                    <td class="px-6 py-4 font-mono font-bold text-caption text-action">
+                      Rp {order.nominal.toLocaleString('id-ID')}
+                    </td>
+                    <td class="px-6 py-4">
+                      <span
+                        class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-caption font-bold ${
+                          order.status === 'paid'
+                            ? 'bg-green-50 text-green-700 border border-green-200'
+                            : order.status === 'rejected'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200 animate-pulse'
+                        }`}
+                      >
+                        {order.status === 'paid' ? 'Lunas' : order.status === 'rejected' ? 'Ditolak' : 'Menunggu'}
+                      </span>
+                    </td>
+                    <td class="px-6 py-4">
+                      <Show
+                        when={order.buktiBayarUrl}
+                        fallback={<span class="text-xs text-secondary-400 italic">Tidak ada berkas</span>}
+                      >
+                        <button
+                          onClick={() => setPreviewProofOrder(order)}
+                          class="px-2.5 py-1 bg-secondary-100 hover:bg-secondary-200 text-secondary-700 rounded-lg text-xs font-bold transition-all flex items-center gap-1"
+                        >
+                          👁️ Lihat Bukti
+                        </button>
+                      </Show>
+                    </td>
+                    <td class="px-6 py-4 flex gap-2 items-center">
+                      <Show when={order.status === 'pending'}>
+                        <button
+                          onClick={async () => {
+                            if (confirm(`Setujui pembayaran order #${order.orderId}?`)) {
+                              setIsVerifying(true);
+                              try {
+                                await paymentController.approveVerification(order.orderId);
+                                toast.showToast('Pembayaran berhasil disetujui', 'success');
+                                refetchQueue();
+                                refetch();
+                              } catch (err: unknown) {
+                                toast.showToast((err as Error).message || 'Gagal menyetujui', 'error');
+                              } finally {
+                                setIsVerifying(false);
+                              }
+                            }
+                          }}
+                          disabled={isVerifying()}
+                          class="px-3 py-1 bg-green-600 hover:bg-green-700 text-white font-bold rounded-lg text-caption transition-all shadow-sm active:scale-95"
+                        >
+                          ✓ Setujui
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setRejectModalOrder(order);
+                            setRejectReason('');
+                          }}
+                          disabled={isVerifying()}
+                          class="px-3 py-1 bg-rose-500 hover:bg-rose-600 text-white font-bold rounded-lg text-caption transition-all shadow-sm active:scale-95"
+                        >
+                          ✕ Tolak
+                        </button>
+                      </Show>
+                      <Show when={order.status !== 'pending'}>
+                        <div class="text-xs text-secondary-400">
+                          {order.verifier?.nama ? `Oleh: ${order.verifier.nama}` : 'Otomatis Gateway'}
+                        </div>
+                      </Show>
+                    </td>
+                  </tr>
+                )}
+              </For>
+              <Show when={verificationQueue()?.data.length === 0}>
+                <tr>
+                  <td colspan="8" class="px-6 py-10 text-center text-secondary-400">
+                    Tidak ada antrean verifikasi pembayaran ditemukan.
+                  </td>
+                </tr>
+              </Show>
+            </Table>
+
+            {/* Pagination for Queue */}
+            <Show when={verificationQueue() && verificationQueue()!.meta.totalPages > 1}>
+              <Pagination
+                currentPage={verifPage()}
+                totalPages={verificationQueue()!.meta.totalPages}
+                total={verificationQueue()!.meta.total}
+                limit={15}
+                onPageChange={setVerifPage}
+                onLimitChange={() => {}}
+              />
+            </Show>
+          </div>
+        </Show>
 
         {/* --- CUSTOM GENERATE TAGIHAN MODAL --- */}
         <Show when={showGenerateModal()}>
@@ -770,19 +1158,33 @@ export default function KeuanganDashboard() {
                     class="border border-secondary-200 rounded-xl px-3 py-2 text-caption focus:outline-none focus:border-action text-secondary-900 dark:border-secondary-700 dark:text-white"
                   />
                 </div>
+                <Show when={isGenerating()}>
+                  <div class="p-3 bg-action-50 dark:bg-action-950/30 border border-action-200 dark:border-action-800 rounded-xl flex items-center gap-3">
+                    <span class="w-4 h-4 border-2 border-action border-t-transparent rounded-full animate-spin" />
+                    <span class="text-xs font-semibold text-action dark:text-action-ondark">
+                      Sedang memproses generate tagihan massal... Mohon tunggu.
+                    </span>
+                  </div>
+                </Show>
+
                 <div class="flex justify-end gap-2 mt-2">
                   <button
                     type="button"
+                    disabled={isGenerating()}
                     onClick={() => setShowGenerateModal(false)}
-                    class="px-3 py-2 text-caption font-bold text-secondary-500 hover:bg-secondary-50 rounded-xl border border-secondary-200 transition-colors dark:border-secondary-700"
+                    class="px-3 py-2 text-caption font-bold text-secondary-500 hover:bg-secondary-50 rounded-xl border border-secondary-200 transition-colors dark:border-secondary-700 disabled:opacity-50"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
-                    class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-xl transition-all dark:bg-action-dark dark:hover:bg-action"
+                    disabled={isGenerating()}
+                    class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-xl transition-all dark:bg-action-dark dark:hover:bg-action disabled:opacity-50 flex items-center gap-2"
                   >
-                    Generate Sekarang
+                    <Show when={isGenerating()}>
+                      <span class="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    </Show>
+                    <span>{isGenerating() ? 'Memproses...' : 'Generate Sekarang'}</span>
                   </button>
                 </div>
               </form>
@@ -1506,6 +1908,169 @@ export default function KeuanganDashboard() {
               </form>
             </div>
           </div>
+        </Show>
+
+        {/* --- ONLINE PAYMENT MODAL (MAHASISWA) --- */}
+        <Show when={showOnlinePayModal() && onlinePayItem()}>
+          <PaymentModal
+            isOpen={showOnlinePayModal()}
+            onClose={() => {
+              setShowOnlinePayModal(false);
+              setOnlinePayItem(null);
+            }}
+            kategori="ukt"
+            nominal={onlinePayItem()!.nominal - (onlinePayItem()!.nominalTerbayar || 0)}
+            judulTagihan={`UKT / SPP Semester ${onlinePayItem()!.periodeId} - ${onlinePayItem()!.mahasiswa?.nama || ''}`}
+            tagihanId={onlinePayItem()!.id}
+            onSuccess={() => {
+              refetch();
+              refetchStats();
+            }}
+          />
+        </Show>
+
+        {/* --- PROOF PREVIEW MODAL (ADMIN KEUANGAN) --- */}
+        <Show when={previewProofOrder()}>
+          <Modal
+            isOpen={Boolean(previewProofOrder())}
+            onClose={() => setPreviewProofOrder(null)}
+            title="Pratinjau Bukti Pembayaran"
+            maxWidth="lg"
+          >
+            <div class="p-6 flex flex-col gap-4">
+              <div class="bg-secondary-50 dark:bg-secondary-800 p-4 rounded-xl flex justify-between items-center text-xs">
+                <div>
+                  <div class="font-bold text-secondary-900 dark:text-white">Order #{previewProofOrder()?.orderId}</div>
+                  <div class="text-secondary-500">
+                    {previewProofOrder()?.mahasiswa?.nama || previewProofOrder()?.application?.namaLengkap}
+                  </div>
+                </div>
+                <div class="font-mono font-bold text-action text-sm">
+                  Rp {previewProofOrder()?.nominal.toLocaleString('id-ID')}
+                </div>
+              </div>
+
+              <div class="border border-secondary-200 dark:border-secondary-700 rounded-xl p-2 bg-secondary-100 dark:bg-secondary-950 flex items-center justify-center min-h-[300px] overflow-hidden">
+                <Show
+                  when={
+                    previewProofOrder()?.buktiBayarUrl?.startsWith('http') ||
+                    previewProofOrder()?.buktiBayarUrl?.endsWith('.jpg') ||
+                    previewProofOrder()?.buktiBayarUrl?.endsWith('.png') ||
+                    previewProofOrder()?.buktiBayarUrl?.endsWith('.jpeg')
+                  }
+                  fallback={
+                    <div class="text-center p-6 text-secondary-500">
+                      <div class="text-3xl mb-2">📄</div>
+                      <div class="text-sm font-semibold">{previewProofOrder()?.buktiBayarUrl}</div>
+                      <div class="text-xs mt-1">Berkas transfer manual terlampir.</div>
+                    </div>
+                  }
+                >
+                  <img
+                    src={previewProofOrder()?.buktiBayarUrl || ''}
+                    alt="Bukti Transfer"
+                    class="max-h-[450px] object-contain rounded-lg shadow-md"
+                  />
+                </Show>
+              </div>
+
+              <Show when={previewProofOrder()?.catatanPembayar}>
+                <div class="text-xs bg-secondary-50 dark:bg-secondary-800 p-3 rounded-lg text-secondary-600 dark:text-secondary-300">
+                  <span class="font-bold">Catatan Pembayar:</span> {previewProofOrder()?.catatanPembayar}
+                </div>
+              </Show>
+
+              <div class="flex justify-end gap-2 mt-2">
+                <Button variant="secondary" onClick={() => setPreviewProofOrder(null)}>
+                  Tutup
+                </Button>
+                <Show when={previewProofOrder()?.status === 'pending'}>
+                  <Button
+                    variant="primary"
+                    onClick={async () => {
+                      const order = previewProofOrder()!;
+                      setIsVerifying(true);
+                      try {
+                        await paymentController.approveVerification(order.orderId);
+                        toast.showToast('Pembayaran berhasil disetujui', 'success');
+                        setPreviewProofOrder(null);
+                        refetchQueue();
+                        refetch();
+                      } catch (err: unknown) {
+                        toast.showToast((err as Error).message || 'Gagal', 'error');
+                      } finally {
+                        setIsVerifying(false);
+                      }
+                    }}
+                  >
+                    ✓ Setujui Pembayaran
+                  </Button>
+                </Show>
+              </div>
+            </div>
+          </Modal>
+        </Show>
+
+        {/* --- REJECT MODAL (ADMIN KEUANGAN) --- */}
+        <Show when={rejectModalOrder()}>
+          <Modal
+            isOpen={Boolean(rejectModalOrder())}
+            onClose={() => setRejectModalOrder(null)}
+            title="Tolak Pembayaran"
+            maxWidth="md"
+          >
+            <div class="p-6 flex flex-col gap-4">
+              <p class="text-sm text-secondary-600 dark:text-secondary-300">
+                Berikan alasan penolakan pembayaran untuk Order{' '}
+                <span class="font-mono font-bold text-secondary-900 dark:text-white">
+                  #{rejectModalOrder()?.orderId}
+                </span>
+                :
+              </p>
+
+              <div>
+                <label class="block text-caption font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                  Alasan Penolakan <span class="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows="3"
+                  placeholder="Contoh: Bukti transfer buram / nominal tidak sesuai / nama pengirim tidak cocok"
+                  value={rejectReason()}
+                  onInput={(e) => setRejectReason(e.currentTarget.value)}
+                  class="w-full px-3 py-2 text-sm bg-secondary-50 border border-secondary-200 rounded-xl focus:outline-none focus:border-rose-500 dark:bg-secondary-800 dark:border-secondary-700 dark:text-white"
+                />
+              </div>
+
+              <div class="flex justify-end gap-2 mt-2">
+                <Button variant="secondary" onClick={() => setRejectModalOrder(null)}>
+                  Batal
+                </Button>
+                <button
+                  onClick={async () => {
+                    if (!rejectReason().trim()) {
+                      toast.showToast('Alasan penolakan wajib diisi', 'error');
+                      return;
+                    }
+                    setIsVerifying(true);
+                    try {
+                      await paymentController.rejectVerification(rejectModalOrder()!.orderId, rejectReason());
+                      toast.showToast('Pembayaran telah ditolak', 'success');
+                      setRejectModalOrder(null);
+                      refetchQueue();
+                    } catch (err: unknown) {
+                      toast.showToast((err as Error).message || 'Gagal', 'error');
+                    } finally {
+                      setIsVerifying(false);
+                    }
+                  }}
+                  disabled={isVerifying()}
+                  class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-caption transition-all"
+                >
+                  {isVerifying() ? 'Memproses...' : 'Tolak Pembayaran'}
+                </button>
+              </div>
+            </div>
+          </Modal>
         </Show>
       </div>
     </MainLayout>

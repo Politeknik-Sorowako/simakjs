@@ -1,0 +1,47 @@
+import { Elysia } from 'elysia';
+import { PaymentController } from '../controllers/payment.controller';
+import { authMiddleware } from '../middlewares/auth.middleware';
+import { createPaymentOrderSchema, manualProofSchema, verificationActionSchema } from '../schemas/payment.schema';
+
+export const paymentRoutes = new Elysia({ prefix: '/payments' })
+  .post('/webhook', PaymentController.webhook, {
+    detail: { tags: ['Pembayaran'], summary: 'Webhook notifikasi pembayaran payment gateway' },
+  })
+  .get('/orders/:orderId', PaymentController.getStatus, {
+    detail: { tags: ['Pembayaran'], summary: 'Cek status order pembayaran' },
+  })
+  .post('/orders/:orderId/simulate-success', PaymentController.simulateSuccess, {
+    detail: { tags: ['Pembayaran'], summary: 'Simulasikan pembayaran sukses (Sandbox Mode)' },
+  })
+  .use(authMiddleware)
+  .post('/orders', PaymentController.createOrder, {
+    ...createPaymentOrderSchema,
+    detail: { tags: ['Pembayaran'], summary: 'Buat order pembayaran baru (UKT / PMB)' },
+  })
+  .post('/orders/:orderId/manual-proof', PaymentController.submitManualProof, {
+    ...manualProofSchema,
+    detail: { tags: ['Pembayaran'], summary: 'Unggah bukti transfer manual' },
+  });
+
+export const financeRoutes = new Elysia({ prefix: '/keuangan' })
+  .use(authMiddleware)
+  .get('/verification-queue', PaymentController.getVerificationQueue, {
+    detail: { tags: ['Keuangan'], summary: 'Daftar antrean verifikasi pembayaran' },
+  })
+  .post('/verification/:orderId/approve', PaymentController.approveVerification, {
+    ...verificationActionSchema,
+    detail: { tags: ['Keuangan'], summary: 'Setujui pembayaran manual' },
+  })
+  .post('/verification/:orderId/reject', PaymentController.rejectVerification, {
+    ...verificationActionSchema,
+    detail: { tags: ['Keuangan'], summary: 'Tolak pembayaran manual' },
+  })
+  .get('/cash-flow/summary', PaymentController.getCashFlowSummary, {
+    detail: { tags: ['Keuangan'], summary: 'Ringkasan Laporan Aliran Kas' },
+  })
+  .get('/cash-flow/trend', PaymentController.getCashFlowTrend, {
+    detail: { tags: ['Keuangan'], summary: 'Grafik tren Laporan Aliran Kas' },
+  })
+  .get('/cash-flow/ledger', PaymentController.getCashFlowLedger, {
+    detail: { tags: ['Keuangan'], summary: 'Buku besar Laporan Aliran Kas' },
+  });

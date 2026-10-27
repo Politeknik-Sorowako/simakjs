@@ -9,7 +9,7 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import { bimbinganController } from '../controllers/bimbinganController';
 import { dosenController } from '../controllers/dosenController';
 import { dosenPengajarController } from '../controllers/dosenPengajarController';
-import { khsController } from '../controllers/khsController';
+import { khsController, type TranskripSemesterSummary } from '../controllers/khsController';
 import { krsController } from '../controllers/krsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
@@ -560,13 +560,114 @@ function MahasiswaWidgets() {
 
   const unknownCount = () => (presensiSaya() || []).filter((p) => p.status === 'unknown').length;
 
-  const ipsData = () => {
+  const riwayatSemester = (): TranskripSemesterSummary[] => {
     const t = transkrip();
-    if (!t?.transkripList) return { labels: [], data: [] };
-    const ipsList = t.transkripList.filter((item) => item.ips != null).slice(-8);
+    if (!t) return [];
+    if (t.riwayatSemester && t.riwayatSemester.length > 0) {
+      return t.riwayatSemester;
+    }
+    // Fallback: agregasi dari transkripList bila properti riwayatSemester belum tersedia
+    if (!t.transkripList || t.transkripList.length === 0) return [];
+    const grouped = new Map<string, typeof t.transkripList>();
+    for (const item of t.transkripList) {
+      if (!grouped.has(item.periodeId)) {
+        grouped.set(item.periodeId, []);
+      }
+      grouped.get(item.periodeId)!.push(item);
+    }
+    const sortedPIds = Array.from(grouped.keys()).sort();
+    let cumSks = 0;
+    let cumPoints = 0;
+    const result: TranskripSemesterSummary[] = [];
+
+    for (const pId of sortedPIds) {
+      const items = grouped.get(pId) || [];
+      let semSks = 0;
+      let semPoints = 0;
+      let semNum: number | null = null;
+      for (const item of items) {
+        if (item.semester && !semNum) semNum = item.semester;
+        if (item.useInGpa === false) continue;
+        const sks = item.mataKuliah?.sksTotal || 0;
+        const idx = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
+        if (idx !== null) {
+          semSks += sks;
+          semPoints += idx * sks;
+          cumSks += sks;
+          cumPoints += idx * sks;
+        }
+      }
+      const ips = semSks > 0 ? parseFloat((semPoints / semSks).toFixed(2)) : 0;
+      const ipk = cumSks > 0 ? parseFloat((cumPoints / cumSks).toFixed(2)) : 0;
+      result.push({
+        periodeId: pId,
+        namaPeriode: pId,
+        semester: semNum,
+        sksSemester: semSks,
+        ips,
+        sksKumulatif: cumSks,
+        ipk,
+      });
+    }
+    return result;
+  };
+
+  const ipTrendData = () => {
+    const list = riwayatSemester();
+    if (!list || list.length === 0) {
+      return {
+        labels: [],
+        ips: [],
+        ipk: [],
+        trendline: [],
+        trendDirection: 'none' as const,
+        slope: 0,
+      };
+    }
+
+    const labels = list.map((item) => (item.semester ? `Smt ${item.semester}` : item.namaPeriode || item.periodeId));
+    const ips = list.map((item) => item.ips);
+    const ipk = list.map((item) => item.ipk);
+
+    // Regresi linier untuk tren IP Semester
+    const n = ips.length;
+    let trendline: number[] = [];
+    let slope = 0;
+
+    if (n === 1) {
+      trendline = [ips[0]];
+    } else {
+      let sumX = 0;
+      let sumY = 0;
+      let sumXY = 0;
+      let sumX2 = 0;
+      for (let i = 0; i < n; i++) {
+        const x = i + 1;
+        const y = ips[i];
+        sumX += x;
+        sumY += y;
+        sumXY += x * y;
+        sumX2 += x * x;
+      }
+      const denom = n * sumX2 - sumX * sumX;
+      slope = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : 0;
+      const intercept = (sumY - slope * sumX) / n;
+
+      trendline = ips.map((_, i) => {
+        const val = slope * (i + 1) + intercept;
+        return Math.max(0, Math.min(4, parseFloat(val.toFixed(2))));
+      });
+    }
+
+    const trendDirection = slope > 0.02 ? ('up' as const) : slope < -0.02 ? ('down' as const) : ('stable' as const);
+
     return {
-      labels: ipsList.map((item) => item.periodeId || `Smt ${item.semester}`),
-      data: ipsList.map((item) => parseFloat(item.ips!) || 0),
+      labels,
+      ips,
+      ipk,
+      trendline,
+      trendDirection,
+      slope: parseFloat(slope.toFixed(2)),
     };
   };
 
@@ -610,7 +711,7 @@ function MahasiswaWidgets() {
         />
         <StatCard
           title="Total SKS"
-          value={transkrip()?.summary?.totalSks ?? '...'}
+          value={transkrip()?.totalSksLulus ?? transkrip()?.summary?.totalSks ?? (transkrip.loading ? '...' : 0)}
           icon={
             <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
@@ -641,31 +742,102 @@ function MahasiswaWidgets() {
         />
       </div>
 
-      {/* Row 2: IP Trend + Tagihan */}
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* IP Trend Chart */}
-        <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 p-5 rounded-2xl">
-          <h3 class="text-base font-bold text-secondary-800 dark:text-white mb-3">Tren IP per Semester</h3>
-          <Show
-            when={ipsData().labels.length > 0}
-            fallback={
-              <p class="text-caption text-secondary-400 dark:text-secondary-300 text-center py-8">
-                Belum ada data nilai
+      {/* Row 2: Pengumuman + IP Trend + Tagihan (3 Kolom) */}
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Kolom 1: Pengumuman Terbaru */}
+        <DashboardPengumumanWidget />
+
+        {/* Kolom 2: IP Trend Chart */}
+        <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 p-5 rounded-2xl flex flex-col justify-between">
+          <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
+            <div>
+              <h3 class="text-base font-bold text-secondary-800 dark:text-white">Tren IP Semester & IPK</h3>
+              <p class="text-xs text-secondary-500 dark:text-secondary-400">
+                Perkembangan performa akademik per semester
               </p>
+            </div>
+            <Show when={ipTrendData().labels.length > 1}>
+              <span
+                class={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                  ipTrendData().trendDirection === 'up'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                    : ipTrendData().trendDirection === 'down'
+                      ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      : 'bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+                }`}
+              >
+                {ipTrendData().trendDirection === 'up' && '↗ Tren Meningkat'}
+                {ipTrendData().trendDirection === 'down' && '↘ Tren Menurun'}
+                {ipTrendData().trendDirection === 'stable' && '→ Tren Stabil'}
+                <span class="text-[10px] opacity-75">
+                  ({ipTrendData().slope >= 0 ? `+${ipTrendData().slope}` : ipTrendData().slope}/smt)
+                </span>
+              </span>
+            </Show>
+          </div>
+          <Show
+            when={ipTrendData().labels.length > 0}
+            fallback={
+              <div class="text-center py-10">
+                <div class="inline-flex p-3 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-400 mb-2">
+                  <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"
+                    />
+                  </svg>
+                </div>
+                <p class="text-sm font-medium text-secondary-600 dark:text-secondary-300">
+                  Belum ada data nilai semester
+                </p>
+                <p class="text-xs text-secondary-400 dark:text-secondary-400 mt-0.5">
+                  Nilai akan tampil setelah kelas kuliah difinalisasi dosen dan disetujui.
+                </p>
+              </div>
             }
           >
             <LineChart
-              labels={ipsData().labels}
+              labels={ipTrendData().labels}
               datasets={[
                 {
-                  label: 'IP Semester',
-                  data: ipsData().data,
-                  borderColor: '#6366f1',
-                  backgroundColor: 'rgba(99, 102, 241, 0.08)',
+                  label: 'IP Semester (IPS)',
+                  data: ipTrendData().ips,
+                  borderColor: '#0066cc',
+                  backgroundColor: 'rgba(0, 102, 204, 0.08)',
+                  fill: true,
+                  tension: 0.3,
+                  pointRadius: 4,
+                  pointHoverRadius: 6,
+                },
+                {
+                  label: 'IPK Kumulatif',
+                  data: ipTrendData().ipk,
+                  borderColor: '#10b981',
+                  backgroundColor: 'transparent',
+                  fill: false,
+                  tension: 0.3,
+                  pointRadius: 4,
+                  pointHoverRadius: 6,
+                },
+                {
+                  label: 'Garis Tren',
+                  data: ipTrendData().trendline,
+                  borderColor: '#f59e0b',
+                  backgroundColor: 'transparent',
+                  fill: false,
+                  borderDash: [5, 5],
+                  tension: 0,
+                  pointRadius: 0,
+                  pointHoverRadius: 4,
                 },
               ]}
-              height={200}
-              yLabel="IP"
+              height={220}
+              minY={0}
+              maxY={4.0}
+              stepSizeY={0.5}
+              yLabel="Indeks Prestasi"
             />
           </Show>
         </div>
@@ -812,8 +984,8 @@ export default function Dashboard() {
         {/* Panel Akses Cepat */}
         <QuickMenuWidget />
 
-        {/* Pengumuman Terbaru Widget untuk role non-admin (admin sudah punya di dalam AdminWidgets) */}
-        <Show when={!auth.hasRole(['admin', 'super_admin'])}>
+        {/* Pengumuman Terbaru Widget untuk role non-admin & non-mahasiswa (admin dan mahasiswa sudah memiliki penempatan di dalam widget masing-masing) */}
+        <Show when={!auth.hasRole(['admin', 'super_admin', 'mahasiswa'])}>
           <DashboardPengumumanWidget />
         </Show>
 

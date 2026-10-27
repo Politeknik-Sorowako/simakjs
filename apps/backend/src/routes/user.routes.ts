@@ -39,4 +39,13 @@ export const userRoutes = new Elysia({ prefix: '/users' })
   .post('/generate-accounts', UserController.generateAccounts, generateAccountsSchema)
   .post('/generate-accounts-async', UserController.generateAccountsAsync, {
     detail: { tags: ['Pengguna'], summary: 'Proses pembuatan akun massal asinkron (Background Job)' },
+  })
+  .post('/invitations/send-batch', UserController.sendBatchInvitations, {
+    detail: { tags: ['Pengguna'], summary: 'Kirim link undangan aktivasi massal (Queue Background Job)' },
+  })
+  .get('/invitations/jobs/:jobId', UserController.getInvitationJobStatus, {
+    detail: { tags: ['Pengguna'], summary: 'Pantau progress antrean pengiriman undangan' },
+  })
+  .post('/:id/send-invitation', UserController.sendSingleInvitation, {
+    detail: { tags: ['Pengguna'], summary: 'Kirim link undangan aktivasi untuk satu pengguna' },
   });

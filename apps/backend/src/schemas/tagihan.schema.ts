@@ -261,3 +261,52 @@ export const bayarTagihanSchema = {
     }),
   },
 };
+
+export const cleanupDuplicatesSchema = {
+  detail: {
+    tags: ['Tagihan'],
+    summary: 'Bersihkan Tagihan Duplikat',
+    description: 'Menghapus tagihan ganda yang belum terbayar untuk mahasiswa pada periode tertentu.',
+  },
+  body: t.Object({
+    periodeId: t.Optional(t.String()),
+  }),
+  response: {
+    200: t.Object({
+      message: t.String(),
+      cleanedCount: t.Integer(),
+      affectedMahasiswaCount: t.Integer(),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    403: t.Object({
+      error: t.String({ default: 'Akses ditolak.' }),
+    }),
+  },
+};
+
+export const batchDeleteTagihanSchema = {
+  detail: {
+    tags: ['Tagihan'],
+    summary: 'Pembatalan / Penghapusan Massal Tagihan',
+    description: 'Menghapus tagihan belum terbayar secara massal berdasarkan daftar ID terpilih.',
+  },
+  body: t.Object({
+    tagihanIds: t.Array(t.Integer()),
+  }),
+  response: {
+    200: t.Object({
+      message: t.String(),
+      deletedCount: t.Integer(),
+      rejectedCount: t.Integer(),
+      rejectedIds: t.Array(t.Integer()),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    403: t.Object({
+      error: t.String({ default: 'Akses ditolak.' }),
+    }),
+  },
+};
