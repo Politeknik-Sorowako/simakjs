@@ -60,6 +60,9 @@ services:
       # hanya pada server yang belum ingin mengaktifkan enkripsi (fail-open plaintext).
       SETTINGS_SECRET_KEY: ${SETTINGS_SECRET_KEY}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      GOOGLE_WORKSPACE_SENDER: ${GOOGLE_WORKSPACE_SENDER:-simak@politekniksorowako.ac.id}
+      GOOGLE_SERVICE_ACCOUNT_EMAIL: ${GOOGLE_SERVICE_ACCOUNT_EMAIL:-}
+      GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: ${GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY:-}
     volumes:
       - backup_data:/app/apps/backend/backups
       - app_logs:/app/apps/backend/logs
