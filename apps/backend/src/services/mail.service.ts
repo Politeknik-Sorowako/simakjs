@@ -92,6 +92,14 @@ async function getGoogleWorkspaceAccessToken(): Promise<string> {
     throw new Error('Konfigurasi Google Service Account (EMAIL / PRIVATE_KEY) belum lengkap.');
   }
 
+  // Strip wrapping quotes if passed literally through shell or docker
+  if (
+    (privateKey.startsWith('"') && privateKey.endsWith('"')) ||
+    (privateKey.startsWith("'") && privateKey.endsWith("'"))
+  ) {
+    privateKey = privateKey.slice(1, -1);
+  }
+
   // Handle formatted escaped newlines "\\n"
   if (privateKey.includes('\\n')) {
     privateKey = privateKey.replace(/\\n/g, '\n');
@@ -170,6 +178,9 @@ export class MailService {
 
     // 1. Prioritas Utama: Google Workspace API (Gmail API v1)
     if (this.isGoogleWorkspaceConfigured()) {
+      console.log(
+        `[MailService] Mengirim email ke ${recipients.join(', ')} via Google Workspace API (${fromEmail})...`,
+      );
       try {
         const accessToken = await getGoogleWorkspaceAccessToken();
         const rawMime = buildRfc2822Mime({
@@ -209,22 +220,21 @@ export class MailService {
         const errorMsg = err instanceof Error ? err.message : 'Google Workspace send failed';
         console.error('[MailService] Google Workspace sending error:', errorMsg);
 
-        // Jika Resend dikonfigurasi, coba fallback ke Resend
-        if (process.env.RESEND_API_KEY) {
-          console.warn('[MailService] Falling back to Resend API...');
-          return this.sendViaResend(options, recipients, fromName, fromEmail);
-        }
-
+        // Jangan fallback diam-diam ke Resend jika Google Workspace sudah dikonfigurasi,
+        // agar error Google API tidak tertutup oleh kuota Resend yang terbatas.
         return {
           success: false,
-          error: errorMsg,
+          error: `Google Workspace API error: ${errorMsg}`,
           provider: 'google_workspace',
         };
       }
     }
 
-    // 2. Fallback: Resend API
+    // 2. Fallback: Resend API (hanya jika Google Workspace sama sekali tidak dikonfigurasi)
     if (process.env.RESEND_API_KEY) {
+      console.warn(
+        `[MailService] Google Workspace tidak dikonfigurasi. Menggunakan fallback Resend API untuk ${recipients.join(', ')}...`,
+      );
       return this.sendViaResend(options, recipients, fromName, fromEmail);
     }
 
