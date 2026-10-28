@@ -136,6 +136,12 @@ check_prerequisites() {
   if [ -z "$VERIFY_BASE_URL" ]; then
     warn "VERIFY_BASE_URL not set in .env; QR will use default https://verify.politekniksorowako.ac.id"
   fi
+
+  if [ -n "$GOOGLE_SERVICE_ACCOUNT_EMAIL" ] && [ -n "$GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY" ]; then
+    ok "Google Workspace Mail API configured (sender: ${GOOGLE_WORKSPACE_SENDER:-simak@politekniksorowako.ac.id})"
+  else
+    warn "Google Workspace Mail API not configured in .env; falling back to Resend"
+  fi
 }
 
 run_pre_tests() {

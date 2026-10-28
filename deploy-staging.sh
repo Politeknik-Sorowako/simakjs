@@ -135,6 +135,12 @@ if [ -z "$VERIFY_BASE_URL" ]; then
   warn "VERIFY_BASE_URL not set in .env; QR will use default https://verify.politekniksorowako.ac.id (staging: https://staging-simak.politekniksorowako.ac.id)"
 fi
 
+if [ -n "$GOOGLE_SERVICE_ACCOUNT_EMAIL" ] && [ -n "$GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY" ]; then
+  ok "Google Workspace Mail API configured (sender: ${GOOGLE_WORKSPACE_SENDER:-simak@politekniksorowako.ac.id})"
+else
+  warn "Google Workspace Mail API not configured in .env; falling back to Resend"
+fi
+
 # Step 3: Backup database before deploy
 log "Step 3: Backing up staging database..."
 mkdir -p "$STAGING_BACKUP_DIR"
