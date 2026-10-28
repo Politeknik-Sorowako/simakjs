@@ -12,6 +12,9 @@ interface UserListRow {
   role: string;
   isActive: boolean;
   roles: string[];
+  invitationStatus?: string;
+  invitationSentAt?: string | null;
+  invitationAcceptedAt?: string | null;
 }
 
 interface UserListResponse {
@@ -166,5 +169,18 @@ describe('User List API — filter role/status, search, dan sort server-side', (
     const gammaRow = partial.data.find((u) => u.email === GAMMA_EMAIL);
     expect(gammaRow?.role).toBe('dosen');
     expect(gammaRow?.roles).toContain('kaprodi');
+  });
+
+  it('10. response memuat invitationStatus dan mendukung filterInvitationStatus', async () => {
+    const res = await fetchUsers('search=userlist-alpha&limit=10');
+    const user = res.data.find((u) => u.email === ALPHA_EMAIL);
+    expect(user).toBeDefined();
+    expect(user?.invitationStatus).toBe('belum_dikirim');
+
+    const filterRes = await fetchUsers('filterInvitationStatus=belum_dikirim&search=userlist-alpha&limit=10');
+    expect(filterRes.data.some((u) => u.email === ALPHA_EMAIL)).toBe(true);
+
+    const filterMismatch = await fetchUsers('filterInvitationStatus=teraktivasi&search=userlist-alpha&limit=10');
+    expect(filterMismatch.data.some((u) => u.email === ALPHA_EMAIL)).toBe(false);
   });
 });

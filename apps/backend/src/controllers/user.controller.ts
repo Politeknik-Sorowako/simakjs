@@ -790,6 +790,9 @@ export class UserController {
       // biome-ignore lint/suspicious/noExplicitAny: Elysia body type inference requires any
       const filterInvitationStatus = (body as any)?.filterInvitationStatus;
 
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia body type inference requires any
+      const search = (body as any)?.search?.trim();
+
       let targetIds: number[] = [];
 
       if (Array.isArray(userIds) && userIds.length > 0) {
@@ -797,6 +800,12 @@ export class UserController {
       } else {
         // Query users based on filter
         const queryConditions = [];
+        if (search) {
+          const term = `%${search}%`;
+          queryConditions.push(
+            or(ilike(users.nama, term), ilike(users.email, term), sql`${users.role}::text ILIKE ${term}`),
+          );
+        }
         if (filterRole) {
           queryConditions.push(eq(users.role, filterRole));
         }
@@ -875,9 +884,12 @@ export class UserController {
       );
 
       if (!sendRes.success) {
+        await UserInvitationService.recordInvitationFailure(targetUser.id);
         set.status = 500;
         return { error: `Gagal mengirim email: ${sendRes.error}` };
       }
+
+      await UserInvitationService.recordInvitationSuccess(targetUser.id);
 
       set.status = 200;
       return {

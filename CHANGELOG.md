@@ -8,6 +8,29 @@ Nilai versi dibaca otomatis dari `package.json`.
 
 ## [Unreleased]
 
+### Added
+- **Integrasi Google Workspace Mail API (Gmail API v1 REST)**:
+  - Layanan pengiriman email terpadu `MailService` (`apps/backend/src/services/mail.service.ts`) menggunakan Service Account Google Workspace dengan Domain-Wide Delegation (DWD) JWT assertion RS256 dan impersonasi akun resmi kampus `simak@politekniksorowako.ac.id`.
+  - In-memory token caching (`cachedGoogleToken`, validitas 3600 detik) untuk efisiensi pengiriman email massal tanpa penukaran token berulang ke Google OAuth endpoint.
+  - Fallback otomatis ke Resend API jika kredensial Google Workspace belum terpasang di environment server.
+- **Antrean Latar Belakang & Progress Bar Undangan Massal**:
+  - Modal pengiriman massal pada Manajemen Pengguna (`/pengguna`) dilengkapi *real-time progress bar* dan indikator statistik (berhasil terkirim, gagal, daftar error).
+  - Dukungan penerusan parameter pencarian aktif (`search`) ke backend sehingga penargetan angkatan/cohort tertentu tidak terputus.
+  - Migrasi idempotent `0103_sync_invitation_status_active_users.sql` untuk sinkronisasi otomatis status akun aktif dan penambahan composite index `idx_users_invitation_status_role`.
+
+### Changed
+- **Migrasi Layanan Email Transaksional**:
+  - Seluruh modul pengiriman email sistem (`user-invitation.service.ts`, `account-activation.service.ts`, dan `email-otp.service.ts`) dimigrasikan untuk menggunakan fasad terpusat `MailService.send()`.
+- **Standarisasi Siklus Hidup Status Undangan Pengguna (*State Machine*)**:
+  - Pemisahan penerbitan token undangan (`createInvitation`) dari penandaan status pengiriman.
+  - Status `terkirim` (dan timestamp `invitation_sent_at`) hanya dicatat melalui `recordInvitationSuccess()` setelah email terkonfirmasi sukses dikirim oleh provider.
+  - Penambahan penanganan status `gagal` (`recordInvitationFailure()`) jika pengiriman email ditolak/gagal oleh provider.
+
+### Fixed
+- **Serialisasi Data Pengguna pada Response Schema Elysia**:
+  - Menambahkan field `invitationStatus`, `invitationSentAt`, `invitationAcceptedAt`, dan `isGlobalScope` pada `getAllUsersSchema.response[200].data.items` dan `userResponseObject` di `user.schema.ts` guna mencegah serializer Elysia memotong (*strip*) field status undangan dari payload JSON `GET /users`.
+  - Menambahkan parameter query `filterInvitationStatus` pada `getAllUsersSchema.query` agar filter status undangan di antarmuka web berfungsi valid.
+
 ## [1.1.0] - 2026-10-25
 
 ### Added

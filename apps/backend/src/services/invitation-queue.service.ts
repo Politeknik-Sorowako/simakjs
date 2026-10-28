@@ -82,12 +82,15 @@ export class InvitationQueueService {
                 const sendRes = await UserInvitationService.sendInvitationEmail(u.email, u.nama, u.role, rawToken);
 
                 if (sendRes.success) {
+                  await UserInvitationService.recordInvitationSuccess(u.id);
                   job.success++;
                 } else {
+                  await UserInvitationService.recordInvitationFailure(u.id);
                   job.failed++;
                   job.errors.push(`Gagal mengirim ke ${u.email}: ${sendRes.error || 'Unknown error'}`);
                 }
               } catch (err: unknown) {
+                await UserInvitationService.recordInvitationFailure(u.id).catch(() => {});
                 job.failed++;
                 job.errors.push(`Gagal memproses ID ${u.id}: ${err instanceof Error ? err.message : 'Error'}`);
               } finally {
