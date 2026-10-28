@@ -1,8 +1,6 @@
 import { and, eq } from 'drizzle-orm';
-import { Resend } from 'resend';
 import { emailVerificationCodes, users } from '../models/schema';
 import { db } from '../utils/db';
-import { getEmailFrom } from '../utils/email';
 import { escapeHtml } from '../utils/html-escape';
 
 const OTP_EXPIRY_MINUTES = 10;
@@ -114,14 +112,6 @@ export class EmailOtpService {
       return;
     }
 
-    const resendApiKey = process.env.RESEND_API_KEY;
-    if (!resendApiKey) {
-      console.warn(
-        `[2FA Email OTP] RESEND_API_KEY tidak dikonfigurasi — email OTP ${context} untuk ${email} TIDAK terkirim.`,
-      );
-      return;
-    }
-
     const title = context === 'activation' ? 'Kode OTP Aktivasi Akun' : 'Kode OTP Reset Kata Sandi';
     const description =
       context === 'activation'
@@ -129,10 +119,9 @@ export class EmailOtpService {
         : 'Gunakan kode OTP 6-digit di bawah ini untuk mereset kata sandi akun SIMAK Vokasi Anda:';
 
     try {
-      const resend = new Resend(resendApiKey);
-      const { error: sendError } = await resend.emails.send({
-        from: getEmailFrom(),
-        to: [email],
+      const { MailService } = await import('./mail.service');
+      const sendRes = await MailService.send({
+        to: email,
         subject: `${title} - SIMAK Vokasi`,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
@@ -156,8 +145,8 @@ export class EmailOtpService {
         `,
       });
 
-      if (sendError) {
-        console.error(`Gagal mengirim email OTP ${context}:`, sendError.message);
+      if (!sendRes.success) {
+        console.error(`Gagal mengirim email OTP ${context}:`, sendRes.error);
       }
     } catch (err: unknown) {
       console.error(`Error saat mengirim email OTP ${context}:`, err instanceof Error ? err.message : err);

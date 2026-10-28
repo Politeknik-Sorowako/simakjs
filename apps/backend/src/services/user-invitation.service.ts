@@ -1,8 +1,6 @@
 import { and, eq } from 'drizzle-orm';
-import { Resend } from 'resend';
 import { userInvitations, users } from '../models/schema';
 import { db } from '../utils/db';
-import { getEmailFrom } from '../utils/email';
 import { getFrontendBaseUrl } from '../utils/frontend-url';
 import { escapeHtml } from '../utils/html-escape';
 
@@ -46,7 +44,13 @@ export class UserInvitationService {
       sentByUserId: sentByUserId ?? null,
     });
 
-    // Update status di table users
+    return rawToken;
+  }
+
+  /**
+   * Mark invitation status as terkirim in users table
+   */
+  static async recordInvitationSuccess(userId: number): Promise<void> {
     await db
       .update(users)
       .set({
@@ -54,12 +58,23 @@ export class UserInvitationService {
         invitationSentAt: new Date(),
       })
       .where(eq(users.id, userId));
-
-    return rawToken;
   }
 
   /**
-   * Send the invitation email via Resend with professional SIMAK Vokasi branding.
+   * Mark invitation status as gagal in users table if delivery fails
+   */
+  static async recordInvitationFailure(userId: number): Promise<void> {
+    await db
+      .update(users)
+      .set({
+        invitationStatus: 'gagal',
+      })
+      .where(eq(users.id, userId));
+  }
+
+  /**
+   * Send the invitation email via MailService (Google Workspace API with Resend fallback)
+   * with professional SIMAK Vokasi branding.
    */
   static async sendInvitationEmail(
     email: string,
@@ -71,20 +86,13 @@ export class UserInvitationService {
       return { success: true };
     }
 
-    const resendApiKey = process.env.RESEND_API_KEY;
-    if (!resendApiKey) {
-      console.warn('RESEND_API_KEY tidak dikonfigurasi. Token undangan:', rawToken);
-      return { success: true };
-    }
-
     const setPasswordLink = `${getFrontendBaseUrl()}/set-password?token=${rawToken}`;
     const roleLabel = role.charAt(0).toUpperCase() + role.slice(1).replace('_', ' ');
 
     try {
-      const resend = new Resend(resendApiKey);
-      const { error: sendError } = await resend.emails.send({
-        from: getEmailFrom(),
-        to: [email],
+      const { MailService } = await import('./mail.service');
+      const sendRes = await MailService.send({
+        to: email,
         subject: 'Undangan Aktivasi Akun & Penetapan Password SIMAK Vokasi',
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 32px 24px; border: 1px solid #e5e7eb; border-radius: 16px; background-color: #ffffff; color: #1f2937;">
@@ -110,8 +118,8 @@ export class UserInvitationService {
         `,
       });
 
-      if (sendError) {
-        return { success: false, error: sendError.message };
+      if (!sendRes.success) {
+        return { success: false, error: sendRes.error };
       }
       return { success: true };
     } catch (err: unknown) {

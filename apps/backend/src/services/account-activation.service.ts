@@ -1,8 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { Resend } from 'resend';
 import { accountActivations, users } from '../models/schema';
 import { db } from '../utils/db';
-import { getEmailFrom } from '../utils/email';
 import { getFrontendBaseUrl } from '../utils/frontend-url';
 import { escapeHtml } from '../utils/html-escape';
 
@@ -38,19 +36,12 @@ export class AccountActivationService {
       return;
     }
 
-    const resendApiKey = process.env.RESEND_API_KEY;
-    if (!resendApiKey) {
-      console.warn('RESEND_API_KEY tidak dikonfigurasi. Token aktivasi:', token);
-      return;
-    }
-
     const activationLink = `${getFrontendBaseUrl()}/aktivasi-akun?token=${token}`;
 
     try {
-      const resend = new Resend(resendApiKey);
-      const { error: sendError } = await resend.emails.send({
-        from: getEmailFrom(),
-        to: [email],
+      const { MailService } = await import('./mail.service');
+      const sendRes = await MailService.send({
+        to: email,
         subject: 'Aktivasi Akun SIMAK Vokasi',
         html: `
           <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
@@ -65,8 +56,8 @@ export class AccountActivationService {
         `,
       });
 
-      if (sendError) {
-        console.error('Gagal mengirim email aktivasi:', sendError.message);
+      if (!sendRes.success) {
+        console.error('Gagal mengirim email aktivasi:', sendRes.error);
       }
     } catch (err: unknown) {
       console.error('Error saat mengirim email aktivasi:', err instanceof Error ? err.message : err);
@@ -87,8 +78,15 @@ export class AccountActivationService {
       throw new Error('Token aktivasi telah kedaluwarsa. Silakan minta tautan aktivasi baru.');
     }
 
-    // Set user active
-    await db.update(users).set({ isActive: true }).where(eq(users.id, record.userId));
+    // Set user active and mark invitationStatus = 'teraktivasi'
+    await db
+      .update(users)
+      .set({
+        isActive: true,
+        invitationStatus: 'teraktivasi',
+        invitationAcceptedAt: new Date(),
+      })
+      .where(eq(users.id, record.userId));
 
     // Delete used activation token
     await db.delete(accountActivations).where(eq(accountActivations.id, record.id));

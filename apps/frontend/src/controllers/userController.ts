@@ -193,6 +193,7 @@ export const userController = {
     userIds?: number[];
     filterRole?: string;
     filterInvitationStatus?: string;
+    search?: string;
   }): Promise<{ jobId: string; totalQueued: number; message: string }> {
     return fetchApi<{ jobId: string; totalQueued: number; message: string }>('/users/invitations/send-batch', {
       method: 'POST',
