@@ -48,10 +48,13 @@ describe('User Invitation & Queue Integration Tests', () => {
     }
   });
 
-  it('1. should create an invitation token and update user status to terkirim', async () => {
+  it('1. should create an invitation token and update user status to terkirim upon send success', async () => {
     const rawToken = await UserInvitationService.createInvitation(testUserId, testEmail, adminId);
     expect(typeof rawToken).toBe('string');
     expect(rawToken.length).toBeGreaterThan(10);
+
+    // Initial creation leaves status pending until send succeeds
+    await UserInvitationService.recordInvitationSuccess(testUserId);
 
     const [updatedUser] = await db.select().from(users).where(eq(users.id, testUserId)).limit(1);
     expect(updatedUser.invitationStatus).toBe('terkirim');

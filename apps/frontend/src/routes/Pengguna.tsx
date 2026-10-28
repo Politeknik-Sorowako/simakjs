@@ -344,11 +344,17 @@ export default function Pengguna() {
     setIsSendingInvitations(true);
     setJobProgress(null);
     try {
-      const payload: { userIds?: number[]; filterRole?: string; filterInvitationStatus?: string } = {};
+      const payload: {
+        userIds?: number[];
+        filterRole?: string;
+        filterInvitationStatus?: string;
+        search?: string;
+      } = {};
       if (useSelectedOnly && selectedUserIds().length > 0) {
         payload.userIds = selectedUserIds();
       } else {
         if (bulkInviteFilterRole()) payload.filterRole = bulkInviteFilterRole();
+        if (search()) payload.search = search();
         payload.filterInvitationStatus = 'belum_dikirim';
       }
 
@@ -700,9 +706,21 @@ export default function Pengguna() {
                                 <Show
                                   when={user.invitationStatus === 'kedaluwarsa'}
                                   fallback={
-                                    <span class="inline-flex items-center rounded-md bg-secondary-100 px-2 py-1 text-xs font-medium text-secondary-600 dark:bg-secondary-800 dark:text-secondary-300">
-                                      Belum Dikirim
-                                    </span>
+                                    <Show
+                                      when={user.invitationStatus === 'gagal'}
+                                      fallback={
+                                        <span class="inline-flex items-center rounded-md bg-secondary-100 px-2 py-1 text-xs font-medium text-secondary-600 dark:bg-secondary-800 dark:text-secondary-300">
+                                          Belum Dikirim
+                                        </span>
+                                      }
+                                    >
+                                      <span
+                                        class="inline-flex items-center rounded-md bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 ring-1 ring-inset ring-rose-600/20 dark:bg-rose-900/30 dark:text-rose-400"
+                                        title="Pengiriman email gagal"
+                                      >
+                                        Gagal Dikirim
+                                      </span>
+                                    </Show>
                                   }
                                 >
                                   <span class="inline-flex items-center rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-900/30 dark:text-amber-400">
@@ -1100,8 +1118,14 @@ export default function Pengguna() {
                 <For each={roleOptions()}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
               </select>
               <p class="mt-1 text-[11px] text-secondary-500">
-                Secara default, undangan hanya dikirim ke akun yang berstatus <strong>Belum Dikirim</strong>.
+                Secara default, undangan dikirim ke akun berstatus <strong>Belum Dikirim</strong> atau{' '}
+                <strong>Gagal Dikirim</strong>.
               </p>
+              <Show when={search()}>
+                <div class="mt-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-300">
+                  🔍 Menyaring berdasarkan pencarian aktif: <strong>"{search()}"</strong>
+                </div>
+              </Show>
             </div>
 
             <div class="flex justify-end gap-3 mt-3">
