@@ -27,6 +27,7 @@ Sistem ini mencakup siklus akademik end-to-end:
 - **Penetapan Pembimbing** (PKL/magang, Tugas Akhir 1 & 2, termasuk pembimbing lapangan eksternal/industri)
 - **Aktivitas MBKM** (magang/KKP dengan anggota, pembimbing, rekognisi SKS, auto-taut bimbingan PKL ke BKD, dan override status persetujuan yang tercatat)
 - **Tanda Tangan Elektronik (TTE) & Verifikasi Dokumen** (QR Signed-Hash internal Fase 1 untuk KHS + halaman publik verifikasi QR)
+- **Manajemen Pengguna & Undangan Aktivasi Massal** (Pengiriman tautan aktivasi & penetapan kata sandi bertahap via Google Workspace Mail API / DWD, pelacakan antrean latar belakang, dan sinkronisasi status undangan akun)
 
 ---
 
@@ -44,7 +45,7 @@ Sistem ini mencakup siklus akademik end-to-end:
 | **Styling** | **TailwindCSS v3.4.x** + **Vanilla CSS** | System styling berbasis utility class dan custom design tokens (Apple-inspired). |
 | **Code Formatting & Linting** | **Biome v2.5.2** | Linting & formatting terpadu cepat menggantikan ESLint & Prettier. |
 | **Testing** | **Bun Test** (Backend), **Playwright v1.61.x** (Frontend E2E) | Unit/integration testing backend & E2E testing frontend. |
-| **Email** | **Resend** (`resend` v6.16.0) | Pengiriman email transaksional (aktivasi akun, reset password) dengan sender kampus terverifikasi. |
+| **Email** | **Google Workspace API (Gmail API v1)** + **Resend** (Fallback) | Pengiriman email transaksional (undangan aktivasi akun, verifikasi 2FA OTP, reset password) via Service Account Domain-Wide Delegation (DWD) JWT RS256 akun `simak@politekniksorowako.ac.id`, dengan fallback ke Resend API. |
 | **Export & Visualisasi** | **Chart.js**, **jsPDF + AutoTable**, **XLSX**, **QRCode** | Visualisasi grafik, ekspor PDF/Excel, dan pembuatan QR Code. |
 
 ---
@@ -107,8 +108,9 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 ### Modul Entitas Utama:
 
 1. **Pengguna, Hak Akses, Parameter & Audit:**
-   - `users`: Data kredensial pengguna (email, password hash bcrypt, status aktif).
-   - `userRoles`: Pemetaan role pengguna dengan enum `user_role` (`super_admin`, `admin`, `kaprodi`, `prodi`, `dosen`, `plp`, `instruktur`, `mahasiswa`, `keuangan`, `guest`, `calon_mahasiswa`).
+   - `users`: Data kredensial pengguna (email, password hash bcrypt, status aktif, `invitationStatus` (`belum_dikirim`/`terkirim`/`teraktivasi`/`kedaluwarsa`/`gagal`), `invitationSentAt`, `invitationAcceptedAt`, dan composite index `idx_users_invitation_status_role`).
+   - `userRoles`: Pemetaan role pengguna dengan enum `user_role` (`super_admin`, `admin`, `kaprodi`, `prodi`, `dosen`, `plp`, `instruktur`, `mahasiswa`, `keuangan`, `guest`, `calon_mahasiswa`, `wadir1`, `wadir2`, `wadir3`, `direktur`, `lppm`, `kemahasiswaan`).
+   - `userInvitations` (`user_invitations`): Token undangan aktivasi & penetapan password akun pengguna (SHA-256 hash, masa berlaku 72 jam, status `pending`/`accepted`/`revoked`/`expired`, dan audit ID pengirim).
    - `systemSettings`: Parameter dinamis sistem (`system_settings`) seperti timezone `APP_TIMEZONE`, toggle blocking KRS/KHS, skala nilai max, toleransi kompensasi.
    - `auditLogs`: Pencatatan otomatis audit riwayat aktivitas dan mutasi data sistem.
    - `passwordResets`: Token reset kata sandi pengguna.
@@ -235,9 +237,17 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Kolom `date()` (Calendar Date, misal `tanggal`, `tanggalLahir`)**: Menggunakan Drizzle `date('col', { mode: 'string' })` dan schema Eden `t.String()`. String di-pass murni dalam format `'YYYY-MM-DD'` tanpa konversi timezone atau `new Date().toISOString()` untuk mencegah bugs selisih hari.
 - **Kolom `timestamp()` (misal `createdAt`, `updatedAt`)**: Menggunakan schema Eden `t.Date()`.
 
-### I. Pengiriman Email (Resend) & Sender `EMAIL_FROM`
-- Seluruh email transaksional (aktivasi akun, reset password) dikirim via **Resend** (`resend` v6.16.0) dengan sender terpusat `getEmailFrom()` di `apps/backend/src/utils/email.ts`.
-- Sender default `SIMAK <postman@politekniksorowako.ac.id>` (domain kampus terverifikasi di dashboard Resend); dapat di-override via env `EMAIL_FROM`. Wajib diset eksplisit di setiap env deploy (staging/prod). DILARANG hardcode `from` pada pemanggilan email.
+### I. Layanan Email Terpadu (Google Workspace API & Resend Fallback)
+- Seluruh email transaksional sistem (undangan aktivasi akun, verifikasi 2FA OTP, reset password) dikirim secara terpusat melalui fasad `MailService` (`apps/backend/src/services/mail.service.ts`).
+- **Prioritas 1 (Google Workspace API / Gmail API v1)**:
+  - Mengirim email langsung via REST endpoint `https://gmail.googleapis.com/gmail/v1/users/{sender}/messages/send`.
+  - Menggunakan Service Account dengan Domain-Wide Delegation (DWD) JWT assertion RS256 dan mengimpersonasi akun resmi institusi `simak@politekniksorowako.ac.id` (`GOOGLE_WORKSPACE_SENDER`).
+  - Dilengkapi *in-memory access token caching* (3600 detik) untuk mengeliminasi overhead penukaran token JWT berulang saat memproses ratusan email di antrean batch.
+  - Membangun payload pesan RFC 2822 MIME standar secara native (`multipart/alternative`, text/plain, dan text/html dengan encoding Base64URL).
+- **Prioritas 2 / Fallback (Resend API)**:
+  - Jika kredensial Google Workspace belum terpasang di `.env`, sistem secara otomatis beralih (*graceful fallback*) ke Resend API (`resend` v6.16.0) dengan sender terpusat `getEmailFrom()` di `apps/backend/src/utils/email.ts`.
+- **Mode Uji (Test Mode)**:
+  - Otomatis beroperasi dalam mode `noop` saat `NODE_ENV === 'test'` sehingga pengujian otomatis tidak memicu pengiriman email fisik ke jaringan eksternal.
 
 ### J. Tanda Tangan Elektronik (TTE) Fase 1 — QR Signed-Hash Internal
 - Dokumen cetak (prioritas KHS) ditandatangani digital memakai skema hash-tertanda internal: `docHash = sha256Hex(canonicalJson(payloadSnapshot))` dan `signature = HMAC-SHA256(secretAktif, "<kid>:<docHash>")`. Seluruh logika terpusat di `apps/backend/src/services/document-signature.service.ts` + `apps/backend/src/utils/document-signing.ts`.
@@ -300,6 +310,23 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 ### S. Batching Impor Data Masif (KHS Legacy & Mitigasi 504 Timeout)
 - Operasi pengunggahan/impor data skala besar (seperti impor nilai KHS legacy mahasiswa angkatan lama via CSV/Excel) wajib diproses dalam batch terpisah (misalnya chunk 50 mahasiswa per sub-request) dengan error handling granular per baris.
 - Mengeliminasi risiko Nginx Reverse Proxy HTTP 504 Gateway Timeout pada server produksi saat memproses ribuan data nilai transkrip sekaligus.
+
+### T. Siklus Hidup Status Undangan Pengguna (*State Machine* & Antrean Latar Belakang)
+- **Standardisasi Status Undangan (`users.invitation_status`)**:
+  - `belum_dikirim`: Akun baru dibuat (impor CSV, generasi akun massal, atau pembuatan manual) dan belum pernah menerima tautan undangan aktivasi.
+  - `terkirim`: Email undangan dan tautan aktivasi berhasil dikirim via provider email (disertai timestamp `invitation_sent_at`).
+  - `gagal`: Pengiriman email ditolak/gagal oleh provider (misal: kuota habis atau alamat email tidak valid).
+  - `kedaluwarsa`: Token melebihi batas waktu (72 jam) dan belum diaktivasi oleh pengguna.
+  - `teraktivasi`: Pengguna berhasil membuka tautan, menetapkan kata sandi baru, atau masuk pertama kali melalui Google SSO (disertai timestamp `invitation_accepted_at`).
+- **Pemisahan Token & Status Atomik**:
+  - `createInvitation(userId, email, sentByUserId)` murni menerbitkan token acak ber-hash SHA-256 pada tabel `user_invitations` berstatus `pending`.
+  - Pembaruan status pengguna menjadi `terkirim` (`recordInvitationSuccess`) hanya dieksekusi setelah email terkonfirmasi sukses dikirim. Jika pengiriman gagal, status dicatat sebagai `gagal` (`recordInvitationFailure`).
+- **Antrean Latar Belakang (`InvitationQueueService`)**:
+  - Pengiriman undangan massal diproses secara asinkron (*chunked batching* per 5 pengguna dengan jeda 250ms) agar tidak memblokir respon HTTP server.
+  - Frontend memantau status secara berkala melalui polling progress bar real-time (`/users/invitations/jobs/:jobId`).
+- **Pencarian Terkoneksi & Serialisasi Schema**:
+  - Modal pengiriman massal pada antarmuka `/pengguna` meneruskan parameter pencarian aktif (`search`) ke backend sehingga penargetan cohort/angkatan tertentu tidak terputus.
+  - Skema response Elysia (`getAllUsersSchema` & `userResponseObject`) mengekspos properti `invitationStatus`, `invitationSentAt`, `invitationAcceptedAt`, `isGlobalScope`, dan parameter query `filterInvitationStatus` untuk menjamin integritas serialisasi data.
 
 ---
 
