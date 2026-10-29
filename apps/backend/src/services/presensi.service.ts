@@ -1122,6 +1122,20 @@ export class PresensiService {
       return { kelas: kelasInfo, totalPertemuan: 0, dosenPengajar: pengajar, mahasiswa: [] };
     }
 
+    const pt = totalPertemuan?.count || 0;
+
+    // Ambil daftar mahasiswa dari KRS kelas (non-cuti) serta mahasiswa yang tercatat di presensi BAP kelas
+    const krsStudents = await db
+      .select({
+        mahasiswaId: krs.mahasiswaId,
+        nim: mahasiswa.nim,
+        nama: mahasiswa.nama,
+        foto: mahasiswa.foto,
+      })
+      .from(krs)
+      .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+      .where(and(eq(krs.kelasKuliahId, kelasKuliahId), ne(mahasiswa.status, 'cuti')));
+
     const presensiSummary = await db
       .select({
         mahasiswaId: presensi.mahasiswaId,
@@ -1137,28 +1151,85 @@ export class PresensiService {
       .from(presensi)
       .innerJoin(mahasiswa, eq(presensi.mahasiswaId, mahasiswa.id))
       .where(sql`${presensi.bapId} IN (${sql.join(bapIds, sql`, `)})`)
-      .groupBy(presensi.mahasiswaId, mahasiswa.nim, mahasiswa.nama, mahasiswa.foto)
-      .orderBy(mahasiswa.nama);
+      .groupBy(presensi.mahasiswaId, mahasiswa.nim, mahasiswa.nama, mahasiswa.foto);
 
-    const pt = totalPertemuan?.count || 0;
+    const summaryMap = new Map(presensiSummary.map((m) => [m.mahasiswaId, m]));
+
+    // Gabungkan seluruh mahasiswa unik (KRS + presensi)
+    const combinedMap = new Map<
+      number,
+      {
+        mahasiswaId: number;
+        nim: string;
+        nama: string;
+        hadir: number;
+        sakit: number;
+        izin: number;
+        alpa: number;
+        telat: number;
+        totalKehadiran: number;
+        persentaseHadir: number;
+      }
+    >();
+
+    // Tambahkan mahasiswa KRS
+    for (const k of krsStudents) {
+      const summ = summaryMap.get(k.mahasiswaId);
+      const h = Number(summ?.hadir || 0);
+      const s = Number(summ?.sakit || 0);
+      const i = Number(summ?.izin || 0);
+      const a = Number(summ?.alpa || 0);
+      const t = Number(summ?.telat || 0);
+      const totalKehadiran = h + t + s + i;
+      const persentaseHadir = pt > 0 ? Math.round((totalKehadiran / pt) * 100) : 0;
+
+      combinedMap.set(k.mahasiswaId, {
+        mahasiswaId: k.mahasiswaId,
+        nim: k.nim,
+        nama: k.nama,
+        hadir: h,
+        sakit: s,
+        izin: i,
+        alpa: a,
+        telat: t,
+        totalKehadiran,
+        persentaseHadir,
+      });
+    }
+
+    // Tambahkan mahasiswa dari presensi (jika belum ada di KRS)
+    for (const p of presensiSummary) {
+      if (!combinedMap.has(p.mahasiswaId)) {
+        const h = Number(p.hadir);
+        const s = Number(p.sakit);
+        const i = Number(p.izin);
+        const a = Number(p.alpa);
+        const t = Number(p.telat);
+        const totalKehadiran = h + t + s + i;
+        const persentaseHadir = pt > 0 ? Math.round((totalKehadiran / pt) * 100) : 0;
+
+        combinedMap.set(p.mahasiswaId, {
+          mahasiswaId: p.mahasiswaId,
+          nim: p.nim,
+          nama: p.nama,
+          hadir: h,
+          sakit: s,
+          izin: i,
+          alpa: a,
+          telat: t,
+          totalKehadiran,
+          persentaseHadir,
+        });
+      }
+    }
+
+    const mahasiswaList = Array.from(combinedMap.values()).sort((a, b) => a.nama.localeCompare(b.nama));
 
     return {
       kelas: kelasInfo,
       totalPertemuan: pt,
       dosenPengajar: pengajar,
-      mahasiswa: presensiSummary.map((m) => ({
-        mahasiswaId: m.mahasiswaId,
-        nim: m.nim,
-        nama: m.nama,
-        hadir: Number(m.hadir),
-        sakit: Number(m.sakit),
-        izin: Number(m.izin),
-        alpa: Number(m.alpa),
-        telat: Number(m.telat),
-        totalKehadiran: Number(m.hadir) + Number(m.telat) + Number(m.sakit) + Number(m.izin),
-        persentaseHadir:
-          pt > 0 ? Math.round(((Number(m.hadir) + Number(m.telat) + Number(m.sakit) + Number(m.izin)) / pt) * 100) : 0,
-      })),
+      mahasiswa: mahasiswaList,
     };
   }
 
@@ -1310,7 +1381,6 @@ export class PresensiService {
         .select({
           kelasKuliahId: bap.kelasKuliahId,
           mahasiswaId: presensi.mahasiswaId,
-          totalPertemuan: sql<number>`COUNT(DISTINCT ${bap.id})`.as('total_pertemuan'),
           hadirOk:
             sql<number>`COUNT(CASE WHEN ${presensi.status} IN ('hadir', 'sakit', 'izin', 'telat', 'terlambat') THEN 1 END)`.as(
               'hadir_ok',
@@ -1339,8 +1409,8 @@ export class PresensiService {
         totalPertemuan: sql<number>`COALESCE(MAX(kelas_bap_count.total_pertemuan), 0)`.as('total_pertemuan'),
         totalMahasiswa: sql<number>`COALESCE(MAX(kelas_krs_count.total_mahasiswa), 0)`.as('total_mahasiswa'),
         rataPersentaseHadir: sql<number>`COALESCE(AVG(CASE
-            WHEN kelas_student_att.total_pertemuan > 0
-            THEN (kelas_student_att.hadir_ok::float / kelas_student_att.total_pertemuan) * 100
+            WHEN COALESCE(kelas_bap_count.total_pertemuan, 0) > 0
+            THEN ROUND((COALESCE(kelas_student_att.hadir_ok, 0)::numeric / kelas_bap_count.total_pertemuan) * 100)
             ELSE 0 END), 0)`.as('rata_persentase_hadir'),
       })
       .from(kelasKuliah)
@@ -1442,12 +1512,23 @@ export class PresensiService {
         .groupBy(krs.mahasiswaId, krs.kelasKuliahId),
     );
 
+    const mhsClassBapCount = db.$with('mhs_class_bap_count').as(
+      db
+        .select({
+          kelasKuliahId: bap.kelasKuliahId,
+          totalPertemuan: sql<number>`COUNT(*)`.as('total_pertemuan'),
+        })
+        .from(bap)
+        .innerJoin(kelasKuliah, eq(bap.kelasKuliahId, kelasKuliah.id))
+        .where(classWhere)
+        .groupBy(bap.kelasKuliahId),
+    );
+
     const mhsAtt = db.$with('mhs_class_att').as(
       db
         .select({
           mahasiswaId: presensi.mahasiswaId,
           kelasKuliahId: bap.kelasKuliahId,
-          totalPertemuan: sql<number>`COUNT(DISTINCT ${bap.id})`.as('total_pertemuan'),
           hadirOk:
             sql<number>`COUNT(CASE WHEN ${presensi.status} IN ('hadir', 'sakit', 'izin', 'telat', 'terlambat') THEN 1 END)`.as(
               'hadir_ok',
@@ -1461,7 +1542,7 @@ export class PresensiService {
     );
 
     const baseQuery = db
-      .with(mhsKrs, mhsAtt)
+      .with(mhsKrs, mhsClassBapCount, mhsAtt)
       .select({
         mahasiswaId: mahasiswa.id,
         nim: mahasiswa.nim,
@@ -1470,13 +1551,14 @@ export class PresensiService {
         prodiNama: programStudi.nama,
         totalKelas: sql<number>`COUNT(mhs_krs.kelas_kuliah_id)`.as('total_kelas'),
         rataPersentaseHadir: sql<number>`COALESCE(ROUND(AVG(CASE
-            WHEN mhs_class_att.total_pertemuan > 0
-            THEN (mhs_class_att.hadir_ok::float / mhs_class_att.total_pertemuan) * 100
+            WHEN COALESCE(mhs_class_bap_count.total_pertemuan, 0) > 0
+            THEN ROUND((COALESCE(mhs_class_att.hadir_ok, 0)::numeric / mhs_class_bap_count.total_pertemuan) * 100)
             ELSE 0 END)), 0)`.as('rata_persentase_hadir'),
       })
       .from(mahasiswa)
       .leftJoin(mhsKrs, eq(sql`mhs_krs.mahasiswa_id`, mahasiswa.id))
       .leftJoin(programStudi, eq(mahasiswa.programStudiId, programStudi.id))
+      .leftJoin(mhsClassBapCount, eq(sql`mhs_class_bap_count.kelas_kuliah_id`, sql`mhs_krs.kelas_kuliah_id`))
       .leftJoin(
         mhsAtt,
         and(

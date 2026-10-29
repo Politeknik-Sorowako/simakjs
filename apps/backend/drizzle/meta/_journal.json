@@ -722,6 +722,13 @@
       "when": 1789993000000,
       "tag": "0103_sync_invitation_status_active_users",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1789994000000,
+      "tag": "0104_backfill_empty_bap_presensi",
+      "breakpoints": true
     }
   ]
 }
