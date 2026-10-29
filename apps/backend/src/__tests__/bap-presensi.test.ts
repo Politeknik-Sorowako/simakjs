@@ -767,5 +767,97 @@ describe('BAP, Presensi & Kompensasi API', () => {
       // Setelah konfirmasi: alpa turun (1), % naik (80 dari 5 sesi).
       await assertSemuaRekap({ alpa: 1, persentase: 80 });
     });
+
+    it('BAP baru otomatis menginisialisasi presensi hadir untuk mahasiswa KRS aktif dan rekap presensi sinkron', async () => {
+      const { krs } = await import('../models/schema');
+      const { PresensiService } = await import('../services/presensi.service');
+
+      // Daftarkan mahasiswa ke KRS kelas
+      await db.insert(krs).values({ mahasiswaId: mhsId, kelasKuliahId: kelasId });
+
+      // 1. Buat BAP 1 via API
+      const bapRes1 = await app.handle(
+        new Request('http://localhost/bap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+          body: JSON.stringify({
+            kelasKuliahId: kelasId,
+            pertemuanKe: 10,
+            tanggal: '2026-09-10',
+            materi: 'Materi Auto Init 1',
+          }),
+        }),
+      );
+      expect(bapRes1.status).toBe(201);
+      const bap1 = await bapRes1.json();
+
+      // Cek presensi untuk bap1 otomatis terbuat 'hadir'
+      const rowsBap1 = await PresensiService.getPresensiByBap(bap1.id);
+      expect(rowsBap1.length).toBe(1);
+      expect(rowsBap1[0].mahasiswaId).toBe(mhsId);
+      expect(rowsBap1[0].status).toBe('hadir');
+
+      // 2. Buat BAP 2 via API
+      const bapRes2 = await app.handle(
+        new Request('http://localhost/bap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+          body: JSON.stringify({
+            kelasKuliahId: kelasId,
+            pertemuanKe: 11,
+            tanggal: '2026-09-11',
+            materi: 'Materi Auto Init 2',
+          }),
+        }),
+      );
+      expect(bapRes2.status).toBe(201);
+
+      // Verifikasi rekap-kehadiran (detail kelas)
+      const resKelas = await app.handle(
+        new Request(`http://localhost/presensi/rekap-kehadiran?kelasKuliahId=${kelasId}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(resKelas.status).toBe(200);
+      const detailKelas = await resKelas.json();
+      expect(detailKelas.totalPertemuan).toBe(2);
+      expect(detailKelas.mahasiswa[0].hadir).toBe(2);
+      expect(detailKelas.mahasiswa[0].alpa).toBe(0);
+      expect(detailKelas.mahasiswa[0].persentaseHadir).toBe(100);
+
+      // Verifikasi rekap-kelas-list
+      const resKelasList = await app.handle(
+        new Request(`http://localhost/presensi/rekap-kelas-list?periodeId=${periodeId}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(resKelasList.status).toBe(200);
+      const kelasList = await resKelasList.json();
+      expect(kelasList[0].totalPertemuan).toBe(2);
+      expect(kelasList[0].rataPersentaseHadir).toBe(100);
+
+      // Verifikasi rekap-mahasiswa-list
+      const resMhsList = await app.handle(
+        new Request(`http://localhost/presensi/rekap-mahasiswa-list?periodeId=${periodeId}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(resMhsList.status).toBe(200);
+      const mhsList = await resMhsList.json();
+      expect(mhsList[0].rataPersentaseHadir).toBe(100);
+
+      // Verifikasi rekap-kehadiran-mahasiswa (detail mahasiswa)
+      const resMhsDetail = await app.handle(
+        new Request(`http://localhost/presensi/rekap-kehadiran-mahasiswa?mahasiswaId=${mhsId}&periodeId=${periodeId}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(resMhsDetail.status).toBe(200);
+      const mhsDetail = await resMhsDetail.json();
+      expect(mhsDetail.detail[0].totalPertemuan).toBe(2);
+      expect(mhsDetail.detail[0].hadir).toBe(2);
+      expect(mhsDetail.detail[0].persentaseHadir).toBe(100);
+      expect(mhsDetail.summary.rataPersentaseHadir).toBe(100);
+    });
   });
 });

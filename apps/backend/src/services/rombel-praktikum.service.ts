@@ -606,6 +606,24 @@ export class RombelPraktikumService {
           dosenId,
         })
         .returning();
+
+      // Inisialisasi default 'hadir' untuk seluruh mahasiswa KRS kelas induk
+      const krsRows = await db
+        .select({ mahasiswaId: krs.mahasiswaId, status: mahasiswa.status })
+        .from(krs)
+        .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+        .where(eq(krs.kelasKuliahId, rombel.kelasKuliahId));
+      const activeKrs = krsRows.filter((k) => !isCutiGlobal(k.status));
+      if (activeKrs.length > 0) {
+        await db.insert(presensi).values(
+          activeKrs.map((st) => ({
+            bapId: bapTeori.id,
+            mahasiswaId: st.mahasiswaId,
+            status: 'hadir' as const,
+            durasiMangkir: 0,
+          })),
+        );
+      }
     }
 
     const itemsToInsert = presensiList.map((p) => ({
@@ -616,9 +634,15 @@ export class RombelPraktikumService {
       keterangan: p.keterangan || null,
     }));
 
+    const syncedMhsIds = itemsToInsert.map((i) => i.mahasiswaId);
+
     await db.transaction(async (tx) => {
-      await tx.delete(presensi).where(eq(presensi.bapId, bapTeori.id));
-      if (itemsToInsert.length > 0) {
+      // Hapus hanya presensi milik mahasiswa yang disinkronkan dari rombel ini
+      // agar tidak menghapus presensi rombel lain pada kelas & BAP yang sama
+      if (syncedMhsIds.length > 0) {
+        await tx
+          .delete(presensi)
+          .where(and(eq(presensi.bapId, bapTeori.id), inArray(presensi.mahasiswaId, syncedMhsIds)));
         await tx.insert(presensi).values(itemsToInsert);
       }
     });
