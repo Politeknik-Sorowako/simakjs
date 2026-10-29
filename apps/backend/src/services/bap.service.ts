@@ -7,14 +7,72 @@ import {
   dosenPengajarKelas,
   kelasKuliah,
   ketidakhadiranMahasiswa,
+  krs,
+  mahasiswa,
   periodeAkademik,
   presensi,
   rps,
   rpsTopik,
 } from '../models/schema';
+import { isCutiGlobal } from '../utils/cuti-guard';
 import { db } from '../utils/db';
 
 export class BapService {
+  /**
+   * Menginisialisasi presensi default ('hadir', durasiMangkir: 0) untuk seluruh
+   * mahasiswa aktif di KRS kelas yang belum memiliki record presensi pada sesi BAP tersebut.
+   * Dijalankan secara otomatis dan idempoten saat BAP dibuat atau disalin.
+   */
+  static async initDefaultPresensiForBap(bapIds: number[], kelasKuliahId: number) {
+    if (!bapIds || bapIds.length === 0) return 0;
+
+    const krsStudents = await db
+      .select({
+        mahasiswaId: krs.mahasiswaId,
+        status: mahasiswa.status,
+      })
+      .from(krs)
+      .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+      .where(eq(krs.kelasKuliahId, kelasKuliahId));
+
+    const activeStudents = krsStudents.filter((s) => !isCutiGlobal(s.status));
+    if (activeStudents.length === 0) return 0;
+
+    const existingPresensi = await db
+      .select({
+        bapId: presensi.bapId,
+        mahasiswaId: presensi.mahasiswaId,
+      })
+      .from(presensi)
+      .where(inArray(presensi.bapId, bapIds));
+
+    const existingSet = new Set(existingPresensi.map((p) => `${p.bapId}:${p.mahasiswaId}`));
+    const toInsert: Array<{
+      bapId: number;
+      mahasiswaId: number;
+      status: 'hadir';
+      durasiMangkir: number;
+    }> = [];
+
+    for (const bId of bapIds) {
+      for (const st of activeStudents) {
+        if (!existingSet.has(`${bId}:${st.mahasiswaId}`)) {
+          toInsert.push({
+            bapId: bId,
+            mahasiswaId: st.mahasiswaId,
+            status: 'hadir',
+            durasiMangkir: 0,
+          });
+          existingSet.add(`${bId}:${st.mahasiswaId}`);
+        }
+      }
+    }
+
+    if (toInsert.length > 0) {
+      await db.insert(presensi).values(toInsert);
+    }
+    return toInsert.length;
+  }
   static async getByKelas(kelasKuliahId: number) {
     const list = await db.select().from(bap).where(eq(bap.kelasKuliahId, kelasKuliahId));
     if (list.length === 0) return [];
@@ -211,6 +269,10 @@ export class BapService {
         }
       }
     }
+
+    // Auto-init presensi default 'hadir' untuk mahasiswa aktif di KRS kelas
+    await this.initDefaultPresensiForBap([newBap.id], kelasId);
+
     return { ...newBap, topikIds: savedTopikIds };
   }
 
@@ -341,6 +403,7 @@ export class BapService {
       .where(and(eq(bap.kelasKuliahId, primary.kelasKuliahId), eq(bap.tanggal, targetDate)));
     const existingPertemuanSet = new Set(afterDelete.map((r) => Number(r.pertemuanKe)));
 
+    const createdBapIds: number[] = [];
     if (existingPertemuanSet.size === 0 && pertemuanSet.size > 0) {
       const firstP = Number(Math.min(...Array.from(pertemuanSet)));
       const [created] = await db
@@ -348,16 +411,27 @@ export class BapService {
         .values({ ...commonPayload, pertemuanKe: firstP, kelasKuliahId: primary.kelasKuliahId })
         .returning();
       existingPertemuanSet.add(firstP);
+      createdBapIds.push(created.id);
     }
 
     for (const p of Array.from(pertemuanSet)) {
       if (!existingPertemuanSet.has(p)) {
-        await db.insert(bap).values({
-          ...commonPayload,
-          pertemuanKe: p,
-          kelasKuliahId: primary.kelasKuliahId,
-        });
+        const [insertedRow] = await db
+          .insert(bap)
+          .values({
+            ...commonPayload,
+            pertemuanKe: p,
+            kelasKuliahId: primary.kelasKuliahId,
+          })
+          .returning();
+        if (insertedRow) {
+          createdBapIds.push(insertedRow.id);
+        }
       }
+    }
+
+    if (createdBapIds.length > 0) {
+      await this.initDefaultPresensiForBap(createdBapIds, primary.kelasKuliahId);
     }
 
     // Sync topikIds across all same-date BAP records.
@@ -509,6 +583,10 @@ export class BapService {
 
       return createdBap;
     });
+
+    if (sourcePresensi.length === 0) {
+      await this.initDefaultPresensiForBap([newBap.id], sourceBap.kelasKuliahId);
+    }
 
     return {
       ...newBap,
