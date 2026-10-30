@@ -5,8 +5,10 @@ import { Button } from '../components/ui/Button';
 import { IconActionButton } from '../components/ui/IconActionButton';
 import { ImportCsvModal } from '../components/ui/ImportCsvModal';
 import { Input } from '../components/ui/Input';
+import { MarkdownViewer, renderMarkdown, stripMarkdown } from '../components/ui/MarkdownViewer';
 import { Modal } from '../components/ui/Modal';
 import { Pagination } from '../components/ui/Pagination';
+import { RichMarkdownEditor } from '../components/ui/RichMarkdownEditor';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { StudentAvatar } from '../components/ui/StudentAvatar';
 import { Table } from '../components/ui/Table';
@@ -22,6 +24,7 @@ import {
 } from '../controllers/bimbinganController';
 import { Mahasiswa, mahasiswaController } from '../controllers/mahasiswaController';
 import { pasalController } from '../controllers/pasalController';
+import { pengumumanController } from '../controllers/pengumumanController';
 import { PeriodeAkademik, periodeAkademikController } from '../controllers/periodeAkademikController';
 import { Prodi, prodiController } from '../controllers/prodiController';
 import { systemController } from '../controllers/systemController';
@@ -214,7 +217,7 @@ export default function Pelanggaran() {
       accessor: (r) => (r.jenisSanksi === 4 ? 'Peringatan Tertulis (-1.00)' : 'Peringatan Lisan (-0.25)'),
     },
     { header: 'Pelapor', accessor: (r) => r.pelapor || '-' },
-    { header: 'Keterangan', accessor: (r) => r.keterangan },
+    { header: 'Keterangan', accessor: (r) => stripMarkdown(r.keterangan) },
   ];
 
   const handleExportExcel = () => {
@@ -309,7 +312,7 @@ export default function Pelanggaran() {
       accessor: (r) => (r.jenisSanksi === 4 ? 'Peringatan Tertulis (-1.00)' : 'Peringatan Lisan (-0.25)'),
     },
     { header: 'Pelapor', accessor: (r) => r.pelapor || '-' },
-    { header: 'Keterangan', accessor: (r) => r.keterangan },
+    { header: 'Keterangan', accessor: (r) => stripMarkdown(r.keterangan) },
   ];
 
   const handleExportDetailExcel = () => {
@@ -414,6 +417,23 @@ export default function Pelanggaran() {
   const [pelapor, setPelapor] = createSignal('');
   const [errorMsg, setErrorMsg] = createSignal('');
   const [editPelanggaranId, setEditPelanggaranId] = createSignal<number | null>(null);
+  const [uploadingAttachment, setUploadingAttachment] = createSignal(false);
+
+  const handleUploadKeteranganAttachment = async (file: File) => {
+    setUploadingAttachment(true);
+    try {
+      const res = await pengumumanController.uploadAttachment(file);
+      return {
+        fileName: res.nama,
+        fileUrl: res.url,
+      };
+    } catch (err: unknown) {
+      toast.showToast(err instanceof Error ? err.message : 'Gagal mengunggah lampiran', 'error');
+      return null;
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
 
   // Status Kedisiplinan Real-Time Mahasiswa Terpilih pada Form Modal
   const selectedStudentDiscipline = createMemo(() => {
@@ -482,7 +502,7 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
     const prodiNama = escapeHtml(item.prodiNama || '-');
     const jenisPelanggaran = escapeHtml(item.jenisPelanggaran);
     const pelapor = escapeHtml(item.pelapor || 'Petugas Kedisiplinan');
-    const keterangan = escapeHtml(item.keterangan);
+    const keteranganHtml = renderMarkdown(item.keterangan);
     const pasal = item.nomorPasal ? `${escapeHtml(item.nomorPasal)} - ${escapeHtml(item.bunyiPasal || '')}` : '';
 
     const body = `
@@ -514,7 +534,7 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
 }</span>
  </div>
  <div class="row"><span>Dilaporkan Oleh</span><span>: ${pelapor}</span></div>
- <div class="row"><span>Keterangan / Kronologi</span><span>:"${keterangan}"</span></div>
+ <div class="row" style="align-items:start"><span>Keterangan / Kronologi</span><div class="sp-keterangan-content">${keteranganHtml}</div></div>
  </div>
  <p class="catatan">
  Mahasiswa diharapkan mematuhi Buku Pedoman Akademik Politeknik Sorowako. Apabila melakukan pelanggaran
@@ -572,6 +592,10 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
  .row > span:first-child { font-weight: 600; color: #555; }
  .isi { margin: 10px 0; line-height: 1.6; }
  .rincian { padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 12px; }
+ .sp-keterangan-content { font-size: 12px; line-height: 1.5; color: #333; }
+ .sp-keterangan-content p { margin: 0 0 4px; }
+ .sp-keterangan-content ul, .sp-keterangan-content ol { margin: 0 0 6px 18px; padding: 0; }
+ .sp-keterangan-content blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid #ccc; color: #555; }
  .catatan { font-size: 11px; color: #555; line-height: 1.6; margin: 10px 0; }
  .ttd { margin-top: 28px; padding-top: 14px; border-top: 1px dashed #999; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; font-size: 12px; }
  .ttd > div { display: flex; flex-direction: column; justify-content: space-between; height: 110px; }
@@ -1054,7 +1078,9 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
                                 {item.jenisSanksi === 4 ? 'Tertulis (-1.00)' : 'Lisan (-0.25)'}
                               </span>
                             </td>
-                            <td class="p-3">{item.keterangan}</td>
+                            <td class="p-3 max-w-[260px]">
+                              <MarkdownViewer content={item.keterangan} class="text-caption" />
+                            </td>
                             <td class="p-3 text-center">
                               <Button
                                 onClick={() => openSpModal(item)}
@@ -1339,7 +1365,9 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
                                 {item.jenisSanksi === 4 ? 'Tertulis (-1.00)' : 'Lisan (-0.25)'}
                               </span>
                             </td>
-                            <td class="p-3 max-w-[200px] truncate">{item.keterangan}</td>
+                            <td class="p-3 max-w-[260px]" title={stripMarkdown(item.keterangan)}>
+                              <MarkdownViewer content={item.keterangan} class="text-caption line-clamp-3" />
+                            </td>
                             <td class="p-3 text-center">
                               <div class="flex items-center justify-center gap-1.5">
                                 <Button
@@ -2309,8 +2337,8 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
                                   </span>
                                 </td>
                                 <td class="p-2.5 text-secondary-500">{v.pelapor || '-'}</td>
-                                <td class="p-2.5 max-w-xs truncate" title={v.keterangan}>
-                                  {v.keterangan}
+                                <td class="p-2.5 max-w-xs" title={stripMarkdown(v.keterangan)}>
+                                  <MarkdownViewer content={v.keterangan} class="text-caption line-clamp-3" />
                                 </td>
                                 <td class="p-2.5 text-center whitespace-nowrap">
                                   <Button
@@ -2375,6 +2403,7 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
           show={showModal()}
           onClose={() => setShowModal(false)}
           title={editPelanggaranId() ? 'Edit Catatan Pelanggaran' : 'Catat Pelanggaran Baru'}
+          maxWidth="2xl"
         >
           <form onSubmit={handleSave} class="flex flex-col gap-4">
             <Show when={errorMsg()}>
@@ -2549,16 +2578,16 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
             />
 
             {/* Keterangan */}
-            <div class="flex flex-col gap-1">
-              <label class="text-caption font-bold text-secondary-700">Keterangan Pelanggaran</label>
-              <textarea
-                rows="4"
-                placeholder="Tulis kronologi singkat atau rincian pelanggaran yang terjadi..."
-                value={keterangan()}
-                onInput={(e) => setKeterangan(e.currentTarget.value)}
-                class="border border-secondary-200 rounded-xl p-3 text-caption focus:outline-none focus:border-action resize-none dark:border-secondary-700"
-              />
-            </div>
+            <RichMarkdownEditor
+              label="Keterangan Pelanggaran"
+              rows={5}
+              placeholder="Tulis kronologi singkat atau rincian pelanggaran yang terjadi... Mendukung **bold**, *italic*, - list, > quote, dan link/lampiran."
+              value={keterangan()}
+              onInput={setKeterangan}
+              onUploadAttachment={handleUploadKeteranganAttachment}
+              uploadingAttachment={uploadingAttachment()}
+              maxAttachmentMb={25}
+            />
 
             <div class="flex justify-end gap-3 border-t pt-4 mt-2">
               <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>
@@ -2669,9 +2698,9 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
                           <span class="font-semibold text-secondary-500 dark:text-secondary-400">
                             Keterangan / Kronologi
                           </span>
-                          <span class="col-span-2 italic text-secondary-700 dark:text-secondary-300">
-                            :"{sp().keterangan}"
-                          </span>
+                          <div class="col-span-2">
+                            <MarkdownViewer content={sp().keterangan} class="text-caption" />
+                          </div>
                         </div>
                       </div>
                     </div>
