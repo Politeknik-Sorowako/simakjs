@@ -314,4 +314,37 @@ export const admisiController = {
       body: JSON.stringify(data),
     });
   },
+
+  // ─── WILAYAH & KODE POS SUGGESTION ──────────────────────────────
+  getWilayahProvinces() {
+    return fetchApi<{ data: { id: string; name: string }[] }>('/admisi/wilayah/provinsi');
+  },
+
+  getWilayahRegencies(query?: string, provinceId?: string) {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    if (provinceId) params.set('provinceId', provinceId);
+    return fetchApi<{ data: { id: string; name: string; provinceId: string; provinceName: string }[] }>(
+      `/admisi/wilayah/kabupaten?${params.toString()}`,
+    );
+  },
+
+  getWilayahDistricts(kabupaten: string) {
+    const params = new URLSearchParams({ kabupaten });
+    return fetchApi<{ data: { id: string; name: string }[] }>(`/admisi/wilayah/kecamatan?${params.toString()}`);
+  },
+
+  getWilayahVillages(kabupaten: string, kecamatan: string) {
+    const params = new URLSearchParams({ kabupaten, kecamatan });
+    return fetchApi<{ data: { id: string; name: string; postalCode?: string }[] }>(
+      `/admisi/wilayah/kelurahan?${params.toString()}`,
+    );
+  },
+
+  searchWilayahQuick(query: string) {
+    const params = new URLSearchParams({ q: query });
+    return fetchApi<{
+      data: { kelurahan: string; kecamatan: string; kabupaten: string; provinsi: string; kodePos?: string }[];
+    }>(`/admisi/wilayah/search?${params.toString()}`);
+  },
 };

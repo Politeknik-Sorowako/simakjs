@@ -3,6 +3,7 @@ import { createResource, createSignal, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { WilayahSuggestionInput } from '../components/ui/WilayahSuggestionInput';
 import { useToast } from '../contexts/ToastContext';
 import { admisiController } from '../controllers/admisiController';
 
@@ -75,10 +76,12 @@ export default function AdmisiEditPendaftaran() {
                 value={form()['namaLengkap'] || app()?.namaLengkap || ''}
                 onInput={(e) => handleChange('namaLengkap', e.currentTarget.value)}
               />
-              <Input
+              <WilayahSuggestionInput
                 label="Tempat Lahir"
-                value={form()['tempatLahir'] || app()?.tempatLahir || ''}
-                onInput={(e) => handleChange('tempatLahir', e.currentTarget.value)}
+                placeholder="Ketik kab/kota tempat lahir..."
+                type="kabupaten"
+                value={form()['tempatLahir'] ?? app()?.tempatLahir ?? ''}
+                onInput={(val) => handleChange('tempatLahir', val)}
               />
               <Input
                 label="Tanggal Lahir (YYYY-MM-DD)"

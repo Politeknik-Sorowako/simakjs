@@ -3,6 +3,7 @@ import { createResource, createSignal, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { WilayahSuggestionInput } from '../components/ui/WilayahSuggestionInput';
 import { useToast } from '../contexts/ToastContext';
 import { admisiController } from '../controllers/admisiController';
 
@@ -109,11 +110,13 @@ export default function AdmisiBiodata() {
                   value={getValue('namaLengkap')}
                   onInput={(e) => handleChange('namaLengkap', e.currentTarget.value)}
                 />
-                <Input
+                <WilayahSuggestionInput
                   label="Tempat Lahir *"
+                  type="kabupaten"
                   required
+                  placeholder="Ketik/Pilih Kabupaten atau Kota Kelahiran"
                   value={getValue('tempatLahir')}
-                  onInput={(e) => handleChange('tempatLahir', e.currentTarget.value)}
+                  onInput={(val) => handleChange('tempatLahir', val)}
                 />
                 <Input
                   label="Tanggal Lahir *"
@@ -185,20 +188,43 @@ export default function AdmisiBiodata() {
                 }}
               />
               <div class="grid md:grid-cols-3 gap-4">
-                <Input
-                  label="Kelurahan / Desa"
-                  value={getValue('kelurahan')}
-                  onInput={(e) => handleChange('kelurahan', e.currentTarget.value)}
-                />
-                <Input
-                  label="Kecamatan"
-                  value={getValue('kecamatan')}
-                  onInput={(e) => handleChange('kecamatan', e.currentTarget.value)}
-                />
-                <Input
-                  label="Kabupaten / Kota"
+                <WilayahSuggestionInput
+                  label="Kabupaten / Kota *"
+                  type="kabupaten"
+                  required
+                  placeholder="Ketik/Pilih Kab atau Kota"
                   value={getValue('kota')}
-                  onInput={(e) => handleChange('kota', e.currentTarget.value)}
+                  onInput={(val) => {
+                    handleChange('kota', val);
+                  }}
+                />
+                <WilayahSuggestionInput
+                  label="Kecamatan *"
+                  type="kecamatan"
+                  required
+                  placeholder={getValue('kota') ? 'Ketik/Pilih Kecamatan' : 'Pilih Kab/Kota dahulu'}
+                  kabupaten={getValue('kota')}
+                  value={getValue('kecamatan')}
+                  onInput={(val) => {
+                    handleChange('kecamatan', val);
+                  }}
+                />
+                <WilayahSuggestionInput
+                  label="Kelurahan / Desa *"
+                  type="kelurahan"
+                  required
+                  placeholder={getValue('kecamatan') ? 'Ketik/Pilih Kelurahan/Desa' : 'Pilih Kecamatan dahulu'}
+                  kabupaten={getValue('kota')}
+                  kecamatan={getValue('kecamatan')}
+                  value={getValue('kelurahan')}
+                  onInput={(val) => {
+                    handleChange('kelurahan', val);
+                  }}
+                  onSelectOption={(item) => {
+                    if (item.postalCode) {
+                      handleChange('kodePos', item.postalCode);
+                    }
+                  }}
                 />
               </div>
               <div class="grid md:grid-cols-3 gap-4">
@@ -251,15 +277,24 @@ export default function AdmisiBiodata() {
                   value={getValue('jurusanSekolah')}
                   onInput={(e) => handleChange('jurusanSekolah', e.currentTarget.value)}
                 />
-                <Input
+                <WilayahSuggestionInput
                   label="Kabupaten/Kota Sekolah Asal"
+                  placeholder="Ketik nama kab/kota sekolah..."
+                  type="kabupaten"
                   value={getValue('kotaSmta')}
-                  onInput={(e) => handleChange('kotaSmta', e.currentTarget.value)}
+                  onInput={(val) => handleChange('kotaSmta', val)}
+                  onSelectOption={(item) => {
+                    if (item.provinceName && !getValue('propinsiSmta')) {
+                      handleChange('propinsiSmta', item.provinceName);
+                    }
+                  }}
                 />
-                <Input
+                <WilayahSuggestionInput
                   label="Provinsi Sekolah Asal"
+                  placeholder="Ketik nama provinsi sekolah..."
+                  type="provinsi"
                   value={getValue('propinsiSmta')}
-                  onInput={(e) => handleChange('propinsiSmta', e.currentTarget.value)}
+                  onInput={(val) => handleChange('propinsiSmta', val)}
                 />
                 <Input
                   label="Tahun Lulus (Contoh: 2026)"
@@ -357,11 +392,29 @@ export default function AdmisiBiodata() {
                   value={getValue('noTelpOrtu')}
                   onInput={(e) => handleChange('noTelpOrtu', e.currentTarget.value)}
                 />
-                <Input
-                  label="Kota Tempat Tinggal Orang Tua"
-                  value={getValue('kotaOrtu')}
-                  onInput={(e) => handleChange('kotaOrtu', e.currentTarget.value)}
-                />
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between">
+                    <label class="block text-xs font-semibold text-secondary-700 dark:text-secondary-300 uppercase tracking-wider">
+                      Kota Tempat Tinggal Orang Tua
+                    </label>
+                    <Show when={getValue('kota')}>
+                      <button
+                        type="button"
+                        onClick={() => handleChange('kotaOrtu', getValue('kota'))}
+                        class="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                      >
+                        Sama dengan Kota Domisili
+                      </button>
+                    </Show>
+                  </div>
+                  <WilayahSuggestionInput
+                    label=""
+                    placeholder="Ketik kab/kota orang tua..."
+                    type="kabupaten"
+                    value={getValue('kotaOrtu')}
+                    onInput={(val) => handleChange('kotaOrtu', val)}
+                  />
+                </div>
                 <Input
                   label="Sumber Dana Kuliah"
                   placeholder="Contoh: Orang Tua, Beasiswa, Mandiri"

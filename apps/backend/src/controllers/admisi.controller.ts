@@ -3,6 +3,7 @@ import { resolve } from 'path';
 import { AdmisiService } from '../services/admisi.service';
 import { AdmisiAdminVerifikasiService } from '../services/admisi-admin-verifikasi.service';
 import { AdmisiStageService } from '../services/admisi-stage.service';
+import { WilayahService } from '../services/wilayah.service';
 import {
   sanitizeContentDispositionName,
   validateAdmissionFile,
@@ -149,6 +150,43 @@ export class AdmisiController {
   static async getSessionProdis({ params }: AuthContext<any, any, { id: string }>): Promise<any> {
     const prodis = await AdmisiService.getSessionProdis(Number(params.id));
     return { data: prodis };
+  }
+
+  // ─── WILAYAH & KODE POS SUGGESTION ──────────────────────────────
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getProvinces(): Promise<any> {
+    const list = await WilayahService.getProvinces();
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getRegencies({ query }: AuthContext<any>): Promise<any> {
+    const q = (query?.q as string | undefined) || undefined;
+    const provinceId = (query?.provinceId as string | undefined) || undefined;
+    const list = await WilayahService.searchRegencies(q, provinceId);
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getDistricts({ query }: AuthContext<any>): Promise<any> {
+    const regency = (query?.kabupaten as string | undefined) || (query?.regencyId as string | undefined) || '';
+    const list = await WilayahService.getDistricts(regency);
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getVillages({ query }: AuthContext<any>): Promise<any> {
+    const regency = (query?.kabupaten as string | undefined) || (query?.regencyId as string | undefined) || '';
+    const district = (query?.kecamatan as string | undefined) || (query?.districtId as string | undefined) || '';
+    const list = await WilayahService.getVillages(regency, district);
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async searchWilayah({ query }: AuthContext<any>): Promise<any> {
+    const q = (query?.q as string | undefined) || '';
+    const list = await WilayahService.quickSearch(q);
+    return { data: list };
   }
 
   static async createApplication({

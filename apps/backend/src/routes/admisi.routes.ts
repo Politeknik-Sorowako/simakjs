@@ -24,6 +24,22 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat profil biodata calon mahasiswa' },
   })
   .put('/profile', AdmisiController.updateProfile, updateProfileSchema)
+  // ─── WILAYAH & KODE POS SUGGESTION ──────────────────────────────
+  .get('/wilayah/provinsi', AdmisiController.getProvinces, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar provinsi resmi Indonesia' },
+  })
+  .get('/wilayah/kabupaten', AdmisiController.getRegencies, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar kabupaten/kota resmi Indonesia' },
+  })
+  .get('/wilayah/kecamatan', AdmisiController.getDistricts, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar kecamatan berdasarkan kabupaten/kota' },
+  })
+  .get('/wilayah/kelurahan', AdmisiController.getVillages, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar kelurahan/desa dan kode pos berdasarkan kecamatan' },
+  })
+  .get('/wilayah/search', AdmisiController.searchWilayah, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Pencarian omni-search alamat & kode pos' },
+  })
   .get('/sessions', AdmisiController.getActiveSessions, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat sesi admisi aktif' },
   })
