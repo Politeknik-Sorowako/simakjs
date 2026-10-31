@@ -3,14 +3,23 @@ import { AdmisiAdminController } from '../controllers/admisi-admin.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   addSessionProdiSchema,
+  approveStagePlenoSchema,
+  bulkEvaluateStageSchema,
   createDocumentRequirementSchema,
   createExamScheduleSchema,
   createSelectionComponentSchema,
   createSessionSchema,
+  createStageSchema,
+  directTransferSchema,
+  evaluateStageSchema,
   inputScoreSchema,
   issueNimSchema,
+  processTransferRequestSchema,
+  reorderStagesSchema,
   updateApplicationStatusSchema,
   updateSessionSchema,
+  updateStageSchema,
+  verifyAdministrasiDanUktSchema,
   verifyDocumentSchema,
   verifyPaymentSchema,
 } from '../schemas/admisi-admin.schema';
@@ -18,9 +27,9 @@ import { hasRole } from '../utils/role';
 
 const adminGuard = new Elysia({ name: 'admin-guard' }).use(authMiddleware).derive(async ({ getCurrentUser, set }) => {
   const user = await getCurrentUser();
-  if (!user || !hasRole(user, ['admin', 'super_admin'])) {
+  if (!user || !hasRole(user, ['admin', 'super_admin', 'wadir1', 'direktur', 'kemahasiswaan'])) {
     set.status = 403;
-    throw new Error('Akses ditolak. Hanya admin yang dapat mengakses endpoint ini.');
+    throw new Error('Akses ditolak. Hanya admin/pimpinan yang dapat mengakses endpoint ini.');
   }
   return { adminUser: user };
 });
@@ -178,4 +187,35 @@ export const admisiAdminRoutes = new Elysia({ prefix: '/admisi/admin' })
   } as any)
   .delete('/announcements/:id', AdmisiAdminController.deleteAnnouncement, {
     detail: { tags: ['Admisi - Admin'], summary: 'Hapus pengumuman' },
-  });
+  })
+
+  // ─── TAHAPAN DINAMIS ─────────────────────────────────────────────
+  .get('/sessions/:id/stages', AdmisiAdminController.getStages, {
+    detail: { tags: ['Admisi - Admin Stages'], summary: 'Daftar tahapan seleksi dalam sesi' },
+  })
+  .post('/sessions/:id/stages', AdmisiAdminController.createStage, createStageSchema)
+  .put('/stages/:id', AdmisiAdminController.updateStage, updateStageSchema)
+  .put('/sessions/:id/stages/reorder', AdmisiAdminController.reorderStages, reorderStagesSchema)
+  .get('/stages/:id/participants', AdmisiAdminController.getStageParticipants, {
+    detail: { tags: ['Admisi - Admin Stages'], summary: 'Daftar peserta pada tahap seleksi' },
+  })
+  .post('/stages/:id/evaluate', AdmisiAdminController.evaluateStageParticipant, evaluateStageSchema)
+  .post('/stages/:id/bulk-evaluate', AdmisiAdminController.bulkEvaluateStage, bulkEvaluateStageSchema)
+  .post('/stages/:id/approve', AdmisiAdminController.approveStagePleno, approveStagePlenoSchema)
+
+  // ─── VERIFIKASI ADMINISTRASI & UKT ──────────────────────────────
+  .get('/verifikasi-list', AdmisiAdminController.getVerifikasiList, {
+    detail: { tags: ['Admisi - Admin Verifikasi'], summary: 'Daftar pendaftar untuk verifikasi berkas & UKT' },
+  })
+  .put(
+    '/applications/:id/verifikasi-ukt',
+    AdmisiAdminController.verifyAdministrasiDanUkt,
+    verifyAdministrasiDanUktSchema,
+  )
+
+  // ─── MUTASI / TRANSFER PRODI & JALUR ────────────────────────────
+  .get('/transfer-requests', AdmisiAdminController.getTransferRequests, {
+    detail: { tags: ['Admisi - Admin Mutasi'], summary: 'Daftar permohonan pindah prodi / jalur' },
+  })
+  .post('/transfer-requests/:id/process', AdmisiAdminController.processTransferRequest, processTransferRequestSchema)
+  .post('/transfer-direct', AdmisiAdminController.directTransfer, directTransferSchema);

@@ -55,6 +55,32 @@ interface AdmisiApplication {
   createdAt?: string;
 }
 
+export interface AdmisiStageTimelineItem {
+  stageId: number;
+  kode: string;
+  namaTahap: string;
+  urutan: number;
+  isBypass: boolean;
+  status: string;
+  score: number | null;
+  catatan: string | null;
+  tanggalMulai?: string | null;
+  tanggalSelesai?: string | null;
+  tanggalPengumuman?: string | null;
+  isPublished: boolean;
+  isDirekturApproved: boolean;
+  isAnnounceTime: boolean;
+}
+
+export interface AdmisiProdiChoice {
+  id: number;
+  prodiId: number;
+  urutanPilihan: number;
+  namaProdi: string;
+  kodeProdi?: string;
+  jenjang?: string;
+}
+
 interface AdmisiApplicationDetail extends AdmisiApplication {
   session: {
     nama: string;
@@ -67,6 +93,11 @@ interface AdmisiApplicationDetail extends AdmisiApplication {
   } | null;
   prodiPilihan1Data: { nama: string; jenjang?: string } | null;
   prodiPilihan2Data: { nama: string; jenjang?: string } | null;
+  prodiChoices?: AdmisiProdiChoice[];
+  uktKategori?: string;
+  uktNominal?: number | string;
+  catatanUkt?: string;
+  catatanAdmin?: string;
   isFree: boolean;
   documents: AdmisiDocument[];
   finalScore?: number;
@@ -157,7 +188,7 @@ export const admisiController = {
   },
 
   // Aplikasi
-  createApplication(data: { sessionId: number; prodiPilihan1: number; prodiPilihan2?: number }) {
+  createApplication(data: { sessionId: number; prodiPilihan1?: number; prodiPilihan2?: number; prodiIds?: number[] }) {
     return fetchApi<{ message: string; applicationId: number; noPendaftar: string }>('/admisi/apply', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -245,5 +276,24 @@ export const admisiController = {
 
   getPaymentStatus(applicationId: number) {
     return fetchApi<{ data: AdmisiPayment[] }>(`/admisi/applications/${applicationId}/payment/status`);
+  },
+
+  getTimeline(applicationId: number) {
+    return fetchApi<{ data: AdmisiStageTimelineItem[] }>(`/admisi/applications/${applicationId}/stages`);
+  },
+
+  submitTransferRequest(
+    applicationId: number,
+    data: {
+      tipe: 'PINDAH_PRODI' | 'PINDAH_JALUR' | 'PINDAH_KEDUANYA';
+      targetSessionId?: number;
+      targetProdiIds?: number[];
+      alasan: string;
+    },
+  ) {
+    return fetchApi<{ message: string; requestId: number }>(`/admisi/applications/${applicationId}/transfer-request`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 };

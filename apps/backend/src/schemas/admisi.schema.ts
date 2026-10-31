@@ -49,8 +49,9 @@ export const createApplicationSchema = {
   },
   body: t.Object({
     sessionId: t.Number({ description: 'ID sesi admisi' }),
-    prodiPilihan1: t.Number({ description: 'ID program studi pilihan 1' }),
+    prodiPilihan1: t.Optional(t.Number({ description: 'ID program studi pilihan 1' })),
     prodiPilihan2: t.Optional(t.Number({ description: 'ID program studi pilihan 2' })),
+    prodiIds: t.Optional(t.Array(t.Number(), { description: 'Daftar ID program studi pilihan (1 atau lebih)' })),
   }),
   response: {
     201: t.Object({
@@ -83,10 +84,40 @@ export const updateApplicationSchema = {
     rw: t.Optional(t.String()),
     kodePos: t.Optional(t.String()),
     telepon: t.Optional(t.String()),
+    noHp: t.Optional(t.String()),
+    alamat1: t.Optional(t.String()),
+    alamat2: t.Optional(t.String()),
+    kelurahan: t.Optional(t.String()),
+    kecamatan: t.Optional(t.String()),
+    kota: t.Optional(t.String()),
     namaIbuKandung: t.Optional(t.String()),
     asalSekolah: t.Optional(t.String()),
+    jenisSmta: t.Optional(t.String()),
     jurusanSekolah: t.Optional(t.String()),
     tahunLulus: t.Optional(t.String()),
+    nisn: t.Optional(t.String()),
+    kotaSmta: t.Optional(t.String()),
+    propinsiSmta: t.Optional(t.String()),
+    nilaiRaporMtk: t.Optional(t.Number()),
+    nilaiRaporBing: t.Optional(t.Number()),
+    nilaiRaporBind: t.Optional(t.Number()),
+    nikAyah: t.Optional(t.String()),
+    namaAyah: t.Optional(t.String()),
+    pekerjaanAyah: t.Optional(t.String()),
+    penghasilanAyah: t.Optional(t.String()),
+    pendidikanAyah: t.Optional(t.String()),
+    nikIbu: t.Optional(t.String()),
+    namaIbu: t.Optional(t.String()),
+    pekerjaanIbu: t.Optional(t.String()),
+    penghasilanIbu: t.Optional(t.String()),
+    pendidikanIbu: t.Optional(t.String()),
+    alamatOrtu: t.Optional(t.String()),
+    kotaOrtu: t.Optional(t.String()),
+    noTelpOrtu: t.Optional(t.String()),
+    penghasilanOrtu: t.Optional(t.String()),
+    sumberInformasi: t.Optional(t.String()),
+    sumberDana: t.Optional(t.String()),
+    ukuranJas: t.Optional(t.String()),
   }),
   response: {
     200: t.Object({
@@ -174,6 +205,28 @@ export const submitPaymentProofSchema = {
     201: t.Object({
       message: t.String(),
       paymentId: t.Number(),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+  },
+};
+
+export const submitTransferRequestSchema = {
+  detail: {
+    tags: ['Admisi - Calon Mahasiswa'],
+    summary: 'Pengajuan pindah prodi atau pindah jalur',
+  },
+  body: t.Object({
+    jenisTransfer: t.Union([t.Literal('PINDAH_PRODI'), t.Literal('PINDAH_JALUR')]),
+    toSessionId: t.Optional(t.Number({ description: 'ID sesi target jika pindah jalur' })),
+    toProdiId: t.Optional(t.Number({ description: 'ID prodi target jika pindah prodi' })),
+    alasan: t.String({ minLength: 5, description: 'Alasan permohonan' }),
+  }),
+  response: {
+    201: t.Object({
+      message: t.String(),
+      requestId: t.Number(),
     }),
     400: t.Object({
       error: t.String(),

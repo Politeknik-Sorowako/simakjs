@@ -138,6 +138,107 @@ interface AdmisiBank {
   isActive: boolean;
 }
 
+export interface AdmisiAdminStage {
+  id: number;
+  sessionId: number;
+  kode: string;
+  namaTahap: string;
+  deskripsi?: string | null;
+  urutan: number;
+  isBypass: boolean;
+  isScorePublished: boolean;
+  tanggalMulai?: string | null;
+  tanggalSelesai?: string | null;
+  tanggalPengumuman?: string | null;
+  komiteApprovedAt?: string | null;
+  komiteApprovedBy?: number | null;
+  wadir1ApprovedAt?: string | null;
+  wadir1ApprovedBy?: number | null;
+  direkturApprovedAt?: string | null;
+  direkturApprovedBy?: number | null;
+  statusApproval: 'DRAFT' | 'APPROVED_KOMITE' | 'APPROVED_WADIR1' | 'APPROVED_DIREKTUR' | 'REJECTED';
+  catatanApproval?: string | null;
+  approvals?: Array<{
+    id: number;
+    stageRole: 'KOMITE' | 'WADIR1' | 'DIREKTUR';
+    decision: 'APPROVED' | 'REJECTED';
+    approvedAt: string;
+    catatan?: string | null;
+  }>;
+}
+
+export interface AdmisiStageParticipant {
+  progressId?: number;
+  applicationId: number;
+  noPendaftar: string;
+  namaLengkap: string;
+  statusPendaftaran: string;
+  prodiPilihan1Nama?: string;
+  prodiPilihan2Nama?: string;
+  status: string;
+  score: number | null;
+  catatan: string | null;
+  evaluatedAt: string | null;
+  evaluatedByName?: string | null;
+}
+
+export interface AdmisiVerifikasiItem {
+  id: number;
+  noPendaftar: string;
+  sessionId: number;
+  sessionNama: string;
+  status: string;
+  namaLengkap?: string;
+  nik?: string;
+  asalSekolah?: string;
+  prodiPilihan1Nama?: string;
+  prodiPilihan2Nama?: string;
+  prodiChoices?: Array<{
+    prodiId: number;
+    namaProdi: string;
+    urutanPilihan: number;
+  }>;
+  uktKategori?: string | null;
+  uktNominal?: number | string | null;
+  catatanUkt?: string | null;
+  catatanAdmin?: string | null;
+  adminPjUserId?: number | null;
+  biayaPendaftaranNominal?: number | string | null;
+  isBiayaPendaftaranLunas?: boolean;
+  submittedAt?: string | null;
+  createdAt?: string;
+  documents: Array<{
+    id: number;
+    requirementId: number;
+    namaDokumen?: string;
+    fileLink?: string;
+    filePath?: string;
+    originalName?: string;
+    isVerified: boolean;
+    rejectionNote?: string | null;
+  }>;
+}
+
+export interface AdmisiTransferRequestItem {
+  id: number;
+  applicationId: number;
+  noPendaftar: string;
+  namaLengkap: string;
+  tipe: 'PINDAH_PRODI' | 'PINDAH_JALUR' | 'PINDAH_KEDUANYA';
+  sourceSessionId: number;
+  sourceSessionNama: string;
+  targetSessionId?: number | null;
+  targetSessionNama?: string | null;
+  alasan: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  adminNotes?: string | null;
+  createdAt: string;
+  processedAt?: string | null;
+  processedByName?: string | null;
+  sourceProdiChoices?: Array<{ prodiId: number; namaProdi: string; urutanPilihan: number }>;
+  targetProdiChoices?: Array<{ prodiId: number; namaProdi: string; urutanPilihan: number }>;
+}
+
 interface AdmisiNIM {
   nim: string;
   applicationId: number;
@@ -542,5 +643,174 @@ export const admisiAdminController = {
 
   deleteAnnouncement(id: number) {
     return fetchApi<{ message: string }>(`/admisi/admin/announcements/${id}`, { method: 'DELETE' });
+  },
+
+  // ─── TAHAPAN DINAMIS & APPROVAL ───────────────────────────────────
+  getStages(sessionId: number) {
+    return fetchApi<{ data: AdmisiAdminStage[] }>(`/admisi/admin/sessions/${sessionId}/stages`);
+  },
+
+  createStage(
+    sessionId: number,
+    data: {
+      kode: string;
+      namaTahap: string;
+      deskripsi?: string;
+      urutan?: number;
+      isBypass?: boolean;
+      isScorePublished?: boolean;
+      tanggalMulai?: string;
+      tanggalSelesai?: string;
+      tanggalPengumuman?: string;
+    },
+  ) {
+    return fetchApi<{ message: string; stageId: number }>(`/admisi/admin/sessions/${sessionId}/stages`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateStage(
+    stageId: number,
+    data: {
+      namaTahap?: string;
+      deskripsi?: string;
+      urutan?: number;
+      isBypass?: boolean;
+      isScorePublished?: boolean;
+      tanggalMulai?: string;
+      tanggalSelesai?: string;
+      tanggalPengumuman?: string;
+    },
+  ) {
+    return fetchApi<{ message: string }>(`/admisi/admin/stages/${stageId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  reorderStages(sessionId: number, stageIds: number[]) {
+    return fetchApi<{ message: string }>(`/admisi/admin/sessions/${sessionId}/stages/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ stageIds }),
+    });
+  },
+
+  getStageParticipants(stageId: number, query?: { status?: string; search?: string }) {
+    const params = new URLSearchParams();
+    if (query?.status) params.append('status', query.status);
+    if (query?.search) params.append('search', query.search);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return fetchApi<{ data: AdmisiStageParticipant[] }>(`/admisi/admin/stages/${stageId}/participants${qs}`);
+  },
+
+  evaluateStageParticipant(
+    stageId: number,
+    data: {
+      applicationId: number;
+      status: 'LULUS' | 'TIDAK_LULUS' | 'BYPASS' | 'MENUNGGU';
+      score?: number;
+      catatan?: string;
+    },
+  ) {
+    return fetchApi<{ message: string }>(`/admisi/admin/stages/${stageId}/evaluate`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  bulkEvaluateStage(
+    stageId: number,
+    evaluations: Array<{
+      applicationId: number;
+      status: 'LULUS' | 'TIDAK_LULUS' | 'BYPASS' | 'MENUNGGU';
+      score?: number;
+      catatan?: string;
+    }>,
+  ) {
+    return fetchApi<{ message: string; count: number }>(`/admisi/admin/stages/${stageId}/bulk-evaluate`, {
+      method: 'POST',
+      body: JSON.stringify({ evaluations }),
+    });
+  },
+
+  approveStagePleno(
+    stageId: number,
+    data: {
+      stageRole: 'KOMITE' | 'WADIR1' | 'DIREKTUR';
+      decision: 'APPROVED' | 'REJECTED';
+      catatan?: string;
+    },
+  ) {
+    return fetchApi<{ message: string; statusApproval: string }>(`/admisi/admin/stages/${stageId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  // ─── VERIFIKASI ADMINISTRASI & UKT ────────────────────────────────
+  getVerifikasiList(query?: {
+    sessionId?: number;
+    status?: string;
+    uktKategori?: string;
+    isBiayaLunas?: boolean;
+    search?: string;
+  }) {
+    const params = new URLSearchParams();
+    if (query?.sessionId) params.append('sessionId', String(query.sessionId));
+    if (query?.status) params.append('status', query.status);
+    if (query?.uktKategori) params.append('uktKategori', query.uktKategori);
+    if (query?.isBiayaLunas !== undefined) params.append('isBiayaLunas', String(query.isBiayaLunas));
+    if (query?.search) params.append('search', query.search);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return fetchApi<{ data: AdmisiVerifikasiItem[] }>(`/admisi/admin/verifikasi-list${qs}`);
+  },
+
+  verifyAdministrasiDanUkt(
+    applicationId: number,
+    data: {
+      status?: 'TERVERIFIKASI' | 'DITOLAK' | 'MENUNGGU_VERIFIKASI';
+      uktKategori?: string;
+      uktNominal?: number;
+      catatanUkt?: string;
+      catatanAdmin?: string;
+      isBiayaPendaftaranLunas?: boolean;
+    },
+  ) {
+    return fetchApi<{ message: string }>(`/admisi/admin/applications/${applicationId}/verifikasi-ukt`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  // ─── MUTASI / TRANSFER PRODI & JALUR ──────────────────────────────
+  getTransferRequests(query?: { status?: string }) {
+    const qs = query?.status ? `?status=${query.status}` : '';
+    return fetchApi<{ data: AdmisiTransferRequestItem[] }>(`/admisi/admin/transfer-requests${qs}`);
+  },
+
+  processTransferRequest(
+    requestId: number,
+    data: {
+      decision: 'APPROVED' | 'REJECTED';
+      adminNotes?: string;
+    },
+  ) {
+    return fetchApi<{ message: string }>(`/admisi/admin/transfer-requests/${requestId}/process`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  directTransfer(data: {
+    applicationId: number;
+    targetSessionId?: number;
+    targetProdiIds?: number[];
+    catatan?: string;
+  }) {
+    return fetchApi<{ message: string }>(`/admisi/admin/transfer-direct`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 };

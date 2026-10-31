@@ -7,6 +7,7 @@ import {
   registerCalonSchema,
   submitApplicationSchema,
   submitDocumentLinkSchema,
+  submitTransferRequestSchema,
   updateApplicationSchema,
   verifyEmailSchema,
 } from '../schemas/admisi.schema';
@@ -74,4 +75,8 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   })
   .get('/applications/:id/payment/status', AdmisiController.getPaymentStatus, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Status pembayaran' },
-  });
+  })
+  .get('/applications/:id/stages', AdmisiController.getTimeline, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Timeline tahapan seleksi & kelulusan' },
+  })
+  .post('/applications/:id/transfer-request', AdmisiController.submitTransferRequest, submitTransferRequestSchema);

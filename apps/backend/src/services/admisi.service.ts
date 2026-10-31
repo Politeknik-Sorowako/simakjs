@@ -5,6 +5,7 @@ import {
   admissionSessions,
   applicantDocuments,
   applicationLogs,
+  applicationProdiChoices,
   applications,
   documentRequirements,
   passwordResets,
@@ -16,6 +17,7 @@ import {
 } from '../models/schema';
 import { db } from '../utils/db';
 import { assertValidPassword } from '../utils/password-policy';
+import { AdmisiStageService } from './admisi-stage.service';
 
 export class AdmisiService {
   static async register(email: string, password: string, nama: string) {
@@ -143,7 +145,7 @@ export class AdmisiService {
 
   static async createApplication(
     userId: number,
-    data: { sessionId: number; prodiPilihan1: number; prodiPilihan2?: number },
+    data: { sessionId: number; prodiPilihan1?: number; prodiPilihan2?: number; prodiIds?: number[] },
   ) {
     const noPendaftar = await this.generateNoPendaftar(data.sessionId);
 
@@ -171,16 +173,29 @@ export class AdmisiService {
 
     if (existing) throw new Error('Anda sudah mendaftar di sesi ini. Tidak dapat mendaftar lagi.');
 
+    // Resolve prodi choices
+    const prodiIds =
+      data.prodiIds && data.prodiIds.length
+        ? data.prodiIds
+        : [data.prodiPilihan1!, ...(data.prodiPilihan2 ? [data.prodiPilihan2] : [])].filter(Boolean);
+
+    if (!prodiIds.length) {
+      throw new Error('Minimal harus memilih 1 program studi');
+    }
+
+    const maxAllowed = session.maxPilihanProdi || 2;
+    if (prodiIds.length > maxAllowed) {
+      throw new Error(`Maksimal hanya boleh memilih ${maxAllowed} program studi pada jalur ini`);
+    }
+
+    const p1 = prodiIds[0];
+    const p2 = prodiIds.length > 1 ? prodiIds[1] : null;
+
     // Check prodi is available for this session
     const [prodi] = await db
       .select()
       .from(admissionSessionProdis)
-      .where(
-        and(
-          eq(admissionSessionProdis.sessionId, data.sessionId),
-          eq(admissionSessionProdis.prodiId, data.prodiPilihan1),
-        ),
-      )
+      .where(and(eq(admissionSessionProdis.sessionId, data.sessionId), eq(admissionSessionProdis.prodiId, p1)))
       .limit(1);
 
     if (!prodi) throw new Error('Program studi pilihan 1 tidak tersedia di sesi ini');
@@ -191,11 +206,26 @@ export class AdmisiService {
         userId,
         sessionId: data.sessionId,
         noPendaftar,
-        prodiPilihan1: data.prodiPilihan1,
-        prodiPilihan2: data.prodiPilihan2 || null,
+        prodiPilihan1: p1,
+        prodiPilihan2: p2,
         status: 'draft',
       })
       .returning({ id: applications.id, noPendaftar: applications.noPendaftar, status: applications.status });
+
+    // Insert choices into application_prodi_choices
+    for (let i = 0; i < prodiIds.length; i++) {
+      await db
+        .insert(applicationProdiChoices)
+        .values({
+          applicationId: app.id,
+          prodiId: prodiIds[i],
+          urutanPilihan: i + 1,
+        })
+        .onConflictDoNothing();
+    }
+
+    // Initialize stage progress for this application
+    await AdmisiStageService.initApplicantStages(app.id, data.sessionId);
 
     // Log
     await db.insert(applicationLogs).values({
@@ -351,11 +381,27 @@ export class AdmisiService {
       prodi2 = p2;
     }
 
+    // Attach all prodi choices
+    const choices = await db
+      .select({
+        id: applicationProdiChoices.id,
+        prodiId: applicationProdiChoices.prodiId,
+        urutanPilihan: applicationProdiChoices.urutanPilihan,
+        namaProdi: programStudi.nama,
+        kodeProdi: programStudi.kode,
+        jenjang: programStudi.jenjang,
+      })
+      .from(applicationProdiChoices)
+      .leftJoin(programStudi, eq(applicationProdiChoices.prodiId, programStudi.id))
+      .where(eq(applicationProdiChoices.applicationId, applicationId))
+      .orderBy(applicationProdiChoices.urutanPilihan);
+
     return {
       ...app,
       session: session || null,
       prodiPilihan1Data: prodi1 || null,
       prodiPilihan2Data: prodi2,
+      prodiChoices: choices || [],
       isFree,
     };
   }

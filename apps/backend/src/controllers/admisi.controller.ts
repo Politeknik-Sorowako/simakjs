@@ -1,6 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'path';
 import { AdmisiService } from '../services/admisi.service';
+import { AdmisiAdminVerifikasiService } from '../services/admisi-admin-verifikasi.service';
+import { AdmisiStageService } from '../services/admisi-stage.service';
 import {
   sanitizeContentDispositionName,
   validateAdmissionFile,
@@ -59,8 +61,13 @@ export class AdmisiController {
     body,
     getCurrentUser,
     set,
+  }: AuthContext<{
+    sessionId: number;
+    prodiPilihan1?: number;
+    prodiPilihan2?: number;
+    prodiIds?: number[];
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  }: AuthContext<{ sessionId: number; prodiPilihan1: number; prodiPilihan2?: number }>): Promise<any> {
+  }>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -72,6 +79,7 @@ export class AdmisiController {
         sessionId: body.sessionId,
         prodiPilihan1: body.prodiPilihan1,
         prodiPilihan2: body.prodiPilihan2,
+        prodiIds: body.prodiIds,
       });
 
       set.status = 201;
@@ -510,6 +518,48 @@ export class AdmisiController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+    }
+  }
+
+  static async getTimeline({
+    params,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, Record<string, unknown>, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const timeline = await AdmisiStageService.getApplicantTimeline(Number(params.id), user.id);
+      return { data: timeline };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil timeline seleksi' };
+    }
+  }
+
+  static async submitTransferRequest({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, Record<string, unknown>, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const req = await AdmisiAdminVerifikasiService.submitTransferRequest(Number(params.id), user.id, body);
+      set.status = 201;
+      return { message: 'Permohonan berhasil dikirim', requestId: req.id };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengajukan permohonan' };
     }
   }
 }
