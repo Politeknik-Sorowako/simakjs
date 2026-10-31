@@ -9,14 +9,72 @@ import {
   validateAdmissionFileMagic,
 } from '../utils/file-validation';
 import { hasRole } from '../utils/role';
+import { verifyTurnstile } from '../utils/turnstile';
 import { AuthContext } from '../utils/types';
 
 export const STORAGE_DIR = resolve(import.meta.dir!, '../../storage/applications');
 
+// ─── ANTI-BOT & RATE LIMITING ──────────────────────────────────────
+const ADMISI_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const ADMISI_REGISTER_MAX_ATTEMPTS = 5;
+const registerCalonRateLimit = new Map<string, { count: number; resetTime: number }>();
+
+function getClientIp(request: Request): string {
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0].trim();
+  return request.headers.get('x-real-ip') ?? 'unknown';
+}
+
+function checkRateLimit(
+  map: Map<string, { count: number; resetTime: number }>,
+  key: string,
+  maxAttempts: number,
+): { limited: boolean; retryAfter?: number } {
+  if (process.env.NODE_ENV === 'test') return { limited: false };
+  const now = Date.now();
+  const record = map.get(key);
+  if (!record || now >= record.resetTime) {
+    map.set(key, { count: 1, resetTime: now + ADMISI_RATE_LIMIT_WINDOW_MS });
+    return { limited: false };
+  }
+  record.count++;
+  if (record.count >= maxAttempts) {
+    return { limited: true, retryAfter: Math.max(1, Math.ceil((record.resetTime - now) / 1000)) };
+  }
+  return { limited: false };
+}
+
 export class AdmisiController {
-  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async register({ body, set }: AuthContext<{ email: string; password: string; nama: string }>): Promise<any> {
+  static async register({
+    body,
+    request,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any>): Promise<any> {
     try {
+      // 1. Honeypot check - bot that automatically fills hidden inputs will fail
+      if (body.hpField && body.hpField.trim() !== '') {
+        set.status = 400;
+        return { error: 'Permintaan pendaftaran tidak valid.' };
+      }
+
+      // 2. Cloudflare Turnstile Verification
+      const turnstile = await verifyTurnstile(body.turnstileToken, getClientIp(request));
+      if (!turnstile.ok) {
+        set.status = 400;
+        return { error: turnstile.error || 'Verifikasi keamanan gagal' };
+      }
+
+      // 3. Rate limiting per IP & email
+      const rateLimitKey = `admisiReg:${getClientIp(request)}:${body.email.toLowerCase().trim()}`;
+      const rate = checkRateLimit(registerCalonRateLimit, rateLimitKey, ADMISI_REGISTER_MAX_ATTEMPTS);
+      if (rate.limited) {
+        set.status = 429;
+        return {
+          error: `Terlalu banyak permintaan pendaftaran dari IP ini. Silakan coba lagi dalam ${rate.retryAfter} detik.`,
+        };
+      }
+
       const user = await AdmisiService.register(body.email, body.password, body.nama);
       set.status = 201;
       return { message: 'Akun berhasil dibuat. Silakan cek email untuk verifikasi.', userId: user.id };

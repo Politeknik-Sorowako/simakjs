@@ -170,11 +170,17 @@ interface AdmisiAnnouncement {
 
 export const admisiController = {
   // Calon Mahasiswa - Auth
-  register(email: string, password: string, nama: string) {
+  register(email: string, password: string, nama: string, turnstileToken?: string, hpField?: string) {
     return fetchApi<User>('/admisi/register', {
       method: 'POST',
       requireAuth: false,
-      body: JSON.stringify({ email, password, nama }),
+      body: JSON.stringify({
+        email,
+        password,
+        nama,
+        ...(turnstileToken ? { turnstileToken } : {}),
+        ...(hpField ? { hpField } : {}),
+      }),
     });
   },
 

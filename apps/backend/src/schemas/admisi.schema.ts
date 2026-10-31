@@ -10,6 +10,8 @@ export const registerCalonSchema = {
     email: t.String({ format: 'email', description: 'Email aktif' }),
     password: t.String({ minLength: 6, description: 'Password minimal 6 karakter' }),
     nama: t.String({ minLength: 3, description: 'Nama lengkap' }),
+    turnstileToken: t.Optional(t.String({ description: 'Token Cloudflare Turnstile' })),
+    hpField: t.Optional(t.String({ description: 'Honeypot protection' })),
   }),
   response: {
     201: t.Object({
@@ -17,6 +19,9 @@ export const registerCalonSchema = {
       userId: t.Number(),
     }),
     400: t.Object({
+      error: t.String(),
+    }),
+    429: t.Object({
       error: t.String(),
     }),
   },
