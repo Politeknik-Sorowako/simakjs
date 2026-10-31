@@ -38,4 +38,3 @@ describe('Admisi Sekolah & NPSN Suggestion API', () => {
     expect(body.data.some((s) => s.nama.includes('TOWUTI'))).toBe(true);
   });
 });
-

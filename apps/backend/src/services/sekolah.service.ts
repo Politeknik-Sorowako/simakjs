@@ -322,4 +322,3 @@ export class SekolahService {
     return fallbackResults;
   }
 }
-
