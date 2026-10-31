@@ -68,4 +68,3 @@ describe('Admisi Wilayah & Kode Pos API', () => {
     expect(sorowako.postalCode).toBe('92983');
   });
 });
-
