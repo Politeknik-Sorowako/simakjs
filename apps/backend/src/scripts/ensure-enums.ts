@@ -335,6 +335,17 @@ async function ensureEnums() {
     );
   }
 
+  // Self-healing safety check untuk kolom npsn & nisn pada admisi dan mahasiswa
+  try {
+    await pool.query(`ALTER TABLE "applications" ADD COLUMN IF NOT EXISTS "npsn" varchar(20);`).catch(() => {});
+    await pool.query(`ALTER TABLE "applicant_profiles" ADD COLUMN IF NOT EXISTS "npsn" varchar(20);`).catch(() => {});
+    await pool.query(`ALTER TABLE "mahasiswa" ADD COLUMN IF NOT EXISTS "nisn" varchar(20);`).catch(() => {});
+    await pool.query(`ALTER TABLE "mahasiswa" ADD COLUMN IF NOT EXISTS "npsn" varchar(20);`).catch(() => {});
+    console.log('[ENSURE ENUMS] Checked admisi & mahasiswa npsn/nisn columns.');
+  } catch (admErr: unknown) {
+    console.log(`[ENSURE ENUMS] admisi npsn/nisn check skipped: ${(admErr as Error).message || String(admErr)}`);
+  }
+
   await pool.end();
   console.log('[ENSURE ENUMS] Done.');
   process.exit(0);
