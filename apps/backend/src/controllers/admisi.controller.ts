@@ -3,6 +3,7 @@ import { resolve } from 'path';
 import { AdmisiService } from '../services/admisi.service';
 import { AdmisiAdminVerifikasiService } from '../services/admisi-admin-verifikasi.service';
 import { AdmisiStageService } from '../services/admisi-stage.service';
+import { SekolahService } from '../services/sekolah.service';
 import { WilayahService } from '../services/wilayah.service';
 import {
   sanitizeContentDispositionName,
@@ -186,6 +187,17 @@ export class AdmisiController {
   static async searchWilayah({ query }: AuthContext<any>): Promise<any> {
     const q = (query?.q as string | undefined) || '';
     const list = await WilayahService.quickSearch(q);
+    return { data: list };
+  }
+
+  // ─── SEKOLAH & NPSN SUGGESTION (KEMENDIKBUD) ──────────────────────
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async searchSekolah({ query }: AuthContext<any>): Promise<any> {
+    const q = (query?.q as string | undefined) || '';
+    if (!q || q.trim().length < 2) {
+      return { data: [] };
+    }
+    const list = await SekolahService.searchSchools(q);
     return { data: list };
   }
 

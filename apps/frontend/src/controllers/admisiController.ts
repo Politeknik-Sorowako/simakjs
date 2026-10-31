@@ -44,6 +44,7 @@ interface AdmisiApplication {
   tanggalLahir?: string;
   jenisKelamin?: string;
   asalSekolah?: string;
+  npsn?: string;
   telepon?: string;
   namaIbuKandung?: string;
   jurusanSekolah?: string;
@@ -346,5 +347,22 @@ export const admisiController = {
     return fetchApi<{
       data: { kelurahan: string; kecamatan: string; kabupaten: string; provinsi: string; kodePos?: string }[];
     }>(`/admisi/wilayah/search?${params.toString()}`);
+  },
+
+  // ─── SEKOLAH & NPSN SUGGESTION (KEMENDIKBUD) ──────────────────────
+  searchSekolah(query: string) {
+    const params = new URLSearchParams({ q: query });
+    return fetchApi<{
+      data: {
+        npsn: string;
+        nama: string;
+        bentuk: string;
+        status: 'Negeri' | 'Swasta';
+        alamat?: string;
+        kecamatan?: string;
+        kabupatenKota: string;
+        provinsi: string;
+      }[];
+    }>(`/admisi/sekolah/search?${params.toString()}`);
   },
 };

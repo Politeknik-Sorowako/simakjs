@@ -611,6 +611,8 @@ export class AdmisiAdminService {
           tanggalLahir: app.tanggalLahir || '2000-01-01',
           tempatLahir: app.tempatLahir || '',
           idAgama: app.idAgama || null,
+          nisn: app.nisn || null,
+          npsn: app.npsn || null,
           jalan: app.jalan || null,
           rt: app.rt || null,
           rw: app.rw || null,

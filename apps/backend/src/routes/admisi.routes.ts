@@ -40,6 +40,9 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   .get('/wilayah/search', AdmisiController.searchWilayah, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Pencarian omni-search alamat & kode pos' },
   })
+  .get('/sekolah/search', AdmisiController.searchSekolah, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Pencarian nama sekolah & NPSN resmi Kemendikbud' },
+  })
   .get('/sessions', AdmisiController.getActiveSessions, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat sesi admisi aktif' },
   })

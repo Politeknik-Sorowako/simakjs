@@ -3,6 +3,7 @@ import { createResource, createSignal, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { SekolahSuggestionInput } from '../components/ui/SekolahSuggestionInput';
 import { WilayahSuggestionInput } from '../components/ui/WilayahSuggestionInput';
 import { useToast } from '../contexts/ToastContext';
 import { admisiController } from '../controllers/admisiController';
@@ -244,17 +245,81 @@ export default function AdmisiBiodata() {
                 3. Pendidikan Asal (SMTA) & Nilai Rapor
               </h2>
               <div class="grid md:grid-cols-2 gap-4">
-                <Input
-                  label="NISN (10 digit)"
-                  maxLength={20}
-                  value={getValue('nisn')}
-                  onInput={(e) => handleChange('nisn', e.currentTarget.value)}
-                />
-                <Input
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between">
+                    <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 uppercase tracking-wider">
+                      NISN (10 digit)
+                    </label>
+                    <a
+                      href="https://nisn.data.kemdikbud.go.id/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-[11px] font-medium text-primary hover:underline"
+                    >
+                      Cek NISN di Kemendikbud ↗
+                    </a>
+                  </div>
+                  <Input
+                    placeholder="Contoh: 0071234567"
+                    maxLength={10}
+                    value={getValue('nisn')}
+                    onInput={(e) => {
+                      const numeric = e.currentTarget.value.replace(/\D/g, '');
+                      handleChange('nisn', numeric);
+                    }}
+                  />
+                  <Show when={getValue('tanggalLahir')}>
+                    {(() => {
+                      const year = getValue('tanggalLahir').split('-')[0];
+                      const prefix = year ? year.slice(-3) : '';
+                      const currentNisn = getValue('nisn');
+                      const isValidLength = currentNisn.length === 10;
+                      const matchesYear = prefix && currentNisn.startsWith(prefix);
+                      return (
+                        <div class="text-[11px] text-secondary-500 flex items-center justify-between pt-0.5">
+                          <span>
+                            Lahir {year}: NISN resmi umumnya diawali{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!currentNisn || currentNisn.length < 3) {
+                                  handleChange('nisn', prefix);
+                                }
+                              }}
+                              class="font-mono font-semibold text-primary hover:underline cursor-pointer"
+                            >
+                              {prefix}
+                            </button>
+                          </span>
+                          <span class={isValidLength ? 'text-emerald-600 font-medium' : 'text-secondary-400'}>
+                            {currentNisn.length}/10 digit
+                            {matchesYear ? ' (Sesuai tahun lahir)' : ''}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </Show>
+                </div>
+
+                <SekolahSuggestionInput
                   label="Nama Sekolah Asal (SMA/SMK/MA) *"
                   required
+                  placeholder="Ketik nama sekolah asal atau NPSN..."
                   value={getValue('asalSekolah')}
-                  onInput={(e) => handleChange('asalSekolah', e.currentTarget.value)}
+                  npsnValue={getValue('npsn')}
+                  onInput={(val) => handleChange('asalSekolah', val)}
+                  onSelectSchool={(school) => {
+                    handleChange('asalSekolah', school.nama);
+                    if (school.npsn) handleChange('npsn', school.npsn);
+                    if (school.bentuk) {
+                      const b = school.bentuk.toUpperCase();
+                      if (b.includes('SMK')) handleChange('jenisSmta', 'SMK');
+                      else if (b.includes('MA')) handleChange('jenisSmta', 'MA');
+                      else if (b.includes('SMA')) handleChange('jenisSmta', 'SMA');
+                    }
+                    if (school.kabupatenKota) handleChange('kotaSmta', school.kabupatenKota);
+                    if (school.provinsi) handleChange('propinsiSmta', school.provinsi);
+                  }}
                 />
                 <div>
                   <label class="text-xs font-semibold text-secondary-600 dark:text-secondary-400 block mb-1.5 uppercase tracking-wider">

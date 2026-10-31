@@ -45,6 +45,7 @@ const BIODATA_FIELDS = [
   'jurusanSekolah',
   'tahunLulus',
   'nisn',
+  'npsn',
   'kotaSmta',
   'propinsiSmta',
   'nilaiRaporMtk',

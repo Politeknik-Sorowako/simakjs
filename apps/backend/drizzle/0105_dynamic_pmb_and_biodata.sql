@@ -7,6 +7,7 @@ ALTER TABLE admission_sessions ADD COLUMN IF NOT EXISTS is_jalur_bypass_biaya BO
 
 -- 2. Updates to applications table for complete eCampuz biodata & administration verification
 ALTER TABLE applications ADD COLUMN IF NOT EXISTS nisn VARCHAR(20);
+ALTER TABLE applications ADD COLUMN IF NOT EXISTS npsn VARCHAR(20);
 ALTER TABLE applications ADD COLUMN IF NOT EXISTS jenis_smta VARCHAR(50);
 ALTER TABLE applications ADD COLUMN IF NOT EXISTS kota_smta VARCHAR(100);
 ALTER TABLE applications ADD COLUMN IF NOT EXISTS propinsi_smta VARCHAR(100);
@@ -162,6 +163,7 @@ CREATE TABLE IF NOT EXISTS applicant_profiles (
   jurusan_sekolah VARCHAR(255),
   tahun_lulus VARCHAR(4),
   nisn VARCHAR(20),
+  npsn VARCHAR(20),
   kota_smta VARCHAR(100),
   propinsi_smta VARCHAR(100),
   nilai_rapor_mtk NUMERIC(5, 2),
@@ -189,5 +191,9 @@ CREATE TABLE IF NOT EXISTS applicant_profiles (
 );
 
 CREATE INDEX IF NOT EXISTS idx_applicant_profiles_user ON applicant_profiles (user_id);
+
+-- 7. Add NISN and NPSN to mahasiswa table for PDDIKTI Feeder sync
+ALTER TABLE mahasiswa ADD COLUMN IF NOT EXISTS nisn VARCHAR(20);
+ALTER TABLE mahasiswa ADD COLUMN IF NOT EXISTS npsn VARCHAR(20);
 
 

@@ -3,6 +3,7 @@ import { createResource, createSignal, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { SekolahSuggestionInput } from '../components/ui/SekolahSuggestionInput';
 import { WilayahSuggestionInput } from '../components/ui/WilayahSuggestionInput';
 import { useToast } from '../contexts/ToastContext';
 import { admisiController } from '../controllers/admisiController';
@@ -112,10 +113,18 @@ export default function AdmisiEditPendaftaran() {
                 value={form()['namaIbuKandung'] || app()?.namaIbuKandung || ''}
                 onInput={(e) => handleChange('namaIbuKandung', e.currentTarget.value)}
               />
-              <Input
+              <SekolahSuggestionInput
                 label="Asal Sekolah"
-                value={form()['asalSekolah'] || app()?.asalSekolah || ''}
-                onInput={(e) => handleChange('asalSekolah', e.currentTarget.value)}
+                placeholder="Ketik asal sekolah atau NPSN..."
+                value={form()['asalSekolah'] ?? app()?.asalSekolah ?? ''}
+                npsnValue={form()['npsn'] ?? app()?.npsn ?? ''}
+                onInput={(val) => handleChange('asalSekolah', val)}
+                onSelectSchool={(school) => {
+                  handleChange('asalSekolah', school.nama);
+                  if (school.npsn) handleChange('npsn', school.npsn);
+                  if (school.kabupatenKota) handleChange('kotaSmta', school.kabupatenKota);
+                  if (school.provinsi) handleChange('propinsiSmta', school.provinsi);
+                }}
               />
               <Input
                 label="Jurusan Sekolah"
