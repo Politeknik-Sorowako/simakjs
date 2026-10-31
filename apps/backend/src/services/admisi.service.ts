@@ -4,6 +4,7 @@ import {
   admissionSessionProdis,
   admissionSessions,
   applicantDocuments,
+  applicantProfiles,
   applicationLogs,
   applicationProdiChoices,
   applications,
@@ -19,7 +20,124 @@ import { db } from '../utils/db';
 import { assertValidPassword } from '../utils/password-policy';
 import { AdmisiStageService } from './admisi-stage.service';
 
+const BIODATA_FIELDS = [
+  'nik',
+  'namaLengkap',
+  'tempatLahir',
+  'tanggalLahir',
+  'jenisKelamin',
+  'idAgama',
+  'kewarganegaraan',
+  'jalan',
+  'rt',
+  'rw',
+  'kodePos',
+  'telepon',
+  'noHp',
+  'alamat1',
+  'alamat2',
+  'kelurahan',
+  'kecamatan',
+  'kota',
+  'namaIbuKandung',
+  'asalSekolah',
+  'jenisSmta',
+  'jurusanSekolah',
+  'tahunLulus',
+  'nisn',
+  'kotaSmta',
+  'propinsiSmta',
+  'nilaiRaporMtk',
+  'nilaiRaporBing',
+  'nilaiRaporBind',
+  'nikAyah',
+  'namaAyah',
+  'pekerjaanAyah',
+  'penghasilanAyah',
+  'pendidikanAyah',
+  'nikIbu',
+  'namaIbu',
+  'pekerjaanIbu',
+  'penghasilanIbu',
+  'pendidikanIbu',
+  'alamatOrtu',
+  'kotaOrtu',
+  'noTelpOrtu',
+  'penghasilanOrtu',
+  'sumberInformasi',
+  'sumberDana',
+  'ukuranJas',
+] as const;
+
+function sanitizeBiodataPayload(data: Record<string, unknown>) {
+  const sanitized: Record<string, unknown> = {};
+  for (const field of BIODATA_FIELDS) {
+    if (field in data && data[field] !== undefined) {
+      if (field === 'nilaiRaporMtk' || field === 'nilaiRaporBing' || field === 'nilaiRaporBind') {
+        sanitized[field] = data[field] !== null && data[field] !== '' ? String(data[field]) : null;
+      } else {
+        sanitized[field] = data[field] === '' ? null : data[field];
+      }
+    }
+  }
+  return sanitized;
+}
+
 export class AdmisiService {
+  static async getApplicantProfile(userId: number) {
+    const [profile] = await db.select().from(applicantProfiles).where(eq(applicantProfiles.userId, userId)).limit(1);
+
+    if (profile) return profile;
+
+    // Fallback: check if user already has an application with biodata or get user's registered name
+    const [latestApp] = await db
+      .select()
+      .from(applications)
+      .where(eq(applications.userId, userId))
+      .orderBy(sql`${applications.createdAt} DESC`)
+      .limit(1);
+
+    if (latestApp && (latestApp.nik || latestApp.namaLengkap)) {
+      const payload = sanitizeBiodataPayload(latestApp as unknown as Record<string, unknown>);
+      const [created] = await db
+        .insert(applicantProfiles)
+        .values({ userId, ...payload })
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+    }
+
+    const [u] = await db.select({ nama: users.nama }).from(users).where(eq(users.id, userId)).limit(1);
+
+    return {
+      userId,
+      namaLengkap: u?.nama || '',
+    };
+  }
+
+  static async updateApplicantProfile(userId: number, data: Record<string, unknown>) {
+    const payload = sanitizeBiodataPayload(data);
+    const [existing] = await db
+      .select({ id: applicantProfiles.id })
+      .from(applicantProfiles)
+      .where(eq(applicantProfiles.userId, userId))
+      .limit(1);
+
+    if (existing) {
+      const [updated] = await db
+        .update(applicantProfiles)
+        .set({ ...payload, updatedAt: new Date() })
+        .where(eq(applicantProfiles.userId, userId))
+        .returning();
+      return updated;
+    }
+
+    const [inserted] = await db
+      .insert(applicantProfiles)
+      .values({ userId, ...payload })
+      .returning();
+    return inserted;
+  }
   static async register(email: string, password: string, nama: string) {
     assertValidPassword(password);
     const hashed = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 12 });
@@ -214,6 +332,10 @@ export class AdmisiService {
 
     if (!prodi) throw new Error('Program studi pilihan 1 tidak tersedia di sesi ini');
 
+    // Auto-populate biodata from centralized applicant profile if available
+    const profile = await this.getApplicantProfile(userId);
+    const initialBiodata = sanitizeBiodataPayload(profile as unknown as Record<string, unknown>);
+
     const [app] = await db
       .insert(applications)
       .values({
@@ -223,6 +345,7 @@ export class AdmisiService {
         prodiPilihan1: p1,
         prodiPilihan2: p2,
         status: 'draft',
+        ...initialBiodata,
       })
       .returning({ id: applications.id, noPendaftar: applications.noPendaftar, status: applications.status });
 
@@ -265,6 +388,9 @@ export class AdmisiService {
     }
 
     const [updated] = await db.update(applications).set(data).where(eq(applications.id, applicationId)).returning();
+
+    // Sync biodata changes to centralized applicant profile
+    await this.updateApplicantProfile(userId, data);
 
     return updated;
   }

@@ -349,5 +349,69 @@ describe('Admisi Tahapan Dinamis, Approval Berjenjang & eCampuz Biodata API', ()
     const quotaErrData = await applyQuotaExceededRes.json();
     expect(quotaErrData.error).toContain('Kuota pendaftaran untuk sesi');
     expect(quotaErrData.error).toContain('telah penuh');
+
+    // 11. Pengujian Biodata Terpusat (Reusable & Pre-Session)
+    // Calon Mahasiswa 2 mengisi biodata sebelum mendaftar sesi apa pun
+    const updateProfRes = await app.handle(
+      new Request('http://localhost/admisi/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${calon2Token}` },
+        body: JSON.stringify({
+          namaLengkap: 'Calon Mahasiswa 2',
+          nik: '7324041122330009',
+          nisn: '0089988776',
+          jenisKelamin: 'P',
+          tempatLahir: 'SOROWAKO',
+          tanggalLahir: '2008-05-12',
+          agama: 'ISLAM',
+          noHp: '081234567890',
+          asalSekolah: 'SMAN 1 NUHA',
+          namaAyah: 'SULAIMAN',
+          namaIbu: 'AMINAH',
+        }),
+      }),
+    );
+    expect(updateProfRes.status).toBe(200);
+
+    const getProfRes = await app.handle(
+      new Request('http://localhost/admisi/profile', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${calon2Token}` },
+      }),
+    );
+    expect(getProfRes.status).toBe(200);
+    const profData = (await getProfRes.json()).data;
+    expect(profData.nik).toBe('7324041122330009');
+    expect(profData.asalSekolah).toBe('SMAN 1 NUHA');
+
+    // Buka kembali kuota sesi menjadi 5 lalu Calon Mahasiswa 2 mendaftar
+    await db.update(admissionSessions).set({ kuota: 5 }).where(eq(admissionSessions.id, sessionId));
+
+    const applyCalon2Res = await app.handle(
+      new Request('http://localhost/admisi/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${calon2Token}` },
+        body: JSON.stringify({
+          sessionId,
+          prodiIds: [prodiId1],
+        }),
+      }),
+    );
+    expect(applyCalon2Res.status).toBe(201);
+    const applyCalon2Data = await applyCalon2Res.json();
+
+    // Verifikasi aplikasi baru otomatis terisi biodata dari applicant_profiles
+    const calon2AppRes = await app.handle(
+      new Request(`http://localhost/admisi/applications/${applyCalon2Data.applicationId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${calon2Token}` },
+      }),
+    );
+    expect(calon2AppRes.status).toBe(200);
+    const calon2AppData = (await calon2AppRes.json()).data;
+    expect(calon2AppData.nik).toBe('7324041122330009');
+    expect(calon2AppData.nisn).toBe('0089988776');
+    expect(calon2AppData.asalSekolah).toBe('SMAN 1 NUHA');
+    expect(calon2AppData.namaAyah).toBe('SULAIMAN');
   });
 });

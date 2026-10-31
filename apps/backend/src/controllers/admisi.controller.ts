@@ -110,6 +110,42 @@ export class AdmisiController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getProfile({ getCurrentUser, set }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const profile = await AdmisiService.getApplicantProfile(user.id);
+      return { data: profile };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat profil biodata' };
+    }
+  }
+
+  static async updateProfile({
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const updated = await AdmisiService.updateApplicantProfile(user.id, body || {});
+      return { message: 'Profil biodata berhasil disimpan', data: updated };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan profil biodata' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getSessionProdis({ params }: AuthContext<any, any, { id: string }>): Promise<any> {
     const prodis = await AdmisiService.getSessionProdis(Number(params.id));
     return { data: prodis };

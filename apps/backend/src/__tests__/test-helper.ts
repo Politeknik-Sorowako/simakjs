@@ -11,6 +11,7 @@ import {
   angkatanKurikulum,
   angsuranTagihan,
   announcements,
+  applicantProfiles,
   applicantStageProgress,
   applicationProdiChoices,
   applications,
@@ -181,6 +182,7 @@ export async function clearDatabase() {
   await db.delete(applicantStageProgress);
   await db.delete(applicationProdiChoices);
   await db.delete(applications);
+  await db.delete(applicantProfiles);
   await db.delete(documentRequirements);
   await db.delete(admissionStageApprovals);
   await db.delete(admissionStages);

@@ -22,6 +22,7 @@ import { isPmbDomain } from './utils/host';
 
 // Lazy Loaded Protected Routes for Performance Optimization
 const AdminPasalBpa = lazy(() => import('./routes/AdminPasalBpa'));
+const AdmisiBiodata = lazy(() => import('./routes/AdmisiBiodata'));
 const AdmisiDaftar = lazy(() => import('./routes/AdmisiDaftar'));
 const AdmisiDaftarUlang = lazy(() => import('./routes/AdmisiDaftarUlang'));
 const AdmisiDashboard = lazy(() => import('./routes/AdmisiDashboard'));
@@ -989,6 +990,14 @@ function AppContent() {
             element={
               <ProtectedRoute allowedRoles={['calon_mahasiswa']}>
                 <AdmisiDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admisi/biodata"
+            element={
+              <ProtectedRoute allowedRoles={['calon_mahasiswa']}>
+                <AdmisiBiodata />
               </ProtectedRoute>
             }
           />

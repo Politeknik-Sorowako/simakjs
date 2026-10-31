@@ -9,6 +9,7 @@ import {
   submitDocumentLinkSchema,
   submitTransferRequestSchema,
   updateApplicationSchema,
+  updateProfileSchema,
   verifyEmailSchema,
 } from '../schemas/admisi.schema';
 
@@ -19,6 +20,10 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   .post('/verify-email', AdmisiController.verifyEmail, verifyEmailSchema)
 
   // ─── CALON MAHASISWA ROUTES ──────────────────────────────────────
+  .get('/profile', AdmisiController.getProfile, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat profil biodata calon mahasiswa' },
+  })
+  .put('/profile', AdmisiController.updateProfile, updateProfileSchema)
   .get('/sessions', AdmisiController.getActiveSessions, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat sesi admisi aktif' },
   })

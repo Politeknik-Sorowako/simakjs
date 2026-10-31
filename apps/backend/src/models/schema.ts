@@ -2392,6 +2392,71 @@ export const applicationTransferRequests = pgTable(
   }),
 );
 
+export const applicantProfiles = pgTable(
+  'applicant_profiles',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    nik: varchar('nik', { length: 16 }),
+    namaLengkap: varchar('nama_lengkap', { length: 255 }),
+    tempatLahir: varchar('tempat_lahir', { length: 100 }),
+    tanggalLahir: date('tanggal_lahir', { mode: 'string' }),
+    jenisKelamin: jenisKelaminEnum('jenis_kelamin'),
+    idAgama: integer('id_agama'),
+    kewarganegaraan: varchar('kewarganegaraan', { length: 5 }).default('ID'),
+    jalan: text('jalan'),
+    rt: varchar('rt', { length: 5 }),
+    rw: varchar('rw', { length: 5 }),
+    kodePos: varchar('kode_pos', { length: 10 }),
+    telepon: varchar('telepon', { length: 20 }),
+    noHp: varchar('no_hp', { length: 25 }),
+    alamat1: text('alamat_1'),
+    alamat2: text('alamat_2'),
+    kelurahan: varchar('kelurahan', { length: 100 }),
+    kecamatan: varchar('kecamatan', { length: 100 }),
+    kota: varchar('kota', { length: 100 }),
+    namaIbuKandung: varchar('nama_ibu_kandung', { length: 255 }),
+    asalSekolah: varchar('asal_sekolah', { length: 255 }),
+    jenisSmta: varchar('jenis_smta', { length: 50 }),
+    jurusanSekolah: varchar('jurusan_sekolah', { length: 255 }),
+    tahunLulus: varchar('tahun_lulus', { length: 4 }),
+    nisn: varchar('nisn', { length: 20 }),
+    kotaSmta: varchar('kota_smta', { length: 100 }),
+    propinsiSmta: varchar('propinsi_smta', { length: 100 }),
+    nilaiRaporMtk: numeric('nilai_rapor_mtk', { precision: 5, scale: 2 }),
+    nilaiRaporBing: numeric('nilai_rapor_bing', { precision: 5, scale: 2 }),
+    nilaiRaporBind: numeric('nilai_rapor_bind', { precision: 5, scale: 2 }),
+    nikAyah: varchar('nik_ayah', { length: 16 }),
+    namaAyah: varchar('nama_ayah', { length: 255 }),
+    pekerjaanAyah: varchar('pekerjaan_ayah', { length: 100 }),
+    penghasilanAyah: varchar('penghasilan_ayah', { length: 100 }),
+    pendidikanAyah: varchar('pendidikan_ayah', { length: 50 }),
+    nikIbu: varchar('nik_ibu', { length: 16 }),
+    namaIbu: varchar('nama_ibu', { length: 255 }),
+    pekerjaanIbu: varchar('pekerjaan_ibu', { length: 100 }),
+    penghasilanIbu: varchar('penghasilan_ibu', { length: 100 }),
+    pendidikanIbu: varchar('pendidikan_ibu', { length: 50 }),
+    alamatOrtu: text('alamat_ortu'),
+    kotaOrtu: varchar('kota_ortu', { length: 100 }),
+    noTelpOrtu: varchar('no_telp_ortu', { length: 25 }),
+    penghasilanOrtu: varchar('penghasilan_ortu', { length: 100 }),
+    sumberInformasi: varchar('sumber_informasi', { length: 100 }),
+    sumberDana: varchar('sumber_dana', { length: 100 }),
+    ukuranJas: varchar('ukuran_jas', { length: 10 }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    userIdx: index('idx_applicant_profiles_user').on(t.userId),
+  }),
+);
+
 // ────────────────────────────────────────────────────────────────────────────
 // ADMISI RELATIONS
 // ────────────────────────────────────────────────────────────────────────────

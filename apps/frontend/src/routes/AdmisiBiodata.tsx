@@ -1,0 +1,393 @@
+import { useNavigate } from '@solidjs/router';
+import { createResource, createSignal, Show } from 'solid-js';
+import { MainLayout } from '../components/MainLayout';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import { useToast } from '../contexts/ToastContext';
+import { admisiController } from '../controllers/admisiController';
+
+export default function AdmisiBiodata() {
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  const [profile, { refetch }] = createResource(() => admisiController.getProfile().then((r) => r.data));
+
+  const [form, setForm] = createSignal<Record<string, string>>({});
+  const [saving, setSaving] = createSignal(false);
+
+  const getValue = (field: string): string => {
+    if (field in form()) return form()[field] || '';
+    const p = profile();
+    if (p && field in p && p[field] !== null && p[field] !== undefined) {
+      return String(p[field]);
+    }
+    return '';
+  };
+
+  const handleChange = (field: string, value: string) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleSubmit = async (e: Event) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const merged: Record<string, unknown> = { ...(profile() || {}), ...form() };
+      delete merged.id;
+      delete merged.userId;
+      delete merged.createdAt;
+      delete merged.updatedAt;
+
+      await admisiController.updateProfile(merged);
+      toast.showToast(
+        'Biodata berhasil disimpan! Data ini akan otomatis digunakan saat mendaftar sesi PMB.',
+        'success',
+      );
+      refetch();
+    } catch (err: unknown) {
+      toast.showToast((err as Error).message || 'Gagal menyimpan biodata', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <MainLayout>
+      <div class="p-4 md:p-6 max-w-4xl mx-auto space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-bold tracking-tight text-ink dark:text-white">Formulir Biodata Calon Mahasiswa</h1>
+            <p class="text-sm text-secondary-500 mt-1">
+              Lengkapi biodata Anda kapan saja. Data ini tersimpan di profil Anda dan otomatis digunakan di setiap
+              sesi/jalur PMB tanpa perlu mengisi ulang.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate('/admisi/pendaftaran/baru')}
+            class="rounded-full"
+          >
+            + Pilih Sesi & Daftar ➔
+          </Button>
+        </div>
+
+        {/* Info Banner */}
+        <div class="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 rounded-2xl p-4 flex items-start gap-3">
+          <span class="text-xl">💡</span>
+          <div class="text-xs text-blue-800 dark:text-blue-300 space-y-1">
+            <p class="font-semibold">Bisa Diisi Sebelum Sesi PMB Dibuka & Digunakan Berulang Kali</p>
+            <p>
+              Meskipun jadwal pendaftaran jalur yang Anda tuju belum dibuka, Anda dapat mengisi dan menyimpan formulir
+              ini terlebih dahulu. Saat sesi dibuka, cukup pilih program studi dan unggah berkas persyaratan.
+            </p>
+          </div>
+        </div>
+
+        <Show when={profile.loading}>
+          <div class="text-center py-12 text-sm text-secondary-400">Memuat data biodata...</div>
+        </Show>
+
+        <Show when={!profile.loading}>
+          <form onSubmit={handleSubmit} class="space-y-6">
+            {/* Seksi 1: Identitas Pribadi */}
+            <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-2xl p-6 space-y-4 shadow-sm">
+              <h2 class="text-base font-bold text-ink dark:text-white border-b border-secondary-100 dark:border-secondary-700 pb-2">
+                1. Identitas Pribadi
+              </h2>
+              <div class="grid md:grid-cols-2 gap-4">
+                <Input
+                  label="NIK / No. KTP (16 digit) *"
+                  maxLength={16}
+                  required
+                  value={getValue('nik')}
+                  onInput={(e) => handleChange('nik', e.currentTarget.value)}
+                />
+                <Input
+                  label="Nama Lengkap (Sesuai Ijazah/KTP) *"
+                  required
+                  value={getValue('namaLengkap')}
+                  onInput={(e) => handleChange('namaLengkap', e.currentTarget.value)}
+                />
+                <Input
+                  label="Tempat Lahir *"
+                  required
+                  value={getValue('tempatLahir')}
+                  onInput={(e) => handleChange('tempatLahir', e.currentTarget.value)}
+                />
+                <Input
+                  label="Tanggal Lahir *"
+                  type="date"
+                  required
+                  value={getValue('tanggalLahir')}
+                  onInput={(e) => handleChange('tanggalLahir', e.currentTarget.value)}
+                />
+                <div>
+                  <label class="text-xs font-semibold text-secondary-600 dark:text-secondary-400 block mb-1.5 uppercase tracking-wider">
+                    Jenis Kelamin *
+                  </label>
+                  <select
+                    required
+                    value={getValue('jenisKelamin')}
+                    onChange={(e) => handleChange('jenisKelamin', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Jenis Kelamin --</option>
+                    <option value="L">Laki-laki</option>
+                    <option value="P">Perempuan</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="text-xs font-semibold text-secondary-600 dark:text-secondary-400 block mb-1.5 uppercase tracking-wider">
+                    Ukuran Jas Almamater
+                  </label>
+                  <select
+                    value={getValue('ukuranJas')}
+                    onChange={(e) => handleChange('ukuranJas', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Ukuran --</option>
+                    <option value="S">S</option>
+                    <option value="M">M</option>
+                    <option value="L">L</option>
+                    <option value="XL">XL</option>
+                    <option value="XXL">XXL</option>
+                    <option value="XXXL">XXXL</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Seksi 2: Alamat & Kontak */}
+            <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-2xl p-6 space-y-4 shadow-sm">
+              <h2 class="text-base font-bold text-ink dark:text-white border-b border-secondary-100 dark:border-secondary-700 pb-2">
+                2. Alamat Domisili & Kontak
+              </h2>
+              <div class="grid md:grid-cols-2 gap-4">
+                <Input
+                  label="No. Handphone / WhatsApp Aktif *"
+                  required
+                  value={getValue('noHp')}
+                  onInput={(e) => handleChange('noHp', e.currentTarget.value)}
+                />
+                <Input
+                  label="Telepon Rumah / Alternatif"
+                  value={getValue('telepon')}
+                  onInput={(e) => handleChange('telepon', e.currentTarget.value)}
+                />
+              </div>
+              <Input
+                label="Alamat Lengkap (Jalan / Dusun / Perumahan)"
+                value={getValue('alamat1') || getValue('jalan')}
+                onInput={(e) => {
+                  handleChange('alamat1', e.currentTarget.value);
+                  handleChange('jalan', e.currentTarget.value);
+                }}
+              />
+              <div class="grid md:grid-cols-3 gap-4">
+                <Input
+                  label="Kelurahan / Desa"
+                  value={getValue('kelurahan')}
+                  onInput={(e) => handleChange('kelurahan', e.currentTarget.value)}
+                />
+                <Input
+                  label="Kecamatan"
+                  value={getValue('kecamatan')}
+                  onInput={(e) => handleChange('kecamatan', e.currentTarget.value)}
+                />
+                <Input
+                  label="Kabupaten / Kota"
+                  value={getValue('kota')}
+                  onInput={(e) => handleChange('kota', e.currentTarget.value)}
+                />
+              </div>
+              <div class="grid md:grid-cols-3 gap-4">
+                <Input label="RT" value={getValue('rt')} onInput={(e) => handleChange('rt', e.currentTarget.value)} />
+                <Input label="RW" value={getValue('rw')} onInput={(e) => handleChange('rw', e.currentTarget.value)} />
+                <Input
+                  label="Kode Pos"
+                  value={getValue('kodePos')}
+                  onInput={(e) => handleChange('kodePos', e.currentTarget.value)}
+                />
+              </div>
+            </div>
+
+            {/* Seksi 3: Pendidikan Asal & Nilai Rapor */}
+            <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-2xl p-6 space-y-4 shadow-sm">
+              <h2 class="text-base font-bold text-ink dark:text-white border-b border-secondary-100 dark:border-secondary-700 pb-2">
+                3. Pendidikan Asal (SMTA) & Nilai Rapor
+              </h2>
+              <div class="grid md:grid-cols-2 gap-4">
+                <Input
+                  label="NISN (10 digit)"
+                  maxLength={20}
+                  value={getValue('nisn')}
+                  onInput={(e) => handleChange('nisn', e.currentTarget.value)}
+                />
+                <Input
+                  label="Nama Sekolah Asal (SMA/SMK/MA) *"
+                  required
+                  value={getValue('asalSekolah')}
+                  onInput={(e) => handleChange('asalSekolah', e.currentTarget.value)}
+                />
+                <div>
+                  <label class="text-xs font-semibold text-secondary-600 dark:text-secondary-400 block mb-1.5 uppercase tracking-wider">
+                    Jenis SMTA
+                  </label>
+                  <select
+                    value={getValue('jenisSmta')}
+                    onChange={(e) => handleChange('jenisSmta', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Jenis --</option>
+                    <option value="SMA">SMA</option>
+                    <option value="SMK">SMK</option>
+                    <option value="MA">MA</option>
+                    <option value="Paket C">Paket C / Lainnya</option>
+                  </select>
+                </div>
+                <Input
+                  label="Jurusan Sekolah (IPA / IPS / Teknik / dll)"
+                  value={getValue('jurusanSekolah')}
+                  onInput={(e) => handleChange('jurusanSekolah', e.currentTarget.value)}
+                />
+                <Input
+                  label="Kabupaten/Kota Sekolah Asal"
+                  value={getValue('kotaSmta')}
+                  onInput={(e) => handleChange('kotaSmta', e.currentTarget.value)}
+                />
+                <Input
+                  label="Provinsi Sekolah Asal"
+                  value={getValue('propinsiSmta')}
+                  onInput={(e) => handleChange('propinsiSmta', e.currentTarget.value)}
+                />
+                <Input
+                  label="Tahun Lulus (Contoh: 2026)"
+                  maxLength={4}
+                  value={getValue('tahunLulus')}
+                  onInput={(e) => handleChange('tahunLulus', e.currentTarget.value)}
+                />
+              </div>
+
+              <div class="grid md:grid-cols-3 gap-4 pt-2 border-t border-secondary-100 dark:border-secondary-700/60">
+                <Input
+                  label="Rata-rata Rapor Matematika"
+                  type="number"
+                  step="0.01"
+                  value={getValue('nilaiRaporMtk')}
+                  onInput={(e) => handleChange('nilaiRaporMtk', e.currentTarget.value)}
+                />
+                <Input
+                  label="Rata-rata Rapor Bahasa Inggris"
+                  type="number"
+                  step="0.01"
+                  value={getValue('nilaiRaporBing')}
+                  onInput={(e) => handleChange('nilaiRaporBing', e.currentTarget.value)}
+                />
+                <Input
+                  label="Rata-rata Rapor Bahasa Indonesia"
+                  type="number"
+                  step="0.01"
+                  value={getValue('nilaiRaporBind')}
+                  onInput={(e) => handleChange('nilaiRaporBind', e.currentTarget.value)}
+                />
+              </div>
+            </div>
+
+            {/* Seksi 4: Data Orang Tua / Wali */}
+            <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-2xl p-6 space-y-4 shadow-sm">
+              <h2 class="text-base font-bold text-ink dark:text-white border-b border-secondary-100 dark:border-secondary-700 pb-2">
+                4. Data Orang Tua & Pembiayaan
+              </h2>
+              <div class="grid md:grid-cols-2 gap-4">
+                <Input
+                  label="Nama Ibu Kandung *"
+                  required
+                  value={getValue('namaIbuKandung') || getValue('namaIbu')}
+                  onInput={(e) => {
+                    handleChange('namaIbuKandung', e.currentTarget.value);
+                    handleChange('namaIbu', e.currentTarget.value);
+                  }}
+                />
+                <Input
+                  label="NIK Ibu"
+                  maxLength={16}
+                  value={getValue('nikIbu')}
+                  onInput={(e) => handleChange('nikIbu', e.currentTarget.value)}
+                />
+                <Input
+                  label="Pekerjaan Ibu"
+                  value={getValue('pekerjaanIbu')}
+                  onInput={(e) => handleChange('pekerjaanIbu', e.currentTarget.value)}
+                />
+                <Input
+                  label="Penghasilan Ibu"
+                  placeholder="Contoh: Rp 2.000.000 - Rp 5.000.000"
+                  value={getValue('penghasilanIbu')}
+                  onInput={(e) => handleChange('penghasilanIbu', e.currentTarget.value)}
+                />
+
+                <Input
+                  label="Nama Ayah"
+                  value={getValue('namaAyah')}
+                  onInput={(e) => handleChange('namaAyah', e.currentTarget.value)}
+                />
+                <Input
+                  label="NIK Ayah"
+                  maxLength={16}
+                  value={getValue('nikAyah')}
+                  onInput={(e) => handleChange('nikAyah', e.currentTarget.value)}
+                />
+                <Input
+                  label="Pekerjaan Ayah"
+                  value={getValue('pekerjaanAyah')}
+                  onInput={(e) => handleChange('pekerjaanAyah', e.currentTarget.value)}
+                />
+                <Input
+                  label="Penghasilan Ayah"
+                  placeholder="Contoh: Rp 2.000.000 - Rp 5.000.000"
+                  value={getValue('penghasilanAyah')}
+                  onInput={(e) => handleChange('penghasilanAyah', e.currentTarget.value)}
+                />
+              </div>
+
+              <div class="grid md:grid-cols-2 gap-4 pt-2 border-t border-secondary-100 dark:border-secondary-700/60">
+                <Input
+                  label="No. Telepon Orang Tua"
+                  value={getValue('noTelpOrtu')}
+                  onInput={(e) => handleChange('noTelpOrtu', e.currentTarget.value)}
+                />
+                <Input
+                  label="Kota Tempat Tinggal Orang Tua"
+                  value={getValue('kotaOrtu')}
+                  onInput={(e) => handleChange('kotaOrtu', e.currentTarget.value)}
+                />
+                <Input
+                  label="Sumber Dana Kuliah"
+                  placeholder="Contoh: Orang Tua, Beasiswa, Mandiri"
+                  value={getValue('sumberDana')}
+                  onInput={(e) => handleChange('sumberDana', e.currentTarget.value)}
+                />
+                <Input
+                  label="Sumber Informasi PMB"
+                  placeholder="Contoh: Website, Media Sosial, Sekolah, Alumni"
+                  value={getValue('sumberInformasi')}
+                  onInput={(e) => handleChange('sumberInformasi', e.currentTarget.value)}
+                />
+              </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-3 pt-2">
+              <Button type="button" variant="secondary" onClick={() => navigate('/admisi/dashboard')}>
+                Kembali ke Dashboard
+              </Button>
+              <Button type="submit" disabled={saving()}>
+                {saving() ? 'Menyimpan Biodata...' : '💾 Simpan Biodata Saya'}
+              </Button>
+            </div>
+          </form>
+        </Show>
+      </div>
+    </MainLayout>
+  );
+}

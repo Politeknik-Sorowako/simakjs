@@ -352,6 +352,23 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
             <Show when={isAdmisiOpen()}>
               <div class="mt-1 space-y-1 pl-2 border-l border-brand-950/60 ml-3 sidebar-submenu">
                 <A
+                  href="/admisi/biodata"
+                  onClick={() => props.onClose()}
+                  activeClass="text-action-ondark font-semibold"
+                  inactiveClass="hover:text-white text-secondary-200"
+                  class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                >
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                    />
+                  </svg>
+                  Biodata Saya
+                </A>
+                <A
                   href="/admisi/sesi"
                   onClick={() => props.onClose()}
                   activeClass="text-action-ondark font-semibold"

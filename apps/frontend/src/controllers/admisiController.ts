@@ -184,6 +184,18 @@ export const admisiController = {
     });
   },
 
+  // Profil Biodata Terpusat (Reusable across sessions)
+  getProfile() {
+    return fetchApi<{ data: Record<string, unknown> }>('/admisi/profile');
+  },
+
+  updateProfile(data: Record<string, unknown>) {
+    return fetchApi<{ message: string; data: Record<string, unknown> }>('/admisi/profile', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
   // Sesi
   getActiveSessions() {
     return fetchApi<{ data: AdmisiSession[] }>('/admisi/sessions', { requireAuth: false });

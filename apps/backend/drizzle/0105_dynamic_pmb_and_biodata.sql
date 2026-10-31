@@ -134,3 +134,60 @@ CREATE TABLE IF NOT EXISTS application_transfer_requests (
 
 CREATE INDEX IF NOT EXISTS idx_adm_transfer_req ON application_transfer_requests (application_id, status);
 
+-- 8. Centralized Applicant Profiles (Reusable Biodata across sessions)
+CREATE TABLE IF NOT EXISTS applicant_profiles (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  nik VARCHAR(16),
+  nama_lengkap VARCHAR(255),
+  tempat_lahir VARCHAR(100),
+  tanggal_lahir DATE,
+  jenis_kelamin jenis_kelamin,
+  id_agama INTEGER,
+  kewarganegaraan VARCHAR(5) DEFAULT 'ID',
+  jalan TEXT,
+  rt VARCHAR(5),
+  rw VARCHAR(5),
+  kode_pos VARCHAR(10),
+  telepon VARCHAR(20),
+  no_hp VARCHAR(25),
+  alamat_1 TEXT,
+  alamat_2 TEXT,
+  kelurahan VARCHAR(100),
+  kecamatan VARCHAR(100),
+  kota VARCHAR(100),
+  nama_ibu_kandung VARCHAR(255),
+  asal_sekolah VARCHAR(255),
+  jenis_smta VARCHAR(50),
+  jurusan_sekolah VARCHAR(255),
+  tahun_lulus VARCHAR(4),
+  nisn VARCHAR(20),
+  kota_smta VARCHAR(100),
+  propinsi_smta VARCHAR(100),
+  nilai_rapor_mtk NUMERIC(5, 2),
+  nilai_rapor_bing NUMERIC(5, 2),
+  nilai_rapor_bind NUMERIC(5, 2),
+  nik_ayah VARCHAR(16),
+  nama_ayah VARCHAR(255),
+  pekerjaan_ayah VARCHAR(100),
+  penghasilan_ayah VARCHAR(100),
+  pendidikan_ayah VARCHAR(50),
+  nik_ibu VARCHAR(16),
+  nama_ibu VARCHAR(255),
+  pekerjaan_ibu VARCHAR(100),
+  penghasilan_ibu VARCHAR(100),
+  pendidikan_ibu VARCHAR(50),
+  alamat_ortu TEXT,
+  kota_ortu VARCHAR(100),
+  no_telp_ortu VARCHAR(25),
+  penghasilan_ortu VARCHAR(100),
+  sumber_informasi VARCHAR(100),
+  sumber_dana VARCHAR(100),
+  ukuran_jas VARCHAR(10),
+  created_at TIMESTAMP DEFAULT NOW() NOT NULL,
+  updated_at TIMESTAMP DEFAULT NOW() NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_applicant_profiles_user ON applicant_profiles (user_id);
+
+

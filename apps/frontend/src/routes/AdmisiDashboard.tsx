@@ -44,17 +44,25 @@ export default function AdmisiDashboard() {
   return (
     <MainLayout>
       <div class="p-4 md:p-6 max-w-5xl mx-auto">
-        <div class="flex items-center justify-between mb-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 class="text-2xl font-bold">Dashboard PMB</h1>
             <p class="text-sm text-secondary-500 dark:text-secondary-400">Selamat datang, {auth.user()?.nama}</p>
           </div>
-          <A
-            href="/admisi/pendaftaran/baru"
-            class="bg-action hover:bg-action-dark text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors"
-          >
-            + Daftar Baru
-          </A>
+          <div class="flex items-center gap-2">
+            <A
+              href="/admisi/biodata"
+              class="border border-secondary-300 dark:border-secondary-700 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-700 dark:text-secondary-200 px-4 py-2 rounded-lg text-sm font-semibold transition-colors"
+            >
+              Biodata Saya
+            </A>
+            <A
+              href="/admisi/pendaftaran/baru"
+              class="bg-action hover:bg-action-dark text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors"
+            >
+              + Daftar Baru
+            </A>
+          </div>
         </div>
 
         {/* Pengumuman */}
@@ -111,13 +119,24 @@ export default function AdmisiDashboard() {
           <div class="text-center py-12 bg-white dark:bg-secondary-800/40 border border-dashed border-secondary-300 dark:border-secondary-600 rounded-xl">
             <div class="text-4xl mb-3">📋</div>
             <h3 class="text-lg font-semibold mb-1">Belum ada pendaftaran</h3>
-            <p class="text-sm text-secondary-500 mb-4">Anda belum membuat pendaftaran apa pun.</p>
-            <A
-              href="/admisi/pendaftaran/baru"
-              class="bg-action hover:bg-action-dark text-white px-5 py-2.5 rounded-lg text-sm font-semibold"
-            >
-              Mulai Daftar Sekarang
-            </A>
+            <p class="text-sm text-secondary-500 mb-5 max-w-md mx-auto">
+              Anda dapat mengisi <strong>Biodata Saya</strong> terlebih dahulu kapan saja (termasuk sebelum sesi
+              dibuka), atau langsung mendaftar pada sesi PMB yang sedang aktif.
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-3">
+              <A
+                href="/admisi/biodata"
+                class="border border-secondary-300 dark:border-secondary-600 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-700 dark:text-secondary-200 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors"
+              >
+                Isi Biodata Saya
+              </A>
+              <A
+                href="/admisi/pendaftaran/baru"
+                class="bg-action hover:bg-action-dark text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors"
+              >
+                Mulai Daftar Sekarang
+              </A>
+            </div>
           </div>
         </Show>
 
