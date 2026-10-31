@@ -61,13 +61,8 @@ export class AdmisiController {
     body,
     getCurrentUser,
     set,
-  }: AuthContext<{
-    sessionId: number;
-    prodiPilihan1?: number;
-    prodiPilihan2?: number;
-    prodiIds?: number[];
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  }>): Promise<any> {
+  }: AuthContext<any>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {

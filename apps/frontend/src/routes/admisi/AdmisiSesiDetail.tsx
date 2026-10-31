@@ -17,9 +17,11 @@ export default function AdmisiSesiDetail() {
 
   const [showAddProdi, setShowAddProdi] = createSignal(false);
   const [prodiId, setProdiId] = createSignal('');
+  const [kuotaProdi, setKuotaProdi] = createSignal('');
   const [biayaDaftar, setBiayaDaftar] = createSignal('');
   const [allProdis, setAllProdis] = createSignal<{ id: number; nama: string; jenjang: string }[]>([]);
   const [editBiaya, setEditBiaya] = createSignal<string>(''); // 'prodiId:value' or ''
+  const [editKuota, setEditKuota] = createSignal<string>(''); // 'prodiId:value' or ''
 
   // Syarat Dokumen state
   const [showAddReq, setShowAddReq] = createSignal(false);
@@ -44,11 +46,13 @@ export default function AdmisiSesiDetail() {
     try {
       await admisiAdminController.addProdiToSession(Number(params.id), {
         prodiId: Number(prodiId()),
+        kuota: kuotaProdi() ? Number(kuotaProdi()) : undefined,
         biayaDaftar: biayaDaftar() ? Number(biayaDaftar()) : undefined,
       });
       toast.showToast('Prodi ditambahkan', 'success');
       setShowAddProdi(false);
       setProdiId('');
+      setKuotaProdi('');
       setBiayaDaftar('');
       refetch();
     } catch (err: unknown) {
@@ -215,7 +219,9 @@ export default function AdmisiSesiDetail() {
                 <p>Verif: {session()?.tanggalVerif || '-'}</p>
                 <p>Ujian: {session()?.tanggalUjian || '-'}</p>
                 <p>Pengumuman: {session()?.tanggalPengumuman || '-'}</p>
-                <p>Kuota: {session()?.kuota || 'Tak terbatas'}</p>
+                <p>
+                  Batas Pendaftar: <strong>{session()?.kuota ? `${session()?.kuota} orang` : 'Tak terbatas'}</strong>
+                </p>
                 <p>
                   Status:{' '}
                   <span class={`font-semibold ${session()?.isActive ? 'text-green-600' : 'text-red-500'}`}>
@@ -251,10 +257,17 @@ export default function AdmisiSesiDetail() {
                   </select>
                   <input
                     type="number"
+                    placeholder="Daya tampung (kuota)"
+                    value={kuotaProdi()}
+                    onInput={(e) => setKuotaProdi(e.currentTarget.value)}
+                    class="w-36 px-2 py-1 border border-secondary-300 rounded text-sm bg-white dark:bg-secondary-800"
+                  />
+                  <input
+                    type="number"
                     placeholder="Biaya daftar (Rp)"
                     value={biayaDaftar()}
                     onInput={(e) => setBiayaDaftar(e.currentTarget.value)}
-                    class="w-40 px-2 py-1 border border-secondary-300 rounded text-sm bg-white dark:bg-secondary-800"
+                    class="w-36 px-2 py-1 border border-secondary-300 rounded text-sm bg-white dark:bg-secondary-800"
                   />
                   <Button size="sm" onClick={handleAddProdi}>
                     Tambah
@@ -274,6 +287,38 @@ export default function AdmisiSesiDetail() {
                         >
                           {sp.isActive ? 'Dibuka' : 'Ditutup'}
                         </span>
+                        {/* Daya Tampung Prodi */}
+                        <Show when={editKuota() !== `${sp.prodiId}`}>
+                          <span
+                            onClick={() => setEditKuota(String(sp.prodiId))}
+                            class="text-xs px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium cursor-pointer hover:underline"
+                            title="Klik untuk ubah daya tampung prodi"
+                          >
+                            Daya Tampung: {sp.kuota ? `${sp.kuota} mhs` : 'Tak terbatas'} ✏️
+                          </span>
+                        </Show>
+                        <Show when={editKuota() === `${sp.prodiId}`}>
+                          <input
+                            type="number"
+                            value={sp.kuota || ''}
+                            ref={(el: HTMLInputElement) => setTimeout(() => el?.focus(), 100)}
+                            onBlur={async (e: FocusEvent) => {
+                              const val = (e.currentTarget as HTMLInputElement).value;
+                              try {
+                                await admisiAdminController.updateSesiProdi(Number(params.id), sp.prodiId, {
+                                  kuota: val ? Number(val) : undefined,
+                                });
+                                setEditKuota('');
+                                refetch();
+                              } catch {
+                                setEditKuota('');
+                              }
+                            }}
+                            class="w-20 px-1 py-0.5 border border-secondary-300 rounded text-xs bg-white"
+                            placeholder="Daya tampung"
+                          />
+                        </Show>
+
                         <Show when={editBiaya() !== `${sp.prodiId}`}>
                           <Show when={sp.biayaDaftar}>
                             <span

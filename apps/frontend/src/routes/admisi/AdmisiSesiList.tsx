@@ -114,13 +114,17 @@ export default function AdmisiSesiList() {
               />
             </div>
             <div>
-              <label class="text-sm font-medium block mb-1">Kuota</label>
+              <label class="text-sm font-medium block mb-1">Batas Pendaftar (Opsional)</label>
               <input
                 type="number"
+                placeholder="Kosongkan jika tak terbatas"
                 value={form().kuota || ''}
                 onInput={(e) => setForm((p) => ({ ...p, kuota: e.currentTarget.value }))}
                 class="w-full px-3 py-2 border border-secondary-300 dark:border-secondary-600 rounded-lg bg-white dark:bg-secondary-800 text-sm"
               />
+              <p class="text-[11px] text-secondary-400 mt-1">
+                Pendaftaran otomatis ditutup jika pelamar mencapai batas ini.
+              </p>
             </div>
             <div>
               <label class="text-sm font-medium block mb-1">Tgl Verif (opsional)</label>
@@ -237,9 +241,12 @@ export default function AdmisiSesiList() {
                                       })}
                                     </div>
                                     <Show when={session.kuota}>
-                                      <div class="text-xs text-secondary-400 mt-0.5">
-                                        Kuota: {session.kuota} peserta
+                                      <div class="text-xs text-secondary-500 font-medium mt-0.5">
+                                        Batas Pendaftar: {session.kuota} orang (Dibatasi)
                                       </div>
+                                    </Show>
+                                    <Show when={!session.kuota}>
+                                      <div class="text-xs text-secondary-400 mt-0.5">Batas Pendaftar: Tak Terbatas</div>
                                     </Show>
                                   </div>
                                   <div class="flex gap-2 flex-shrink-0 ml-4">

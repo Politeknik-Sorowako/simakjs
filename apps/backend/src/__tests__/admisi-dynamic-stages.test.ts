@@ -328,5 +328,26 @@ describe('Admisi Tahapan Dinamis, Approval Berjenjang & eCampuz Biodata API', ()
     );
     const checkAppData = (await checkAppRes.json()).data;
     expect(checkAppData.prodiPilihan1).toBe(prodiId2);
+
+    // 10. Pengujian Kuota Sesi (Batas Maksimal Pendaftar)
+    // Update sesi agar kuota = 1 (sudah ada 1 pendaftar sebelumnya)
+    await db.update(admissionSessions).set({ kuota: 1 }).where(eq(admissionSessions.id, sessionId));
+
+    // Pendaftar ke-2 mendaftar pada sesi yang sama -> Harus ditolak karena kuota penuh
+    const calon2Token = await getAuthToken('calon2_kuota@example.com', 'calon_mahasiswa', 'Calon Mahasiswa 2');
+    const applyQuotaExceededRes = await app.handle(
+      new Request('http://localhost/admisi/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${calon2Token}` },
+        body: JSON.stringify({
+          sessionId,
+          prodiIds: [prodiId1],
+        }),
+      }),
+    );
+    expect(applyQuotaExceededRes.status).toBe(400);
+    const quotaErrData = await applyQuotaExceededRes.json();
+    expect(quotaErrData.error).toContain('Kuota pendaftaran untuk sesi');
+    expect(quotaErrData.error).toContain('telah penuh');
   });
 });

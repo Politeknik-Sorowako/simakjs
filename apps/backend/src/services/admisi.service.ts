@@ -164,6 +164,20 @@ export class AdmisiService {
     if (session.tanggalMulai > todayLocal) throw new Error('Sesi admisi belum dimulai');
     if (session.tanggalTutup < todayLocal) throw new Error('Sesi admisi sudah ditutup');
 
+    // Check applicant limit (kuota pendaftar sesi)
+    if (session.kuota && session.kuota > 0) {
+      const [appCount] = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(applications)
+        .where(eq(applications.sessionId, data.sessionId));
+
+      if (Number(appCount.count) >= session.kuota) {
+        throw new Error(
+          `Kuota pendaftaran untuk sesi "${session.nama}" telah penuh (maksimal ${session.kuota} pendaftar). Pendaftaran ditutup.`,
+        );
+      }
+    }
+
     // Prevent duplicate application in same session
     const [existing] = await db
       .select()
