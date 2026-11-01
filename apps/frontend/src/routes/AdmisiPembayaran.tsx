@@ -31,7 +31,8 @@ export default function AdmisiPembayaran() {
     try {
       await admisiController.generateVA(Number(params.id), selectedBank()!);
       refetchPaymentStatus();
-      toast.showToast('Virtual Account berhasil digenerate!', 'success');
+      refetchApp();
+      toast.showToast('Tiket Virtual Account berhasil diterbitkan/diperbarui!', 'success');
     } catch (err: unknown) {
       toast.showToast((err as Error).message, 'error');
     } finally {

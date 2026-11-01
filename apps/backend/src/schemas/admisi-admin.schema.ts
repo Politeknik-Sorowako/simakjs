@@ -336,6 +336,7 @@ export const verifyAdministrasiDanUktSchema = {
     uktNominal: t.Optional(t.Number()),
     catatanUkt: t.Optional(t.String()),
     catatanAdmin: t.Optional(t.String()),
+    isBiayaPendaftaranLunas: t.Optional(t.Boolean()),
   }),
   response: {
     200: t.Object({ message: t.String() }),

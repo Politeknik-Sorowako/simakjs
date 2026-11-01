@@ -720,7 +720,22 @@ export class AdmisiService {
       .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
       .limit(1);
     if (!app) throw new Error('Pendaftaran tidak ditemukan');
-    if (app.status !== 'draft') throw new Error('Status pendaftaran tidak memungkinkan pembayaran');
+
+    // Cek apakah pembayaran sudah tuntas
+    const [existingPaidVA] = await db
+      .select()
+      .from(paymentVirtualAccounts)
+      .where(and(eq(paymentVirtualAccounts.applicationId, applicationId), eq(paymentVirtualAccounts.isPaid, true)))
+      .limit(1);
+    if (existingPaidVA) {
+      throw new Error('Biaya pendaftaran untuk pendaftaran ini sudah lunas.');
+    }
+
+    // Izinkan pembuatan / pembaruan VA jika status masih dalam proses awal
+    const allowedStatuses = ['draft', 'awaiting_payment', 'submitted', 'returned', 'documents_rejected'];
+    if (!allowedStatuses.includes(app.status)) {
+      throw new Error('Status pendaftaran tidak memungkinkan pembuatan tiket pembayaran.');
+    }
 
     // Get fee from session_prodi
     const [sp] = await db
@@ -730,11 +745,15 @@ export class AdmisiService {
         and(eq(admissionSessionProdis.sessionId, app.sessionId), eq(admissionSessionProdis.prodiId, app.prodiPilihan1)),
       )
       .limit(1);
-    const nominal = sp?.biayaDaftar || 150000;
+    const nominal = sp?.biayaDaftar ?? 150000;
 
     // Get bank info
-    const [bank] = await db.select({ kode: vaBanks.kode }).from(vaBanks).where(eq(vaBanks.id, vaBankId)).limit(1);
-    if (!bank) throw new Error('Bank tidak ditemukan');
+    const [bank] = await db
+      .select({ id: vaBanks.id, kode: vaBanks.kode, nama: vaBanks.nama })
+      .from(vaBanks)
+      .where(eq(vaBanks.id, Number(vaBankId)))
+      .limit(1);
+    if (!bank) throw new Error('Bank tidak ditemukan atau tidak aktif');
 
     // Generate VA number with retry to handle unique constraint
     let vaNumber: string;
@@ -763,28 +782,49 @@ export class AdmisiService {
     // Expire in 7 days
     const expiredAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
+    // Hapus / timpa VA pending sebelumnya agar tidak menumpuk
+    await db
+      .delete(paymentVirtualAccounts)
+      .where(and(eq(paymentVirtualAccounts.applicationId, applicationId), eq(paymentVirtualAccounts.isPaid, false)));
+
     const [va] = await db
       .insert(paymentVirtualAccounts)
-      .values({ applicationId, vaBankId, vaNumber: vaNumber!, nominal, expiredAt })
+      .values({ applicationId, vaBankId: bank.id, vaNumber: vaNumber!, nominal, expiredAt })
       .returning();
 
-    // Update app status
-    await db.update(applications).set({ status: 'awaiting_payment' }).where(eq(applications.id, applicationId));
+    // Update app status jika masih draft
+    if (app.status === 'draft') {
+      await db.update(applications).set({ status: 'awaiting_payment' }).where(eq(applications.id, applicationId));
+    }
 
     await db.insert(applicationLogs).values({
       applicationId,
-      statusTo: 'awaiting_payment',
-      message: `VA dibuat: ${vaNumber} (${bank.kode})`,
+      // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
+      statusTo: (app.status === 'draft' ? 'awaiting_payment' : app.status) as any,
+      message: `Tiket VA dibuat: ${vaNumber} (${bank.nama})`,
       createdBy: userId,
     });
 
-    return { ...va, bankKode: bank.kode };
+    return { ...va, bankKode: bank.kode, nama: bank.nama };
   }
 
   static async getPaymentStatus(applicationId: number) {
     return db
-      .select()
+      .select({
+        id: paymentVirtualAccounts.id,
+        applicationId: paymentVirtualAccounts.applicationId,
+        vaBankId: paymentVirtualAccounts.vaBankId,
+        vaNumber: paymentVirtualAccounts.vaNumber,
+        nominal: paymentVirtualAccounts.nominal,
+        isPaid: paymentVirtualAccounts.isPaid,
+        paidAt: paymentVirtualAccounts.paidAt,
+        expiredAt: paymentVirtualAccounts.expiredAt,
+        createdAt: paymentVirtualAccounts.createdAt,
+        nama: vaBanks.nama,
+        kode: vaBanks.kode,
+      })
       .from(paymentVirtualAccounts)
+      .leftJoin(vaBanks, eq(paymentVirtualAccounts.vaBankId, vaBanks.id))
       .where(eq(paymentVirtualAccounts.applicationId, applicationId))
       .orderBy(paymentVirtualAccounts.createdAt);
   }

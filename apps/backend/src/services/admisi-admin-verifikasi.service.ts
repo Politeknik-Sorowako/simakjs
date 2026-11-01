@@ -1,5 +1,6 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
+  admissionSessionProdis,
   admissionSessions,
   applicantDocuments,
   applicationLogs,
@@ -8,6 +9,8 @@ import {
   applications,
   applicationTransferRequests,
   documentRequirements,
+  paymentOrders,
+  paymentVirtualAccounts,
   programStudi,
   users,
 } from '../models/schema';
@@ -22,6 +25,7 @@ export class AdmisiAdminVerifikasiService {
     sessionId?: number;
     status?: string;
     uktKategori?: string;
+    isBiayaLunas?: boolean;
     search?: string;
     page?: number;
     limit?: number;
@@ -39,7 +43,7 @@ export class AdmisiAdminVerifikasiService {
     }
 
     const page = filters.page || 1;
-    const limit = Math.min(filters.limit || 20, 100);
+    const limit = Math.min(filters.limit || 50, 100);
     const offset = (page - 1) * limit;
 
     const data = await db
@@ -51,6 +55,9 @@ export class AdmisiAdminVerifikasiService {
         email: users.email,
         telepon: applications.telepon,
         noHp: applications.noHp,
+        asalSekolah: applications.asalSekolah,
+        sessionId: applications.sessionId,
+        sessionNama: admissionSessions.nama,
         status: applications.status,
         prodiPilihan1: applications.prodiPilihan1,
         prodiPilihan2: applications.prodiPilihan2,
@@ -63,6 +70,7 @@ export class AdmisiAdminVerifikasiService {
       })
       .from(applications)
       .innerJoin(users, eq(applications.userId, users.id))
+      .leftJoin(admissionSessions, eq(applications.sessionId, admissionSessions.id))
       .where(conditions.length ? and(...conditions) : undefined)
       .orderBy(desc(applications.createdAt))
       .offset(offset)
@@ -73,8 +81,125 @@ export class AdmisiAdminVerifikasiService {
       .from(applications)
       .where(conditions.length ? and(...conditions) : undefined);
 
+    if (data.length === 0) {
+      return {
+        data: [],
+        meta: {
+          total: Number(countResult.count),
+          page,
+          limit,
+          totalPages: Math.ceil(Number(countResult.count) / limit),
+        },
+      };
+    }
+
+    const appIds = data.map((d) => d.id);
+
+    // Ambil prodi names untuk prodiPilihan1 & prodiPilihan2
+    const allProdis = await db
+      .select({ id: programStudi.id, nama: programStudi.nama, jenjang: programStudi.jenjang })
+      .from(programStudi);
+    const prodiMap = new Map(allProdis.map((p) => [p.id, p]));
+
+    // Ambil documents per aplikasi beserta nama dokumen requirement
+    const docs = await db
+      .select({
+        id: applicantDocuments.id,
+        applicationId: applicantDocuments.applicationId,
+        requirementId: applicantDocuments.requirementId,
+        filePath: applicantDocuments.filePath,
+        fileLink: applicantDocuments.fileLink,
+        originalName: applicantDocuments.originalName,
+        isVerified: applicantDocuments.isVerified,
+        rejectionNote: applicantDocuments.rejectionNote,
+        namaDokumen: documentRequirements.namaDokumen,
+      })
+      .from(applicantDocuments)
+      .leftJoin(documentRequirements, eq(applicantDocuments.requirementId, documentRequirements.id))
+      .where(inArray(applicantDocuments.applicationId, appIds));
+
+    const docsByApp = new Map<number, typeof docs>();
+    for (const d of docs) {
+      const list = docsByApp.get(d.applicationId) || [];
+      list.push(d);
+      docsByApp.set(d.applicationId, list);
+    }
+
+    // Ambil prodi choices
+    const choices = await db
+      .select({
+        applicationId: applicationProdiChoices.applicationId,
+        prodiId: applicationProdiChoices.prodiId,
+        urutanPilihan: applicationProdiChoices.urutanPilihan,
+        namaProdi: programStudi.nama,
+      })
+      .from(applicationProdiChoices)
+      .leftJoin(programStudi, eq(applicationProdiChoices.prodiId, programStudi.id))
+      .where(inArray(applicationProdiChoices.applicationId, appIds))
+      .orderBy(applicationProdiChoices.urutanPilihan);
+
+    const choicesByApp = new Map<number, typeof choices>();
+    for (const c of choices) {
+      const list = choicesByApp.get(c.applicationId) || [];
+      list.push(c);
+      choicesByApp.set(c.applicationId, list);
+    }
+
+    // Cek status lunas pendaftaran dari paymentVirtualAccounts & paymentOrders
+    const paidVAs = await db
+      .select({ applicationId: paymentVirtualAccounts.applicationId })
+      .from(paymentVirtualAccounts)
+      .where(and(inArray(paymentVirtualAccounts.applicationId, appIds), eq(paymentVirtualAccounts.isPaid, true)));
+    const paidVAIds = new Set(paidVAs.map((v) => v.applicationId));
+
+    const paidOrders = await db
+      .select({ applicationId: paymentOrders.applicationId })
+      .from(paymentOrders)
+      .where(and(inArray(paymentOrders.applicationId, appIds), eq(paymentOrders.status, 'paid')));
+    const paidOrderIds = new Set(paidOrders.map((o) => o.applicationId));
+
+    // Cek apakah jalur/sesi pendaftaran gratis (biayaDaftar === 0)
+    const sessionProdisList = await db
+      .select({
+        sessionId: admissionSessionProdis.sessionId,
+        prodiId: admissionSessionProdis.prodiId,
+        biayaDaftar: admissionSessionProdis.biayaDaftar,
+      })
+      .from(admissionSessionProdis);
+    const sessionProdiFeeMap = new Map<string, number>();
+    for (const sp of sessionProdisList) {
+      sessionProdiFeeMap.set(`${sp.sessionId}:${sp.prodiId}`, sp.biayaDaftar || 0);
+    }
+
+    const enrichedData = data.map((item) => {
+      const fee = sessionProdiFeeMap.get(`${item.sessionId}:${item.prodiPilihan1}`);
+      const isFree = fee === 0;
+      const isPaid =
+        isFree ||
+        paidVAIds.has(item.id) ||
+        paidOrderIds.has(item.id) ||
+        ['documents_verified', 'exam_scheduled', 'exam_completed', 'passed', 're_registration', 'nim_issued'].includes(
+          item.status,
+        );
+
+      return {
+        ...item,
+        sessionNama: item.sessionNama || `Sesi #${item.sessionId}`,
+        prodiPilihan1Nama: prodiMap.get(item.prodiPilihan1)?.nama || null,
+        prodiPilihan2Nama: item.prodiPilihan2 ? prodiMap.get(item.prodiPilihan2)?.nama || null : null,
+        documents: docsByApp.get(item.id) || [],
+        prodiChoices: choicesByApp.get(item.id) || [],
+        isBiayaPendaftaranLunas: isPaid,
+      };
+    });
+
+    const finalData =
+      filters.isBiayaLunas !== undefined
+        ? enrichedData.filter((d) => d.isBiayaPendaftaranLunas === filters.isBiayaLunas)
+        : enrichedData;
+
     return {
-      data,
+      data: finalData,
       meta: {
         total: Number(countResult.count),
         page,
@@ -96,6 +221,7 @@ export class AdmisiAdminVerifikasiService {
       uktNominal?: number;
       catatanUkt?: string;
       catatanAdmin?: string;
+      isBiayaPendaftaranLunas?: boolean;
     },
   ) {
     const [app] = await db.select().from(applications).where(eq(applications.id, applicationId)).limit(1);
@@ -106,7 +232,16 @@ export class AdmisiAdminVerifikasiService {
       adminPjId: adminId,
     };
 
-    if (data.status) patch.status = data.status;
+    if (data.status) {
+      // Petakan status frontend ke enum PostgreSQL application_status
+      let mappedStatus = data.status;
+      if (mappedStatus === 'TERVERIFIKASI') mappedStatus = 'documents_verified';
+      else if (mappedStatus === 'DITOLAK') mappedStatus = 'documents_rejected';
+      else if (mappedStatus === 'MENUNGGU_VERIFIKASI') mappedStatus = 'submitted';
+
+      patch.status = mappedStatus;
+    }
+
     if (data.uktKategori !== undefined) patch.uktKategori = data.uktKategori;
     if (data.uktNominal !== undefined) {
       patch.uktNominal = data.uktNominal !== null ? String(data.uktNominal) : null;
@@ -116,12 +251,30 @@ export class AdmisiAdminVerifikasiService {
 
     const [updated] = await db.update(applications).set(patch).where(eq(applications.id, applicationId)).returning();
 
+    // Jika admin menandai biaya lunas, update VA/Order terkait
+    if (data.isBiayaPendaftaranLunas) {
+      await db
+        .update(paymentVirtualAccounts)
+        .set({ isPaid: true, paidAt: new Date(), verifiedBy: adminId })
+        .where(eq(paymentVirtualAccounts.applicationId, applicationId));
+
+      await db
+        .update(paymentOrders)
+        .set({
+          status: 'paid',
+          paidAt: new Date(),
+          verifiedBy: adminId,
+          catatanVerifikasi: 'Diverifikasi manual oleh admin',
+        })
+        .where(eq(paymentOrders.applicationId, applicationId));
+    }
+
     await db.insert(applicationLogs).values({
       applicationId,
       // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
       statusFrom: app.status as any,
       // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
-      statusTo: (data.status || app.status) as any,
+      statusTo: (patch.status || app.status) as any,
       message: `Verifikasi Administrasi & UKT diupdate oleh Admin (UKT: ${data.uktKategori || '-'}). ${data.catatanAdmin || ''}`,
       createdBy: adminId,
     });

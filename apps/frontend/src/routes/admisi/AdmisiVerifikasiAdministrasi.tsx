@@ -265,7 +265,8 @@ export default function AdmisiVerifikasiAdministrasi() {
                         </td>
                         <td class="py-3.5 px-4">
                           <span class="text-xs text-secondary-600 dark:text-secondary-400 font-medium">
-                            {item.documents.filter((d) => d.isVerified).length} / {item.documents.length} Terverifikasi
+                            {(item.documents || []).filter((d) => d.isVerified).length} /{' '}
+                            {(item.documents || []).length} Terverifikasi
                           </span>
                         </td>
                         <td class="py-3.5 px-4">
@@ -405,89 +406,6 @@ export default function AdmisiVerifikasiAdministrasi() {
                       <span>Tandai Biaya Pendaftaran Lunas</span>
                     </label>
                   </div>
-                </div>
-
-                {/* Input & Verifikasi Nilai Rapor oleh Admin */}
-                <div class="border-t border-secondary-100 dark:border-secondary-700 pt-4">
-                  <div class="flex items-center justify-between mb-3">
-                    <div>
-                      <h4 class="text-xs font-bold uppercase tracking-wider text-secondary-500">
-                        Penilaian & Verifikasi Nilai Rapor (Admin)
-                      </h4>
-                      <p class="text-[11px] text-secondary-400">
-                        Input mata pelajaran dan nilai (0-100) sesuai berkas scan rapor yang dilampirkan pendaftar
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setReportGrades((prev) => [...prev, { namaMapel: '', nilai: '', catatan: '' }])}
-                      class="text-xs text-primary font-semibold hover:underline cursor-pointer"
-                    >
-                      + Tambah Mapel
-                    </button>
-                  </div>
-
-                  <Show when={loadingGrades()}>
-                    <div class="text-xs text-secondary-400 py-2">Memuat data nilai rapor...</div>
-                  </Show>
-
-                  <Show when={!loadingGrades()}>
-                    <div class="space-y-2">
-                      <For each={reportGrades()}>
-                        {(g, idx) => (
-                          <div class="flex items-center gap-2">
-                            <input
-                              type="text"
-                              placeholder="Nama Mapel (misal: Matematika)"
-                              value={g.namaMapel}
-                              onInput={(e) => {
-                                const val = e.currentTarget.value;
-                                setReportGrades((prev) =>
-                                  prev.map((item, i) => (i === idx() ? { ...item, namaMapel: val } : item)),
-                                );
-                              }}
-                              class="flex-1 text-xs rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 p-2"
-                            />
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              max="100"
-                              placeholder="Nilai (0-100)"
-                              value={g.nilai}
-                              onInput={(e) => {
-                                const val = e.currentTarget.value;
-                                setReportGrades((prev) =>
-                                  prev.map((item, i) => (i === idx() ? { ...item, nilai: val } : item)),
-                                );
-                              }}
-                              class="w-28 text-xs font-semibold rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 p-2 text-right"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setReportGrades((prev) => prev.filter((_, i) => i !== idx()))}
-                              class="text-xs text-rose-500 hover:text-rose-700 px-1 py-1 rounded"
-                              title="Hapus baris mapel"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        )}
-                      </For>
-
-                      {(() => {
-                        const filled = reportGrades().filter((g) => g.nilai !== '' && !Number.isNaN(Number(g.nilai)));
-                        if (filled.length === 0) return null;
-                        const avg = filled.reduce((acc, curr) => acc + Number(curr.nilai), 0) / filled.length;
-                        return (
-                          <div class="flex items-center justify-between text-xs font-semibold px-2 py-1.5 bg-secondary-50 dark:bg-secondary-800/60 rounded-lg text-secondary-700 dark:text-secondary-300">
-                            <span>Rata-rata Nilai Rapor ({filled.length} Mapel)</span>
-                            <span class="text-primary font-mono text-sm">{avg.toFixed(2)}</span>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </Show>
                 </div>
 
                 {/* Input & Verifikasi Nilai Rapor oleh Admin */}
