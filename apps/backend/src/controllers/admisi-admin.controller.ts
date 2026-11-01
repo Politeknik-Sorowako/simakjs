@@ -863,6 +863,43 @@ export class AdmisiAdminController {
     }
   }
 
+  static async getApplicationReportGrades({
+    params,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const data = await AdmisiAdminVerifikasiService.getApplicationReportGrades(Number(params.id));
+      return { data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil nilai rapor' };
+    }
+  }
+
+  static async saveApplicationReportGrades({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      const grades = (body?.grades || []) as Array<{
+        namaMapel: string;
+        semester?: number;
+        nilai: number;
+        catatan?: string;
+      }>;
+      const data = await AdmisiAdminVerifikasiService.saveApplicationReportGrades(Number(params.id), user!.id, grades);
+      return { message: 'Nilai rapor berhasil disimpan', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan nilai rapor' };
+    }
+  }
+
   // ─── MUTASI PRODI & JALUR ─────────────────────────────────────
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any

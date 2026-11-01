@@ -2395,6 +2395,28 @@ export const applicationTransferRequests = pgTable(
   }),
 );
 
+export const applicationReportGrades = pgTable(
+  'application_report_grades',
+  {
+    id: serial('id').primaryKey(),
+    applicationId: integer('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    namaMapel: varchar('nama_mapel', { length: 100 }).notNull(),
+    semester: integer('semester').default(1),
+    nilai: numeric('nilai', { precision: 5, scale: 2 }).notNull(),
+    catatan: text('catatan'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    appIdx: index('idx_app_report_grades').on(t.applicationId),
+  }),
+);
+
 export const applicantProfiles = pgTable(
   'applicant_profiles',
   {
@@ -2526,6 +2548,14 @@ export const applicationsRelations = relations(applications, ({ one, many }) => 
   stagesProgress: many(applicantStageProgress),
   prodiChoices: many(applicationProdiChoices),
   transferRequests: many(applicationTransferRequests),
+  reportGrades: many(applicationReportGrades),
+}));
+
+export const applicationReportGradesRelations = relations(applicationReportGrades, ({ one }) => ({
+  application: one(applications, {
+    fields: [applicationReportGrades.applicationId],
+    references: [applications.id],
+  }),
 }));
 
 export const admissionStagesRelations = relations(admissionStages, ({ one, many }) => ({

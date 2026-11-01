@@ -239,10 +239,10 @@ export default function AdmisiBiodata() {
               </div>
             </div>
 
-            {/* Seksi 3: Pendidikan Asal & Nilai Rapor */}
+            {/* Seksi 3: Pendidikan Asal (SMTA) */}
             <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-2xl p-6 space-y-4 shadow-sm">
               <h2 class="text-base font-bold text-ink dark:text-white border-b border-secondary-100 dark:border-secondary-700 pb-2">
-                3. Pendidikan Asal (SMTA) & Nilai Rapor
+                3. Pendidikan Asal (SMTA)
               </h2>
               <div class="grid md:grid-cols-2 gap-4">
                 <div class="space-y-1">
@@ -368,30 +368,6 @@ export default function AdmisiBiodata() {
                   onInput={(e) => handleChange('tahunLulus', e.currentTarget.value)}
                 />
               </div>
-
-              <div class="grid md:grid-cols-3 gap-4 pt-2 border-t border-secondary-100 dark:border-secondary-700/60">
-                <Input
-                  label="Rata-rata Rapor Matematika"
-                  type="number"
-                  step="0.01"
-                  value={getValue('nilaiRaporMtk')}
-                  onInput={(e) => handleChange('nilaiRaporMtk', e.currentTarget.value)}
-                />
-                <Input
-                  label="Rata-rata Rapor Bahasa Inggris"
-                  type="number"
-                  step="0.01"
-                  value={getValue('nilaiRaporBing')}
-                  onInput={(e) => handleChange('nilaiRaporBing', e.currentTarget.value)}
-                />
-                <Input
-                  label="Rata-rata Rapor Bahasa Indonesia"
-                  type="number"
-                  step="0.01"
-                  value={getValue('nilaiRaporBind')}
-                  onInput={(e) => handleChange('nilaiRaporBind', e.currentTarget.value)}
-                />
-              </div>
             </div>
 
             {/* Seksi 4: Data Orang Tua / Wali */}
@@ -420,12 +396,25 @@ export default function AdmisiBiodata() {
                   value={getValue('pekerjaanIbu')}
                   onInput={(e) => handleChange('pekerjaanIbu', e.currentTarget.value)}
                 />
-                <Input
-                  label="Penghasilan Ibu"
-                  placeholder="Contoh: Rp 2.000.000 - Rp 5.000.000"
-                  value={getValue('penghasilanIbu')}
-                  onInput={(e) => handleChange('penghasilanIbu', e.currentTarget.value)}
-                />
+                <div>
+                  <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5 uppercase tracking-wider">
+                    Penghasilan Ibu
+                  </label>
+                  <select
+                    value={getValue('penghasilanIbu')}
+                    onChange={(e) => handleChange('penghasilanIbu', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Rentang Penghasilan --</option>
+                    <option value="< Rp 1.000.000">&lt; Rp 1.000.000</option>
+                    <option value="Rp 1.000.000 - Rp 2.500.000">Rp 1.000.000 - Rp 2.500.000</option>
+                    <option value="Rp 2.500.000 - Rp 5.000.000">Rp 2.500.000 - Rp 5.000.000</option>
+                    <option value="Rp 5.000.000 - Rp 10.000.000">Rp 5.000.000 - Rp 10.000.000</option>
+                    <option value="Rp 10.000.000 - Rp 20.000.000">Rp 10.000.000 - Rp 20.000.000</option>
+                    <option value="> Rp 20.000.000">&gt; Rp 20.000.000</option>
+                    <option value="Tidak Berpenghasilan / Wafat">Tidak Berpenghasilan / Wafat</option>
+                  </select>
+                </div>
 
                 <Input
                   label="Nama Ayah"
@@ -443,12 +432,25 @@ export default function AdmisiBiodata() {
                   value={getValue('pekerjaanAyah')}
                   onInput={(e) => handleChange('pekerjaanAyah', e.currentTarget.value)}
                 />
-                <Input
-                  label="Penghasilan Ayah"
-                  placeholder="Contoh: Rp 2.000.000 - Rp 5.000.000"
-                  value={getValue('penghasilanAyah')}
-                  onInput={(e) => handleChange('penghasilanAyah', e.currentTarget.value)}
-                />
+                <div>
+                  <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5 uppercase tracking-wider">
+                    Penghasilan Ayah
+                  </label>
+                  <select
+                    value={getValue('penghasilanAyah')}
+                    onChange={(e) => handleChange('penghasilanAyah', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Rentang Penghasilan --</option>
+                    <option value="< Rp 1.000.000">&lt; Rp 1.000.000</option>
+                    <option value="Rp 1.000.000 - Rp 2.500.000">Rp 1.000.000 - Rp 2.500.000</option>
+                    <option value="Rp 2.500.000 - Rp 5.000.000">Rp 2.500.000 - Rp 5.000.000</option>
+                    <option value="Rp 5.000.000 - Rp 10.000.000">Rp 5.000.000 - Rp 10.000.000</option>
+                    <option value="Rp 10.000.000 - Rp 20.000.000">Rp 10.000.000 - Rp 20.000.000</option>
+                    <option value="> Rp 20.000.000">&gt; Rp 20.000.000</option>
+                    <option value="Tidak Berpenghasilan / Wafat">Tidak Berpenghasilan / Wafat</option>
+                  </select>
+                </div>
               </div>
 
               <div class="grid md:grid-cols-2 gap-4 pt-2 border-t border-secondary-100 dark:border-secondary-700/60">
@@ -480,18 +482,53 @@ export default function AdmisiBiodata() {
                     onInput={(val) => handleChange('kotaOrtu', val)}
                   />
                 </div>
-                <Input
-                  label="Sumber Dana Kuliah"
-                  placeholder="Contoh: Orang Tua, Beasiswa, Mandiri"
-                  value={getValue('sumberDana')}
-                  onInput={(e) => handleChange('sumberDana', e.currentTarget.value)}
-                />
-                <Input
-                  label="Sumber Informasi PMB"
-                  placeholder="Contoh: Website, Media Sosial, Sekolah, Alumni"
-                  value={getValue('sumberInformasi')}
-                  onInput={(e) => handleChange('sumberInformasi', e.currentTarget.value)}
-                />
+                <div>
+                  <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5 uppercase tracking-wider">
+                    Sumber Dana Kuliah
+                  </label>
+                  <select
+                    value={getValue('sumberDana')}
+                    onChange={(e) => handleChange('sumberDana', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Sumber Dana --</option>
+                    <option value="Orang Tua / Wali">Orang Tua / Wali</option>
+                    <option value="Biaya Sendiri / Mandiri">Biaya Sendiri / Mandiri</option>
+                    <option value="Beasiswa KIP-Kuliah (Kemendikbud)">Beasiswa KIP-Kuliah (Kemendikbud)</option>
+                    <option value="Beasiswa Pemerintah Daerah (Pemkab / Pemprov)">
+                      Beasiswa Pemerintah Daerah (Pemkab / Pemprov)
+                    </option>
+                    <option value="Beasiswa Industri / Perusahaan (PT Vale / Mitra)">
+                      Beasiswa Industri / Perusahaan (PT Vale / Mitra)
+                    </option>
+                    <option value="Beasiswa Lainnya">Beasiswa Lainnya</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5 uppercase tracking-wider">
+                    Sumber Informasi PMB
+                  </label>
+                  <select
+                    value={getValue('sumberInformasi')}
+                    onChange={(e) => handleChange('sumberInformasi', e.currentTarget.value)}
+                    class="w-full px-3.5 py-2.5 border border-secondary-300 dark:border-secondary-600 rounded-xl bg-white dark:bg-secondary-800 text-sm"
+                  >
+                    <option value="">-- Pilih Sumber Informasi --</option>
+                    <option value="Website Resmi Politeknik Sorowako">Website Resmi Politeknik Sorowako</option>
+                    <option value="Media Sosial (Instagram / Facebook / TikTok / YT)">
+                      Media Sosial (Instagram / Facebook / TikTok / YT)
+                    </option>
+                    <option value="Sosialisasi Tim PMB ke Sekolah / Guru BK">
+                      Sosialisasi Tim PMB ke Sekolah / Guru BK
+                    </option>
+                    <option value="Keluarga / Orang Tua / Kerabat">Keluarga / Orang Tua / Kerabat</option>
+                    <option value="Mahasiswa / Alumni Politeknik Sorowako">
+                      Mahasiswa / Alumni Politeknik Sorowako
+                    </option>
+                    <option value="Brosur / Spanduk / Baliho">Brosur / Spanduk / Baliho</option>
+                    <option value="Lainnya">Lainnya</option>
+                  </select>
+                </div>
               </div>
             </div>
 

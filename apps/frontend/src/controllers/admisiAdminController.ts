@@ -783,6 +783,34 @@ export const admisiAdminController = {
     });
   },
 
+  getApplicationReportGrades(applicationId: number) {
+    return fetchApi<{
+      data: Array<{
+        id: number;
+        applicationId: number;
+        namaMapel: string;
+        semester: number;
+        nilai: string;
+        catatan?: string | null;
+      }>;
+    }>(`/admisi/admin/applications/${applicationId}/grades`);
+  },
+
+  saveApplicationReportGrades(
+    applicationId: number,
+    grades: Array<{
+      namaMapel: string;
+      semester?: number;
+      nilai: number;
+      catatan?: string;
+    }>,
+  ) {
+    return fetchApi<{ message: string }>(`/admisi/admin/applications/${applicationId}/grades`, {
+      method: 'POST',
+      body: JSON.stringify({ grades }),
+    });
+  },
+
   // ─── MUTASI / TRANSFER PRODI & JALUR ──────────────────────────────
   getTransferRequests(query?: { status?: string }) {
     const qs = query?.status ? `?status=${query.status}` : '';

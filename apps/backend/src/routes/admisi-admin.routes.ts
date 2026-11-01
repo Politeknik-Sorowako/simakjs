@@ -212,6 +212,12 @@ export const admisiAdminRoutes = new Elysia({ prefix: '/admisi/admin' })
     AdmisiAdminController.verifyAdministrasiDanUkt,
     verifyAdministrasiDanUktSchema,
   )
+  .get('/applications/:id/grades', AdmisiAdminController.getApplicationReportGrades, {
+    detail: { tags: ['Admisi - Admin Verifikasi'], summary: 'Lihat daftar nilai rapor yang diinput admin' },
+  })
+  .post('/applications/:id/grades', AdmisiAdminController.saveApplicationReportGrades, {
+    detail: { tags: ['Admisi - Admin Verifikasi'], summary: 'Simpan daftar nilai rapor yang diinput admin' },
+  })
 
   // ─── MUTASI / TRANSFER PRODI & JALUR ────────────────────────────
   .get('/transfer-requests', AdmisiAdminController.getTransferRequests, {

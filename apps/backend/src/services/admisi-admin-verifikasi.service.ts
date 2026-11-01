@@ -4,6 +4,7 @@ import {
   applicantDocuments,
   applicationLogs,
   applicationProdiChoices,
+  applicationReportGrades,
   applications,
   applicationTransferRequests,
   documentRequirements,
@@ -126,6 +127,83 @@ export class AdmisiAdminVerifikasiService {
     });
 
     return updated;
+  }
+
+  /**
+   * Mengambil daftar nilai rapor yang diinput admin
+   */
+  static async getApplicationReportGrades(applicationId: number) {
+    return db
+      .select()
+      .from(applicationReportGrades)
+      .where(eq(applicationReportGrades.applicationId, applicationId))
+      .orderBy(applicationReportGrades.id);
+  }
+
+  /**
+   * Menyimpan / memperbarui daftar nilai rapor oleh admin
+   */
+  static async saveApplicationReportGrades(
+    applicationId: number,
+    adminId: number,
+    grades: Array<{
+      namaMapel: string;
+      semester?: number;
+      nilai: number;
+      catatan?: string;
+    }>,
+  ) {
+    const [app] = await db.select().from(applications).where(eq(applications.id, applicationId)).limit(1);
+    if (!app) throw new Error('Pendaftaran tidak ditemukan');
+
+    return db.transaction(async (tx) => {
+      // Hapus nilai rapor lama untuk pendaftaran ini
+      await tx.delete(applicationReportGrades).where(eq(applicationReportGrades.applicationId, applicationId));
+
+      if (grades.length > 0) {
+        await tx.insert(applicationReportGrades).values(
+          grades.map((g) => ({
+            applicationId,
+            namaMapel: g.namaMapel.trim(),
+            semester: g.semester || 1,
+            nilai: String(g.nilai),
+            catatan: g.catatan || null,
+          })),
+        );
+
+        // Update juga nilai ringkasan legacy bila ada mapel standar
+        const patchApp: Record<string, unknown> = {};
+        for (const g of grades) {
+          const mapelLower = g.namaMapel.toLowerCase();
+          if (mapelLower.includes('matematika') || mapelLower.includes('mtk')) {
+            patchApp.nilaiRaporMtk = String(g.nilai);
+          } else if (mapelLower.includes('inggris')) {
+            patchApp.nilaiRaporBing = String(g.nilai);
+          } else if (mapelLower.includes('indonesia')) {
+            patchApp.nilaiRaporBind = String(g.nilai);
+          }
+        }
+        if (Object.keys(patchApp).length > 0) {
+          await tx.update(applications).set(patchApp).where(eq(applications.id, applicationId));
+        }
+      }
+
+      await tx.insert(applicationLogs).values({
+        applicationId,
+        // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
+        statusFrom: app.status as any,
+        // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
+        statusTo: app.status as any,
+        message: `Admin memperbarui ${grades.length} nilai rapor berkas.`,
+        createdBy: adminId,
+      });
+
+      return tx
+        .select()
+        .from(applicationReportGrades)
+        .where(eq(applicationReportGrades.applicationId, applicationId))
+        .orderBy(applicationReportGrades.id);
+    });
   }
 
   /**
