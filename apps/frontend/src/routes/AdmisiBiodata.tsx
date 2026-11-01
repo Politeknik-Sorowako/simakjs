@@ -3,6 +3,7 @@ import { createResource, createSignal, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { PekerjaanSuggestionInput } from '../components/ui/PekerjaanSuggestionInput';
 import { SekolahSuggestionInput } from '../components/ui/SekolahSuggestionInput';
 import { WilayahSuggestionInput } from '../components/ui/WilayahSuggestionInput';
 import { useToast } from '../contexts/ToastContext';
@@ -391,10 +392,16 @@ export default function AdmisiBiodata() {
                   value={getValue('nikIbu')}
                   onInput={(e) => handleChange('nikIbu', e.currentTarget.value)}
                 />
-                <Input
+                <PekerjaanSuggestionInput
                   label="Pekerjaan Ibu"
+                  placeholder="Pilih atau ketik pekerjaan ibu..."
                   value={getValue('pekerjaanIbu')}
-                  onInput={(e) => handleChange('pekerjaanIbu', e.currentTarget.value)}
+                  onInput={(val) => handleChange('pekerjaanIbu', val)}
+                  onSelect={(val) => {
+                    if (val === 'Tidak Bekerja / Wafat' && !getValue('penghasilanIbu')) {
+                      handleChange('penghasilanIbu', 'Tidak Berpenghasilan / Wafat');
+                    }
+                  }}
                 />
                 <div>
                   <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5 uppercase tracking-wider">
@@ -427,10 +434,16 @@ export default function AdmisiBiodata() {
                   value={getValue('nikAyah')}
                   onInput={(e) => handleChange('nikAyah', e.currentTarget.value)}
                 />
-                <Input
+                <PekerjaanSuggestionInput
                   label="Pekerjaan Ayah"
+                  placeholder="Pilih atau ketik pekerjaan ayah..."
                   value={getValue('pekerjaanAyah')}
-                  onInput={(e) => handleChange('pekerjaanAyah', e.currentTarget.value)}
+                  onInput={(val) => handleChange('pekerjaanAyah', val)}
+                  onSelect={(val) => {
+                    if (val === 'Tidak Bekerja / Wafat' && !getValue('penghasilanAyah')) {
+                      handleChange('penghasilanAyah', 'Tidak Berpenghasilan / Wafat');
+                    }
+                  }}
                 />
                 <div>
                   <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5 uppercase tracking-wider">

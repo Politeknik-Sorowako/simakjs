@@ -503,9 +503,7 @@ export default function AdmisiVerifikasiAdministrasi() {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        setReportGrades((prev) => [...prev, { namaMapel: '', nilai: '', catatan: '' }])
-                      }
+                      onClick={() => setReportGrades((prev) => [...prev, { namaMapel: '', nilai: '', catatan: '' }])}
                       class="text-xs text-primary font-semibold hover:underline cursor-pointer"
                     >
                       + Tambah Mapel
@@ -561,12 +559,9 @@ export default function AdmisiVerifikasiAdministrasi() {
                       </For>
 
                       {(() => {
-                        const filled = reportGrades().filter(
-                          (g) => g.nilai !== '' && !Number.isNaN(Number(g.nilai)),
-                        );
+                        const filled = reportGrades().filter((g) => g.nilai !== '' && !Number.isNaN(Number(g.nilai)));
                         if (filled.length === 0) return null;
-                        const avg =
-                          filled.reduce((acc, curr) => acc + Number(curr.nilai), 0) / filled.length;
+                        const avg = filled.reduce((acc, curr) => acc + Number(curr.nilai), 0) / filled.length;
                         return (
                           <div class="flex items-center justify-between text-xs font-semibold px-2 py-1.5 bg-secondary-50 dark:bg-secondary-800/60 rounded-lg text-secondary-700 dark:text-secondary-300">
                             <span>Rata-rata Nilai Rapor ({filled.length} Mapel)</span>
