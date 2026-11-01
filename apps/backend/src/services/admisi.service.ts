@@ -713,11 +713,16 @@ export class AdmisiService {
     return db.select().from(vaBanks).where(eq(vaBanks.isActive, true)).orderBy(vaBanks.nama);
   }
 
-  static async generateVA(applicationId: number, userId: number, vaBankId: number) {
+  static async generateVA(applicationId: number, userId: number, vaBankId: number, userRole?: string) {
+    const isAdminOrStaff = userRole ? ['admin', 'pmb', 'panitia_pmb'].includes(userRole) : false;
     const [app] = await db
       .select()
       .from(applications)
-      .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
+      .where(
+        isAdminOrStaff
+          ? eq(applications.id, applicationId)
+          : and(eq(applications.id, applicationId), eq(applications.userId, userId)),
+      )
       .limit(1);
     if (!app) throw new Error('Pendaftaran tidak ditemukan');
 

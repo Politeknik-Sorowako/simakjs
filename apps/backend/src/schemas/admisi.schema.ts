@@ -299,3 +299,55 @@ export const updateProfileSchema = {
     { additionalProperties: true },
   ),
 };
+
+export const generateVASchema = {
+  detail: {
+    tags: ['Admisi - Calon Mahasiswa'],
+    summary: 'Generate VA untuk pembayaran formulir PMB',
+  },
+  params: t.Object({
+    id: t.String({ description: 'ID pendaftaran' }),
+  }),
+  body: t.Object({
+    vaBankId: t.Numeric({ description: 'ID bank tujuan tiket VA' }),
+  }),
+  response: {
+    201: t.Object({
+      message: t.String(),
+      data: t.Any(),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    401: t.Object({
+      error: t.String(),
+    }),
+  },
+};
+
+export const submitReRegistrationPaymentSchema = {
+  detail: {
+    tags: ['Admisi - Calon Mahasiswa'],
+    summary: 'Kirim bukti bayar daftar ulang',
+  },
+  params: t.Object({
+    id: t.String({ description: 'ID pendaftaran' }),
+  }),
+  body: t.Object({
+    nominal: t.Numeric(),
+    bankAsal: t.Optional(t.String()),
+    namaPengirim: t.Optional(t.String()),
+  }),
+  response: {
+    200: t.Object({
+      message: t.String(),
+      paymentId: t.Number(),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    401: t.Object({
+      error: t.String(),
+    }),
+  },
+};

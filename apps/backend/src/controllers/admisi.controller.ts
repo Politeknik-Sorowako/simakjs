@@ -632,7 +632,7 @@ export class AdmisiController {
         set.status = 401;
         return { error: 'Unauthorized' };
       }
-      const va = await AdmisiService.generateVA(Number(params.id), user.id, body.vaBankId);
+      const va = await AdmisiService.generateVA(Number(params.id), user.id, body.vaBankId, user.role);
       set.status = 201;
       return { message: 'VA berhasil digenerate', data: va };
     } catch (e: unknown) {

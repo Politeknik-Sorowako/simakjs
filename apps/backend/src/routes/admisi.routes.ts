@@ -4,9 +4,11 @@ import { AdmisiAdminController } from '../controllers/admisi-admin.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   createApplicationSchema,
+  generateVASchema,
   registerCalonSchema,
   submitApplicationSchema,
   submitDocumentLinkSchema,
+  submitReRegistrationPaymentSchema,
   submitTransferRequestSchema,
   updateApplicationSchema,
   updateProfileSchema,
@@ -74,9 +76,7 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   })
 
   // ─── DAFTAR ULANG (JSON) ──────────────────────────────────────────
-  .post('/applications/:id/re-registration/payment', AdmisiController.submitPayment, {
-    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Kirim bukti bayar daftar ulang' },
-  })
+  .post('/applications/:id/re-registration/payment', AdmisiController.submitPayment, submitReRegistrationPaymentSchema)
 
   // ─── DOKUMEN REQUIREMENTS ────────────────────────────────────────
   .get('/document-requirements', AdmisiController.getDocumentRequirements, {
@@ -94,9 +94,7 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   .get('/payment/banks', AdmisiController.getActiveBanks, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar bank VA aktif' },
   })
-  .post('/applications/:id/payment/generate-va', AdmisiController.generateVA, {
-    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Generate VA untuk pembayaran' },
-  })
+  .post('/applications/:id/payment/generate-va', AdmisiController.generateVA, generateVASchema)
   .get('/applications/:id/payment/status', AdmisiController.getPaymentStatus, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Status pembayaran' },
   })
