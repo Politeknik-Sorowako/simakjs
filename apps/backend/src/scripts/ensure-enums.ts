@@ -335,13 +335,38 @@ async function ensureEnums() {
     );
   }
 
-  // Self-healing safety check untuk kolom npsn & nisn pada admisi dan mahasiswa
+  // Self-healing safety check untuk kolom npsn, nisn, periode_id, dan application_report_grades pada admisi
   try {
     await pool.query(`ALTER TABLE "applications" ADD COLUMN IF NOT EXISTS "npsn" varchar(20);`).catch(() => {});
     await pool.query(`ALTER TABLE "applicant_profiles" ADD COLUMN IF NOT EXISTS "npsn" varchar(20);`).catch(() => {});
     await pool.query(`ALTER TABLE "mahasiswa" ADD COLUMN IF NOT EXISTS "nisn" varchar(20);`).catch(() => {});
     await pool.query(`ALTER TABLE "mahasiswa" ADD COLUMN IF NOT EXISTS "npsn" varchar(20);`).catch(() => {});
-    console.log('[ENSURE ENUMS] Checked admisi & mahasiswa npsn/nisn columns.');
+    await pool
+      .query(
+        `ALTER TABLE "admission_sessions" ADD COLUMN IF NOT EXISTS "periode_id" varchar(5) REFERENCES "periode_akademik"("id") ON DELETE SET NULL;`,
+      )
+      .catch(() => {});
+    await pool
+      .query(`CREATE INDEX IF NOT EXISTS "idx_admission_sessions_periode" ON "admission_sessions" ("periode_id");`)
+      .catch(() => {});
+    await pool
+      .query(
+        `CREATE TABLE IF NOT EXISTS "application_report_grades" (
+          "id" SERIAL PRIMARY KEY,
+          "application_id" INTEGER NOT NULL REFERENCES "applications"("id") ON DELETE CASCADE,
+          "nama_mapel" VARCHAR(100) NOT NULL,
+          "semester" INTEGER DEFAULT 1,
+          "nilai" NUMERIC(5, 2) NOT NULL,
+          "catatan" TEXT,
+          "created_at" TIMESTAMP DEFAULT NOW() NOT NULL,
+          "updated_at" TIMESTAMP DEFAULT NOW() NOT NULL
+        );`,
+      )
+      .catch(() => {});
+    await pool
+      .query(`CREATE INDEX IF NOT EXISTS "idx_app_report_grades" ON "application_report_grades" ("application_id");`)
+      .catch(() => {});
+    console.log('[ENSURE ENUMS] Checked admisi & mahasiswa npsn/nisn/periode_id columns.');
   } catch (admErr: unknown) {
     console.log(`[ENSURE ENUMS] admisi npsn/nisn check skipped: ${(admErr as Error).message || String(admErr)}`);
   }
