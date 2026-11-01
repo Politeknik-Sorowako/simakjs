@@ -41,6 +41,13 @@ export default function AdmisiBiodata() {
       delete merged.createdAt;
       delete merged.updatedAt;
 
+      // Clean empty string or undefined to null for clean database storage
+      for (const key of Object.keys(merged)) {
+        if (merged[key] === '' || merged[key] === undefined) {
+          merged[key] = null;
+        }
+      }
+
       await admisiController.updateProfile(merged);
       toast.showToast(
         'Biodata berhasil disimpan! Data ini akan otomatis digunakan saat mendaftar sesi PMB.',
