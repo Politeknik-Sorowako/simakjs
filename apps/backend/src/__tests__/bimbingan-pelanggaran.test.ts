@@ -457,6 +457,44 @@ describe('Bimbingan & Pelanggaran API', () => {
       expect(targetNotif.message).toContain('Satpam Irwan');
     });
 
+    it('admin harus sukses mencatat pelanggaran mahasiswa dengan keterangan markdown panjang (> 1000 karakter)', async () => {
+      const longMarkdownKeterangan = `### Kronologi Pelanggaran
+Mahasiswa ditemukan melakukan tindakan indisipliner di area workshop kampus.
+- **Waktu Kejadian**: Pukul 14.30 WITA
+- **Saksi di Lokasi**: Tim Keamanan Kampus & Instruktur
+- **Temuan**:
+  1. Mengoperasikan peralatan bubut tanpa APD (alat pelindung diri) lengkap.
+  2. Mengabaikan SOP keselamatan kerja yang telah dijelaskan pada lembar kerja praktikum.
+  3. Mengakibatkan kerusakan ringan pada perlengkapan kerja.
+
+> *Catatan Pengawas*: Pelanggaran ini merupakan tindakan berulang yang perlu pembinaan intensif dari Dosen PA dan Prodi.
+
+${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan validasi lebih dari 1000 karakter tetap berhasil disimpan tanpa batasan ketat.'.repeat(15)}`;
+
+      expect(longMarkdownKeterangan.length).toBeGreaterThan(1200);
+
+      const response = await app.handle(
+        new Request('http://localhost/pelanggaran', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            mahasiswaId: mhsId,
+            tanggal: '2023-10-18',
+            jenisPelanggaran: 'Pelanggaran K3 Workshop',
+            keterangan: longMarkdownKeterangan,
+            jenisSanksi: 4,
+            pelapor: 'Instruktur Workshop',
+          }),
+        }),
+      );
+      expect(response.status).toBe(201);
+      const data = await response.json();
+      expect(data.keterangan).toBe(longMarkdownKeterangan);
+    });
+
     it('admin/staff harus sukses mengambil daftar semua pelanggaran (GET /pelanggaran)', async () => {
       // Seed violation first
       const createRes = await app.handle(

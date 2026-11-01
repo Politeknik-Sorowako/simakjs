@@ -1,7 +1,7 @@
 import { useSearchParams } from '@solidjs/router';
 import { createEffect, createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
-import { MarkdownViewer } from '../components/ui/MarkdownViewer';
+import { MarkdownViewer, stripMarkdown } from '../components/ui/MarkdownViewer';
 import { Modal } from '../components/ui/Modal';
 import { RichMarkdownEditor } from '../components/ui/RichMarkdownEditor';
 import { StudentAvatar } from '../components/ui/StudentAvatar';
@@ -1837,11 +1837,8 @@ export default function Bimbingan() {
                                   {item.bobotPoin ?? '-'}
                                 </td>
                                 <td class="py-2.5 px-3">{item.pelapor || '-'}</td>
-                                <td
-                                  class="py-2.5 px-3 max-w-[220px] truncate text-secondary-500 dark:text-secondary-300"
-                                  title={item.keterangan}
-                                >
-                                  {item.keterangan || '-'}
+                                <td class="py-2.5 px-3 max-w-[220px]" title={stripMarkdown(item.keterangan)}>
+                                  <MarkdownViewer content={item.keterangan || '-'} class="text-caption line-clamp-3" />
                                 </td>
                               </tr>
                             )}

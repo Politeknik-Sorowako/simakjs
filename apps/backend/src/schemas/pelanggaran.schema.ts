@@ -4,7 +4,7 @@ export const pelanggaranBody = t.Object({
   mahasiswaId: t.Integer({ default: 1 }),
   tanggal: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$', default: '2026-06-27' }),
   jenisPelanggaran: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
-  keterangan: t.String({ minLength: 3, maxLength: 1000, default: 'Terlambat lebih dari 30 menit tanpa alasan sah.' }),
+  keterangan: t.String({ minLength: 3, maxLength: 50000, default: 'Terlambat lebih dari 30 menit tanpa alasan sah.' }),
   pasalId: t.Optional(t.Union([t.Integer(), t.Null()])),
   jenisSanksi: t.Optional(t.Integer({ minimum: 1, maximum: 4, default: 1 })),
   pelapor: t.Optional(t.Union([t.String({ maxLength: 255 }), t.Null()])),
