@@ -27,6 +27,56 @@ export default function AdmisiSesiDetail() {
   const [showAddReq, setShowAddReq] = createSignal(false);
   const [reqForm, setReqForm] = createSignal<Record<string, string>>({});
   const [savingReq, setSavingReq] = createSignal(false);
+
+  // Edit Session Info state
+  const [showEditSession, setShowEditSession] = createSignal(false);
+  const [sessionEditForm, setSessionEditForm] = createSignal<Record<string, string>>({});
+  const [savingSessionEdit, setSavingSessionEdit] = createSignal(false);
+
+  const startEditSession = () => {
+    const s = session();
+    if (!s) return;
+    setSessionEditForm({
+      kode: s.kode || '',
+      nama: s.nama || '',
+      deskripsi: s.deskripsi || '',
+      tanggalMulai: s.tanggalMulai || '',
+      tanggalTutup: s.tanggalTutup || '',
+      tanggalVerif: s.tanggalVerif || '',
+      tanggalUjian: s.tanggalUjian || '',
+      tanggalPengumuman: s.tanggalPengumuman || '',
+      kuota: s.kuota ? String(s.kuota) : '',
+    });
+    setShowEditSession(true);
+  };
+
+  const handleSaveSessionEdit = async (e: Event) => {
+    e.preventDefault();
+    setSavingSessionEdit(true);
+    try {
+      const f = sessionEditForm();
+      await admisiAdminController.updateSession(Number(params.id), {
+        kode: f.kode,
+        nama: f.nama,
+        deskripsi: f.deskripsi || undefined,
+        tanggalMulai: f.tanggalMulai,
+        tanggalTutup: f.tanggalTutup,
+        tanggalAkhir: f.tanggalTutup,
+        tanggalVerif: f.tanggalVerif || undefined,
+        tanggalUjian: f.tanggalUjian || undefined,
+        tanggalPengumuman: f.tanggalPengumuman || undefined,
+        kuota: f.kuota ? Number(f.kuota) : undefined,
+      });
+      toast.showToast('Informasi sesi berhasil diperbarui!', 'success');
+      setShowEditSession(false);
+      refetch();
+    } catch (err: unknown) {
+      toast.showToast((err as Error).message || 'Gagal menyimpan', 'error');
+    } finally {
+      setSavingSessionEdit(false);
+    }
+  };
+
   // Exam types
   const [showAddExam, setShowAddExam] = createSignal(false);
   const [examForm, setExamForm] = createSignal<Record<string, string>>({});
@@ -212,7 +262,112 @@ export default function AdmisiSesiDetail() {
 
           <div class="grid md:grid-cols-2 gap-4 mb-6">
             <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-xl p-4">
-              <h2 class="font-semibold text-sm mb-2">Informasi Sesi</h2>
+              <div class="flex items-center justify-between mb-2">
+                <h2 class="font-semibold text-sm">Informasi Sesi</h2>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => (showEditSession() ? setShowEditSession(false) : startEditSession())}
+                >
+                  {showEditSession() ? 'Tutup Edit' : 'Edit Sesi'}
+                </Button>
+              </div>
+
+              <Show when={showEditSession()}>
+                <form
+                  onSubmit={handleSaveSessionEdit}
+                  class="space-y-3 pt-2 pb-1 border-t border-secondary-100 dark:border-secondary-700/60 mb-2"
+                >
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Kode Sesi</label>
+                    <input
+                      required
+                      value={sessionEditForm().kode || ''}
+                      onInput={(e) => setSessionEditForm((p) => ({ ...p, kode: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    />
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Nama Sesi</label>
+                    <input
+                      required
+                      value={sessionEditForm().nama || ''}
+                      onInput={(e) => setSessionEditForm((p) => ({ ...p, nama: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    />
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="text-xs font-semibold block mb-1">Tgl Mulai</label>
+                      <input
+                        required
+                        type="date"
+                        value={sessionEditForm().tanggalMulai || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalMulai: e.currentTarget.value }))}
+                        class="w-full px-2 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                    <div>
+                      <label class="text-xs font-semibold block mb-1">Tgl Tutup</label>
+                      <input
+                        required
+                        type="date"
+                        value={sessionEditForm().tanggalTutup || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalTutup: e.currentTarget.value }))}
+                        class="w-full px-2 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Batas Pendaftar / Kuota (Opsional)</label>
+                    <input
+                      type="number"
+                      placeholder="Kosongkan jika tak terbatas"
+                      value={sessionEditForm().kuota || ''}
+                      onInput={(e) => setSessionEditForm((p) => ({ ...p, kuota: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    />
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="text-[11px] font-semibold block mb-1">Tgl Verif</label>
+                      <input
+                        type="date"
+                        value={sessionEditForm().tanggalVerif || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalVerif: e.currentTarget.value }))}
+                        class="w-full px-1.5 py-1 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                    <div>
+                      <label class="text-[11px] font-semibold block mb-1">Tgl Ujian</label>
+                      <input
+                        type="date"
+                        value={sessionEditForm().tanggalUjian || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalUjian: e.currentTarget.value }))}
+                        class="w-full px-1.5 py-1 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                    <div>
+                      <label class="text-[11px] font-semibold block mb-1">Tgl Pengumuman</label>
+                      <input
+                        type="date"
+                        value={sessionEditForm().tanggalPengumuman || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalPengumuman: e.currentTarget.value }))}
+                        class="w-full px-1.5 py-1 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex justify-end gap-2 pt-2">
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setShowEditSession(false)}>
+                      Batal
+                    </Button>
+                    <Button type="submit" size="sm" disabled={savingSessionEdit()}>
+                      {savingSessionEdit() ? 'Menyimpan...' : 'Simpan'}
+                    </Button>
+                  </div>
+                </form>
+              </Show>
+
               <div class="text-xs space-y-1 text-secondary-600 dark:text-secondary-300">
                 <p>Mulai: {session()?.tanggalMulai}</p>
                 <p>Tutup: {session()?.tanggalTutup}</p>

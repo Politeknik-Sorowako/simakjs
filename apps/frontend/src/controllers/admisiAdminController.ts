@@ -304,7 +304,24 @@ export const admisiAdminController = {
     });
   },
 
-  updateSession(id: number, data: { nama?: string; tanggalMulai?: string; tanggalAkhir?: string; isActive?: boolean }) {
+  updateSession(
+    id: number,
+    data: {
+      kode?: string;
+      nama?: string;
+      deskripsi?: string;
+      tanggalMulai?: string;
+      tanggalTutup?: string;
+      tanggalAkhir?: string;
+      tanggalVerif?: string;
+      tanggalUjian?: string;
+      tanggalPengumuman?: string;
+      kuota?: number;
+      maxPilihanProdi?: number;
+      isJalurBypassBiaya?: boolean;
+      isActive?: boolean;
+    },
+  ) {
     return fetchApi<{ message: string }>(`/admisi/admin/sessions/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),

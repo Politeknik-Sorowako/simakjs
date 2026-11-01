@@ -9,15 +9,50 @@ export default function AdmisiSesiList() {
   const toast = useToast();
   const [sessions, { refetch }] = createResource(() => admisiAdminController.getSessions());
   const [showForm, setShowForm] = createSignal(false);
+  const [editingSessionId, setEditingSessionId] = createSignal<number | null>(null);
   const [form, setForm] = createSignal<Record<string, string>>({});
   const [saving, setSaving] = createSignal(false);
   const [deleting, setDeleting] = createSignal<number | null>(null);
 
-  const handleCreate = async (e: Event) => {
+  const startCreate = () => {
+    setEditingSessionId(null);
+    setForm({});
+    setShowForm(true);
+  };
+
+  const startEdit = (session: {
+    id: number;
+    kode?: string;
+    nama: string;
+    deskripsi?: string;
+    tanggalMulai: string;
+    tanggalTutup: string;
+    tanggalVerif?: string;
+    tanggalUjian?: string;
+    tanggalPengumuman?: string;
+    kuota?: number;
+  }) => {
+    setEditingSessionId(session.id);
+    setForm({
+      kode: session.kode || '',
+      nama: session.nama || '',
+      deskripsi: session.deskripsi || '',
+      tanggalMulai: session.tanggalMulai || '',
+      tanggalTutup: session.tanggalTutup || '',
+      tanggalVerif: session.tanggalVerif || '',
+      tanggalUjian: session.tanggalUjian || '',
+      tanggalPengumuman: session.tanggalPengumuman || '',
+      kuota: session.kuota ? String(session.kuota) : '',
+    });
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSubmit = async (e: Event) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await admisiAdminController.createSession({
+      const payload = {
         kode: form().kode,
         nama: form().nama,
         deskripsi: form().deskripsi || undefined,
@@ -28,12 +63,21 @@ export default function AdmisiSesiList() {
         tanggalUjian: form().tanggalUjian || undefined,
         tanggalPengumuman: form().tanggalPengumuman || undefined,
         kuota: form().kuota ? Number(form().kuota) : undefined,
-      });
-      toast.showToast('Sesi berhasil dibuat!', 'success');
+      };
+
+      if (editingSessionId()) {
+        await admisiAdminController.updateSession(editingSessionId()!, payload);
+        toast.showToast('Sesi admisi berhasil diperbarui!', 'success');
+      } else {
+        await admisiAdminController.createSession(payload);
+        toast.showToast('Sesi berhasil dibuat!', 'success');
+      }
+
       setShowForm(false);
+      setEditingSessionId(null);
       refetch();
     } catch (err: unknown) {
-      toast.showToast((err as Error).message || 'Gagal', 'error');
+      toast.showToast((err as Error).message || 'Gagal menyimpan sesi', 'error');
     } finally {
       setSaving(false);
     }
@@ -57,14 +101,24 @@ export default function AdmisiSesiList() {
             <h1 class="text-2xl font-bold">Manajemen Sesi Admisi</h1>
             <p class="text-sm text-secondary-500">Kelola gelombang dan jalur pendaftaran</p>
           </div>
-          <Button onClick={() => setShowForm(!showForm())}>{showForm() ? 'Batal' : '+ Sesi Baru'}</Button>
+          <Button onClick={() => (showForm() ? setShowForm(false) : startCreate())}>
+            {showForm() ? 'Batal' : '+ Sesi Baru'}
+          </Button>
         </div>
 
         <Show when={showForm()}>
           <form
-            onSubmit={handleCreate}
-            class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-xl p-5 mb-6 grid md:grid-cols-3 gap-4"
+            onSubmit={handleSubmit}
+            class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-xl p-5 mb-6 grid md:grid-cols-3 gap-4 shadow-sm"
           >
+            <div class="md:col-span-3 flex items-center justify-between border-b border-secondary-100 dark:border-secondary-700/60 pb-2">
+              <h2 class="text-base font-bold text-ink dark:text-white">
+                {editingSessionId() ? '✏️ Edit Sesi / Jalur Admisi' : '✨ Buat Sesi / Jalur Admisi Baru'}
+              </h2>
+              <span class="text-xs text-secondary-500">
+                {editingSessionId() ? `ID Sesi: ${editingSessionId()}` : 'Jalur PMB Baru'}
+              </span>
+            </div>
             <div>
               <label class="text-sm font-medium block mb-1">Kode</label>
               <input
@@ -153,9 +207,12 @@ export default function AdmisiSesiList() {
                 class="w-full px-3 py-2 border border-secondary-300 dark:border-secondary-600 rounded-lg bg-white dark:bg-secondary-800 text-sm"
               />
             </div>
-            <div class="md:col-span-3">
+            <div class="md:col-span-3 flex items-center justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>
+                Batal
+              </Button>
               <Button type="submit" disabled={saving()}>
-                {saving() ? 'Menyimpan...' : 'Buat Sesi'}
+                {saving() ? 'Menyimpan...' : editingSessionId() ? 'Simpan Perubahan Sesi' : 'Buat Sesi'}
               </Button>
             </div>
           </form>
@@ -174,9 +231,14 @@ export default function AdmisiSesiList() {
             const today = new Date();
             type SessionItem = {
               id: number;
+              kode?: string;
               nama: string;
+              deskripsi?: string;
               tanggalMulai: string;
               tanggalTutup: string;
+              tanggalVerif?: string;
+              tanggalUjian?: string;
+              tanggalPengumuman?: string;
               kuota?: number;
               isActive: boolean;
             };
@@ -266,9 +328,16 @@ export default function AdmisiSesiList() {
                                         Aktifkan
                                       </button>
                                     </Show>
+                                    <button
+                                      type="button"
+                                      onClick={() => startEdit(session)}
+                                      class="text-xs px-2.5 py-1 rounded border border-secondary-300 dark:border-secondary-600 text-ink dark:text-white hover:bg-secondary-50 dark:hover:bg-secondary-700/60 font-medium cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
                                     <A
                                       href={`/admisi/manajemen/sesi/${session.id}`}
-                                      class="text-xs px-2 py-1 rounded border border-brand-300 text-action hover:bg-action-50"
+                                      class="text-xs px-2.5 py-1 rounded border border-brand-300 text-action hover:bg-action-50 font-medium"
                                     >
                                       Detail
                                     </A>
