@@ -11,6 +11,7 @@ import {
   documentRequirements,
   passwordResets,
   paymentVirtualAccounts,
+  periodeAkademik,
   programStudi,
   reRegistrationPayments,
   users,
@@ -226,6 +227,8 @@ export class AdmisiService {
         id: admissionSessions.id,
         kode: admissionSessions.kode,
         nama: admissionSessions.nama,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
         deskripsi: admissionSessions.deskripsi,
         tanggalMulai: admissionSessions.tanggalMulai,
         tanggalTutup: admissionSessions.tanggalTutup,
@@ -235,6 +238,7 @@ export class AdmisiService {
         kuota: admissionSessions.kuota,
       })
       .from(admissionSessions)
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
       .where(
         and(
           eq(admissionSessions.isActive, true),
@@ -458,6 +462,8 @@ export class AdmisiService {
         sessionId: applications.sessionId,
         sessionNama: admissionSessions.nama,
         sessionKode: admissionSessions.kode,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
         tanggalMulai: admissionSessions.tanggalMulai,
         tanggalTutup: admissionSessions.tanggalTutup,
         tanggalUjian: admissionSessions.tanggalUjian,
@@ -467,6 +473,7 @@ export class AdmisiService {
       })
       .from(applications)
       .leftJoin(admissionSessions, eq(applications.sessionId, admissionSessions.id))
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
       .where(eq(applications.userId, userId))
       .orderBy(sql`${applications.createdAt} DESC`);
   }
@@ -485,6 +492,8 @@ export class AdmisiService {
       .select({
         nama: admissionSessions.nama,
         kode: admissionSessions.kode,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
         tanggalMulai: admissionSessions.tanggalMulai,
         tanggalTutup: admissionSessions.tanggalTutup,
         tanggalVerif: admissionSessions.tanggalVerif,
@@ -492,6 +501,7 @@ export class AdmisiService {
         tanggalPengumuman: admissionSessions.tanggalPengumuman,
       })
       .from(admissionSessions)
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
       .where(eq(admissionSessions.id, app.sessionId))
       .limit(1);
 

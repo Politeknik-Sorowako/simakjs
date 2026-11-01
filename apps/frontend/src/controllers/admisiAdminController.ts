@@ -4,6 +4,8 @@ interface AdmisiSession {
   id: number;
   nama: string;
   kode: string;
+  periodeId?: string | null;
+  periodeNama?: string | null;
   tahun: string;
   tanggalMulai: string;
   tanggalTutup: string;
@@ -289,6 +291,7 @@ export const admisiAdminController = {
   createSession(data: {
     kode?: string;
     nama: string;
+    periodeId?: string | null;
     deskripsi?: string;
     tanggalMulai: string;
     tanggalTutup: string;
@@ -309,6 +312,7 @@ export const admisiAdminController = {
     data: {
       kode?: string;
       nama?: string;
+      periodeId?: string | null;
       deskripsi?: string;
       tanggalMulai?: string;
       tanggalTutup?: string;

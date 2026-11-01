@@ -8,6 +8,7 @@ export const createSessionSchema = {
   body: t.Object({
     kode: t.String({ minLength: 2, maxLength: 20 }),
     nama: t.String({ minLength: 3, maxLength: 255 }),
+    periodeId: t.Optional(t.Union([t.String({ maxLength: 5 }), t.Null()])),
     deskripsi: t.Optional(t.String()),
     tanggalMulai: t.String({ description: 'YYYY-MM-DD' }),
     tanggalTutup: t.String({ description: 'YYYY-MM-DD' }),
@@ -32,6 +33,7 @@ export const updateSessionSchema = {
   body: t.Object({
     kode: t.Optional(t.String({ minLength: 2, maxLength: 20 })),
     nama: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+    periodeId: t.Optional(t.Union([t.String({ maxLength: 5 }), t.Null()])),
     deskripsi: t.Optional(t.String()),
     tanggalMulai: t.Optional(t.String()),
     tanggalTutup: t.Optional(t.String()),

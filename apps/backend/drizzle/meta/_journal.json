@@ -743,6 +743,13 @@
       "when": 1789996000000,
       "tag": "0106_dynamic_report_grades",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1789997000000,
+      "tag": "0107_session_periode_semester",
+      "breakpoints": true
     }
   ]
 }

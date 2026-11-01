@@ -10,6 +10,7 @@ import {
   examSchedules,
   mahasiswa,
   paymentVirtualAccounts,
+  periodeAkademik,
   programStudi,
   reRegistrationPayments,
   selectionComponents,
@@ -29,6 +30,7 @@ export class AdmisiAdminService {
       .values({
         kode: data.kode,
         nama: data.nama,
+        periodeId: data.periodeId || null,
         deskripsi: data.deskripsi,
         tanggalMulai: data.tanggalMulai,
         tanggalTutup: data.tanggalTutup,
@@ -44,9 +46,13 @@ export class AdmisiAdminService {
 
   // biome-ignore lint/suspicious/noExplicitAny: Drizzle dynamic insert type
   static async updateSession(sessionId: number, data: any) {
+    const updateData = { ...data };
+    if ('periodeId' in data && !data.periodeId) {
+      updateData.periodeId = null;
+    }
     const [updated] = await db
       .update(admissionSessions)
-      .set(data)
+      .set(updateData)
       .where(eq(admissionSessions.id, sessionId))
       .returning();
 
@@ -54,11 +60,56 @@ export class AdmisiAdminService {
   }
 
   static async getAllSessions() {
-    return db.select().from(admissionSessions).orderBy(sql`${admissionSessions.tanggalMulai} DESC`);
+    return db
+      .select({
+        id: admissionSessions.id,
+        kode: admissionSessions.kode,
+        nama: admissionSessions.nama,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
+        deskripsi: admissionSessions.deskripsi,
+        tanggalMulai: admissionSessions.tanggalMulai,
+        tanggalTutup: admissionSessions.tanggalTutup,
+        tanggalVerif: admissionSessions.tanggalVerif,
+        tanggalUjian: admissionSessions.tanggalUjian,
+        tanggalPengumuman: admissionSessions.tanggalPengumuman,
+        kuota: admissionSessions.kuota,
+        maxPilihanProdi: admissionSessions.maxPilihanProdi,
+        isJalurBypassBiaya: admissionSessions.isJalurBypassBiaya,
+        isActive: admissionSessions.isActive,
+        createdAt: admissionSessions.createdAt,
+        updatedAt: admissionSessions.updatedAt,
+      })
+      .from(admissionSessions)
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
+      .orderBy(sql`${admissionSessions.tanggalMulai} DESC`);
   }
 
   static async getSessionDetail(sessionId: number) {
-    const [session] = await db.select().from(admissionSessions).where(eq(admissionSessions.id, sessionId)).limit(1);
+    const [session] = await db
+      .select({
+        id: admissionSessions.id,
+        kode: admissionSessions.kode,
+        nama: admissionSessions.nama,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
+        deskripsi: admissionSessions.deskripsi,
+        tanggalMulai: admissionSessions.tanggalMulai,
+        tanggalTutup: admissionSessions.tanggalTutup,
+        tanggalVerif: admissionSessions.tanggalVerif,
+        tanggalUjian: admissionSessions.tanggalUjian,
+        tanggalPengumuman: admissionSessions.tanggalPengumuman,
+        kuota: admissionSessions.kuota,
+        maxPilihanProdi: admissionSessions.maxPilihanProdi,
+        isJalurBypassBiaya: admissionSessions.isJalurBypassBiaya,
+        isActive: admissionSessions.isActive,
+        createdAt: admissionSessions.createdAt,
+        updatedAt: admissionSessions.updatedAt,
+      })
+      .from(admissionSessions)
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
+      .where(eq(admissionSessions.id, sessionId))
+      .limit(1);
 
     if (!session) throw new Error('Sesi tidak ditemukan');
 
@@ -536,7 +587,15 @@ export class AdmisiAdminService {
 
     if (!prodi) throw new Error('Prodi tidak ditemukan');
 
-    const yearSuffix = new Date().getFullYear().toString().slice(-2);
+    const [session] = await db
+      .select({ periodeId: admissionSessions.periodeId })
+      .from(admissionSessions)
+      .where(eq(admissionSessions.id, sessionId))
+      .limit(1);
+
+    const yearSuffix = session?.periodeId
+      ? session.periodeId.slice(2, 4)
+      : new Date().getFullYear().toString().slice(-2);
     const prefix = `2${yearSuffix}${prodi.kode}`;
 
     // Find highest existing NIM with this prefix
@@ -579,6 +638,14 @@ export class AdmisiAdminService {
     if (!app) throw new Error('Pendaftaran tidak ditemukan');
     if (app.status !== 're_registration') throw new Error('Status harus daftar ulang untuk menerbitkan NIM');
 
+    const [session] = await db
+      .select({ periodeId: admissionSessions.periodeId })
+      .from(admissionSessions)
+      .where(eq(admissionSessions.id, app.sessionId))
+      .limit(1);
+
+    const angkatan = session?.periodeId ? session.periodeId.slice(0, 4) : String(new Date().getFullYear());
+
     // Fetch user email before transaction
     const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, app.userId)).limit(1);
     if (!user) throw new Error('User tidak ditemukan');
@@ -602,7 +669,7 @@ export class AdmisiAdminService {
           nim,
           nama: app.namaLengkap || '',
           email: user.email,
-          angkatan: String(new Date().getFullYear()),
+          angkatan,
           programStudiId: app.prodiPilihan1,
           status: 'aktif',
           namaIbuKandung: app.namaIbuKandung || '',

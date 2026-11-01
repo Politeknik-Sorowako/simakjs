@@ -2011,6 +2011,7 @@ export const admissionSessions = pgTable('admission_sessions', {
   id: serial('id').primaryKey(),
   kode: varchar('kode', { length: 20 }).notNull().unique(),
   nama: varchar('nama', { length: 255 }).notNull(),
+  periodeId: varchar('periode_id', { length: 5 }).references(() => periodeAkademik.id, { onDelete: 'set null' }),
   deskripsi: text('deskripsi'),
   tanggalMulai: date('tanggal_mulai', { mode: 'string' }).notNull(),
   tanggalTutup: date('tanggal_tutup', { mode: 'string' }).notNull(),
@@ -2487,7 +2488,11 @@ export const applicantProfiles = pgTable(
 // ADMISI RELATIONS
 // ────────────────────────────────────────────────────────────────────────────
 
-export const admissionSessionsRelations = relations(admissionSessions, ({ many }) => ({
+export const admissionSessionsRelations = relations(admissionSessions, ({ one, many }) => ({
+  periodeAkademik: one(periodeAkademik, {
+    fields: [admissionSessions.periodeId],
+    references: [periodeAkademik.id],
+  }),
   sessionProdis: many(admissionSessionProdis),
   documentRequirements: many(documentRequirements),
   applications: many(applications),

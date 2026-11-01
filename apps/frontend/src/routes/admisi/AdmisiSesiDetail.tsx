@@ -4,6 +4,7 @@ import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { useToast } from '../../contexts/ToastContext';
 import { admisiAdminController } from '../../controllers/admisiAdminController';
+import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 
 export default function AdmisiSesiDetail() {
   const params = useParams();
@@ -13,6 +14,9 @@ export default function AdmisiSesiDetail() {
   const [session, { refetch }] = createResource(
     () => Number(params.id),
     (id) => admisiAdminController.getSessionDetail(id).then((r) => r.data),
+  );
+  const [periodes] = createResource(() =>
+    periodeAkademikController.getAll('', 1, 100, 'id', 'desc').then((r) => r.data || []),
   );
 
   const [showAddProdi, setShowAddProdi] = createSignal(false);
@@ -39,6 +43,7 @@ export default function AdmisiSesiDetail() {
     setSessionEditForm({
       kode: s.kode || '',
       nama: s.nama || '',
+      periodeId: s.periodeId || '',
       deskripsi: s.deskripsi || '',
       tanggalMulai: s.tanggalMulai || '',
       tanggalTutup: s.tanggalTutup || '',
@@ -58,6 +63,7 @@ export default function AdmisiSesiDetail() {
       await admisiAdminController.updateSession(Number(params.id), {
         kode: f.kode,
         nama: f.nama,
+        periodeId: f.periodeId || null,
         deskripsi: f.deskripsi || undefined,
         tanggalMulai: f.tanggalMulai,
         tanggalTutup: f.tanggalTutup,
@@ -279,6 +285,23 @@ export default function AdmisiSesiDetail() {
                   class="space-y-3 pt-2 pb-1 border-t border-secondary-100 dark:border-secondary-700/60 mb-2"
                 >
                   <div>
+                    <label class="text-xs font-semibold block mb-1">Periode Semester</label>
+                    <select
+                      value={sessionEditForm().periodeId || ''}
+                      onChange={(e) => setSessionEditForm((p) => ({ ...p, periodeId: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    >
+                      <option value="">-- Tanpa Periode --</option>
+                      <For each={periodes() || []}>
+                        {(p) => (
+                          <option value={p.id}>
+                            {p.nama} ({p.id}){p.aktif ? ' - Aktif' : ''}
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                  </div>
+                  <div>
                     <label class="text-xs font-semibold block mb-1">Kode Sesi</label>
                     <input
                       required
@@ -369,6 +392,14 @@ export default function AdmisiSesiDetail() {
               </Show>
 
               <div class="text-xs space-y-1 text-secondary-600 dark:text-secondary-300">
+                <Show when={session()?.periodeNama || session()?.periodeId}>
+                  <p>
+                    Semester:{' '}
+                    <span class="font-semibold text-blue-600 dark:text-blue-400">
+                      {session()?.periodeNama || session()?.periodeId}
+                    </span>
+                  </p>
+                </Show>
                 <p>Mulai: {session()?.tanggalMulai}</p>
                 <p>Tutup: {session()?.tanggalTutup}</p>
                 <p>Verif: {session()?.tanggalVerif || '-'}</p>

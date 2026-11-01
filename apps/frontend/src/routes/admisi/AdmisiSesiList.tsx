@@ -4,10 +4,14 @@ import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { useToast } from '../../contexts/ToastContext';
 import { admisiAdminController } from '../../controllers/admisiAdminController';
+import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 
 export default function AdmisiSesiList() {
   const toast = useToast();
   const [sessions, { refetch }] = createResource(() => admisiAdminController.getSessions());
+  const [periodes] = createResource(() =>
+    periodeAkademikController.getAll('', 1, 100, 'id', 'desc').then((r) => r.data || []),
+  );
   const [showForm, setShowForm] = createSignal(false);
   const [editingSessionId, setEditingSessionId] = createSignal<number | null>(null);
   const [form, setForm] = createSignal<Record<string, string>>({});
@@ -16,7 +20,10 @@ export default function AdmisiSesiList() {
 
   const startCreate = () => {
     setEditingSessionId(null);
-    setForm({});
+    const activeP = (periodes() || []).find((p) => p.aktif);
+    setForm({
+      periodeId: activeP ? activeP.id : '',
+    });
     setShowForm(true);
   };
 
@@ -24,6 +31,7 @@ export default function AdmisiSesiList() {
     id: number;
     kode?: string;
     nama: string;
+    periodeId?: string | null;
     deskripsi?: string;
     tanggalMulai: string;
     tanggalTutup: string;
@@ -36,6 +44,7 @@ export default function AdmisiSesiList() {
     setForm({
       kode: session.kode || '',
       nama: session.nama || '',
+      periodeId: session.periodeId || '',
       deskripsi: session.deskripsi || '',
       tanggalMulai: session.tanggalMulai || '',
       tanggalTutup: session.tanggalTutup || '',
@@ -55,6 +64,7 @@ export default function AdmisiSesiList() {
       const payload = {
         kode: form().kode,
         nama: form().nama,
+        periodeId: form().periodeId || null,
         deskripsi: form().deskripsi || undefined,
         tanggalMulai: form().tanggalMulai,
         tanggalTutup: form().tanggalTutup,
@@ -118,6 +128,23 @@ export default function AdmisiSesiList() {
               <span class="text-xs text-secondary-500">
                 {editingSessionId() ? `ID Sesi: ${editingSessionId()}` : 'Jalur PMB Baru'}
               </span>
+            </div>
+            <div>
+              <label class="text-sm font-medium block mb-1">Periode Semester</label>
+              <select
+                value={form().periodeId || ''}
+                onChange={(e) => setForm((p) => ({ ...p, periodeId: e.currentTarget.value }))}
+                class="w-full px-3 py-2 border border-secondary-300 dark:border-secondary-600 rounded-lg bg-white dark:bg-secondary-800 text-sm"
+              >
+                <option value="">-- Tanpa Periode --</option>
+                <For each={periodes() || []}>
+                  {(p) => (
+                    <option value={p.id}>
+                      {p.nama} ({p.id}){p.aktif ? ' - Aktif' : ''}
+                    </option>
+                  )}
+                </For>
+              </select>
             </div>
             <div>
               <label class="text-sm font-medium block mb-1">Kode</label>
@@ -233,6 +260,8 @@ export default function AdmisiSesiList() {
               id: number;
               kode?: string;
               nama: string;
+              periodeId?: string | null;
+              periodeNama?: string | null;
               deskripsi?: string;
               tanggalMulai: string;
               tanggalTutup: string;
@@ -283,6 +312,11 @@ export default function AdmisiSesiList() {
                                   <div class="flex-1">
                                     <div class="flex items-center gap-2">
                                       <span class="font-semibold">{session.nama}</span>
+                                      <Show when={session.periodeNama || session.periodeId}>
+                                        <span class="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 font-medium">
+                                          🎓 {session.periodeNama || session.periodeId}
+                                        </span>
+                                      </Show>
                                       <span
                                         class={`text-xs px-2 py-0.5 rounded-full ${visibleToPublic ? 'bg-action-100 text-action' : 'bg-gray-100 text-gray-400'}`}
                                       >

@@ -122,13 +122,7 @@ export default function AdmisiPendaftaranBaru() {
           </Show>
           <div class="grid gap-3">
             <For each={sessions()?.data || []}>
-              {(session: {
-                id: number;
-                nama: string;
-                tanggalMulai: string;
-                tanggalTutup: string;
-                deskripsi?: string;
-              }) => (
+              {(session) => (
                 <button
                   onClick={() => handleSessionSelect(session.id)}
                   class={`text-left p-4 rounded-lg border-2 transition-colors ${
@@ -137,7 +131,14 @@ export default function AdmisiPendaftaranBaru() {
                       : 'border-secondary-200 dark:border-secondary-700 hover:border-brand-300'
                   }`}
                 >
-                  <div class="font-semibold">{session.nama}</div>
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="font-semibold">{session.nama}</div>
+                    <Show when={session.periodeNama || session.periodeId}>
+                      <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 font-medium shrink-0">
+                        🎓 {session.periodeNama || session.periodeId}
+                      </span>
+                    </Show>
+                  </div>
                   <div class="text-xs text-secondary-500 mt-1">
                     {new Date(session.tanggalMulai).toLocaleDateString('id-ID')} -{' '}
                     {new Date(session.tanggalTutup).toLocaleDateString('id-ID')}

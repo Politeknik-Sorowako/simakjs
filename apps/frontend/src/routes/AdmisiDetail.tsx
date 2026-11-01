@@ -135,7 +135,14 @@ export default function AdmisiDetail() {
         <Show when={app()}>
           <div class="flex items-center justify-between mb-4">
             <div>
-              <h1 class="text-2xl font-bold">Detail Pendaftaran</h1>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h1 class="text-2xl font-bold">Detail Pendaftaran</h1>
+                <Show when={app()?.session?.periodeNama || app()?.session?.periodeId}>
+                  <span class="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 font-medium">
+                    🎓 {app()?.session?.periodeNama || app()?.session?.periodeId}
+                  </span>
+                </Show>
+              </div>
               <p class="text-sm text-secondary-500 font-mono">{app()?.noPendaftar}</p>
             </div>
             <span class={`px-3 py-1 rounded-full text-xs font-semibold ${statusColors[app()?.status ?? ''] || ''}`}>

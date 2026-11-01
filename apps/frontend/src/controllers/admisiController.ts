@@ -5,6 +5,8 @@ interface AdmisiSession {
   id: number;
   nama: string;
   kode: string;
+  periodeId?: string | null;
+  periodeNama?: string | null;
   tahun: string;
   tanggalMulai: string;
   tanggalTutup: string;
@@ -86,6 +88,8 @@ interface AdmisiApplicationDetail extends AdmisiApplication {
   session: {
     nama: string;
     kode: string;
+    periodeId?: string | null;
+    periodeNama?: string | null;
     tanggalMulai: string;
     tanggalTutup: string;
     tanggalVerif?: string;
