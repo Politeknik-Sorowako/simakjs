@@ -189,4 +189,82 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(finishRes.isPassed).toBe(true);
     expect(finishRes.showResultImmediate).toBe(true);
   });
+
+  it('harus mendukung login CBT menggunakan akun pengguna SIMAK dan SSO Google Workspace', async () => {
+    const timestamp = Date.now();
+    const testEmail = `mahasiswa_${timestamp}@politekniksorowako.ac.id`;
+    const plainPassword = 'PasswordSIMAK123';
+    const hashedPassword = await Bun.password.hash(plainPassword, { algorithm: 'bcrypt', cost: 12 });
+
+    // 1. Buat User SIMAK di tabel users
+    const { users } = await import('../models/schema');
+    const { db } = await import('../utils/db');
+    const [simakUser] = await db
+      .insert(users)
+      .values({
+        email: testEmail,
+        password: hashedPassword,
+        nama: 'Mahasiswa Uji SIMAK CBT',
+        role: 'mahasiswa',
+        isActive: true,
+      })
+      .returning();
+
+    // 2. Buat Exam & Schedule CBT
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_SIMAK_${timestamp}`,
+        judul: 'Ujian Semester SIMAK',
+        ownerUserId: simakUser.id,
+        durasiMenit: 90,
+      })
+      .returning();
+
+    const tokenRuang = 'SIMAK9';
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Ujian Mahasiswa SIMAK',
+        tokenRuang,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    // 3. Daftarkan Mahasiswa ke Sesi Ujian (cbt_participants) dengan userId SIMAK
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `NIM_${timestamp}`,
+        userId: simakUser.id,
+        namaLengkap: simakUser.nama,
+        email: simakUser.email,
+      })
+      .returning();
+
+    // 4. Test Login via Kredensial SIMAK (Email + Password SIMAK + Token Ruangan)
+    const loginSimakRes = await CbtExamPortalService.loginParticipant({
+      identifier: testEmail,
+      passwordOrPin: plainPassword,
+      tokenRuang: 'simak9', // case-insensitive
+    });
+
+    expect(loginSimakRes.participant.id).toBe(participant.id);
+    expect(loginSimakRes.participant.namaLengkap).toBe(simakUser.nama);
+    expect(loginSimakRes.sessionToken).toBeDefined();
+
+    // 5. Test Login via SSO Google Workspace (simakUserId yang sudah terotentikasi + Token Ruangan)
+    const loginGoogleRes = await CbtExamPortalService.loginParticipant({
+      simakUserId: simakUser.id,
+      tokenRuang: 'SIMAK9',
+    });
+
+    expect(loginGoogleRes.participant.id).toBe(participant.id);
+    expect(loginGoogleRes.sessionToken).toBeDefined();
+  });
 });

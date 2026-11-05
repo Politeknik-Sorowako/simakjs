@@ -2,9 +2,12 @@ import { t } from 'elysia';
 
 export const cbtPortalLoginSchema = {
   body: t.Object({
-    nomorPeserta: t.String({ minLength: 1, error: 'Nomor peserta wajib diisi' }),
-    accessPin: t.String({ minLength: 1, error: 'Access PIN / Password wajib diisi' }),
+    identifier: t.Optional(t.String()),
+    nomorPeserta: t.Optional(t.String()),
+    passwordOrPin: t.Optional(t.String()),
+    accessPin: t.Optional(t.String()),
     tokenRuang: t.String({ minLength: 4, maxLength: 10, error: 'Token ruang ujian wajib diisi (4-10 karakter)' }),
+    simakUserId: t.Optional(t.Number()),
     deviceFingerprint: t.Optional(t.String()),
   }),
 };

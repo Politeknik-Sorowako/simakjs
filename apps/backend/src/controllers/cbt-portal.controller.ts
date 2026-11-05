@@ -2,14 +2,22 @@ import { CbtExamPortalService } from '../services/cbt-portal.service';
 
 export class CbtExamPortalController {
   /**
-   * Login Peserta CBT (Nomor Peserta + Access PIN + Token Ruang)
+   * Login Peserta CBT (Akun SIMAK, Google SSO, atau Nomor Peserta Tamu)
    */
   static async login({
     body,
     set,
     request,
   }: {
-    body: { nomorPeserta: string; accessPin: string; tokenRuang: string; deviceFingerprint?: string };
+    body: {
+      identifier?: string;
+      nomorPeserta?: string;
+      passwordOrPin?: string;
+      accessPin?: string;
+      tokenRuang: string;
+      simakUserId?: number;
+      deviceFingerprint?: string;
+    };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
     request: Request;
@@ -20,9 +28,12 @@ export class CbtExamPortalController {
       const userAgent = request.headers.get('user-agent') || 'Unknown';
 
       const result = await CbtExamPortalService.loginParticipant({
+        identifier: body.identifier,
         nomorPeserta: body.nomorPeserta,
+        passwordOrPin: body.passwordOrPin,
         accessPin: body.accessPin,
         tokenRuang: body.tokenRuang,
+        simakUserId: body.simakUserId,
         deviceFingerprint: body.deviceFingerprint,
         ipAddress,
         userAgent,
