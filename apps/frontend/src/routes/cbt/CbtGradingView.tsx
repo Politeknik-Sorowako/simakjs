@@ -2,6 +2,7 @@ import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { API_URL } from '../../utils/api';
 
 interface GradingOverviewData {
   schedule: {
@@ -95,13 +96,18 @@ export default function CbtGradingView() {
   const fetchOverview = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/grading`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal memuat rekap nilai.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal memuat rekap nilai.');
 
-      setData(resJson.data);
+      setData(resJson?.data as unknown as GradingOverviewData);
       setError('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
@@ -114,13 +120,18 @@ export default function CbtGradingView() {
     setLoadingEssays(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/grading/essays`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal memuat lembar esai.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal memuat lembar esai.');
 
-      const items: PendingEssayItem[] = resJson.data || [];
+      const items: PendingEssayItem[] = (resJson?.data as unknown as PendingEssayItem[]) || [];
       setEssays(items);
 
       // Inisialisasi form values
@@ -161,7 +172,7 @@ export default function CbtGradingView() {
     setSavingEssayId(answerId);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/grading/essays`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -174,8 +185,13 @@ export default function CbtGradingView() {
         }),
       });
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan nilai esai.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal menyimpan nilai esai.');
 
       // Refresh list esai dan data overview
       await fetchEssays();
@@ -191,7 +207,7 @@ export default function CbtGradingView() {
   // Unduh CSV
   const handleDownloadCsv = () => {
     const token = localStorage.getItem('token');
-    window.open(`/cbt/schedules/${scheduleId}/export-scores?token=${token}`, '_blank');
+    window.open(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?token=${token}`, '_blank');
   };
 
   // Eksekusi Sinkronisasi Nilai ke SIMAK
@@ -201,7 +217,7 @@ export default function CbtGradingView() {
 
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/sync-scores`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/sync-scores`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -212,10 +228,15 @@ export default function CbtGradingView() {
         }),
       });
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal menyinkronkan nilai.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal menyinkronkan nilai.');
 
-      setSyncResult(resJson.data);
+      setSyncResult(resJson?.data as unknown as SyncModalResult);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Gagal sinkronisasi nilai.');
     } finally {

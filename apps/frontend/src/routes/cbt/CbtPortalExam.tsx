@@ -3,6 +3,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
+import { API_URL } from '../../utils/api';
 
 interface CbtOption {
   id: number;
@@ -138,7 +139,7 @@ export default function CbtPortalExam() {
         await document.documentElement.requestFullscreen().catch(() => {});
       }
 
-      const res = await fetch('/cbt/portal/session/start', {
+      const res = await fetch(`${API_URL}/cbt/portal/session/start`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -238,7 +239,7 @@ export default function CbtPortalExam() {
     if (!attId || isFinished()) return;
 
     try {
-      const res = await fetch('/cbt/portal/session/heartbeat', {
+      const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -247,14 +248,20 @@ export default function CbtPortalExam() {
         }),
       });
 
-      const data = await res.json();
-      if (res.ok) {
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // ignore non-json
+      }
+
+      if (res.ok && data) {
         if (data.isLocked) {
           setIsLocked(true);
-          setLockReason(data.lockReason || 'Ujian terkunci karena pelanggaran keamanan.');
+          setLockReason((data.lockReason as string) || 'Ujian terkunci karena pelanggaran keamanan.');
         }
-        setViolationCount(data.violationCount || 0);
-        setMaxViolations(data.maxCheatViolations || 3);
+        setViolationCount((data.violationCount as number) || 0);
+        setMaxViolations((data.maxCheatViolations as number) || 3);
       }
     } catch {
       // Abaikan kendala jaringan sementara pada heartbeat
@@ -268,7 +275,7 @@ export default function CbtPortalExam() {
     if (!attId || !currAns) return;
 
     try {
-      await fetch('/cbt/portal/session/answer', {
+      await fetch(`${API_URL}/cbt/portal/session/answer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -387,21 +394,31 @@ export default function CbtPortalExam() {
     setShowFinishModal(false);
 
     try {
-      const res = await fetch('/cbt/portal/session/finish', {
+      const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ attemptId: attId }),
       });
 
-      const data = await res.json();
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal mengirimkan ujian.');
+        throw new Error(
+          (data?.error as string) ||
+            (data?.message as string) ||
+            `Gagal mengirimkan ujian (${res.status} ${res.statusText}).`,
+        );
       }
 
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
       setIsFinished(true);
-      setFinishResult(data);
+      setFinishResult(data as unknown as CbtFinishResult);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Terjadi kendala saat mengumpulkan ujian.');
     } finally {

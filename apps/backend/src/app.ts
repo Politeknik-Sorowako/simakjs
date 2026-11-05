@@ -213,12 +213,20 @@ export const app = new Elysia()
   )
   .use(
     cors({
-      origin: process.env.CORS_ORIGIN
-        ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
-        : ['http://localhost:8080', 'http://localhost:3000'],
+      origin: (request: Request) => {
+        const origin = request.headers.get('origin');
+        if (!origin) return true;
+        const allowed = process.env.CORS_ORIGIN
+          ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
+          : ['http://localhost:8080', 'http://localhost:3000', 'http://localhost:3001'];
+        if (allowed.includes(origin)) return true;
+        if (/^https?:\/\/([a-z0-9-]+\.)?localhost(:\d+)?$/.test(origin)) return true;
+        if (/^https?:\/\/([a-z0-9-]+\.)?politekniksorowako\.ac\.id(:\d+)?$/.test(origin)) return true;
+        return false;
+      },
       credentials: true,
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Background'],
-      exposeHeaders: ['X-Refresh-Token'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Background', 'X-CBT-Session-Token', 'x-cbt-session-token'],
+      exposeHeaders: ['X-Refresh-Token', 'Content-Disposition'],
     }),
   )
   .onError(({ code, error, set }) => {

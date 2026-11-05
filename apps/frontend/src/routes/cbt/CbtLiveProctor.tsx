@@ -2,6 +2,7 @@ import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { API_URL } from '../../utils/api';
 
 interface ProctorData {
   schedule: {
@@ -90,18 +91,24 @@ export default function CbtLiveProctor() {
   const fetchRoomData = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
       });
 
-      const resJson = await res.json();
-      if (!res.ok) {
-        throw new Error(resJson.error || 'Gagal mengambil data pengawasan ujian.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
       }
 
-      setData(resJson.data);
+      if (!res.ok) {
+        throw new Error((resJson?.error as string) || `Gagal mengambil data pengawasan ujian (${res.status}).`);
+      }
+
+      setData(resJson?.data as unknown as ProctorData);
       setError('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
@@ -134,7 +141,7 @@ export default function CbtLiveProctor() {
     setIsSubmittingAction(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor/unlock`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/unlock`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -159,7 +166,7 @@ export default function CbtLiveProctor() {
     setIsSubmittingAction(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor/extra-time`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/extra-time`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -172,8 +179,13 @@ export default function CbtLiveProctor() {
         }),
       });
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal menambahkan waktu.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal menambahkan waktu.');
 
       setExtraTimeAttemptId(null);
       await fetchRoomData();
@@ -193,7 +205,7 @@ export default function CbtLiveProctor() {
     setIsSubmittingAction(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor/force-submit`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -202,8 +214,13 @@ export default function CbtLiveProctor() {
         body: JSON.stringify({ attemptId, reason: 'Waktu ujian selesai / Instruksi pengawas' }),
       });
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal mengumpulkan ujian.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal mengumpulkan ujian.');
 
       await fetchRoomData();
     } catch (err: unknown) {
@@ -221,7 +238,7 @@ export default function CbtLiveProctor() {
     setIsSubmittingAction(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor/reset-attempt`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/reset-attempt`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -230,8 +247,13 @@ export default function CbtLiveProctor() {
         body: JSON.stringify({ attemptId, reason }),
       });
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal me-reset sesi.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal me-reset sesi.');
 
       await fetchRoomData();
     } catch (err: unknown) {
@@ -247,12 +269,17 @@ export default function CbtLiveProctor() {
     setLoadingLogs(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor/attempts/${attemptId}/cheat-logs`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/attempts/${attemptId}/cheat-logs`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const resJson = await res.json();
-      if (res.ok && resJson.data) {
-        setCheatLogs(resJson.data);
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (res.ok && resJson?.data) {
+        setCheatLogs(resJson.data as unknown as CheatLogItem[]);
       }
     } catch {
       setCheatLogs([]);
@@ -269,12 +296,17 @@ export default function CbtLiveProctor() {
 
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`/cbt/schedules/${scheduleId}/proctor/regenerate-token`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/regenerate-token`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal update token.');
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal update token.');
 
       await fetchRoomData();
     } catch (err: unknown) {

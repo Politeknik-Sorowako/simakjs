@@ -2,6 +2,7 @@ import { useNavigate } from '@solidjs/router';
 import { createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
+import { API_URL } from '../../utils/api';
 
 export default function CbtPortalLogin() {
   const navigate = useNavigate();
@@ -33,13 +34,21 @@ export default function CbtPortalLogin() {
     setErrorMessage('');
 
     try {
-      const res = await fetch('/auth/google/url?state=cbt');
-      const data = await res.json();
-      if (!res.ok || !data.url) {
-        throw new Error(data.error || 'Gagal memulai otorisasi Google SSO.');
+      const res = await fetch(`${API_URL}/auth/google/url?state=cbt`);
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-JSON response
+      }
+
+      if (!res.ok || !data?.url) {
+        throw new Error(
+          (data?.error as string) || `Gagal memulai otorisasi Google SSO (${res.status} ${res.statusText}).`,
+        );
       }
       // Redirect ke Google Accounts OAuth2
-      window.location.href = data.url;
+      window.location.href = data.url as string;
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Terjadi kendala saat menghubungi Google SSO.');
       setIsGoogleLoading(false);
@@ -87,20 +96,30 @@ export default function CbtPortalLogin() {
         payload.accessPin = accessPin().trim();
       }
 
-      const res = await fetch('/cbt/portal/auth/login', {
+      const res = await fetch(`${API_URL}/cbt/portal/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-JSON response
+      }
+
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal masuk ke ruang ujian.');
+        throw new Error(
+          (data?.error as string) ||
+            (data?.message as string) ||
+            `Gagal masuk ke ruang ujian (${res.status} ${res.statusText}).`,
+        );
       }
 
       // Simpan data sesi ke sessionStorage
       sessionStorage.setItem('cbt_session_data', JSON.stringify(data));
-      sessionStorage.setItem('cbt_session_token', data.sessionToken);
+      sessionStorage.setItem('cbt_session_token', data?.sessionToken as string);
 
       // Arahkan ke ruang ujian
       navigate('/cbt/exam');
