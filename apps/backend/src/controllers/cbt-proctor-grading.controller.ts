@@ -115,7 +115,7 @@ export class CbtProctorGradingController {
   }
 
   /**
-   * Kumpulkan ujian peserta secara paksa (Force Submit)
+   * Kumpulkan ujian peserta secara paksa (Force Submit - Per Peserta atau Serentak)
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   static async forceSubmit({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
@@ -127,7 +127,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      const attemptId = Number(body?.attemptId);
+      const attemptId = body?.attemptId !== undefined ? Number(body.attemptId) : undefined;
       const reason = body?.reason;
 
       const result = await CbtProctorService.forceSubmitAttempt(
@@ -142,6 +142,68 @@ export class CbtProctorGradingController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal mengumpulkan ujian peserta.' };
+    }
+  }
+
+  /**
+   * Menjeda ujian (Per Peserta atau Serentak Seluruh Peserta)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async pauseExam({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const attemptId = body?.attemptId !== undefined ? Number(body.attemptId) : undefined;
+      const reason = body?.reason;
+
+      const result = await CbtProctorService.pauseExam(
+        scheduleId,
+        attemptId,
+        user.id,
+        user.nama || user.email || 'Pengawas',
+        reason,
+      );
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menjeda ujian.' };
+    }
+  }
+
+  /**
+   * Melanjutkan ujian yang terjeda (Per Peserta atau Serentak Seluruh Peserta)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async resumeExam({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const attemptId = body?.attemptId !== undefined ? Number(body.attemptId) : undefined;
+      const reason = body?.reason;
+
+      const result = await CbtProctorService.resumeExam(
+        scheduleId,
+        attemptId,
+        user.id,
+        user.nama || user.email || 'Pengawas',
+        reason,
+      );
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal melanjutkan ujian.' };
     }
   }
 
@@ -200,10 +262,10 @@ export class CbtProctorGradingController {
   }
 
   /**
-   * Regenerate token ruangan baru
+   * Regenerate token ruangan baru (Otomatis atau Manual)
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
-  static async regenerateRoomToken({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+  static async regenerateRoomToken({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -212,11 +274,54 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      const result = await CbtProctorService.regenerateRoomToken(scheduleId);
+      const result = await CbtProctorService.regenerateRoomToken(scheduleId, body?.customToken);
       return result;
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memperbarui token ruangan.' };
+    }
+  }
+
+  /**
+   * Menambahkan peserta baru ke jadwal sesi ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async addParticipant({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.addParticipant(scheduleId, body);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menambahkan peserta.' };
+    }
+  }
+
+  /**
+   * Mengeluarkan / menghapus peserta dari jadwal sesi ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async removeParticipant({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const participantId = Number(params?.participantId);
+      const result = await CbtProctorService.removeParticipant(scheduleId, participantId);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengeluarkan peserta.' };
     }
   }
 

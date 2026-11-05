@@ -12,8 +12,31 @@ export const cbtAddExtraTimeSchema = t.Object({
 });
 
 export const cbtForceSubmitSchema = t.Object({
-  attemptId: t.Numeric(),
+  attemptId: t.Optional(t.Numeric()),
   reason: t.Optional(t.String()),
+});
+
+export const cbtPauseExamSchema = t.Object({
+  attemptId: t.Optional(t.Numeric()),
+  reason: t.Optional(t.String()),
+});
+
+export const cbtResumeExamSchema = t.Object({
+  attemptId: t.Optional(t.Numeric()),
+  reason: t.Optional(t.String()),
+});
+
+export const cbtRegenerateTokenSchema = t.Object({
+  customToken: t.Optional(t.String()),
+});
+
+export const cbtAddParticipantSchema = t.Object({
+  nomorPeserta: t.String({ minLength: 1 }),
+  namaLengkap: t.String({ minLength: 1 }),
+  participantType: t.Optional(t.Union([t.Literal('MAHASISWA'), t.Literal('PMB'), t.Literal('EXTERNAL')])),
+  email: t.Optional(t.String()),
+  instansiAtauProdi: t.Optional(t.String()),
+  mahasiswaId: t.Optional(t.Numeric()),
 });
 
 export const cbtResetAttemptSchema = t.Object({

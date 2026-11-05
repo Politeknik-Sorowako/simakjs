@@ -81,12 +81,30 @@ export default function CbtLiveProctor() {
   const [loadingLogs, setLoadingLogs] = createSignal(false);
 
   // Modal Tambah Waktu
+  const [showExtraTimeModal, setShowExtraTimeModal] = createSignal(false);
   const [extraTimeAttemptId, setExtraTimeAttemptId] = createSignal<number | null>(null);
   const [extraMinutes, setExtraMinutes] = createSignal(10);
   const [extraTimeReason, setExtraTimeReason] = createSignal('');
   const [isSubmittingAction, setIsSubmittingAction] = createSignal(false);
 
+  // Modal Ganti Token (Auto / Manual)
+  const [showTokenModal, setShowTokenModal] = createSignal(false);
+  const [tokenMode, setTokenMode] = createSignal<'auto' | 'manual'>('auto');
+  const [manualTokenInput, setManualTokenInput] = createSignal('');
+
+  // Modal Tambah Peserta
+  const [showAddParticipantModal, setShowAddParticipantModal] = createSignal(false);
+  const [newNomorPeserta, setNewNomorPeserta] = createSignal('');
+  const [newNamaPeserta, setNewNamaPeserta] = createSignal('');
+  const [newTipePeserta, setNewTipePeserta] = createSignal<'MAHASISWA' | 'PMB' | 'EXTERNAL'>('MAHASISWA');
+  const [newEmail, setNewEmail] = createSignal('');
+  const [newProdi, setNewProdi] = createSignal('');
+
+  // Real-time countdown clock
+  const [nowTime, setNowTime] = createSignal(Date.now());
+
   let pollTimer: number | undefined;
+  let secondTickTimer: number | undefined;
 
   const fetchRoomData = async () => {
     try {
@@ -121,6 +139,11 @@ export default function CbtLiveProctor() {
   onMount(() => {
     fetchRoomData();
 
+    // Detik realtime countdown
+    secondTickTimer = window.setInterval(() => {
+      setNowTime(Date.now());
+    }, 1000);
+
     // Auto-refresh interval setiap 6 detik
     pollTimer = window.setInterval(() => {
       if (autoRefresh()) {
@@ -131,6 +154,7 @@ export default function CbtLiveProctor() {
 
   onCleanup(() => {
     if (pollTimer) clearInterval(pollTimer);
+    if (secondTickTimer) clearInterval(secondTickTimer);
   });
 
   // Handler Buka Kunci Peserta
@@ -294,30 +318,240 @@ export default function CbtLiveProctor() {
     }
   };
 
-  // Handler Regenerate Room Token
-  const handleRegenerateToken = async () => {
-    if (!confirm('Perbarui Token Ruang Ujian? Peserta yang belum login harus menggunakan token baru.')) {
+  // Helper Hitung Sisa Waktu Detik per Peserta secara Real-Time
+  const getRemainingSeconds = (att: ProctorData['participants'][0]['attempt']) => {
+    if (!att || !att.expiresAt) return 0;
+    const exp = new Date(att.expiresAt).getTime();
+    return Math.max(0, Math.floor((exp - nowTime()) / 1000));
+  };
+
+  // Handler Buka Modal Ganti Token (Auto / Manual)
+  const handleOpenTokenModal = () => {
+    setTokenMode('auto');
+    setManualTokenInput(data()?.schedule.tokenRuang || '');
+    setShowTokenModal(true);
+  };
+
+  // Handler Simpan Token (Otomatis atau Manual)
+  const handleSaveRoomToken = async () => {
+    const customToken = tokenMode() === 'manual' ? manualTokenInput().trim().toUpperCase() : undefined;
+    if (tokenMode() === 'manual' && (!customToken || customToken.length < 4 || customToken.length > 10)) {
+      alert('Token manual harus terdiri dari 4 sampai 10 karakter.');
       return;
     }
 
+    setIsSubmittingAction(true);
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/regenerate-token`, {
         method: 'POST',
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ customToken }),
       });
-      let resJson: Record<string, unknown> | null = null;
-      try {
-        resJson = (await res.json()) as Record<string, unknown>;
-      } catch {
-        // non-json
-      }
-      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal update token.');
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal memperbarui token ruangan.');
+
+      alert(resJson.message || 'Token ruangan berhasil diperbarui!');
+      setShowTokenModal(false);
+      setManualTokenInput('');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memperbarui token');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  // Handler Jeda Ujian (Per Peserta atau Serentak)
+  const handlePauseExam = async (attemptId?: number, nama?: string) => {
+    const promptMsg = attemptId
+      ? `Jeda ujian untuk ${nama}? Layar peserta akan dikunci sementara.`
+      : 'PERINGATAN: Jeda ujian SERENTAK untuk seluruh peserta aktif? Layar seluruh peserta akan dikunci sementara.';
+
+    if (!confirm(promptMsg)) return;
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/pause`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          attemptId,
+          reason: attemptId ? `Dijeda oleh Pengawas untuk ${nama}` : 'Ujian dijeda serentak oleh Pengawas ruang',
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menjeda ujian.');
 
       await fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal update token');
+      alert(err instanceof Error ? err.message : 'Gagal menjeda ujian.');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  // Handler Lanjutkan Ujian (Per Peserta atau Serentak)
+  const handleResumeExam = async (attemptId?: number, nama?: string) => {
+    const promptMsg = attemptId
+      ? `Lanjutkan ujian untuk ${nama}? Peserta akan dapat kembali mengerjakan.`
+      : 'Lanjutkan kembali ujian SERENTAK untuk seluruh peserta yang terkunci / terjeda?';
+
+    if (!confirm(promptMsg)) return;
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/resume`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          attemptId,
+          reason: attemptId
+            ? `Dilanjutkan oleh Pengawas untuk ${nama}`
+            : 'Ujian dilanjutkan serentak oleh Pengawas ruang',
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal melanjutkan ujian.');
+
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal melanjutkan ujian.');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  // Handler Kumpulkan Serentak
+  const handleForceSubmitAll = async () => {
+    if (
+      !confirm(
+        'PERHATIAN KRITIS: Apakah Anda yakin ingin mengumpulkan & mengakhiri ujian SERENTAK untuk SELURUH peserta yang masih aktif? Jawaban akan langsung dikunci dan dinilai.',
+      )
+    ) {
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          reason: 'Ujian serentak diakhiri oleh Pengawas ruang',
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal mengakhiri ujian serentak.');
+
+      alert(resJson.message || 'Seluruh ujian aktif berhasil dikumpulkan.');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengakhiri ujian serentak');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  // Handler Tambah Peserta
+  const handleAddParticipant = async (e: Event) => {
+    e.preventDefault();
+    const nomor = newNomorPeserta().trim();
+    const nama = newNamaPeserta().trim();
+    if (!nomor || !nama) {
+      alert('NIM / Nomor peserta dan nama lengkap wajib diisi.');
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/participants`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          nomorPeserta: nomor,
+          namaLengkap: nama,
+          participantType: newTipePeserta(),
+          email: newEmail().trim() || undefined,
+          instansiAtauProdi: newProdi().trim() || undefined,
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menambahkan peserta.');
+
+      alert(resJson.message || 'Peserta berhasil didaftarkan ke sesi ujian.');
+      setShowAddParticipantModal(false);
+      setNewNomorPeserta('');
+      setNewNamaPeserta('');
+      setNewEmail('');
+      setNewProdi('');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mendaftarkan peserta');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  // Handler Keluarkan Peserta
+  const handleRemoveParticipant = async (participantId: number, nama: string) => {
+    if (
+      !confirm(
+        `Keluarkan peserta ${nama} dari jadwal sesi ujian ini? Seluruh data pengerjaan peserta ini akan dihapus.`,
+      )
+    ) {
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/participants/${participantId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal mengeluarkan peserta.');
+
+      alert(resJson.message || 'Peserta berhasil dikeluarkan.');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengeluarkan peserta');
+    } finally {
+      setIsSubmittingAction(false);
     }
   };
 
@@ -430,8 +664,8 @@ export default function CbtLiveProctor() {
                 <span>Batas Toleransi: {data()?.schedule.maxCheatViolations}x keluar</span>
                 <button
                   type="button"
-                  onClick={handleRegenerateToken}
-                  class="underline hover:text-white transition-colors"
+                  onClick={handleOpenTokenModal}
+                  class="underline hover:text-white transition-colors font-semibold"
                 >
                   Ganti Token
                 </button>
@@ -499,6 +733,7 @@ export default function CbtLiveProctor() {
                   onClick={() => {
                     setExtraTimeAttemptId(null);
                     setExtraMinutes(10);
+                    setShowExtraTimeModal(true);
                   }}
                   class="text-blue-600 font-semibold hover:underline"
                 >
@@ -570,8 +805,57 @@ export default function CbtLiveProctor() {
                 </button>
               </div>
 
+              {/* Kontrol Tambah & Serentak */}
+              <div class="flex items-center gap-2 flex-wrap">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setShowAddParticipantModal(true)}
+                  class="rounded-full text-xs font-semibold flex items-center gap-1 border-blue-200 text-blue-700 bg-blue-50/60 hover:bg-blue-100"
+                >
+                  <span>+</span>
+                  <span>Tambah Peserta</span>
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handlePauseExam()}
+                  disabled={isSubmittingAction()}
+                  class="rounded-full text-xs font-semibold flex items-center gap-1 text-amber-700 border-amber-200 bg-amber-50/50 hover:bg-amber-100"
+                  title="Jeda pengerjaan seluruh peserta aktif serentak"
+                >
+                  <span>⏸️</span>
+                  <span>Jeda Serentak</span>
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleResumeExam()}
+                  disabled={isSubmittingAction()}
+                  class="rounded-full text-xs font-semibold flex items-center gap-1 text-emerald-700 border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100"
+                  title="Lanjutkan pengerjaan seluruh peserta yang terkunci/terjeda"
+                >
+                  <span>▶️</span>
+                  <span>Lanjutkan Semua</span>
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleForceSubmitAll()}
+                  disabled={isSubmittingAction()}
+                  class="rounded-full text-xs font-semibold flex items-center gap-1 text-rose-700 border-rose-200 bg-rose-50/50 hover:bg-rose-100"
+                  title="Kumpulkan & selesaikan ujian serentak untuk seluruh peserta aktif"
+                >
+                  <span>🛑</span>
+                  <span>Kumpulkan Semua</span>
+                </Button>
+              </div>
+
               {/* Pencarian Peserta */}
-              <div class="relative w-full md:w-72">
+              <div class="relative w-full md:w-64">
                 <input
                   type="text"
                   placeholder="Cari nama / NIM peserta..."
@@ -650,8 +934,21 @@ export default function CbtLiveProctor() {
                                   </Show>
                                 </div>
                                 <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
-                                  <span class="text-xs font-mono font-medium text-slate-600">
-                                    Sisa: {formatTimer(att?.remainingSeconds || 0)}
+                                  <span
+                                    class={`text-xs font-mono font-medium flex items-center gap-1 ${
+                                      getRemainingSeconds(att) <= 180
+                                        ? 'text-rose-600 font-bold animate-pulse'
+                                        : getRemainingSeconds(att) <= 600
+                                          ? 'text-amber-600 font-semibold'
+                                          : 'text-slate-600'
+                                    }`}
+                                  >
+                                    <span>⏱️</span>
+                                    <span>
+                                      {getRemainingSeconds(att) <= 0
+                                        ? 'Waktu Habis'
+                                        : `Sisa: ${formatTimer(getRemainingSeconds(att))}`}
+                                    </span>
                                   </span>
                                 </Show>
                               </div>
@@ -706,17 +1003,44 @@ export default function CbtLiveProctor() {
                           </td>
 
                           <td class="py-3.5 px-4 text-right">
-                            <Show when={att}>
-                              <div class="inline-flex items-center gap-1.5">
-                                {/* Tombol Buka Kunci (Jika Locked) */}
+                            <div class="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                              {/* Peserta Belum Mulai: Tombol Keluarkan */}
+                              <Show when={!att}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveParticipant(p.participantId, p.namaLengkap)}
+                                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition"
+                                  title="Keluarkan peserta dari sesi ujian"
+                                >
+                                  ✕ Keluarkan
+                                </button>
+                              </Show>
+
+                              <Show when={att}>
+                                {/* Tombol Jeda (Jika In Progress) */}
+                                <Show when={att?.status === 'IN_PROGRESS'}>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => att && handlePauseExam(att.id, p.namaLengkap)}
+                                    disabled={isSubmittingAction()}
+                                    class="rounded-full text-xs px-2.5 text-amber-700 border-amber-200 hover:bg-amber-50"
+                                    title="Jeda ujian peserta ini"
+                                  >
+                                    ⏸️ Jeda
+                                  </Button>
+                                </Show>
+
+                                {/* Tombol Buka Kunci / Lanjutkan (Jika Locked) */}
                                 <Show when={att?.status === 'LOCKED'}>
                                   <Button
                                     size="sm"
-                                    onClick={() => att && handleUnlock(att.id, p.namaLengkap)}
+                                    onClick={() => att && handleResumeExam(att.id, p.namaLengkap)}
                                     disabled={isSubmittingAction()}
-                                    class="bg-amber-600 hover:bg-amber-700 text-white rounded-full text-xs px-3"
+                                    class="bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs px-3"
+                                    title="Lanjutkan ujian peserta"
                                   >
-                                    🔓 Buka Kunci
+                                    ▶️ Lanjutkan
                                   </Button>
                                 </Show>
 
@@ -725,7 +1049,12 @@ export default function CbtLiveProctor() {
                                   <Button
                                     size="sm"
                                     variant="secondary"
-                                    onClick={() => att && setExtraTimeAttemptId(att.id)}
+                                    onClick={() => {
+                                      if (att) {
+                                        setExtraTimeAttemptId(att.id);
+                                        setShowExtraTimeModal(true);
+                                      }
+                                    }}
                                     class="rounded-full text-xs px-2.5"
                                   >
                                     + Waktu
@@ -748,12 +1077,12 @@ export default function CbtLiveProctor() {
                                   type="button"
                                   onClick={() => att && handleResetAttempt(att.id, p.namaLengkap)}
                                   class="text-xs text-slate-400 hover:text-slate-600 p-1"
-                                  title="Reset sesi ujian peserta"
+                                  title="Reset sesi ujian peserta (mulai dari awal)"
                                 >
                                   🔄
                                 </button>
-                              </div>
-                            </Show>
+                              </Show>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -766,15 +1095,11 @@ export default function CbtLiveProctor() {
         </Show>
 
         {/* Modal Tambah Waktu Ujian */}
-        <Show
-          when={
-            extraTimeAttemptId() !== null || (data() && extraTimeAttemptId() === null && extraMinutes() > 0 && false)
-          }
-        >
+        <Show when={showExtraTimeModal()}>
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
             <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4">
               <h3 class="text-lg font-bold text-slate-900">
-                {extraTimeAttemptId() ? 'Tambah Waktu Peserta' : 'Tambah Waktu Masal Seluruh Peserta'}
+                {extraTimeAttemptId() ? 'Tambah Waktu Peserta' : 'Tambah Waktu Serentak Seluruh Peserta'}
               </h3>
               <p class="text-xs text-slate-500">
                 Waktu pengerjaan akan diperpanjang secara otomatis di server dan layar peserta.
@@ -811,20 +1136,205 @@ export default function CbtLiveProctor() {
               <div class="flex justify-end gap-2 pt-2">
                 <Button
                   variant="secondary"
-                  onClick={() => setExtraTimeAttemptId(null)}
+                  onClick={() => setShowExtraTimeModal(false)}
                   disabled={isSubmittingAction()}
                   class="rounded-full text-xs"
                 >
                   Batal
                 </Button>
                 <Button
-                  onClick={handleAddExtraTime}
+                  onClick={async () => {
+                    await handleAddExtraTime();
+                    setShowExtraTimeModal(false);
+                  }}
                   disabled={isSubmittingAction()}
                   class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white"
                 >
                   {isSubmittingAction() ? 'Menyimpan...' : 'Terapkan Tambah Waktu'}
                 </Button>
               </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* Modal Ganti Token Ruang Ujian */}
+        <Show when={showTokenModal()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
+            <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span>🔑</span> Perbarui Token Ruang Ujian
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowTokenModal(false)}
+                  class="text-slate-400 hover:text-slate-600 p-1 text-sm font-semibold"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="space-y-3 text-xs">
+                <label class="block font-semibold text-slate-700">Metode Pembaruan Token:</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTokenMode('auto')}
+                    class={`p-3 rounded-2xl border text-left transition ${
+                      tokenMode() === 'auto'
+                        ? 'border-blue-600 bg-blue-50/50 text-blue-800 font-bold'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    🎲 Acak Otomatis
+                    <span class="block text-[10px] font-normal text-slate-500 mt-0.5">
+                      Generate 6 karakter alfanumerik
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTokenMode('manual')}
+                    class={`p-3 rounded-2xl border text-left transition ${
+                      tokenMode() === 'manual'
+                        ? 'border-blue-600 bg-blue-50/50 text-blue-800 font-bold'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    ✍️ Ketik Manual
+                    <span class="block text-[10px] font-normal text-slate-500 mt-0.5">Tentukan kode token sendiri</span>
+                  </button>
+                </div>
+
+                <Show when={tokenMode() === 'manual'}>
+                  <div class="pt-2">
+                    <label class="block font-semibold text-slate-700 mb-1">Kode Token Kustom (4 - 10 Karakter):</label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: UTS2026 atau POLTEK"
+                      value={manualTokenInput()}
+                      onInput={(e) => setManualTokenInput(e.currentTarget.value.toUpperCase())}
+                      class="w-full px-3.5 py-2.5 text-sm font-mono font-bold uppercase tracking-wider bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      maxLength={10}
+                    />
+                    <span class="text-[11px] text-slate-400 mt-1 block">
+                      Hanya huruf kapital, angka, strip (-), dan garis bawah (_).
+                    </span>
+                  </div>
+                </Show>
+              </div>
+
+              <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <Button variant="secondary" onClick={() => setShowTokenModal(false)} class="rounded-full text-xs">
+                  Batal
+                </Button>
+                <Button
+                  onClick={handleSaveRoomToken}
+                  disabled={isSubmittingAction()}
+                  class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                >
+                  {isSubmittingAction() ? 'Menyimpan...' : 'Simpan Token Baru'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* Modal Tambah Peserta */}
+        <Show when={showAddParticipantModal()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
+            <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span>👤</span> Tambah Peserta ke Sesi Ujian
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowAddParticipantModal(false)}
+                  class="text-slate-400 hover:text-slate-600 p-1 text-sm font-semibold"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleAddParticipant} class="space-y-3 text-xs">
+                <div>
+                  <label class="block font-semibold text-slate-700 mb-1">NIM / Nomor Peserta:</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: 2101002 atau PMB-2026-09"
+                    value={newNomorPeserta()}
+                    onInput={(e) => setNewNomorPeserta(e.currentTarget.value)}
+                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-blue-500/20"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-slate-700 mb-1">Nama Lengkap Peserta:</label>
+                  <input
+                    type="text"
+                    placeholder="Nama mahasiswa atau peserta seleksi"
+                    value={newNamaPeserta()}
+                    onInput={(e) => setNewNamaPeserta(e.currentTarget.value)}
+                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-slate-700 mb-1">Tipe Peserta:</label>
+                  <select
+                    value={newTipePeserta()}
+                    onChange={(e) => setNewTipePeserta(e.currentTarget.value as 'MAHASISWA' | 'PMB' | 'EXTERNAL')}
+                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                  >
+                    <option value="MAHASISWA">Mahasiswa (Akademik SIMAK)</option>
+                    <option value="PMB">Calon Mahasiswa (PMB)</option>
+                    <option value="EXTERNAL">Peserta Eksternal / Pelatihan</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-slate-700 mb-1">Email (Opsional):</label>
+                  <input
+                    type="email"
+                    placeholder="nama@politekniksorowako.ac.id"
+                    value={newEmail()}
+                    onInput={(e) => setNewEmail(e.currentTarget.value)}
+                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-slate-700 mb-1">Program Studi / Instansi (Opsional):</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: D3 Teknik Perawatan Mesin"
+                    value={newProdi()}
+                    onInput={(e) => setNewProdi(e.currentTarget.value)}
+                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setShowAddParticipantModal(false)}
+                    class="rounded-full text-xs"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isSubmittingAction()}
+                    class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  >
+                    {isSubmittingAction() ? 'Mendaftarkan...' : 'Daftarkan Peserta'}
+                  </Button>
+                </div>
+              </form>
             </div>
           </div>
         </Show>

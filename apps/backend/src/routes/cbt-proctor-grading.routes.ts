@@ -3,9 +3,13 @@ import { CbtProctorGradingController } from '../controllers/cbt-proctor-grading.
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   cbtAddExtraTimeSchema,
+  cbtAddParticipantSchema,
   cbtForceSubmitSchema,
   cbtGradeEssaySchema,
+  cbtPauseExamSchema,
+  cbtRegenerateTokenSchema,
   cbtResetAttemptSchema,
+  cbtResumeExamSchema,
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
   cbtUpdateScheduleSettingsSchema,
@@ -27,6 +31,12 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .post('/schedules/:scheduleId/proctor/extra-time', CbtProctorGradingController.addExtraTime, {
     body: cbtAddExtraTimeSchema,
   })
+  .post('/schedules/:scheduleId/proctor/pause', CbtProctorGradingController.pauseExam, {
+    body: cbtPauseExamSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/resume', CbtProctorGradingController.resumeExam, {
+    body: cbtResumeExamSchema,
+  })
   .post('/schedules/:scheduleId/proctor/force-submit', CbtProctorGradingController.forceSubmit, {
     body: cbtForceSubmitSchema,
   })
@@ -34,7 +44,13 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtResetAttemptSchema,
   })
   .get('/schedules/:scheduleId/proctor/attempts/:attemptId/cheat-logs', CbtProctorGradingController.getCheatLogs)
-  .post('/schedules/:scheduleId/proctor/regenerate-token', CbtProctorGradingController.regenerateRoomToken)
+  .post('/schedules/:scheduleId/proctor/regenerate-token', CbtProctorGradingController.regenerateRoomToken, {
+    body: cbtRegenerateTokenSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/participants', CbtProctorGradingController.addParticipant, {
+    body: cbtAddParticipantSchema,
+  })
+  .delete('/schedules/:scheduleId/proctor/participants/:participantId', CbtProctorGradingController.removeParticipant)
 
   // 2. Grading & Essay Assessment
   .get('/schedules/:scheduleId/grading', CbtProctorGradingController.getGradingOverview)
