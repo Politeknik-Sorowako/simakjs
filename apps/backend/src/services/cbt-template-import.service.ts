@@ -44,70 +44,69 @@ export class CbtTemplateImportService {
    */
   static async generateMarkdownZipTemplate(): Promise<Uint8Array> {
     const zip = new JSZip();
-    const readme = `# PANDUAN PENGISIAN TEMPLATE SOAL CBT (MARKDOWN)
+    const readme = `# PANDUAN PENGISIAN TEMPLATE SOAL CBT (FLEKSIBEL & DINAMIS)
 
-1. Format setiap butir soal diawali dengan tanda '---' pemisah.
-2. Setiap butir soal wajib memuat atribut:
-   - Tipe: SINGLE_CHOICE / WEIGHTED_CHOICE / MULTIPLE_CHOICE / TRUE_FALSE / SHORT_ANSWER / ESSAY
-   - Kesulitan: MUDAH / SEDANG / SULIT
-   - Bobot: angka desimal (contoh: 2.0)
-   - SubCPMK: opsional (contoh: SUB-CPMK-1)
-3. Gambar lokal dapat dimasukkan ke folder 'images/' dan dirujuk seperti:
-   ![Rangkaian Pneumatik](./images/contoh-rangkaian.png)
-4. Rumus matematika didukung dengan format KaTeX: $E = mc^2$ atau $$\\int_0^1 f(x)dx$$
+Anda dapat menulis soal dalam format naskah bernomor bebas yang alami, tanpa harus membuat tabel kaku.
+Definisi tipe soal, tingkat kesulitan, bobot, dan pembahasan bersifat OPSIONAL.
+Secara DEFAULT:
+- Tipe soal adalah SINGLE_CHOICE (Pilihan Ganda biasa).
+- Tingkat kesulitan adalah SEDANG.
+- Bobot adalah 1.0.
+
+CONTOH FORMAT SOAL FLEKSIBEL:
+
+1. Perhatikan diagram berikut. Satuan SI untuk daya listrik adalah:
+   a. Watt
+   b. Joule
+   c. Volt
+   d. Ampere
+
+#SINGLE_CHOICE
+#Kunci: A
+#Pembahasan: Daya listrik P = V x I dinyatakan dalam Watt.
+#Opsi: SEDANG, BOBOT=2.5
+
+2. Berapakah hasil dari 15 x 4?
+   a. 45
+   b. 50
+   c. 60
+   d. 70
+
+#Kunci: C
+
+3. Jelaskan prinsip kerja motor induksi 3 fasa!
+#ESSAY
+#Bobot: 10
+#Pembahasan: Rubrik: Penjelasan medan putar (40%), konstruksi rotor (30%), slip (30%).
 `;
-    const contohMd = `---
-NO: 1
-TIPE: SINGLE_CHOICE
-KESULITAN: SEDANG
-BOBOT: 2.5
-SUBCPMK: SUB-CPMK-1
-PERTANYAAN:
-Perhatikan skema kerja katup pneumatik di bawah ini:
-![Skema Katup](./images/katup-3-2.png)
-Berapakah jumlah lubang (*port*) dan posisi kerja pada katup tersebut?
+    const contohMd = `1. Perhatikan diagram berikut. Satuan SI untuk daya listrik adalah:
+   a. Watt
+   b. Joule
+   c. Volt
+   d. Ampere
 
-OPSI_A: 3 lubang dan 2 posisi kerja
-OPSI_B: 2 lubang dan 3 posisi kerja
-OPSI_C: 4 lubang dan 2 posisi kerja
-OPSI_D: 5 lubang dan 3 posisi kerja
-OPSI_E: 1 lubang dan 1 posisi kerja
-KUNCI: A
-PEMBAHASAN: Katup 3/2 memiliki 3 port kerja dan 2 ruang perpindahan posisi.
+#SINGLE_CHOICE
+#Kunci: A
+#Pembahasan: Daya listrik P = V x I dinyatakan dalam Watt.
+#Opsi: SEDANG, BOBOT=2.5
 
----
-NO: 2
-TIPE: WEIGHTED_CHOICE
-KESULITAN: MUDAH
-BOBOT: 5.0
-PERTANYAAN:
-Ketika Anda mendapati rekan satu tim kerja laboratorium mengabaikan prosedur K3 (tidak memakai kacamata pelindung saat menggerinda), tindakan yang Anda ambil adalah:
+2. Respon cepat keselamatan kerja laboratorium:
+   a. Langsung menegur saat itu juga
+   b. Melaporkan ke instruktur setelah praktikum
+   c. Membiarkan saja
+#WEIGHTED_CHOICE
+#Bobot_Opsi: A:5, B:3, C:1
+#Opsi: MUDAH, BOBOT=5.0
 
-OPSI_A: Langsung menegur dan mengingatkan bahaya gerinda saat itu juga serta meminjamkan kacamata cadangan.
-OPSI_B: Melaporkan ke instruktur lab setelah jam praktikum selesai.
-OPSI_C: Membiarkan saja karena itu tanggung jawab masing-masing.
-OPSI_D: Menyindir rekan tersebut agar sadar sendiri.
-OPSI_E: Menjauhi area kerja rekan tersebut agar tidak terkena percikan api.
-BOBOT_OPSI: A:5, B:4, C:1, D:2, E:3
-PEMBAHASAN: Penilaian respon proaktif K3 dan keselamatan kerja workshop.
+3. Berapakah nilai hambatan pengganti jika dua resistor 10 ohm dipasang paralel?
+#SHORT_ANSWER
+#Kunci: 5, 5 ohm
+#Bobot: 2.0
 
----
-NO: 3
-TIPE: SHORT_ANSWER
-KESULITAN: SEDANG
-BOBOT: 2.0
-PERTANYAAN:
-Berapa nilai hambatan pengganti total ($R_{total}$) jika dua resistor bernilai $10\\,\\Omega$ dan $10\\,\\Omega$ dihubungkan secara paralel?
-KUNCI_ISIAN: 5, 5 ohm, 5.0
-
----
-NO: 4
-TIPE: ESSAY
-KESULITAN: SULIT
-BOBOT: 10.0
-PERTANYAAN:
-Jelaskan prinsip kerja sistem hidrolik pascal dan analisis faktor penyebab penurunan tekanan kerja (*pressure drop*) pada sirkuit fluida industri!
-PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocoran (40%), Rekomendasi Pemeliharaan (30%).
+4. Jelaskan prinsip kerja sistem hidrolik pascal dan analisis faktor penyebab penurunan tekanan kerja!
+#ESSAY
+#Bobot: 10.0
+#Pembahasan: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocoran (40%), Rekomendasi Pemeliharaan (30%).
 `;
     // 1x1 transparent PNG dummy for sample
     const samplePng = new Uint8Array([
@@ -168,21 +167,32 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
     <w:p><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>TEMPLATE SOAL SIMAK CBT - POLITEKNIK SOROWAKO</w:t></w:r></w:p>
-    <w:p><w:r><w:t>Petunjuk: Isi tabel di bawah ini. Anda dapat menyisipkan gambar/screenshot langsung ke dalam baris pertanyaan atau opsi jawaban.</w:t></w:r></w:p>
-    
-    <w:tbl>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>NO</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>TIPE</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>SINGLE_CHOICE</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>KESULITAN</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>SEDANG</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>BOBOT</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>2.5</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>PERTANYAAN</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Perhatikan diagram berikut. Satuan SI untuk daya listrik adalah:</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>OPSI_A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Watt</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>OPSI_B</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Joule</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>OPSI_C</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Volt</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>OPSI_D</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Ampere</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>KUNCI</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc></w:tr>
-      <w:tr><w:tc><w:p><w:r><w:b/><w:t>PEMBAHASAN</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Daya listrik P = V x I dinyatakan dalam Watt.</w:t></w:r></w:p></w:tc></w:tr>
-    </w:tbl>
+    <w:p><w:r><w:t>Petunjuk: Anda dapat mengetik soal langsung dalam format naskah bebas bernomor tanpa perlu membuat tabel. Anda juga dapat menyisipkan/paste gambar langsung ke dalam dokumen Word.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Catatan: Secara default, tipe soal adalah Pilihan Ganda (SINGLE_CHOICE), bobot 1.0, dan kesulitan SEDANG. Definisi tipe, bobot, kesulitan, dan pembahasan bersifat opsional.</w:t></w:r></w:p>
+    <w:p/>
+    <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>1. Perhatikan diagram berikut. Satuan SI untuk daya listrik adalah:</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   a. Watt</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   b. Joule</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   c. Volt</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   d. Ampere</w:t></w:r></w:p>
+    <w:p/>
+    <w:p><w:r><w:t>#SINGLE_CHOICE</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#Kunci: A</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#Pembahasan: Daya listrik P = V x I dinyatakan dalam Watt.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#Opsi: SEDANG, BOBOT=2.5</w:t></w:r></w:p>
+    <w:p/>
+    <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>2. Berapakah hasil dari perkalian 15 x 4?</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   a. 45</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   b. 50</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   c. 60</w:t></w:r></w:p>
+    <w:p><w:r><w:t>   d. 70</w:t></w:r></w:p>
+    <w:p/>
+    <w:p><w:r><w:t>#Kunci: C</w:t></w:r></w:p>
+    <w:p/>
+    <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>3. Jelaskan prinsip kerja motor listrik 3 fasa!</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#ESSAY</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#Bobot: 10</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#Pembahasan: Rubrik: Penjelasan medan putar (40%), konstruksi rotor/stator (30%), slip (30%).</w:t></w:r></w:p>
   </w:body>
 </w:document>`;
 
@@ -245,13 +255,28 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
   }
 
   /**
-   * Parser string Markdown
+   * Parser string Markdown (mendukung format blok '---' maupun format naskah bebas bernomor)
    */
   static parseMarkdownString(content: string, mediaExtractedCount = 0): ParseResult {
-    const rawBlocks = content
+    const normalized = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+    // Jika tidak menggunakan pemisah blok '---' atau memuat pola nomor naskah bebas (1. ... a. ...),
+    // gunakan parser naskah fleksibel.
+    if (!normalized.includes('\n---') && !normalized.startsWith('---')) {
+      return this.parseFlexibleNumberedText(normalized, mediaExtractedCount);
+    }
+
+    const rawBlocks = normalized
       .split(/\n---+\n/)
       .map((b) => b.trim())
       .filter(Boolean);
+
+    // Cek apakah blok-blok ini format key-value lama atau naskah fleksibel per blok
+    const isClassicFormat = rawBlocks.some((b) => /^(?:NO|PERTANYAAN|TIPE):/m.test(b));
+    if (!isClassicFormat) {
+      return this.parseFlexibleNumberedText(normalized.replace(/\n---+\n/g, '\n\n'), mediaExtractedCount);
+    }
+
     const questions: ParsedQuestionItem[] = [];
     const globalErrors: string[] = [];
 
@@ -317,7 +342,6 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
           } else if (currentSection === 'PERTANYAAN') {
             item.pertanyaanMarkdown = val ? `${val}\n` : '';
           } else if (currentSection === 'KUNCI') {
-            // Ditangani setelah seluruh baris terbaca
             optionMap.set('__KUNCI__', val);
           } else if (currentSection === 'KUNCI_ISIAN') {
             item.kunciIsianSingkat = val
@@ -325,7 +349,6 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
               .map((s) => s.trim())
               .filter(Boolean);
           } else if (currentSection === 'BOBOT_OPSI') {
-            // misal A:5, B:4, C:3
             for (const part of val.split(',')) {
               const [lbl, sc] = part.split(':').map((s) => s.trim());
               if (lbl && sc) bobotOpsiMap.set(lbl.toUpperCase(), Number.parseFloat(sc) || 0);
@@ -338,7 +361,6 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
           const label = headerMatch[1].replace('OPSI_', '');
           optionMap.set(label, headerMatch[2].trim());
         } else {
-          // Lanjutan teks multiline
           if (currentSection === 'PERTANYAAN') {
             item.pertanyaanMarkdown += `${line}\n`;
           } else if (currentSection.startsWith('OPSI_')) {
@@ -356,7 +378,6 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
         item.pedomanPenskoranMarkdown = item.pedomanPenskoranMarkdown.trim();
       }
 
-      // Bangun Opsi Jawaban
       const kunciRaw = optionMap.get('__KUNCI__') || '';
       const kunciSet = new Set(kunciRaw.split(',').map((k) => k.trim().toUpperCase()));
 
@@ -367,6 +388,261 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
             teksMarkdown: optionMap.get(label) || '',
             isCorrect: kunciSet.has(label),
             scoreWeight: bobotOpsiMap.get(label) || (kunciSet.has(label) ? item.bobot : 0),
+          });
+        }
+      }
+
+      if (!item.pertanyaanMarkdown) {
+        item.errors?.push('Pertanyaan tidak boleh kosong.');
+      }
+      if (['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE'].includes(item.tipeSoal) && item.opsi.length < 2) {
+        item.errors?.push('Pilihan ganda minimal memiliki 2 opsi jawaban.');
+      }
+      if (item.tipeSoal === 'SINGLE_CHOICE' && !item.opsi.some((o) => o.isCorrect)) {
+        item.errors?.push('Kunci jawaban pilihan ganda belum ditentukan.');
+      }
+
+      questions.push(item);
+    }
+
+    const validSoal = questions.filter((q) => (q.errors?.length || 0) === 0).length;
+
+    return {
+      success: validSoal > 0,
+      totalSoal: questions.length,
+      validSoal,
+      invalidSoal: questions.length - validSoal,
+      questions,
+      mediaExtractedCount,
+      errors: globalErrors,
+    };
+  }
+
+  /**
+   * Parser naskah fleksibel & dinamis bernomor (rekomendasi natural tanpa tabel kaku)
+   * Mendukung format:
+   * 1. Pertanyaan ...
+   *    a. Opsi 1
+   *    b. Opsi 2
+   * #SINGLE_CHOICE (opsional, default: SINGLE_CHOICE)
+   * #Kunci: A
+   * #Pembahasan: ... (opsional)
+   * #Opsi: SEDANG, BOBOT=2.5 (opsional)
+   */
+  static parseFlexibleNumberedText(text: string, mediaExtractedCount = 0): ParseResult {
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const questions: ParsedQuestionItem[] = [];
+
+    // Deteksi awal setiap butir soal: nomor diikuti titik atau kurung tutup, misal '1.' atau '1)'
+    const questionStartRegex = /(?:^|\n)\s*(?:NO\.?\s*|SOAL\s+)?(\d+)[\.\)]\s+/gi;
+    const matches: Array<{ no: number; index: number; length: number }> = [];
+
+    let match: RegExpExecArray | null;
+    while ((match = questionStartRegex.exec(normalized)) !== null) {
+      matches.push({
+        no: Number.parseInt(match[1], 10),
+        index: match.index,
+        length: match[0].length,
+      });
+    }
+
+    const chunks: Array<{ no: number; content: string }> = [];
+
+    if (matches.length > 0) {
+      for (let i = 0; i < matches.length; i++) {
+        const current = matches[i];
+        const nextIndex = i + 1 < matches.length ? matches[i + 1].index : normalized.length;
+        const rawChunk = normalized.substring(current.index, nextIndex).trim();
+        chunks.push({
+          no: current.no,
+          content: rawChunk,
+        });
+      }
+    } else {
+      // Jika tidak ada nomor terdeteksi sama sekali, anggap seluruh isi sebagai 1 butir soal jika ada teks
+      if (normalized.trim()) {
+        chunks.push({ no: 1, content: normalized.trim() });
+      }
+    }
+
+    for (let i = 0; i < chunks.length; i++) {
+      const { no, content } = chunks[i];
+      const lines = content.split('\n');
+
+      const item: ParsedQuestionItem = {
+        no: no || i + 1,
+        tipeSoal: 'SINGLE_CHOICE', // Default: SINGLE_CHOICE
+        tingkatKesulitan: 'SEDANG', // Default: SEDANG
+        bobot: 1.0, // Default: 1.0
+        pertanyaanMarkdown: '',
+        opsi: [],
+        errors: [],
+      };
+
+      let currentSection: 'PERTANYAAN' | 'OPSI' | 'PEMBAHASAN' | 'TAG' = 'PERTANYAAN';
+      let currentOptionLabel = '';
+      const optionMap = new Map<string, string>();
+      const bobotOpsiMap = new Map<string, number>();
+      let kunciRaw = '';
+
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        const rawLine = lines[lineIdx];
+        const trimmed = rawLine.trim();
+        if (!trimmed) continue;
+
+        // Pada baris pertama butir soal, buang prefix penomoran (mis. '1. ')
+        let effectiveLine = trimmed;
+        if (lineIdx === 0) {
+          effectiveLine = trimmed.replace(/^(?:NO\.?\s*|SOAL\s+)?\d+[\.\)]\s*/i, '').trim();
+        }
+
+        // 1. Cek Tag Tipe Tunggal (mis. '#SINGLE_CHOICE' atau '#ESSAY')
+        const typeBareMatch = /^#?(SINGLE_CHOICE|WEIGHTED_CHOICE|MULTIPLE_CHOICE|TRUE_FALSE|SHORT_ANSWER|ESSAY)$/i.exec(
+          effectiveLine,
+        );
+        if (typeBareMatch) {
+          item.tipeSoal = typeBareMatch[1].toUpperCase() as ParsedQuestionItem['tipeSoal'];
+          currentSection = 'TAG';
+          continue;
+        }
+
+        // 2. Cek Tag Metadata (mis. '#Kunci: A', '#Pembahasan: ...', '#Opsi: SEDANG, BOBOT=2.5')
+        const tagMatch = /^#?([A-Za-z_]+)\s*[:=]\s*(.*)$/.exec(effectiveLine);
+        if (tagMatch) {
+          const key = tagMatch[1].toUpperCase();
+          const val = tagMatch[2].trim();
+
+          if (key === 'TIPE') {
+            const t = val.toUpperCase();
+            if (
+              ['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE', 'SHORT_ANSWER', 'ESSAY'].includes(t)
+            ) {
+              item.tipeSoal = t as ParsedQuestionItem['tipeSoal'];
+            }
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (['KUNCI', 'KUNCI_ISIAN', 'ANSWER'].includes(key)) {
+            kunciRaw = val;
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (['PEMBAHASAN', 'RUBRIK', 'EXPLANATION'].includes(key)) {
+            item.pedomanPenskoranMarkdown = val ? `${val}\n` : '';
+            currentSection = 'PEMBAHASAN';
+            continue;
+          }
+
+          if (key === 'OPSI') {
+            // Format '#Opsi: SEDANG, BOBOT=2.5'
+            const diffMatch = /\b(MUDAH|SEDANG|SULIT)\b/i.exec(val);
+            if (diffMatch) {
+              item.tingkatKesulitan = diffMatch[1].toUpperCase() as ParsedQuestionItem['tingkatKesulitan'];
+            }
+            const bobotMatch = /\bBOBOT\s*[:=]\s*(\d+(?:\.\d+)?)/i.exec(val);
+            if (bobotMatch) {
+              item.bobot = Number.parseFloat(bobotMatch[1]) || 1.0;
+            }
+            // Parse bobot per opsi jika ada di dalam tag Opsi
+            for (const part of val.split(',')) {
+              const [lbl, sc] = part.split(':').map((s) => s.trim());
+              if (lbl && sc && /^[A-E]$/i.test(lbl)) {
+                bobotOpsiMap.set(lbl.toUpperCase(), Number.parseFloat(sc) || 0);
+              }
+            }
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (key === 'BOBOT') {
+            item.bobot = Number.parseFloat(val) || 1.0;
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (key === 'KESULITAN') {
+            const d = val.toUpperCase();
+            if (['MUDAH', 'SEDANG', 'SULIT'].includes(d)) {
+              item.tingkatKesulitan = d as ParsedQuestionItem['tingkatKesulitan'];
+            }
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (key === 'BOBOT_OPSI') {
+            for (const part of val.split(',')) {
+              const [lbl, sc] = part.split(':').map((s) => s.trim());
+              if (lbl && sc) {
+                bobotOpsiMap.set(lbl.toUpperCase(), Number.parseFloat(sc) || 0);
+              }
+            }
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (['SUBCPMK', 'SUB_CPMK'].includes(key)) {
+            item.subCpmk = val;
+            currentSection = 'TAG';
+            continue;
+          }
+
+          if (key === 'TOPIK') {
+            item.topik = val;
+            currentSection = 'TAG';
+            continue;
+          }
+        }
+
+        // 3. Cek Awal Opsi Jawaban: 'a.', 'b.', 'A.', 'B.', 'a)', 'B)'
+        const optionMatch = /^\s*([a-eA-E])[\.\)]\s*(.*)$/.exec(effectiveLine);
+        if (optionMatch && currentSection !== 'PEMBAHASAN') {
+          currentOptionLabel = optionMatch[1].toUpperCase();
+          optionMap.set(currentOptionLabel, optionMatch[2].trim());
+          currentSection = 'OPSI';
+          continue;
+        }
+
+        // 4. Lanjutan teks (Pertanyaan, Opsi yang multiline, atau Pembahasan)
+        if (currentSection === 'PERTANYAAN') {
+          item.pertanyaanMarkdown += (item.pertanyaanMarkdown ? '\n' : '') + effectiveLine;
+        } else if (currentSection === 'OPSI' && currentOptionLabel) {
+          const prev = optionMap.get(currentOptionLabel) || '';
+          optionMap.set(currentOptionLabel, prev ? `${prev}\n${effectiveLine}` : effectiveLine);
+        } else if (currentSection === 'PEMBAHASAN') {
+          item.pedomanPenskoranMarkdown = `${item.pedomanPenskoranMarkdown || ''}${effectiveLine}\n`;
+        }
+      }
+
+      item.pertanyaanMarkdown = item.pertanyaanMarkdown.trim();
+      if (item.pedomanPenskoranMarkdown) {
+        item.pedomanPenskoranMarkdown = item.pedomanPenskoranMarkdown.trim();
+      }
+
+      // Kunci Jawaban
+      const kunciSet = new Set(
+        kunciRaw
+          .split(/[,\s]+/)
+          .map((k) => k.trim().toUpperCase())
+          .filter(Boolean),
+      );
+
+      if (item.tipeSoal === 'SHORT_ANSWER') {
+        item.kunciIsianSingkat = kunciRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      for (const label of ['A', 'B', 'C', 'D', 'E']) {
+        if (optionMap.has(label)) {
+          const isCorrect = kunciSet.has(label);
+          item.opsi.push({
+            label,
+            teksMarkdown: optionMap.get(label) || '',
+            isCorrect,
+            scoreWeight: bobotOpsiMap.get(label) || (isCorrect ? item.bobot : 0),
           });
         }
       }
@@ -394,7 +670,7 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
       invalidSoal: questions.length - validSoal,
       questions,
       mediaExtractedCount,
-      errors: globalErrors,
+      errors: questions.length === 0 ? ['Tidak ditemukan butir soal yang dapat diproses.'] : [],
     };
   }
 
@@ -541,6 +817,39 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
       }
     }
 
+    // Jika tidak ditemukan butir soal dari format tabel, coba ekstrak dari format naskah bebas bernomor di dokumen Word
+    if (questions.length === 0) {
+      const pMatches = docXml.matchAll(/<w:p[\s\S]*?<\/w:p>/g);
+      let fullDocText = '';
+
+      for (const p of pMatches) {
+        let pText = '';
+        const runs = p[0].matchAll(/<w:r[\s\S]*?<\/w:r>/g);
+
+        for (const r of runs) {
+          const rXml = r[0];
+          // Cek gambar <a:blip r:embed="rIdX"/>
+          const blipMatch = /r:embed="([^"]+)"/.exec(rXml);
+          if (blipMatch && rIdToPublicUrl.has(blipMatch[1])) {
+            pText += `\n![Gambar](${rIdToPublicUrl.get(blipMatch[1])})\n`;
+          }
+          // Cek teks <w:t>
+          const tMatches = rXml.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g);
+          for (const t of tMatches) {
+            pText += t[1];
+          }
+        }
+        if (pText.trim()) {
+          fullDocText += `${pText.trim()}\n`;
+        }
+      }
+
+      const flexibleResult = this.parseFlexibleNumberedText(fullDocText, imageFilenameToUrl.size);
+      if (flexibleResult.questions.length > 0) {
+        return flexibleResult;
+      }
+    }
+
     const validSoal = questions.filter((q) => (q.errors?.length || 0) === 0).length;
 
     return {
@@ -552,7 +861,7 @@ PEMBAHASAN: Rubrik: Penjelasan Hukum Pascal (30%), Analisis Viskositas & Kebocor
       mediaExtractedCount: imageFilenameToUrl.size,
       errors:
         questions.length === 0
-          ? ['Tidak ditemukan tabel butir soal dalam format tabel template pada berkas Word (.docx).']
+          ? ['Tidak ditemukan butir soal baik dalam format tabel maupun naskah bernomor pada berkas Word (.docx).']
           : [],
     };
   }

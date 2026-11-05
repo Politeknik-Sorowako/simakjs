@@ -135,10 +135,11 @@ export function CbtImportModal(props: CbtImportModalProps) {
         <div class="p-4 rounded-2xl bg-action/5 border border-action/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
           <div>
             <h4 class="text-subheadline font-semibold text-secondary-900 dark:text-secondary-100">
-              Unduh Template Soal Resmi
+              Unduh Template Soal Fleksibel & Dinamis
             </h4>
             <p class="text-caption text-secondary-600 dark:text-secondary-400">
-              Mendukung teks, gambar diagram/skema, rumus KaTeX, dan tabel data.
+              Mendukung format naskah bebas bernomor (1. Pertanyaan... a. ... b. ... #Kunci: A). Tipe otomatis Pilihan
+              Ganda, bobot & kesulitan opsional.
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
