@@ -112,6 +112,7 @@ export default function CbtPortalExam() {
   const [reopenToken, setReopenToken] = createSignal('');
   const [reopenReason, setReopenReason] = createSignal('');
   const [isReopening, setIsReopening] = createSignal(false);
+  const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -214,8 +215,9 @@ export default function CbtPortalExam() {
       setAnswersMap(map);
       setIsExamStarted(true);
 
-      // Jalankan Timer 1 Detik
+      // Jalankan Timer 1 Detik (Timer dibekukan otomatis jika layar terkunci/dijeda kendala teknis)
       timerInterval = window.setInterval(() => {
+        if (isLocked()) return;
         setRemainingSeconds((prev) => {
           if (prev <= 1) {
             if (timerInterval) clearInterval(timerInterval);
@@ -294,7 +296,44 @@ export default function CbtPortalExam() {
   };
 
   const setupProctoringListeners = () => {
+    let filePickerTimer: number | undefined;
+
+    const handleFilePickerStart = () => {
+      setIsFilePickerActive(true);
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      // Timeout pengaman maksimal 60 detik jika browser tidak memicu focus / end
+      filePickerTimer = window.setTimeout(() => {
+        setIsFilePickerActive(false);
+      }, 60000);
+    };
+
+    const handleFilePickerEnd = () => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      // Grace period 2.5 detik agar pengguna kembali ke window dan fullscreen dapat dipulihkan
+      filePickerTimer = window.setTimeout(() => {
+        setIsFilePickerActive(false);
+        // Pulihkan fullscreen jika sempat keluar otomatis saat dialog file OS terbuka
+        if (
+          document.documentElement.requestFullscreen &&
+          !document.fullscreenElement &&
+          isExamStarted() &&
+          !isFinished()
+        ) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      }, 2500);
+    };
+
+    const handleWindowFocus = () => {
+      if (isFilePickerActive()) {
+        handleFilePickerEnd();
+      }
+    };
+
     const handleVisibilityChange = () => {
+      // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
+      if (isFilePickerActive()) return;
+
       if (document.hidden && isExamStarted() && !isFinished()) {
         sendHeartbeat({
           eventType: 'TAB_SWITCH',
@@ -304,6 +343,9 @@ export default function CbtPortalExam() {
     };
 
     const handleFullscreenChange = () => {
+      // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
+      if (isFilePickerActive()) return;
+
       if (!document.fullscreenElement && isExamStarted() && !isFinished()) {
         sendHeartbeat({
           eventType: 'EXIT_FULLSCREEN',
@@ -312,10 +354,17 @@ export default function CbtPortalExam() {
       }
     };
 
+    window.addEventListener('cbt:file-picker-start', handleFilePickerStart);
+    window.addEventListener('cbt:file-picker-end', handleFilePickerEnd);
+    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     onCleanup(() => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
+      window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
+      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     });

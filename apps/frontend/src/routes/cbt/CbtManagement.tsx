@@ -34,14 +34,25 @@ export default function CbtManagement() {
   const [resetReason, setResetReason] = createSignal('');
   const [isResetting, setIsResetting] = createSignal(false);
 
-  // Modal Pengaturan Hasil & Passing Grade
+  // Modal Pengaturan Sesi, Durasi, Batas Gabung, Hasil & Passing Grade
   const [showSettingsModal, setShowSettingsModal] = createSignal(false);
   const [selectedSchedule, setSelectedSchedule] = createSignal<CbtScheduleItem | null>(null);
   const [settingsVisibility, setSettingsVisibility] = createSignal<'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN'>(
     'AFTER_SESSION_END',
   );
   const [settingsPassingGrade, setSettingsPassingGrade] = createSignal<number>(60);
+  const [settingsWaktuMulai, setSettingsWaktuMulai] = createSignal<string>('');
+  const [settingsWaktuSelesai, setSettingsWaktuSelesai] = createSignal<string>('');
+  const [settingsDurasiMenit, setSettingsDurasiMenit] = createSignal<number>(90);
+  const [settingsBatasGabungMenit, setSettingsBatasGabungMenit] = createSignal<number>(15);
   const [isSavingSettings, setIsSavingSettings] = createSignal(false);
+
+  const toLocalDatetime = (dateStr?: string) => {
+    if (!dateStr) return '';
+    const d = new Date(dateStr);
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
 
   const [schedules, { refetch }] = createResource(async (): Promise<CbtScheduleItem[]> => {
     try {
@@ -120,6 +131,10 @@ export default function CbtManagement() {
     setSelectedSchedule(item);
     setSettingsVisibility(item.resultVisibility || 'AFTER_SESSION_END');
     setSettingsPassingGrade(item.passingGrade ?? 60);
+    setSettingsWaktuMulai(toLocalDatetime(item.waktuMulai));
+    setSettingsWaktuSelesai(toLocalDatetime(item.waktuSelesai));
+    setSettingsDurasiMenit(item.durasiMenit || 90);
+    setSettingsBatasGabungMenit(15);
     setShowSettingsModal(true);
   };
 
@@ -141,12 +156,16 @@ export default function CbtManagement() {
         body: JSON.stringify({
           resultVisibility: settingsVisibility(),
           passingGrade: settingsPassingGrade(),
+          waktuMulai: settingsWaktuMulai() ? new Date(settingsWaktuMulai()).toISOString() : undefined,
+          waktuSelesai: settingsWaktuSelesai() ? new Date(settingsWaktuSelesai()).toISOString() : undefined,
+          durasiMenit: Number(settingsDurasiMenit()),
+          batasGabungMenit: Number(settingsBatasGabungMenit()),
         }),
       });
 
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan pengaturan sesi.');
-      alert(json.message || 'Pengaturan visibilitas nilai & passing grade berhasil diperbarui!');
+      alert(json.message || 'Pengaturan jadwal sesi, durasi, dan batas bergabung berhasil diperbarui!');
       setShowSettingsModal(false);
       refetch();
     } catch (err: unknown) {
@@ -585,7 +604,70 @@ export default function CbtManagement() {
               </div>
 
               <form onSubmit={handleSaveSettings} class="space-y-4 text-caption">
-                {/* 1. Visibilitas Nilai */}
+                {/* 1. Pengaturan Jadwal & Waktu Pelaksanaan */}
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200/80 dark:border-secondary-700/80">
+                  <div>
+                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                      Waktu Mulai Sesi:
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={settingsWaktuMulai()}
+                      onInput={(e) => setSettingsWaktuMulai(e.currentTarget.value)}
+                      class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-caption focus:ring-2 focus:ring-action"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                      Waktu Selesai Sesi:
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={settingsWaktuSelesai()}
+                      onInput={(e) => setSettingsWaktuSelesai(e.currentTarget.value)}
+                      class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-caption focus:ring-2 focus:ring-action"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                      Durasi Ujian:
+                    </label>
+                    <div class="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max="600"
+                        value={settingsDurasiMenit()}
+                        onInput={(e) => setSettingsDurasiMenit(Number(e.currentTarget.value) || 90)}
+                        class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 font-bold focus:ring-2 focus:ring-action"
+                        required
+                      />
+                      <span class="text-[11px] text-secondary-500 shrink-0">Menit</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                      Toleransi Gabung:
+                    </label>
+                    <div class="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        max="180"
+                        value={settingsBatasGabungMenit()}
+                        onInput={(e) => setSettingsBatasGabungMenit(Number(e.currentTarget.value) || 0)}
+                        class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 font-bold focus:ring-2 focus:ring-action"
+                        required
+                      />
+                      <span class="text-[11px] text-secondary-500 shrink-0">Menit</span>
+                    </div>
+                    <span class="text-[10px] text-secondary-400 block mt-0.5">0 = Tanpa batas</span>
+                  </div>
+                </div>
+
+                {/* 2. Visibilitas Nilai */}
                 <div>
                   <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-2">
                     Tampilan Nilai ke Peserta:

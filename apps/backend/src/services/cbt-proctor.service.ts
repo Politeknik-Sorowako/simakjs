@@ -220,26 +220,54 @@ export class CbtProctorService {
 
     const now = new Date();
 
+    // Kompensasi timer jika attempt sebelumnya dijeda karena kendala teknis / pembekuan timer
+    let newExpiresAt = attempt.expiresAt;
+    let timeCompensatedSeconds = 0;
+
+    const blurLogs = await cbtDb
+      .select()
+      .from(cbtCheatLogs)
+      .where(and(eq(cbtCheatLogs.attemptId, attemptId), eq(cbtCheatLogs.eventType, 'WINDOW_BLUR')))
+      .orderBy(desc(cbtCheatLogs.id))
+      .limit(5);
+
+    const lastPauseLog = blurLogs.find((l) => (l.metadataJson as Record<string, unknown>)?.isPause === true);
+
+    if (lastPauseLog?.metadataJson) {
+      const meta = lastPauseLog.metadataJson as Record<string, unknown>;
+      if (meta?.pausedAt && meta.freezeTimer !== false) {
+        const pauseTime = new Date(meta.pausedAt as string).getTime();
+        const pauseDurationMs = now.getTime() - pauseTime;
+        if (pauseDurationMs > 0) {
+          timeCompensatedSeconds = Math.round(pauseDurationMs / 1000);
+          newExpiresAt = new Date(attempt.expiresAt.getTime() + pauseDurationMs);
+        }
+      }
+    }
+
     // Catat log pembukaan kunci oleh pengawas
     await cbtDb.insert(cbtCheatLogs).values({
       attemptId,
       eventType: 'PROCTOR_UNLOCK',
-      keterangan: `Kunci layar dibuka oleh Pengawas: ${proctorName}. Alasan: ${reason || 'Verifikasi pengawas OK'}.`,
+      keterangan: `Kunci layar dibuka / ujian dilanjutkan oleh Pengawas: ${proctorName}.${timeCompensatedSeconds > 0 ? ` Timer dibekukan selama ${timeCompensatedSeconds} detik dan dikompensasikan penuh.` : ''} Alasan: ${reason || 'Verifikasi pengawas OK'}.`,
       metadataJson: {
         proctorUserId,
         proctorName,
         reason: reason || null,
         unlockedAt: now.toISOString(),
+        timeCompensatedSeconds,
+        newExpiresAt: newExpiresAt.toISOString(),
       },
       createdAt: now,
     });
 
-    // Reset status attempt kembali ke IN_PROGRESS
+    // Reset status attempt kembali ke IN_PROGRESS dengan timer yang diperpanjang
     await cbtDb
       .update(cbtAttempts)
       .set({
         status: 'IN_PROGRESS',
         lockReason: null,
+        expiresAt: newExpiresAt,
         updatedAt: now,
       })
       .where(eq(cbtAttempts.id, attemptId));
@@ -248,7 +276,9 @@ export class CbtProctorService {
       success: true,
       attemptId,
       status: 'IN_PROGRESS',
-      message: `Layar peserta berhasil dibuka kunci oleh pengawas ${proctorName}.`,
+      newExpiresAt: newExpiresAt.toISOString(),
+      timeCompensatedSeconds,
+      message: `Layar peserta berhasil dibuka kunci oleh pengawas ${proctorName}.${timeCompensatedSeconds > 0 ? ` Kompensasi waktu kendala teknis: +${timeCompensatedSeconds} detik.` : ''}`,
     };
   }
 
@@ -421,9 +451,12 @@ export class CbtProctorService {
     proctorUserId: number,
     proctorName: string,
     reason?: string,
+    freezeTimer = true,
   ) {
     const now = new Date();
-    const pauseReason = reason || 'Ujian dijeda sementara oleh Pengawas';
+    const pauseReason =
+      reason ||
+      (freezeTimer ? 'Ujian dijeda sementara oleh Pengawas (Timer Dibekukan)' : 'Ujian dijeda sementara oleh Pengawas');
 
     if (attemptId) {
       const [attempt] = await cbtDb
@@ -449,11 +482,17 @@ export class CbtProctorService {
         attemptId,
         eventType: 'WINDOW_BLUR',
         keterangan: `Ujian dijeda oleh Pengawas: ${proctorName}. Alasan: ${pauseReason}.`,
-        metadataJson: { proctorUserId, proctorName, pausedAt: now.toISOString() },
+        metadataJson: { proctorUserId, proctorName, pausedAt: now.toISOString(), isPause: true, freezeTimer },
         createdAt: now,
       });
 
-      return { success: true, attemptId, status: 'LOCKED', message: 'Ujian peserta berhasil dijeda.' };
+      return {
+        success: true,
+        attemptId,
+        status: 'LOCKED',
+        freezeTimer,
+        message: 'Ujian peserta berhasil dijeda (timer dibekukan).',
+      };
     }
 
     // Jeda serentak seluruh peserta yang sedang mengerjakan
@@ -476,7 +515,7 @@ export class CbtProctorService {
         attemptId: att.id,
         eventType: 'WINDOW_BLUR',
         keterangan: `Ujian dijeda serentak oleh Pengawas: ${proctorName}. Alasan: ${pauseReason}.`,
-        metadataJson: { proctorUserId, proctorName, pausedAt: now.toISOString() },
+        metadataJson: { proctorUserId, proctorName, pausedAt: now.toISOString(), isPause: true, freezeTimer },
         createdAt: now,
       });
     }
@@ -484,7 +523,8 @@ export class CbtProctorService {
     return {
       success: true,
       affectedAttemptsCount: activeAttempts.length,
-      message: `Ujian berhasil dijeda serentak untuk ${activeAttempts.length} peserta aktif.`,
+      freezeTimer,
+      message: `Ujian berhasil dijeda serentak untuk ${activeAttempts.length} peserta aktif (timer dibekukan).`,
     };
   }
 
@@ -744,17 +784,21 @@ export class CbtProctorService {
   }
 
   /**
-   * Memperbarui konfigurasi visibilitas nilai & passing grade sesi ujian
+   * Memperbarui konfigurasi jadwal sesi, durasi, batas bergabung, visibilitas nilai & passing grade
    */
   static async updateScheduleSettings(
     scheduleId: number,
     settings: {
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       passingGrade?: number;
+      waktuMulai?: string;
+      waktuSelesai?: string;
+      durasiMenit?: number;
+      batasGabungMenit?: number;
     },
   ) {
     const [schedule] = await cbtDb
-      .select({ examId: cbtSchedules.examId })
+      .select({ examId: cbtSchedules.examId, catatanPengawas: cbtSchedules.catatanPengawas })
       .from(cbtSchedules)
       .where(eq(cbtSchedules.id, scheduleId))
       .limit(1);
@@ -763,25 +807,58 @@ export class CbtProctorService {
       throw new Error('Jadwal sesi ujian tidak ditemukan.');
     }
 
-    const updateData: {
+    const examUpdate: {
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       passingGrade?: string;
+      durasiMenit?: number;
     } = {};
 
     if (settings.resultVisibility) {
-      updateData.resultVisibility = settings.resultVisibility;
+      examUpdate.resultVisibility = settings.resultVisibility;
     }
     if (settings.passingGrade !== undefined) {
-      updateData.passingGrade = settings.passingGrade.toFixed(2);
+      examUpdate.passingGrade = settings.passingGrade.toFixed(2);
+    }
+    if (settings.durasiMenit !== undefined) {
+      examUpdate.durasiMenit = Number(settings.durasiMenit);
     }
 
-    if (Object.keys(updateData).length > 0) {
-      await cbtDb.update(cbtExams).set(updateData).where(eq(cbtExams.id, schedule.examId));
+    if (Object.keys(examUpdate).length > 0) {
+      await cbtDb.update(cbtExams).set(examUpdate).where(eq(cbtExams.id, schedule.examId));
+    }
+
+    const schedUpdate: {
+      waktuMulai?: Date;
+      waktuSelesai?: Date;
+      catatanPengawas?: string;
+    } = {};
+
+    if (settings.waktuMulai) {
+      schedUpdate.waktuMulai = new Date(settings.waktuMulai);
+    }
+    if (settings.waktuSelesai) {
+      schedUpdate.waktuSelesai = new Date(settings.waktuSelesai);
+    }
+    if (settings.batasGabungMenit !== undefined) {
+      let notesObj: Record<string, unknown> = {};
+      try {
+        if (schedule.catatanPengawas) {
+          notesObj = JSON.parse(schedule.catatanPengawas);
+        }
+      } catch {
+        notesObj = { note: schedule.catatanPengawas };
+      }
+      notesObj.batasGabungMenit = Number(settings.batasGabungMenit);
+      schedUpdate.catatanPengawas = JSON.stringify(notesObj);
+    }
+
+    if (Object.keys(schedUpdate).length > 0) {
+      await cbtDb.update(cbtSchedules).set(schedUpdate).where(eq(cbtSchedules.id, scheduleId));
     }
 
     return {
       success: true,
-      message: 'Pengaturan hasil ujian dan passing grade berhasil diperbarui.',
+      message: 'Pengaturan jadwal sesi, durasi pengerjaan, dan visibilitas nilai berhasil diperbarui.',
       data: {
         scheduleId,
         ...settings,

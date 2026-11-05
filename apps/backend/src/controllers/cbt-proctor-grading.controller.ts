@@ -167,6 +167,7 @@ export class CbtProctorGradingController {
         user.id,
         user.nama || user.email || 'Pengawas',
         reason,
+        body?.freezeTimer !== false,
       );
 
       return result;
@@ -480,6 +481,10 @@ export class CbtProctorGradingController {
       const result = await CbtProctorService.updateScheduleSettings(scheduleId, {
         resultVisibility: body?.resultVisibility,
         passingGrade: body?.passingGrade !== undefined ? Number(body.passingGrade) : undefined,
+        waktuMulai: body?.waktuMulai,
+        waktuSelesai: body?.waktuSelesai,
+        durasiMenit: body?.durasiMenit !== undefined ? Number(body.durasiMenit) : undefined,
+        batasGabungMenit: body?.batasGabungMenit !== undefined ? Number(body.batasGabungMenit) : undefined,
       });
 
       return result;

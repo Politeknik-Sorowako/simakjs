@@ -19,6 +19,7 @@ export const cbtForceSubmitSchema = t.Object({
 export const cbtPauseExamSchema = t.Object({
   attemptId: t.Optional(t.Numeric()),
   reason: t.Optional(t.String()),
+  freezeTimer: t.Optional(t.Boolean()),
 });
 
 export const cbtResumeExamSchema = t.Object({
@@ -73,4 +74,8 @@ export const cbtSyncScoreSchema = t.Object({
 export const cbtUpdateScheduleSettingsSchema = t.Object({
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  waktuMulai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.String()),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  batasGabungMenit: t.Optional(t.Numeric({ minimum: 0, maximum: 180 })),
 });

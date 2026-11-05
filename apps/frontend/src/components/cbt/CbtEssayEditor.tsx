@@ -14,7 +14,7 @@ export interface CbtEssayEditorProps {
 type SaveState = 'SAVED_SERVER' | 'SAVING_LOCAL' | 'SYNCING_SERVER' | 'OFFLINE_LOCAL';
 
 const TOOLBAR_BTN =
-  'px-2.5 py-1.5 rounded-lg text-caption font-semibold text-secondary-700 dark:text-secondary-200 hover:bg-secondary-200/70 dark:hover:bg-secondary-700/80 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5';
+  'px-2.5 py-1.5 rounded-lg text-caption font-semibold text-secondary-700 dark:text-secondary-200 hover:bg-secondary-200/70 dark:hover:bg-secondary-700/80 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5 shrink-0 whitespace-nowrap';
 
 export function CbtEssayEditor(props: CbtEssayEditorProps) {
   const [content, setContent] = createSignal(props.value || '');
@@ -23,11 +23,13 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
   const [lastSavedTime, setLastSavedTime] = createSignal<string>('');
   const [isUploading, setIsUploading] = createSignal(false);
   const [showEquationModal, setShowEquationModal] = createSignal(false);
+  const [isFullscreen, setIsFullscreen] = createSignal(false);
 
   let textareaRef: HTMLTextAreaElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
   let imageInputRef: HTMLInputElement | undefined;
   let debounceTimer: number | undefined;
+  let lastSavedServerText = props.value || '';
 
   const storageKey = () => `cbt_essay_draft_${props.attemptId}_${props.questionId}`;
 
@@ -42,6 +44,17 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       setContent(props.value || '');
       setSaveStatus('SAVED_SERVER');
     }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen()) {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKeyDown);
+    });
   });
 
   // Sinkronisasi jika props.value atau props.questionId berganti
@@ -53,21 +66,27 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
     } else {
       setContent(props.value || '');
     }
+    lastSavedServerText = props.value || '';
   });
 
   // Pembersihan timer saat unmount
   onCleanup(() => {
     if (debounceTimer) {
       clearTimeout(debounceTimer);
-      // Flush simpan terakhir saat unmount
       flushSaveToServer(content());
     }
   });
 
   const flushSaveToServer = async (text: string) => {
+    // Dirty check: hindari pemborosan bandwidth & CPU server bila jawaban tidak berubah
+    if (text.trim() === lastSavedServerText.trim() && saveStatus() === 'SAVED_SERVER') {
+      return;
+    }
+
     try {
       setSaveStatus('SYNCING_SERVER');
       await props.onSaveToServer(text);
+      lastSavedServerText = text;
       setSaveStatus('SAVED_SERVER');
       const now = new Date();
       setLastSavedTime(
@@ -82,18 +101,19 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
     setContent(newText);
     setSaveStatus('SAVING_LOCAL');
 
-    // 1. Simpan langsung ke memori lokal browser (100% aman, 0 latency, tidak membebani server)
+    // 1. Simpan instan ke memori lokal browser (0ms latency, zero load ke database/server)
     try {
       sessionStorage.setItem(storageKey(), newText);
     } catch {
       // Storage quota guard
     }
 
-    // 2. Debounce sync ke backend server (1200ms)
+    // 2. Debounce pintar berdurasi 4.5 detik + random jitter (0-800ms) agar ribuan peserta tidak request serentak
     if (debounceTimer) clearTimeout(debounceTimer);
+    const jitter = Math.floor(Math.random() * 800);
     debounceTimer = window.setTimeout(() => {
       flushSaveToServer(newText);
-    }, 1200);
+    }, 4500 + jitter);
   };
 
   const insertText = (before: string, after = '', fallback = 'teks') => {
@@ -110,6 +130,16 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       const pos = start + before.length + selected.length + after.length;
       el.setSelectionRange(pos, pos);
     });
+  };
+
+  // Mencegah deteksi pelanggaran saat membuka pemilih file native OS
+  const triggerFilePicker = (isImage: boolean) => {
+    window.dispatchEvent(new CustomEvent('cbt:file-picker-start'));
+    if (isImage) {
+      imageInputRef?.click();
+    } else {
+      fileInputRef?.click();
+    }
   };
 
   // Upload attachment file atau image
@@ -137,6 +167,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       alert(e instanceof Error ? e.message : 'Gagal mengunggah berkas.');
     } finally {
       setIsUploading(false);
+      window.dispatchEvent(new CustomEvent('cbt:file-picker-end'));
     }
   };
 
@@ -158,11 +189,36 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
   };
 
   return (
-    <div class="w-full flex flex-col border border-secondary-300 dark:border-secondary-700 rounded-2xl bg-white dark:bg-secondary-900 overflow-hidden shadow-sm focus-within:ring-2 focus-within:ring-action/20 focus-within:border-action transition-all">
-      {/* 1. Toolbar Atas */}
+    <div
+      class={`w-full flex flex-col bg-white dark:bg-secondary-900 overflow-hidden shadow-sm transition-all ${
+        isFullscreen()
+          ? 'fixed inset-0 z-50 w-screen h-screen rounded-none p-3 sm:p-5 flex flex-col justify-between'
+          : 'rounded-2xl border border-secondary-300 dark:border-secondary-700 focus-within:ring-2 focus-within:ring-action/20 focus-within:border-action'
+      }`}
+    >
+      {/* Header Khusus Saat Mode Layar Penuh (Fullscreen) */}
+      <Show when={isFullscreen()}>
+        <div class="px-3 py-2 bg-action/10 dark:bg-action/20 border-b border-action/20 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-caption font-bold text-action flex items-center gap-1.5">
+              <span>✏️</span> Lembar Jawaban Esai — Mode Layar Penuh (Fokus Menulis)
+            </span>
+          </div>
+          <button
+            type="button"
+            class="px-3 py-1 rounded-full bg-white dark:bg-secondary-800 text-caption font-bold text-secondary-800 dark:text-secondary-100 hover:bg-secondary-100 dark:hover:bg-secondary-700 border border-secondary-300 dark:border-secondary-600 shadow-xs flex items-center gap-1.5 active:scale-95 transition"
+            onClick={() => setIsFullscreen(false)}
+            title="Keluar dari mode layar penuh (Esc)"
+          >
+            <span>✕</span> Perkecil / Selesai
+          </button>
+        </div>
+      </Show>
+
+      {/* 1. Toolbar Atas (Responsif Mobile dengan Horizontal Scroll) */}
       <div class="px-3 py-2 bg-secondary-50 dark:bg-secondary-800/80 border-b border-secondary-200 dark:border-secondary-700/80 flex flex-wrap items-center justify-between gap-2">
-        {/* Tombol Format Markdown */}
-        <div class="flex items-center gap-1 flex-wrap">
+        {/* Tombol Format Markdown (Dapat di-scroll halus di layar HP) */}
+        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 max-w-full">
           <button
             type="button"
             class={TOOLBAR_BTN}
@@ -227,7 +283,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
             ⊞ Tabel
           </button>
 
-          <div class="w-px h-5 bg-secondary-300 dark:bg-secondary-700 mx-1" />
+          <div class="w-px h-5 bg-secondary-300 dark:bg-secondary-700 mx-1 shrink-0" />
 
           {/* Notasi Equation / Rumus Matematika */}
           <button
@@ -240,13 +296,13 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
             <span>∑ Rumus</span>
           </button>
 
-          {/* Upload Gambar */}
+          {/* Upload Gambar (Dengan Bypass Cheat Detection) */}
           <button
             type="button"
             class={TOOLBAR_BTN}
             title="Unggah Gambar / Diagram Jawaban"
             disabled={props.disabled || isUploading()}
-            onClick={() => imageInputRef?.click()}
+            onClick={() => triggerFilePicker(true)}
           >
             <span>🖼️ Gambar</span>
           </button>
@@ -260,15 +316,18 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
               if (file) uploadFile(file, true);
               e.currentTarget.value = '';
             }}
+            onCancel={() => {
+              window.dispatchEvent(new CustomEvent('cbt:file-picker-end'));
+            }}
           />
 
-          {/* Lampirkan File */}
+          {/* Lampirkan File (Dengan Bypass Cheat Detection) */}
           <button
             type="button"
             class={TOOLBAR_BTN}
             title="Lampirkan Dokumen Pendukung (PDF, DOCX, ZIP)"
             disabled={props.disabled || isUploading()}
-            onClick={() => fileInputRef?.click()}
+            onClick={() => triggerFilePicker(false)}
           >
             <span>📎 Lampiran</span>
           </button>
@@ -282,11 +341,26 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
               if (file) uploadFile(file, false);
               e.currentTarget.value = '';
             }}
+            onCancel={() => {
+              window.dispatchEvent(new CustomEvent('cbt:file-picker-end'));
+            }}
           />
+
+          <div class="w-px h-5 bg-secondary-300 dark:bg-secondary-700 mx-1 shrink-0" />
+
+          {/* Tombol Fullscreen / Perbesar */}
+          <button
+            type="button"
+            class={`${TOOLBAR_BTN} ${isFullscreen() ? 'bg-action/20 text-action font-bold' : ''}`}
+            title={isFullscreen() ? 'Perkecil Layar Editor (Esc)' : 'Tampilkan Editor Layar Penuh'}
+            onClick={() => setIsFullscreen(!isFullscreen())}
+          >
+            <span>{isFullscreen() ? '✕ Perkecil' : '⛶ Layar Penuh'}</span>
+          </button>
         </div>
 
         {/* Mode Tampilan & Status Autosave */}
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           {/* Status Penyimpanan */}
           <div class="text-[11px] font-medium flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-100 dark:bg-secondary-700/60 border border-secondary-200 dark:border-secondary-600">
             <Show when={saveStatus() === 'SAVED_SERVER'}>
@@ -349,7 +423,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       </div>
 
       {/* 2. Area Editor & Preview */}
-      <div class="relative min-h-[220px]">
+      <div class={`relative ${isFullscreen() ? 'flex-1 overflow-hidden' : 'min-h-[220px]'}`}>
         {/* Uploading Indicator Overlay */}
         <Show when={isUploading()}>
           <div class="absolute inset-0 z-20 bg-white/70 dark:bg-secondary-900/70 backdrop-blur-xs flex items-center justify-center gap-2 text-caption font-semibold text-action">
@@ -359,7 +433,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
         </Show>
 
         <div
-          class={`grid ${
+          class={`h-full grid ${
             viewMode() === 'split'
               ? 'grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-secondary-200 dark:divide-secondary-700'
               : 'grid-cols-1'
@@ -367,7 +441,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
         >
           {/* Sisi Editor Input */}
           <Show when={viewMode() === 'write' || viewMode() === 'split'}>
-            <div class="p-3">
+            <div class={`p-3 ${isFullscreen() ? 'h-full flex flex-col' : ''}`}>
               <textarea
                 ref={textareaRef}
                 value={content()}
@@ -379,7 +453,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
                   props.placeholder ||
                   'Tulis uraian jawaban Anda di sini. Anda dapat memformat teks (tebal, miring, list), menyisipkan rumus ($E=mc^2$), serta menempelkan screenshot gambar (Ctrl+V)...'
                 }
-                rows={viewMode() === 'split' ? 12 : 8}
+                rows={isFullscreen() ? 20 : viewMode() === 'split' ? 12 : 8}
                 class="w-full h-full p-2 bg-transparent text-body text-secondary-900 dark:text-secondary-100 placeholder:text-secondary-400 focus:outline-none resize-y font-sans leading-relaxed"
               />
             </div>
@@ -387,7 +461,11 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
 
           {/* Sisi Pratinjau (Preview Live KaTeX & Markdown) */}
           <Show when={viewMode() === 'preview' || viewMode() === 'split'}>
-            <div class="p-4 bg-secondary-50/40 dark:bg-secondary-950/40 overflow-y-auto max-h-[480px]">
+            <div
+              class={`p-4 bg-secondary-50/40 dark:bg-secondary-950/40 overflow-y-auto ${
+                isFullscreen() ? 'h-full max-h-[calc(100vh-140px)]' : 'max-h-[480px]'
+              }`}
+            >
               <Show
                 when={content().trim().length > 0}
                 fallback={
@@ -407,14 +485,14 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       </div>
 
       {/* 3. Footer Bar: Hint & Manual Flush */}
-      <div class="px-3.5 py-1.5 bg-secondary-50 dark:bg-secondary-800/50 border-t border-secondary-200/80 dark:border-secondary-700/80 flex items-center justify-between text-[11px] text-secondary-500">
+      <div class="px-3.5 py-1.5 bg-secondary-50 dark:bg-secondary-800/50 border-t border-secondary-200/80 dark:border-secondary-700/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-secondary-500">
         <span>
-          💡 Tips: Tekan <strong>Ctrl+V</strong> untuk menempelkan screenshot gambar langsung, atau gunakan simbol{' '}
-          <strong>$rumus$</strong> untuk notasi persamaan.
+          💡 Tips: Tekan <strong>Ctrl+V</strong> untuk menempelkan screenshot langsung, atau gunakan simbol{' '}
+          <strong>$rumus$</strong> untuk persamaan.
         </span>
         <button
           type="button"
-          class="font-semibold text-action hover:underline"
+          class="font-semibold text-action hover:underline active:scale-95 transition"
           onClick={() => flushSaveToServer(content())}
         >
           💾 Simpan Sekarang

@@ -301,6 +301,46 @@ export class CbtExamPortalService {
       throw new Error('Sesi ujian ini telah selesai atau ditutup oleh panitia.');
     }
 
+    const nowTime = new Date();
+    // Validasi Batas Waktu Mulai & Berakhir Sesi (Berikan buffer toleransi 10 menit sebelum jam mulai)
+    if (s.waktuMulai && nowTime.getTime() < s.waktuMulai.getTime() - 10 * 60 * 1000 && s.statusSesi !== 'BERLANGSUNG') {
+      const formattedStart = s.waktuMulai.toLocaleString('id-ID', {
+        timeZone: 'Asia/Makassar',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      throw new Error(`Sesi ujian belum dibuka. Jadwal mulai: ${formattedStart} WITA.`);
+    }
+
+    if (s.waktuSelesai && nowTime.getTime() > s.waktuSelesai.getTime()) {
+      const formattedEnd = s.waktuSelesai.toLocaleString('id-ID', {
+        timeZone: 'Asia/Makassar',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      throw new Error(`Sesi ujian telah berakhir pada ${formattedEnd} WITA.`);
+    }
+
+    // Validasi Batas Toleransi Keterlambatan Bergabung (Late Join Limit)
+    if (s.catatanPengawas) {
+      try {
+        const parsedNote = JSON.parse(s.catatanPengawas);
+        const lateLimit = Number(parsedNote?.batasGabungMenit);
+        if (lateLimit && lateLimit > 0 && s.waktuMulai) {
+          const maxJoinTime = new Date(s.waktuMulai.getTime() + lateLimit * 60 * 1000);
+          if (nowTime.getTime() > maxJoinTime.getTime()) {
+            throw new Error(
+              `Batas waktu bergabung untuk sesi ini telah berakhir (toleransi keterlambatan maksimal ${lateLimit} menit). Silakan hubungi pengawas ruang.`,
+            );
+          }
+        }
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message.includes('Batas waktu bergabung')) {
+          throw err;
+        }
+      }
+    }
+
     // Validasi Eligibilitas Peserta
     if (!p.isEligibleOverride) {
       if (s.enforceAttendanceEligibility && !p.isAttendanceEligible) {
