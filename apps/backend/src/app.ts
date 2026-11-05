@@ -20,6 +20,7 @@ import { bimbinganRoutes } from './routes/bimbingan.routes';
 import { bkdRoutes } from './routes/bkd.routes';
 import { capaianCplRoutes } from './routes/capaian-cpl.routes';
 import { capaianCpmkRoutes } from './routes/capaian-cpmk.routes';
+import { cbtTemplateImportRoutes } from './routes/cbt-template-import.routes';
 import { cplRoutes } from './routes/cpl.routes';
 import { cplMappingRoutes } from './routes/cpl-mapping.routes';
 import { cplMataKuliahRoutes } from './routes/cpl-mata-kuliah.routes';
@@ -99,6 +100,8 @@ const PUBLIC_NO_SESSION_PATHS = [
   '/rombel-praktikum/public',
   '/document-signatures/verify',
   '/payments/webhook',
+  '/cbt/templates',
+  '/api/cbt/media',
 ];
 
 function isPublicNoSessionPath(path: string): boolean {
@@ -526,6 +529,7 @@ export const app = new Elysia()
   .use(documentSignatureRoutes)
   .use(mahasiswaKeluarRoutes)
   .use(paymentRoutes)
+  .use(cbtTemplateImportRoutes)
   .use(financeRoutes)
   .use(auditRoutes);
 
