@@ -4,6 +4,7 @@ import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   cbtAddExtraTimeSchema,
   cbtAddParticipantSchema,
+  cbtBulkAddParticipantsSchema,
   cbtForceSubmitSchema,
   cbtGradeEssaySchema,
   cbtPauseExamSchema,
@@ -49,6 +50,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   })
   .post('/schedules/:scheduleId/proctor/participants', CbtProctorGradingController.addParticipant, {
     body: cbtAddParticipantSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/participants/bulk', CbtProctorGradingController.addParticipantsBulk, {
+    body: cbtBulkAddParticipantsSchema,
   })
   .delete('/schedules/:scheduleId/proctor/participants/:participantId', CbtProctorGradingController.removeParticipant)
 

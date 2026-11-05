@@ -92,8 +92,10 @@ export default function CbtLiveProctor() {
   const [tokenMode, setTokenMode] = createSignal<'auto' | 'manual'>('auto');
   const [manualTokenInput, setManualTokenInput] = createSignal('');
 
-  // Modal Tambah Peserta
+  // Modal Tambah Peserta (Massal & Satuan)
   const [showAddParticipantModal, setShowAddParticipantModal] = createSignal(false);
+  const [addParticipantMode, setAddParticipantMode] = createSignal<'bulk' | 'class' | 'single'>('bulk');
+  const [bulkRawText, setBulkRawText] = createSignal('');
   const [newNomorPeserta, setNewNomorPeserta] = createSignal('');
   const [newNamaPeserta, setNewNamaPeserta] = createSignal('');
   const [newTipePeserta, setNewTipePeserta] = createSignal<'MAHASISWA' | 'PMB' | 'EXTERNAL'>('MAHASISWA');
@@ -522,6 +524,43 @@ export default function CbtLiveProctor() {
     }
   };
 
+  // Handler Tambah Peserta Secara Massal (Paste CSV/NIM atau Impor Kelas Kuliah)
+  const handleAddBulkParticipants = async (sourceType: 'RAW_TEXT' | 'KELAS_KULIAH') => {
+    if (sourceType === 'RAW_TEXT' && !bulkRawText().trim()) {
+      alert('Masukkan atau tempel daftar NIM / peserta terlebih dahulu.');
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/participants/bulk`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          sourceType,
+          rawText: sourceType === 'RAW_TEXT' ? bulkRawText().trim() : undefined,
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menambahkan peserta secara massal.');
+
+      alert(resJson.message || 'Peserta massal berhasil didaftarkan ke sesi ujian.');
+      setShowAddParticipantModal(false);
+      setBulkRawText('');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memproses pendaftaran peserta massal');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
   // Handler Keluarkan Peserta
   const handleRemoveParticipant = async (participantId: number, nama: string) => {
     if (
@@ -665,9 +704,10 @@ export default function CbtLiveProctor() {
                 <button
                   type="button"
                   onClick={handleOpenTokenModal}
-                  class="underline hover:text-white transition-colors font-semibold"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-white/20 hover:bg-white/30 text-white transition active:scale-95 shadow-sm"
                 >
-                  Ganti Token
+                  <span>🔑</span>
+                  <span>Ganti Token</span>
                 </button>
               </div>
             </div>
@@ -726,7 +766,7 @@ export default function CbtLiveProctor() {
                 <span class="text-3xl font-bold text-slate-900">{data()?.statistics.submitted || 0}</span>
                 <span class="text-xs text-emerald-600 font-medium">selesai</span>
               </div>
-              <div class="mt-3 text-xs text-slate-500 flex justify-between items-center">
+              <div class="mt-3 text-xs text-slate-500 flex justify-between items-center gap-2">
                 <span>Durasi: {data()?.schedule.durasiMenit} Menit</span>
                 <button
                   type="button"
@@ -735,9 +775,10 @@ export default function CbtLiveProctor() {
                     setExtraMinutes(10);
                     setShowExtraTimeModal(true);
                   }}
-                  class="text-blue-600 font-semibold hover:underline"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 transition active:scale-95 shrink-0"
                 >
-                  + Waktu Masal
+                  <span>⏱️</span>
+                  <span>+ Waktu Massal</span>
                 </button>
               </div>
             </div>
@@ -815,6 +856,21 @@ export default function CbtLiveProctor() {
                 >
                   <span>+</span>
                   <span>Tambah Peserta</span>
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setExtraTimeAttemptId(null);
+                    setExtraMinutes(10);
+                    setShowExtraTimeModal(true);
+                  }}
+                  class="rounded-full text-xs font-semibold flex items-center gap-1 border-indigo-200 text-indigo-700 bg-indigo-50/60 hover:bg-indigo-100"
+                  title="Tambah waktu ujian serentak seluruh peserta"
+                >
+                  <span>⏱️</span>
+                  <span>+ Waktu Massal</span>
                 </Button>
 
                 <Button
@@ -1240,13 +1296,13 @@ export default function CbtLiveProctor() {
           </div>
         </Show>
 
-        {/* Modal Tambah Peserta */}
+        {/* Modal Tambah Peserta (Massal / Kelas Kuliah / Satuan) */}
         <Show when={showAddParticipantModal()}>
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
-            <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4">
-              <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div class="w-full max-w-lg max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
                 <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <span>👤</span> Tambah Peserta ke Sesi Ujian
+                  <span>👥</span> Tambah Peserta Ujian
                 </h3>
                 <button
                   type="button"
@@ -1257,84 +1313,223 @@ export default function CbtLiveProctor() {
                 </button>
               </div>
 
-              <form onSubmit={handleAddParticipant} class="space-y-3 text-xs">
-                <div>
-                  <label class="block font-semibold text-slate-700 mb-1">NIM / Nomor Peserta:</label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: 2101002 atau PMB-2026-09"
-                    value={newNomorPeserta()}
-                    onInput={(e) => setNewNomorPeserta(e.currentTarget.value)}
-                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-blue-500/20"
-                    required
-                  />
-                </div>
+              {/* Segmented Mode Selector */}
+              <div class="inline-flex rounded-xl bg-slate-100 p-1 my-3 text-xs font-semibold shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAddParticipantMode('bulk')}
+                  class={`flex-1 py-1.5 px-3 rounded-lg transition ${
+                    addParticipantMode() === 'bulk'
+                      ? 'bg-white text-blue-600 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  📋 Tempel Massal (NIM)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddParticipantMode('class')}
+                  class={`flex-1 py-1.5 px-3 rounded-lg transition ${
+                    addParticipantMode() === 'class'
+                      ? 'bg-white text-blue-600 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  🏫 Dari Kelas Kuliah
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddParticipantMode('single')}
+                  class={`flex-1 py-1.5 px-3 rounded-lg transition ${
+                    addParticipantMode() === 'single'
+                      ? 'bg-white text-blue-600 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  👤 Satuan (1 Peserta)
+                </button>
+              </div>
 
-                <div>
-                  <label class="block font-semibold text-slate-700 mb-1">Nama Lengkap Peserta:</label>
-                  <input
-                    type="text"
-                    placeholder="Nama mahasiswa atau peserta seleksi"
-                    value={newNamaPeserta()}
-                    onInput={(e) => setNewNamaPeserta(e.currentTarget.value)}
-                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20"
-                    required
-                  />
-                </div>
+              {/* Form Body Container (Scrollable) */}
+              <div class="flex-1 overflow-y-auto pr-1">
+                {/* 1. Mode Bulk Paste */}
+                <Show when={addParticipantMode() === 'bulk'}>
+                  <div class="space-y-3 text-xs">
+                    <div class="p-3 bg-blue-50/70 border border-blue-200/70 rounded-2xl text-[11px] text-blue-800 leading-relaxed">
+                      <div class="font-bold flex items-center gap-1.5 mb-1">
+                        <span>💡</span> Pendaftaran Cepat Massal:
+                      </div>
+                      Cukup salin dan tempel daftar <strong>NIM</strong> (satu baris per mahasiswa). Sistem SIMAK akan
+                      otomatis mencocokkan nama, email, dan ID mahasiswa dari database akademik secara instan.
+                    </div>
 
-                <div>
-                  <label class="block font-semibold text-slate-700 mb-1">Tipe Peserta:</label>
-                  <select
-                    value={newTipePeserta()}
-                    onChange={(e) => setNewTipePeserta(e.currentTarget.value as 'MAHASISWA' | 'PMB' | 'EXTERNAL')}
-                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
-                  >
-                    <option value="MAHASISWA">Mahasiswa (Akademik SIMAK)</option>
-                    <option value="PMB">Calon Mahasiswa (PMB)</option>
-                    <option value="EXTERNAL">Peserta Eksternal / Pelatihan</option>
-                  </select>
-                </div>
+                    <div>
+                      <label class="block font-semibold text-slate-700 mb-1">
+                        Tempel Daftar NIM / Peserta (Multi-baris atau CSV):
+                      </label>
+                      <textarea
+                        rows={7}
+                        placeholder={`2101001\n2101002\n2101003\n\natau format CSV (NIM, Nama, Email):\n2101001, Budi Santoso, budi@politekniksorowako.ac.id\n2101002, Siti Rahma, siti@politekniksorowako.ac.id`}
+                        value={bulkRawText()}
+                        onInput={(e) => setBulkRawText(e.currentTarget.value)}
+                        class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-2xl font-mono focus:ring-2 focus:ring-blue-500/20 focus:outline-none leading-relaxed"
+                      />
+                      <span class="text-[11px] text-slate-400 mt-1 block">
+                        Jumlah baris terdeteksi:{' '}
+                        <strong>
+                          {
+                            bulkRawText()
+                              .split('\n')
+                              .filter((l) => l.trim().length > 0).length
+                          }
+                        </strong>{' '}
+                        peserta
+                      </span>
+                    </div>
 
-                <div>
-                  <label class="block font-semibold text-slate-700 mb-1">Email (Opsional):</label>
-                  <input
-                    type="email"
-                    placeholder="nama@politekniksorowako.ac.id"
-                    value={newEmail()}
-                    onInput={(e) => setNewEmail(e.currentTarget.value)}
-                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
-                  />
-                </div>
+                    <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setShowAddParticipantModal(false)}
+                        class="rounded-full text-xs"
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => handleAddBulkParticipants('RAW_TEXT')}
+                        disabled={isSubmittingAction() || !bulkRawText().trim()}
+                        class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                      >
+                        {isSubmittingAction() ? 'Memproses Pendaftaran Massal...' : '📥 Daftarkan Seluruh Peserta'}
+                      </Button>
+                    </div>
+                  </div>
+                </Show>
 
-                <div>
-                  <label class="block font-semibold text-slate-700 mb-1">Program Studi / Instansi (Opsional):</label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: D3 Teknik Perawatan Mesin"
-                    value={newProdi()}
-                    onInput={(e) => setNewProdi(e.currentTarget.value)}
-                    class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
-                  />
-                </div>
+                {/* 2. Mode Impor Otomatis dari Kelas Kuliah SIMAK */}
+                <Show when={addParticipantMode() === 'class'}>
+                  <div class="space-y-4 text-xs py-2">
+                    <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-900 text-xs space-y-2">
+                      <div class="font-bold text-sm flex items-center gap-2">
+                        <span>🏫</span> Impor Otomatis Rombel Kelas Kuliah
+                      </div>
+                      <p class="text-[11px] leading-relaxed text-emerald-800">
+                        Sistem akan membaca daftar mahasiswa aktif yang mengambil mata kuliah pada kelas ini melalui KRS
+                        terdaftar, dan otomatis mendaftarkannya sebagai peserta ujian tanpa perlu input manual.
+                      </p>
+                      <div class="text-[11px] font-semibold text-emerald-700 pt-1 border-t border-emerald-200/60">
+                        Mahasiswa yang sudah terdaftar sebelumnya akan dilewati secara aman (tidak menimbulkan
+                        duplikasi).
+                      </div>
+                    </div>
 
-                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setShowAddParticipantModal(false)}
-                    class="rounded-full text-xs"
-                  >
-                    Batal
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={isSubmittingAction()}
-                    class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-                  >
-                    {isSubmittingAction() ? 'Mendaftarkan...' : 'Daftarkan Peserta'}
-                  </Button>
-                </div>
-              </form>
+                    <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setShowAddParticipantModal(false)}
+                        class="rounded-full text-xs"
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => handleAddBulkParticipants('KELAS_KULIAH')}
+                        disabled={isSubmittingAction()}
+                        class="rounded-full text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                      >
+                        {isSubmittingAction() ? 'Mengimpor dari Kelas...' : '🏫 Impor Seluruh Mahasiswa Kelas'}
+                      </Button>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* 3. Mode Satuan (1 Peserta) */}
+                <Show when={addParticipantMode() === 'single'}>
+                  <form onSubmit={handleAddParticipant} class="space-y-3 text-xs">
+                    <div>
+                      <label class="block font-semibold text-slate-700 mb-1">NIM / Nomor Peserta:</label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: 2101002 atau PMB-2026-09"
+                        value={newNomorPeserta()}
+                        onInput={(e) => setNewNomorPeserta(e.currentTarget.value)}
+                        class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-blue-500/20"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label class="block font-semibold text-slate-700 mb-1">Nama Lengkap Peserta:</label>
+                      <input
+                        type="text"
+                        placeholder="Nama mahasiswa atau peserta seleksi"
+                        value={newNamaPeserta()}
+                        onInput={(e) => setNewNamaPeserta(e.currentTarget.value)}
+                        class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label class="block font-semibold text-slate-700 mb-1">Tipe Peserta:</label>
+                      <select
+                        value={newTipePeserta()}
+                        onChange={(e) => setNewTipePeserta(e.currentTarget.value as 'MAHASISWA' | 'PMB' | 'EXTERNAL')}
+                        class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                      >
+                        <option value="MAHASISWA">Mahasiswa (Akademik SIMAK)</option>
+                        <option value="PMB">Calon Mahasiswa (PMB)</option>
+                        <option value="EXTERNAL">Peserta Eksternal / Pelatihan</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label class="block font-semibold text-slate-700 mb-1">Email (Opsional):</label>
+                      <input
+                        type="email"
+                        placeholder="nama@politekniksorowako.ac.id"
+                        value={newEmail()}
+                        onInput={(e) => setNewEmail(e.currentTarget.value)}
+                        class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                      />
+                    </div>
+
+                    <div>
+                      <label class="block font-semibold text-slate-700 mb-1">
+                        Program Studi / Instansi (Opsional):
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: D3 Teknik Perawatan Mesin"
+                        value={newProdi()}
+                        onInput={(e) => setNewProdi(e.currentTarget.value)}
+                        class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                      />
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setShowAddParticipantModal(false)}
+                        class="rounded-full text-xs"
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="submit"
+                        disabled={isSubmittingAction()}
+                        class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                      >
+                        {isSubmittingAction() ? 'Mendaftarkan...' : 'Daftarkan Peserta'}
+                      </Button>
+                    </div>
+                  </form>
+                </Show>
+              </div>
             </div>
           </div>
         </Show>

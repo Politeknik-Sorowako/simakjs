@@ -305,6 +305,27 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Menambahkan peserta secara massal (bulk import dari kelas atau paste multi-baris)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async addParticipantsBulk({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.addParticipantsBulk(scheduleId, body);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menambahkan peserta secara massal.' };
+    }
+  }
+
+  /**
    * Mengeluarkan / menghapus peserta dari jadwal sesi ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

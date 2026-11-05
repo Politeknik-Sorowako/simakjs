@@ -8,7 +8,9 @@ import {
   cbtScheduleProctors,
   cbtSchedules,
 } from '../models/cbt-schema';
+import { krs, mahasiswa } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { db } from '../utils/db';
 import { CbtExamPortalService } from './cbt-portal.service';
 
 export interface ProctorParticipantItem {
@@ -710,6 +712,176 @@ export class CbtProctorService {
       success: true,
       message: `Peserta ${nama} (${nomor}) berhasil didaftarkan ke ruang ujian.`,
       participant: inserted,
+    };
+  }
+
+  /**
+   * Menambahkan Peserta Secara Massal ke Sesi Ujian CBT (Impor Rombel Kelas / Paste List NIM / CSV)
+   */
+  static async addParticipantsBulk(
+    scheduleId: number,
+    params: {
+      sourceType?: 'MANUAL_LIST' | 'KELAS_KULIAH' | 'RAW_TEXT';
+      kelasKuliahId?: number;
+      rawText?: string;
+      participants?: Array<{
+        nomorPeserta: string;
+        namaLengkap?: string;
+        email?: string;
+        instansiAtauProdi?: string;
+        participantType?: 'MAHASISWA' | 'PMB' | 'EXTERNAL';
+      }>;
+    },
+  ) {
+    const [schedule] = await cbtDb
+      .select({ id: cbtSchedules.id, kelasKuliahId: cbtSchedules.kelasKuliahId })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!schedule) {
+      throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    }
+
+    const candidateList: Array<{
+      nomorPeserta: string;
+      namaLengkap: string;
+      email?: string;
+      instansiAtauProdi?: string;
+      participantType: 'MAHASISWA' | 'PMB' | 'EXTERNAL';
+      mahasiswaId?: number;
+    }> = [];
+
+    // 1. Sumber dari Kelas Kuliah SIMAK
+    const targetKelasId = params.kelasKuliahId || schedule.kelasKuliahId;
+    if (params.sourceType === 'KELAS_KULIAH' || (!params.rawText && !params.participants?.length && targetKelasId)) {
+      if (!targetKelasId) {
+        throw new Error('Sesi ujian ini tidak terhubung dengan kelas kuliah manapun.');
+      }
+      const enrolled = await db
+        .select({
+          mahasiswaId: mahasiswa.id,
+          nim: mahasiswa.nim,
+          nama: mahasiswa.nama,
+          email: mahasiswa.email,
+        })
+        .from(krs)
+        .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+        .where(eq(krs.kelasKuliahId, targetKelasId));
+
+      for (const e of enrolled) {
+        candidateList.push({
+          nomorPeserta: e.nim,
+          namaLengkap: e.nama,
+          email: e.email,
+          participantType: 'MAHASISWA',
+          mahasiswaId: e.mahasiswaId,
+        });
+      }
+    }
+
+    // 2. Sumber dari Raw Text (Multi-line paste: CSV / list NIM)
+    if (params.rawText && params.rawText.trim().length > 0) {
+      const lines = params.rawText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      for (const line of lines) {
+        if (line.toLowerCase().startsWith('nim') || line.toLowerCase().startsWith('nomor')) continue;
+
+        const parts = line.split(/[,;\t]/).map((p) => p.trim());
+        const nomor = parts[0];
+        if (!nomor) continue;
+
+        let nama = parts[1];
+        let email = parts[2];
+
+        let mId: number | undefined;
+        if (!nama) {
+          const [m] = await db
+            .select({ id: mahasiswa.id, nama: mahasiswa.nama, email: mahasiswa.email })
+            .from(mahasiswa)
+            .where(eq(mahasiswa.nim, nomor))
+            .limit(1);
+          if (m) {
+            nama = m.nama;
+            email = m.email;
+            mId = m.id;
+          } else {
+            nama = `Peserta ${nomor}`;
+          }
+        }
+
+        candidateList.push({
+          nomorPeserta: nomor,
+          namaLengkap: nama,
+          email: email || undefined,
+          participantType: 'MAHASISWA',
+          mahasiswaId: mId,
+        });
+      }
+    }
+
+    // 3. Sumber dari Structured Array
+    if (params.participants && params.participants.length > 0) {
+      for (const p of params.participants) {
+        if (!p.nomorPeserta) continue;
+        candidateList.push({
+          nomorPeserta: p.nomorPeserta.trim(),
+          namaLengkap: p.namaLengkap?.trim() || `Peserta ${p.nomorPeserta}`,
+          email: p.email?.trim(),
+          instansiAtauProdi: p.instansiAtauProdi?.trim(),
+          participantType: p.participantType || 'MAHASISWA',
+        });
+      }
+    }
+
+    if (candidateList.length === 0) {
+      throw new Error('Tidak ada data peserta valid yang dapat diproses.');
+    }
+
+    // Ambil daftar peserta yang sudah terdaftar untuk sesi ini (deduplikasi)
+    const existingParticipants = await cbtDb
+      .select({ nomorPeserta: cbtParticipants.nomorPeserta })
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId));
+
+    const existingSet = new Set(existingParticipants.map((p) => p.nomorPeserta.toUpperCase()));
+
+    let addedCount = 0;
+    let skippedCount = 0;
+    const now = new Date();
+
+    for (const c of candidateList) {
+      const upperNomor = c.nomorPeserta.toUpperCase();
+      if (existingSet.has(upperNomor)) {
+        skippedCount++;
+        continue;
+      }
+
+      await cbtDb.insert(cbtParticipants).values({
+        scheduleId,
+        nomorPeserta: c.nomorPeserta,
+        namaLengkap: c.namaLengkap,
+        participantType: c.participantType,
+        email: c.email || null,
+        instansiAtauProdi: c.instansiAtauProdi || null,
+        mahasiswaId: c.mahasiswaId || null,
+        createdAt: now,
+      });
+
+      existingSet.add(upperNomor);
+      addedCount++;
+    }
+
+    return {
+      success: true,
+      message: `Berhasil mendaftarkan ${addedCount} peserta baru (${skippedCount} peserta dilewati karena sudah terdaftar).`,
+      data: {
+        addedCount,
+        skippedCount,
+        totalSubmitted: candidateList.length,
+      },
     };
   }
 

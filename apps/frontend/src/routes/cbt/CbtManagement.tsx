@@ -553,7 +553,7 @@ export default function CbtManagement() {
                   />
                 </div>
 
-                <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+                <div class="flex items-center justify-end gap-2.5 pt-3 mt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0 sticky bottom-0 bg-pearl dark:bg-secondary-900 pb-1">
                   <Button
                     type="button"
                     variant="secondary"
@@ -580,8 +580,8 @@ export default function CbtManagement() {
         {/* Modal Pengaturan Hasil & Passing Grade */}
         <Show when={showSettingsModal() && selectedSchedule()}>
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-lg w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl space-y-4">
-              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3">
+            <div class="max-w-lg w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
                 <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
                   <span>⚙️</span> Opsi Tampilan Nilai & Passing Grade
                 </h3>
@@ -594,7 +594,7 @@ export default function CbtManagement() {
                 </button>
               </div>
 
-              <div class="p-3.5 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 text-caption text-secondary-700 dark:text-secondary-300">
+              <div class="p-3.5 my-3 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 text-caption text-secondary-700 dark:text-secondary-300 shrink-0">
                 <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
                   {selectedSchedule()?.examJudul}
                 </span>
@@ -603,7 +603,11 @@ export default function CbtManagement() {
                 </span>
               </div>
 
-              <form onSubmit={handleSaveSettings} class="space-y-4 text-caption">
+              <form
+                id="cbt-session-settings-form"
+                onSubmit={handleSaveSettings}
+                class="flex-1 overflow-y-auto pr-2 space-y-4 text-caption pb-2"
+              >
                 {/* 1. Pengaturan Jadwal & Waktu Pelaksanaan */}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200/80 dark:border-secondary-700/80">
                   <div>
@@ -778,27 +782,28 @@ export default function CbtManagement() {
                   ditampilkan bersifat sementara, khususnya bila naskah ujian memuat butir soal esai yang masih
                   membutuhkan penilaian manual oleh pengampu.
                 </div>
-
-                <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    class="rounded-full text-caption"
-                    onClick={() => setShowSettingsModal(false)}
-                    disabled={isSavingSettings()}
-                  >
-                    Batal
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    class="rounded-full text-caption font-semibold"
-                    disabled={isSavingSettings()}
-                  >
-                    {isSavingSettings() ? 'Menyimpan...' : 'Simpan Pengaturan'}
-                  </Button>
-                </div>
               </form>
+
+              <div class="flex items-center justify-end gap-2.5 pt-3.5 mt-2 border-t border-secondary-100 dark:border-secondary-800 shrink-0 bg-pearl dark:bg-secondary-900">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  class="rounded-full text-caption"
+                  onClick={() => setShowSettingsModal(false)}
+                  disabled={isSavingSettings()}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  form="cbt-session-settings-form"
+                  variant="primary"
+                  class="rounded-full text-caption font-semibold"
+                  disabled={isSavingSettings()}
+                >
+                  {isSavingSettings() ? 'Menyimpan...' : 'Simpan Pengaturan'}
+                </Button>
+              </div>
             </div>
           </div>
         </Show>

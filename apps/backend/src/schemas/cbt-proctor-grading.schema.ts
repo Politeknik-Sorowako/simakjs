@@ -40,6 +40,23 @@ export const cbtAddParticipantSchema = t.Object({
   mahasiswaId: t.Optional(t.Numeric()),
 });
 
+export const cbtBulkAddParticipantsSchema = t.Object({
+  sourceType: t.Optional(t.Union([t.Literal('MANUAL_LIST'), t.Literal('KELAS_KULIAH'), t.Literal('RAW_TEXT')])),
+  kelasKuliahId: t.Optional(t.Numeric()),
+  rawText: t.Optional(t.String()),
+  participants: t.Optional(
+    t.Array(
+      t.Object({
+        nomorPeserta: t.String(),
+        namaLengkap: t.Optional(t.String()),
+        email: t.Optional(t.String()),
+        instansiAtauProdi: t.Optional(t.String()),
+        participantType: t.Optional(t.Union([t.Literal('MAHASISWA'), t.Literal('PMB'), t.Literal('EXTERNAL')])),
+      }),
+    ),
+  ),
+});
+
 export const cbtResetAttemptSchema = t.Object({
   attemptId: t.Numeric(),
   reason: t.String({ minLength: 3 }),
