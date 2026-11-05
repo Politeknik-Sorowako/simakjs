@@ -1,8 +1,9 @@
-import { A } from '@solidjs/router';
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { A, useSearchParams } from '@solidjs/router';
+import { createResource, createSignal, For, onMount, Show } from 'solid-js';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { API_URL } from '../../utils/api';
 
 interface CbtScheduleItem {
@@ -86,6 +87,13 @@ export default function CbtManagement() {
   const [isSavingSettings, setIsSavingSettings] = createSignal(false);
 
   // Create / Edit Schedule Modal
+  const [searchParams] = useSearchParams();
+  const [bapContextInfo, setBapContextInfo] = createSignal<{
+    kelasKuliahId: number;
+    materi: string;
+    pertemuanKe: string;
+  } | null>(null);
+  const [formModePelaksanaan, setFormModePelaksanaan] = createSignal<'SERENTAK' | 'MANDIRI'>('SERENTAK');
   const [showScheduleModal, setShowScheduleModal] = createSignal(false);
   const [isEditingSchedule, setIsEditingSchedule] = createSignal(false);
   const [editingScheduleId, setEditingScheduleId] = createSignal<number | null>(null);
@@ -232,18 +240,35 @@ export default function CbtManagement() {
     }
   };
 
+  // Tangkap query param dari halaman BAP Perkuliahan
+  onMount(() => {
+    if (searchParams.fromBap || searchParams.kelasKuliahId) {
+      const kId = Number(searchParams.kelasKuliahId) || null;
+      const pKe = (searchParams.pertemuanKe as string) || '';
+      const mat = (searchParams.materi as string) || '';
+      if (kId) {
+        setBapContextInfo({ kelasKuliahId: kId, materi: mat, pertemuanKe: pKe });
+        handleOpenCreateScheduleModal();
+        setFormKelasKuliahId(kId);
+        if (mat || pKe) {
+          setFormNamaSesi(`Evaluasi CBT - P${pKe}: ${mat}`);
+        }
+      }
+    }
+  });
+
   // ==================== CRUD SESI UJIAN ====================
   const handleOpenCreateScheduleModal = () => {
     setIsEditingSchedule(false);
     setEditingScheduleId(null);
+    setFormModePelaksanaan('SERENTAK');
     setFormExamId(exams() && exams()!.length > 0 ? exams()![0].id : null);
     setFormNamaSesi('Sesi Ujian Semester');
     setFormRuangan('Lab Komputer / Online');
 
     const now = new Date();
-    const end = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     setFormWaktuMulai(toLocalDatetime(now.toISOString()));
-    setFormWaktuSelesai(toLocalDatetime(end.toISOString()));
+    setFormWaktuSelesai(''); // Opsional pada mode Serentak
     setFormDurasiMenit(90);
     setFormPassingGrade(60);
     setFormTokenRuang('');
@@ -260,7 +285,8 @@ export default function CbtManagement() {
     setFormNamaSesi(item.namaSesi);
     setFormRuangan(item.ruangan || 'Online / Lab CBT');
     setFormWaktuMulai(toLocalDatetime(item.waktuMulai));
-    setFormWaktuSelesai(toLocalDatetime(item.waktuSelesai));
+    setFormWaktuSelesai(item.waktuSelesai ? toLocalDatetime(item.waktuSelesai) : '');
+    setFormModePelaksanaan('SERENTAK');
     setFormDurasiMenit(item.durasiMenit || 90);
     setFormPassingGrade(item.passingGrade ?? 60);
     setFormTokenRuang(item.tokenRuang);
@@ -277,6 +303,11 @@ export default function CbtManagement() {
       return;
     }
 
+    if (formModePelaksanaan() === 'MANDIRI' && !formWaktuSelesai()) {
+      alert('Waktu selesai wajib diisi untuk mode pengerjaan mandiri sebagai batas akhir pengumpulan.');
+      return;
+    }
+
     setIsSavingSchedule(true);
     try {
       const token = localStorage.getItem('token');
@@ -285,6 +316,7 @@ export default function CbtManagement() {
         ruangan: formRuangan().trim() || null,
         waktuMulai: formWaktuMulai() ? new Date(formWaktuMulai()).toISOString() : undefined,
         waktuSelesai: formWaktuSelesai() ? new Date(formWaktuSelesai()).toISOString() : undefined,
+        modePelaksanaan: formModePelaksanaan(),
         durasiMenit: Number(formDurasiMenit()) || 90,
         passingGrade: Number(formPassingGrade()) || 60,
         tokenRuang: formTokenRuang().trim() || undefined,
@@ -1451,26 +1483,40 @@ export default function CbtManagement() {
               </div>
 
               <form onSubmit={handleSaveSchedule} class="flex-1 overflow-y-auto space-y-3.5 py-3 pr-1 text-caption">
+                {/* Banner BAP jika dibuka dari halaman BAP */}
+                <Show when={bapContextInfo()}>
+                  <div class="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="text-base">📋</span>
+                      <span>
+                        Terhubung dari BAP: <strong>Pertemuan {bapContextInfo()?.pertemuanKe}</strong> (
+                        {bapContextInfo()?.materi})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBapContextInfo(null)}
+                      class="text-blue-600 dark:text-blue-400 font-bold hover:underline"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </Show>
+
+                {/* 1. Searchable Textbox: Paket Soal */}
                 <Show when={!isEditingSchedule()}>
                   <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Pilih Paket Soal Ujian:
-                    </label>
-                    <select
-                      value={formExamId() || ''}
-                      onChange={(e) => setFormExamId(Number(e.currentTarget.value))}
-                      class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                    <SearchableSelect
+                      label="Pilih Paket Soal Ujian (Ketik Kode atau Judul)"
+                      options={(exams() || []).map((ex) => ({
+                        value: ex.id,
+                        label: `[${ex.kode}] ${ex.judul} (${ex.totalQuestions} Soal • ${ex.durasiMenit}m)`,
+                      }))}
+                      value={formExamId()}
+                      onChange={(val) => setFormExamId(Number(val))}
+                      placeholder="Cari kode atau judul paket soal..."
                       required
-                    >
-                      <option value="">-- Pilih Paket Soal --</option>
-                      <For each={exams()}>
-                        {(ex) => (
-                          <option value={ex.id}>
-                            [{ex.kode}] {ex.judul} ({ex.totalQuestions} Soal • {ex.durasiMenit}m)
-                          </option>
-                        )}
-                      </For>
-                    </select>
+                    />
                   </div>
                 </Show>
 
@@ -1488,6 +1534,60 @@ export default function CbtManagement() {
                   />
                 </div>
 
+                {/* 2. Pilihan Mode Pelaksanaan: SERENTAK vs MANDIRI */}
+                <div class="p-3 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-2">
+                  <label class="block font-semibold text-secondary-800 dark:text-secondary-200 text-xs">
+                    Mode Pelaksanaan Ujian:
+                  </label>
+                  <div class="grid grid-cols-2 gap-2">
+                    <label
+                      class={`flex flex-col p-2.5 rounded-xl border-2 cursor-pointer transition ${
+                        formModePelaksanaan() === 'SERENTAK'
+                          ? 'border-action bg-action/5 dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800'
+                      }`}
+                    >
+                      <div class="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="modePelaksanaan"
+                          checked={formModePelaksanaan() === 'SERENTAK'}
+                          onChange={() => setFormModePelaksanaan('SERENTAK')}
+                          class="text-action"
+                        />
+                        <span class="font-bold text-xs text-secondary-900 dark:text-secondary-100">Serentak</span>
+                      </div>
+                      <span class="text-[11px] text-secondary-500 mt-1 pl-5">
+                        Pengawasan langsung. Waktu selesai opsional.
+                      </span>
+                    </label>
+
+                    <label
+                      class={`flex flex-col p-2.5 rounded-xl border-2 cursor-pointer transition ${
+                        formModePelaksanaan() === 'MANDIRI'
+                          ? 'border-action bg-action/5 dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800'
+                      }`}
+                    >
+                      <div class="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="modePelaksanaan"
+                          checked={formModePelaksanaan() === 'MANDIRI'}
+                          onChange={() => setFormModePelaksanaan('MANDIRI')}
+                          class="text-action"
+                        />
+                        <span class="font-bold text-xs text-secondary-900 dark:text-secondary-100">
+                          Mandiri (Fleksibel)
+                        </span>
+                      </div>
+                      <span class="text-[11px] text-secondary-500 mt-1 pl-5">
+                        Bebas dikerjakan dalam rentang jendela waktu. Waktu selesai wajib.
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
                 <div class="grid grid-cols-2 gap-3">
                   <div>
                     <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">Ruangan:</label>
@@ -1502,7 +1602,7 @@ export default function CbtManagement() {
 
                   <div>
                     <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Durasi Ujian (Menit):
+                      Durasi Pengerjaan (Menit):
                     </label>
                     <input
                       type="number"
@@ -1515,10 +1615,10 @@ export default function CbtManagement() {
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Waktu Mulai:
+                      Waktu Mulai: <span class="text-red-500">*</span>
                     </label>
                     <input
                       type="datetime-local"
@@ -1530,16 +1630,32 @@ export default function CbtManagement() {
                   </div>
 
                   <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Waktu Selesai:
-                    </label>
+                    <div class="flex items-center justify-between mb-1">
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                        Waktu Selesai:
+                      </label>
+                      <span
+                        class={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                          formModePelaksanaan() === 'SERENTAK'
+                            ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40'
+                            : 'text-rose-700 bg-rose-50 dark:bg-rose-950/40'
+                        }`}
+                      >
+                        {formModePelaksanaan() === 'SERENTAK' ? 'Opsional' : 'Wajib Diisi'}
+                      </span>
+                    </div>
                     <input
                       type="datetime-local"
                       value={formWaktuSelesai()}
                       onInput={(e) => setFormWaktuSelesai(e.currentTarget.value)}
                       class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                      required
+                      required={formModePelaksanaan() === 'MANDIRI'}
                     />
+                    <span class="text-[11px] text-secondary-400 mt-0.5 block">
+                      {formModePelaksanaan() === 'SERENTAK'
+                        ? 'Dapat dikosongkan. Sesi serentak diakhiri langsung oleh Pengawas.'
+                        : 'Batas akhir waktu pengerjaan mandiri.'}
+                    </span>
                   </div>
                 </div>
 
@@ -1572,24 +1688,21 @@ export default function CbtManagement() {
                   </div>
                 </div>
 
+                {/* 3. Searchable Textbox: Tautan Kelas Kuliah */}
                 <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Tautkan ke Kelas Perkuliahan (SIMAK):
-                  </label>
-                  <select
-                    value={formKelasKuliahId() || ''}
-                    onChange={(e) => setFormKelasKuliahId(e.currentTarget.value ? Number(e.currentTarget.value) : null)}
-                    class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                  >
-                    <option value="">-- Tanpa Kelas Khusus / Ujian Terbuka --</option>
-                    <For each={academicTargets()}>
-                      {(target) => (
-                        <option value={target.id}>
-                          [{target.kodeMk}] {target.namaMk} - {target.nama} ({target.prodiNama})
-                        </option>
-                      )}
-                    </For>
-                  </select>
+                  <SearchableSelect
+                    label="Tautkan ke Kelas Perkuliahan (SIMAK)"
+                    options={[
+                      { value: '', label: '-- Tanpa Kelas Khusus / Ujian Terbuka --' },
+                      ...(academicTargets() || []).map((target) => ({
+                        value: target.id,
+                        label: `[${target.kodeMk}] ${target.namaMk} - ${target.nama} (${target.prodiNama})`,
+                      })),
+                    ]}
+                    value={formKelasKuliahId() ?? ''}
+                    onChange={(val) => setFormKelasKuliahId(val ? Number(val) : null)}
+                    placeholder="Ketik kode MK, nama mata kuliah, atau kelas..."
+                  />
                 </div>
 
                 <Show when={!isEditingSchedule() && formKelasKuliahId()}>

@@ -164,7 +164,8 @@ export const cbtCreateScheduleSchema = t.Object({
   namaSesi: t.String({ minLength: 3, maxLength: 255 }),
   ruangan: t.Optional(t.String()),
   waktuMulai: t.String(),
-  waktuSelesai: t.String(),
+  waktuSelesai: t.Optional(t.String()),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI')])),
   tokenRuang: t.Optional(t.String()),
   statusSesi: t.Optional(
     t.Union([t.Literal('TERJADWAL'), t.Literal('BERLANGSUNG'), t.Literal('SELESAI'), t.Literal('DITUTUP')]),
@@ -181,6 +182,7 @@ export const cbtUpdateScheduleSchema = t.Object({
   ruangan: t.Optional(t.String()),
   waktuMulai: t.Optional(t.String()),
   waktuSelesai: t.Optional(t.String()),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI')])),
   tokenRuang: t.Optional(t.String()),
   statusSesi: t.Optional(
     t.Union([t.Literal('TERJADWAL'), t.Literal('BERLANGSUNG'), t.Literal('SELESAI'), t.Literal('DITUTUP')]),

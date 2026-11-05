@@ -1421,7 +1421,8 @@ export class CbtProctorService {
       namaSesi: string;
       ruangan?: string;
       waktuMulai: string;
-      waktuSelesai: string;
+      waktuSelesai?: string;
+      modePelaksanaan?: 'SERENTAK' | 'MANDIRI';
       tokenRuang?: string;
       statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
       kelasKuliahId?: number;
@@ -1440,6 +1441,15 @@ export class CbtProctorService {
       throw new Error('Paket soal tidak ditemukan.');
     }
 
+    if (params.modePelaksanaan === 'MANDIRI' && !params.waktuSelesai) {
+      throw new Error('Waktu selesai wajib diisi untuk mode pengerjaan mandiri.');
+    }
+
+    const waktuMulaiDate = new Date(params.waktuMulai);
+    const waktuSelesaiDate = params.waktuSelesai
+      ? new Date(params.waktuSelesai)
+      : new Date(waktuMulaiDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+
     let token = params.tokenRuang?.trim().toUpperCase();
     if (!token) {
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1455,8 +1465,8 @@ export class CbtProctorService {
         examId: exam.id,
         namaSesi: params.namaSesi.trim(),
         ruangan: params.ruangan?.trim() || 'Online / Lab CBT',
-        waktuMulai: new Date(params.waktuMulai),
-        waktuSelesai: new Date(params.waktuSelesai),
+        waktuMulai: waktuMulaiDate,
+        waktuSelesai: waktuSelesaiDate,
         tokenRuang: token,
         statusSesi: params.statusSesi || 'TERJADWAL',
         kelasKuliahId: params.kelasKuliahId ? Number(params.kelasKuliahId) : null,
