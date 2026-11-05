@@ -42,7 +42,11 @@ export class CbtExamPortalController {
       return result;
     } catch (e: unknown) {
       set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal melakukan otentikasi ujian.' };
+      const rawMsg = e instanceof Error ? e.message : 'Gagal melakukan otentikasi ujian.';
+      const error = rawMsg.startsWith('Failed query:')
+        ? 'Terjadi kendala pada koneksi database CBT. Silakan hubungi proktor/pengawas ruang.'
+        : rawMsg;
+      return { error };
     }
   }
 

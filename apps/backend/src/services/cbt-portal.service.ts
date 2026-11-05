@@ -133,7 +133,19 @@ export class CbtExamPortalService {
       if (candidates.length > 0) {
         authenticatedParticipant = candidates[0];
       } else {
-        throw new Error('Akun Google / SIMAK Anda tidak terdaftar pada sesi ujian dengan token ruangan ini.');
+        const [sched] = await cbtDb
+          .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+          .from(cbtSchedules)
+          .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
+          .limit(1);
+
+        if (!sched) {
+          throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+        }
+
+        throw new Error(
+          `Akun Google / SIMAK Anda (${simakUser.nama || simakUser.email}) tidak terdaftar sebagai peserta pada sesi ujian "${sched.namaSesi}".`,
+        );
       }
     }
 
@@ -163,32 +175,52 @@ export class CbtExamPortalService {
           isSimakPassMatch = false;
         }
 
-        if (isSimakPassMatch) {
-          // Password SIMAK valid! Cari peserta CBT yang cocok dengan jadwal token ruang ini
-          const candidates = await cbtDb
-            .select({
-              participant: cbtParticipants,
-              schedule: cbtSchedules,
-              exam: cbtExams,
-            })
-            .from(cbtParticipants)
-            .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
-            .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-            .where(
-              and(
-                sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
-                or(
-                  eq(cbtParticipants.userId, candidateUser.id),
-                  eq(cbtParticipants.email, candidateUser.email),
-                  eq(cbtParticipants.nomorPeserta, effIdentifier),
-                ),
+        if (!isSimakPassMatch) {
+          throw new Error('Password akun SIMAK tidak sesuai.');
+        }
+
+        // Ambil kemungkinan identifier peserta (email atau NIM)
+        const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.email, candidateUser.email)).limit(1);
+        const possibleIds = [candidateUser.email, effIdentifier, mhs?.nim].filter(Boolean) as string[];
+
+        // Cari peserta CBT yang cocok dengan jadwal token ruang ini
+        const candidates = await cbtDb
+          .select({
+            participant: cbtParticipants,
+            schedule: cbtSchedules,
+            exam: cbtExams,
+          })
+          .from(cbtParticipants)
+          .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
+          .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+          .where(
+            and(
+              sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
+              or(
+                eq(cbtParticipants.userId, candidateUser.id),
+                eq(cbtParticipants.email, candidateUser.email),
+                inArray(cbtParticipants.nomorPeserta, possibleIds),
               ),
-            )
+            ),
+          )
+          .limit(1);
+
+        if (candidates.length > 0) {
+          authenticatedParticipant = candidates[0];
+        } else {
+          const [sched] = await cbtDb
+            .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+            .from(cbtSchedules)
+            .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
             .limit(1);
 
-          if (candidates.length > 0) {
-            authenticatedParticipant = candidates[0];
+          if (!sched) {
+            throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
           }
+
+          throw new Error(
+            `Akun SIMAK (${candidateUser.nama || candidateUser.email}) tidak terdaftar sebagai peserta pada sesi ujian "${sched.namaSesi}" (Token: ${cleanTokenRuang}).`,
+          );
         }
       }
     }
@@ -204,11 +236,28 @@ export class CbtExamPortalService {
         .from(cbtParticipants)
         .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
         .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-        .where(eq(cbtParticipants.nomorPeserta, effIdentifier))
+        .where(
+          and(
+            sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
+            eq(cbtParticipants.nomorPeserta, effIdentifier),
+          ),
+        )
         .limit(1);
 
       if (!guestParticipant) {
-        throw new Error('Nomor peserta atau akun tidak terdaftar pada sesi ujian manapun.');
+        const [sched] = await cbtDb
+          .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+          .from(cbtSchedules)
+          .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
+          .limit(1);
+
+        if (!sched) {
+          throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+        }
+
+        throw new Error(
+          `Nomor peserta atau akun "${effIdentifier}" tidak terdaftar pada sesi ujian "${sched.namaSesi}" (Token: ${cleanTokenRuang}).`,
+        );
       }
 
       // Validasi Token Ruangan (case-insensitive)

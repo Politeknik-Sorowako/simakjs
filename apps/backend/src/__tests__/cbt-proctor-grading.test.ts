@@ -307,8 +307,22 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const timestamp = Date.now();
 
     // 1. Setup Data Perkuliahan di Core DB (Prodi -> Periode -> MK -> Dosen -> Kelas -> Komponen -> Mahasiswa -> KRS)
-    const [existingPeriode] = await db.select().from(periodeAkademik).limit(1);
-    const activePeriodeId = existingPeriode ? existingPeriode.id : '20231';
+    let [existingPeriode] = await db.select().from(periodeAkademik).limit(1);
+    if (!existingPeriode) {
+      [existingPeriode] = await db
+        .insert(periodeAkademik)
+        .values({
+          id: '20231',
+          nama: '2023/2024 Ganjil',
+          aktif: true,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!existingPeriode) {
+        [existingPeriode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.id, '20231')).limit(1);
+      }
+    }
+    const activePeriodeId = existingPeriode.id;
 
     const [prodi] = await db
       .insert(programStudi)

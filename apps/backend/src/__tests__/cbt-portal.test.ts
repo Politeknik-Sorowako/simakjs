@@ -31,7 +31,7 @@ describe('CBT Exam Portal & Security Guard', () => {
 
     expect(resFail.status).toBe(400);
     const bodyFail = await resFail.json();
-    expect(bodyFail.error).toContain('tidak terdaftar');
+    expect(bodyFail.error).toMatch(/tidak ditemukan|tidak terdaftar/);
   });
 
   it('alur lengkap pengerjaan ujian (Login -> Start -> Autosave -> Heartbeat -> Finish)', async () => {
