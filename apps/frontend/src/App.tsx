@@ -117,6 +117,10 @@ const TugasAkhir = lazy(() => import('./routes/TugasAkhir'));
 const TugasAkhirKartuKendaliCetak = lazy(() => import('./routes/TugasAkhirKartuKendaliCetak'));
 const TugasAkhirBeritaAcaraCetak = lazy(() => import('./routes/TugasAkhirBeritaAcaraCetak'));
 const TugasAkhirPengesahanCetak = lazy(() => import('./routes/TugasAkhirPengesahanCetak'));
+const CbtPortalLogin = lazy(() => import('./routes/cbt/CbtPortalLogin'));
+const CbtPortalExam = lazy(() => import('./routes/cbt/CbtPortalExam'));
+
+import { isCbtDomain } from './utils/host';
 
 import { queryClient } from './utils/queryClient';
 
@@ -232,13 +236,22 @@ function AppContent() {
           <Route path="/v" component={VerifikasiDokumen} />
           <Route path="/v/:uuid" component={VerifikasiDokumen} />
 
+          {/* CBT Online Exam Portal (cbt.politekniksorowako.ac.id) */}
+          <Route path="/cbt" component={CbtPortalLogin} />
+          <Route path="/cbt/login" component={CbtPortalLogin} />
+          <Route path="/cbt/exam" component={CbtPortalExam} />
+
           {/* Protected Routes */}
           <Route
             path="/"
             element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
+              isCbtDomain() ? (
+                <Navigate href="/cbt" />
+              ) : (
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              )
             }
           />
           <Route
