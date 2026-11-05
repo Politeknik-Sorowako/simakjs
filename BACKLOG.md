@@ -35,6 +35,44 @@ Daftar item keamanan yang teridentifikasi tapi belum diimplementasikan. Dikelomp
 - [x] **Race sliding refresh**: JWT stateless — tidak ada rotasi/invalidasi token lama server-side; dua token hasil refresh independen dan keduanya valid penuh sampai `exp` masing-masing. Tidak ada shared mutable state yang diperebutkan, sehingga mutex per-user tidak relevan. Tidak ada degradasi masa berlaku.
 - [x] **Idle timer drift**: Pasca-PR #416, `sessionExp` frontend disinkronkan via event `simak:token-refresh` tiap respons membawa `X-Refresh-Token`, lalu timer dijadwalkan ulang. Sisa skenario (slide tepat antara respons terakhir & fire timer) berakibat fail-closed ke logout beberapa detik lebih awal — aman, tanpa kebocoran sesi.
 
+## Selesai (PR #656, Deploy #657 — feat/pelanggaran-markdown-keterangan)
+
+- [x] Perluasan batas karakter `keterangan` pelanggaran hingga 50.000 karakter pada `pelanggaran.schema.ts`.
+- [x] Integrasi `RichMarkdownEditor` (dengan dukungan unggah lampiran bukti hingga 25 MB) untuk pencatatan keterangan pelanggaran dan `MarkdownViewer` pada tabel pelanggaran, cetak SP, serta halaman `/bimbingan`.
+
+## Selesai (PR #654, Deploy #655 — fix/rekap-presensi-mismatch)
+
+- [x] Auto-inisialisasi presensi default `'hadir'` (`durasi_mangkir = 0`) saat BAP dibuat, diperbarui, atau disalin (`BapService.initDefaultPresensiForBap`) bagi seluruh mahasiswa aktif di KRS kelas kuliah.
+- [x] Migrasi idempotent `0104_backfill_empty_bap_presensi.sql` untuk mem-backfill presensi `'hadir'` pada BAP historis yang belum memiliki record presensi.
+- [x] Penyelarasan rumus persentase kehadiran di seluruh endpoint rekap presensi menjadi `(H + T + I + S) / totalPertemuan` selaras dengan syarat kelayakan ujian KHS, serta perbaikan sinkronisasi `syncPresensiPraktikumToKelas` saat seluruh peserta hadir.
+
+## Selesai (PR #647, #648, #650, #652, Deploy #649, #653 — feat/google-workspace-mail-and-invitation-status)
+
+- [x] Integrasi Google Workspace Gmail API v1 (Service Account DWD JWT RS256, sender `simak@politekniksorowako.ac.id`) dengan token caching 3600 detik dan penerusan env ke container Docker (`docker-compose.yml` & `docker-compose.staging.yml`).
+- [x] Antrean latar belakang pengiriman undangan aktivasi akun & password massal (`InvitationQueueService`) dilengkapi progress bar real-time dan pelacakan status undangan (`belum_dikirim`, `terkirim`, `gagal`, `kedaluwarsa`, `teraktivasi`).
+- [x] Migrasi `0102_user_invitations.sql` dan `0103_sync_invitation_status_active_users.sql` serta kelengkapan serialisasi `invitationStatus` pada schema response `GET /users`.
+
+## Selesai (PR #644, #646, Deploy #645, #649 — feat/dashboard-mahasiswa-tren-ip-dan-ipk)
+
+- [x] Visualisasi grafik tren IPS & IPK dengan garis regresi linier pada dashboard mahasiswa, perbaikan kalkulasi kartu total SKS, dan penataan widget pengumuman dalam baris 3 kolom.
+
+## Selesai (PR #639, #643, Deploy #641, #645 — feat/payment-online-cashflow & feat/tagihan-cleanup-and-unique-guard)
+
+- [x] Pembayaran online realtime UKT & PMB (`PaymentGatewayService`), verifikasi keuangan (`FinanceVerificationService`), dan laporan aliran kas (`/laporan/aliran-kas`, migrasi `0100_payment_online_and_cashflow.sql`), serta penonaktifan tombol simulasi sandbox di `production`.
+- [x] Pencegahan tagihan ganda dan *race condition* via partial unique index per `(mahasiswa_id, periode_id)` (`0101_unique_tagihan_mahasiswa_periode.sql`) disertai fitur pembersihan duplikat dan pembatalan tagihan massal.
+
+## Selesai (PR #642, Deploy #645 — feat/kemahasiswaan-wadir3-access-and-laporan-ipk)
+
+- [x] Halaman laporan analitik perolehan IP Semester & IPK (`/laporan/ip-semester-ipk`) dan perluasan akses role `kemahasiswaan` & `wadir3` pada modul kemahasiswaan.
+
+## Selesai (PR #635, Deploy #636 — feat/super-admin-impersonation)
+
+- [x] Mode impersonasi pengguna untuk Super Admin dan Admin tanpa mereset kata sandi pengguna, dilengkapi proteksi *nested impersonation* & hierarki role, `ImpersonationBanner`, serta pencatatan audit `IMPERSONATE_START` / `IMPERSONATE_STOP`.
+
+## Selesai (PR #633, Deploy #634 — feat/khs-aksi-ipk-retake-and-auto-best-grade)
+
+- [x] Optimasi kolom aksi IPK, modal perbandingan riwayat nilai mata kuliah mengulang (*retake*), dan pemilihan otomatis nilai terbaik pada halaman `/khs`.
+
 ## Selesai (PR #631 — feat/bpa-nilai-sikap-khs-and-periode-backfill)
 
 - [x] Sinkronisasi nilai sikap KHS dengan Buku Pedoman Akademik (BPA) 2025 Pasal 20 berdasarkan akumulasi pelanggaran dan status SP mahasiswa yang ter-filter per semester/periode akademik.
