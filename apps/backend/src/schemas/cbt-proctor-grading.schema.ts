@@ -46,3 +46,8 @@ export const cbtSyncScoreSchema = t.Object({
   createNewComponent: t.Optional(t.Boolean()),
   newComponentName: t.Optional(t.String()),
 });
+
+export const cbtUpdateScheduleSettingsSchema = t.Object({
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+});

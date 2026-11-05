@@ -481,6 +481,8 @@ export class CbtProctorService {
         examJudul: cbtExams.judul,
         examKode: cbtExams.kodeUjian,
         durasiMenit: cbtExams.durasiMenit,
+        passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
         totalPeserta: sql<number>`count(${cbtParticipants.id})::int`,
       })
@@ -491,5 +493,51 @@ export class CbtProctorService {
       .orderBy(desc(cbtSchedules.id));
 
     return schedules;
+  }
+
+  /**
+   * Memperbarui konfigurasi visibilitas nilai & passing grade sesi ujian
+   */
+  static async updateScheduleSettings(
+    scheduleId: number,
+    settings: {
+      resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+      passingGrade?: number;
+    },
+  ) {
+    const [schedule] = await cbtDb
+      .select({ examId: cbtSchedules.examId })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!schedule) {
+      throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    }
+
+    const updateData: {
+      resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+      passingGrade?: string;
+    } = {};
+
+    if (settings.resultVisibility) {
+      updateData.resultVisibility = settings.resultVisibility;
+    }
+    if (settings.passingGrade !== undefined) {
+      updateData.passingGrade = settings.passingGrade.toFixed(2);
+    }
+
+    if (Object.keys(updateData).length > 0) {
+      await cbtDb.update(cbtExams).set(updateData).where(eq(cbtExams.id, schedule.examId));
+    }
+
+    return {
+      success: true,
+      message: 'Pengaturan hasil ujian dan passing grade berhasil diperbarui.',
+      data: {
+        scheduleId,
+        ...settings,
+      },
+    };
   }
 }

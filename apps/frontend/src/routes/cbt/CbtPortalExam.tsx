@@ -69,9 +69,12 @@ interface CbtFinishResult {
   submittedAt: string;
   objectiveScore: number;
   finalScore: number;
+  passingGrade?: number;
   isPassed: boolean;
   resultVisibility: string;
   showResultImmediate: boolean;
+  hasEssayQuestions?: boolean;
+  disclaimer?: string;
 }
 
 export default function CbtPortalExam() {
@@ -667,9 +670,28 @@ export default function CbtPortalExam() {
               Terima kasih telah mengikuti ujian ini. Seluruh respon jawaban Anda telah tersimpan secara aman di sistem.
             </p>
 
-            <Show when={finishResult()?.showResultImmediate}>
-              <div class="p-4 rounded-2xl bg-action/5 border border-action/20 mb-6 space-y-2">
-                <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">Nilai Akhir Anda:</p>
+            <Show
+              when={finishResult()?.showResultImmediate}
+              fallback={
+                <div class="p-5 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 mb-6 text-caption text-secondary-600 dark:text-secondary-300 space-y-2">
+                  <div class="font-bold text-secondary-900 dark:text-secondary-100 text-body flex items-center justify-center gap-1.5">
+                    <span>📊</span>
+                    <span>Hasil Ujian Disembunyikan</span>
+                  </div>
+                  <p class="text-caption text-secondary-500 leading-relaxed">
+                    Sesuai kebijakan pengawas dan panitia ujian, perolehan nilai tidak ditampilkan secara langsung.
+                    Nilai resmi akan diumumkan setelah seluruh sesi dan proses penilaian selesai.
+                  </p>
+                  <p class="text-[11px] text-secondary-400 italic">
+                    Seluruh berkas jawaban dan naskah esai Anda telah tersimpan secara permanen.
+                  </p>
+                </div>
+              }
+            >
+              <div class="p-5 rounded-2xl bg-action/5 border border-action/20 mb-4 space-y-2">
+                <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">
+                  Nilai Akhir Sementara:
+                </p>
                 <p class="text-title-1 font-bold text-action">{finishResult()?.finalScore}</p>
                 <span
                   class={`inline-block px-3 py-1 rounded-full text-caption font-semibold ${
@@ -680,6 +702,26 @@ export default function CbtPortalExam() {
                 >
                   {finishResult()?.isPassed ? 'MEMENUHI AMBANG BATAS' : 'BELUM MEMENUHI AMBANG BATAS'}
                 </span>
+                <p class="text-[11px] text-secondary-400">
+                  Ambang Batas (Passing Grade):{' '}
+                  <span class="font-semibold text-secondary-700 dark:text-secondary-300">
+                    {finishResult()?.passingGrade ?? 60} Poin
+                  </span>
+                </p>
+              </div>
+
+              {/* Catatan / Pernyataan Profesional */}
+              <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 mb-6 text-left">
+                <div class="flex items-start gap-2.5">
+                  <span class="text-amber-600 dark:text-amber-400 text-base leading-none mt-0.5">ℹ️</span>
+                  <div class="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    <strong class="font-semibold block mb-0.5 text-amber-900 dark:text-amber-200">
+                      Pernyataan Resmi Nilai:
+                    </strong>
+                    {finishResult()?.disclaimer ||
+                      'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'}
+                  </div>
+                </div>
               </div>
             </Show>
 

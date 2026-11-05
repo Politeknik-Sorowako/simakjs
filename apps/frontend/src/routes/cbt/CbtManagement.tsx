@@ -19,6 +19,8 @@ interface CbtScheduleItem {
   examJudul: string;
   examKode: string;
   durasiMenit: number;
+  passingGrade?: number;
+  resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
   contextType: string;
   totalPeserta: number;
 }
@@ -31,6 +33,15 @@ export default function CbtManagement() {
   const [resetNomorPeserta, setResetNomorPeserta] = createSignal('');
   const [resetReason, setResetReason] = createSignal('');
   const [isResetting, setIsResetting] = createSignal(false);
+
+  // Modal Pengaturan Hasil & Passing Grade
+  const [showSettingsModal, setShowSettingsModal] = createSignal(false);
+  const [selectedSchedule, setSelectedSchedule] = createSignal<CbtScheduleItem | null>(null);
+  const [settingsVisibility, setSettingsVisibility] = createSignal<'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN'>(
+    'AFTER_SESSION_END',
+  );
+  const [settingsPassingGrade, setSettingsPassingGrade] = createSignal<number>(60);
+  const [isSavingSettings, setIsSavingSettings] = createSignal(false);
 
   const [schedules, { refetch }] = createResource(async (): Promise<CbtScheduleItem[]> => {
     try {
@@ -102,6 +113,46 @@ export default function CbtManagement() {
       alert(err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.');
     } finally {
       setIsResetting(false);
+    }
+  };
+
+  const handleOpenSettingsModal = (item: CbtScheduleItem) => {
+    setSelectedSchedule(item);
+    setSettingsVisibility(item.resultVisibility || 'AFTER_SESSION_END');
+    setSettingsPassingGrade(item.passingGrade ?? 60);
+    setShowSettingsModal(true);
+  };
+
+  const handleSaveSettings = async (e: Event) => {
+    e.preventDefault();
+    const item = selectedSchedule();
+    if (!item) return;
+
+    setIsSavingSettings(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/settings`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          resultVisibility: settingsVisibility(),
+          passingGrade: settingsPassingGrade(),
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal menyimpan pengaturan sesi.');
+      alert(json.message || 'Pengaturan visibilitas nilai & passing grade berhasil diperbarui!');
+      setShowSettingsModal(false);
+      refetch();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan sesi.');
+    } finally {
+      setIsSavingSettings(false);
     }
   };
 
@@ -269,7 +320,15 @@ export default function CbtManagement() {
                           • Ruangan: {item.ruangan || 'Online / Lab CBT'} • Durasi: {item.durasiMenit} Menit •
                           Terdaftar:{' '}
                           <span class="font-bold text-secondary-800 dark:text-secondary-200">{item.totalPeserta}</span>{' '}
-                          peserta
+                          peserta • Passing Grade: <span class="font-bold text-action">{item.passingGrade ?? 60}</span>{' '}
+                          • Nilai:{' '}
+                          <span class="font-semibold text-secondary-700 dark:text-secondary-300">
+                            {item.resultVisibility === 'IMMEDIATE'
+                              ? 'Langsung'
+                              : item.resultVisibility === 'HIDDEN'
+                                ? 'Disembunyikan'
+                                : 'Selesai Sesi'}
+                          </span>
                         </p>
                       </div>
 
@@ -293,6 +352,15 @@ export default function CbtManagement() {
                             </Show>
                           </button>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSettingsModal(item)}
+                          class="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
+                          title="Atur Opsi Tampilan Nilai dan Ambang Batas Kelulusan"
+                        >
+                          ⚙️ Opsi Nilai
+                        </button>
 
                         <button
                           type="button"
@@ -483,6 +551,169 @@ export default function CbtManagement() {
                     disabled={isResetting()}
                   >
                     {isResetting() ? 'Memproses Reset...' : 'Buka Akses Kembali'}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </Show>
+
+        {/* Modal Pengaturan Hasil & Passing Grade */}
+        <Show when={showSettingsModal() && selectedSchedule()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-lg w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl space-y-4">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3">
+                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                  <span>⚙️</span> Opsi Tampilan Nilai & Passing Grade
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="p-3.5 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 text-caption text-secondary-700 dark:text-secondary-300">
+                <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
+                  {selectedSchedule()?.examJudul}
+                </span>
+                <span class="text-secondary-500 text-[11px]">
+                  Sesi: {selectedSchedule()?.namaSesi} • Token: {selectedSchedule()?.tokenRuang}
+                </span>
+              </div>
+
+              <form onSubmit={handleSaveSettings} class="space-y-4 text-caption">
+                {/* 1. Visibilitas Nilai */}
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-2">
+                    Tampilan Nilai ke Peserta:
+                  </label>
+                  <div class="space-y-2">
+                    <label
+                      class={`flex items-start gap-3 p-3 rounded-2xl border transition cursor-pointer ${
+                        settingsVisibility() === 'IMMEDIATE'
+                          ? 'border-action bg-action/5 dark:border-action dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800/50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="visibility"
+                        value="IMMEDIATE"
+                        checked={settingsVisibility() === 'IMMEDIATE'}
+                        onChange={() => setSettingsVisibility('IMMEDIATE')}
+                        class="mt-1 text-action focus:ring-action"
+                      />
+                      <div>
+                        <div class="font-bold text-secondary-900 dark:text-secondary-100">Langsung Ditampilkan</div>
+                        <div class="text-[11px] text-secondary-500 leading-relaxed">
+                          Peserta dapat melihat perolehan skor objektif sementara & status ambang batas begitu ujian
+                          diserahkan.
+                        </div>
+                      </div>
+                    </label>
+
+                    <label
+                      class={`flex items-start gap-3 p-3 rounded-2xl border transition cursor-pointer ${
+                        settingsVisibility() === 'AFTER_SESSION_END'
+                          ? 'border-action bg-action/5 dark:border-action dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800/50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="visibility"
+                        value="AFTER_SESSION_END"
+                        checked={settingsVisibility() === 'AFTER_SESSION_END'}
+                        onChange={() => setSettingsVisibility('AFTER_SESSION_END')}
+                        class="mt-1 text-action focus:ring-action"
+                      />
+                      <div>
+                        <div class="font-bold text-secondary-900 dark:text-secondary-100">Setelah Sesi Berakhir</div>
+                        <div class="text-[11px] text-secondary-500 leading-relaxed">
+                          Nilai baru dapat dilihat peserta setelah waktu sesi ujian selesai secara menyeluruh.
+                        </div>
+                      </div>
+                    </label>
+
+                    <label
+                      class={`flex items-start gap-3 p-3 rounded-2xl border transition cursor-pointer ${
+                        settingsVisibility() === 'HIDDEN'
+                          ? 'border-action bg-action/5 dark:border-action dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800/50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="visibility"
+                        value="HIDDEN"
+                        checked={settingsVisibility() === 'HIDDEN'}
+                        onChange={() => setSettingsVisibility('HIDDEN')}
+                        class="mt-1 text-action focus:ring-action"
+                      />
+                      <div>
+                        <div class="font-bold text-secondary-900 dark:text-secondary-100">Disembunyikan (Rahasia)</div>
+                        <div class="text-[11px] text-secondary-500 leading-relaxed">
+                          Nilai tidak diperlihatkan ke peserta. Hasil resmi diumumkan tersendiri oleh Dosen/Panitia
+                          Ujian.
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                {/* 2. Passing Grade */}
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                    Nilai Ambang Batas Kelulusan (Passing Grade):
+                  </label>
+                  <div class="flex items-center gap-3">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      value={settingsPassingGrade()}
+                      onInput={(e) => setSettingsPassingGrade(Number(e.currentTarget.value) || 0)}
+                      class="w-32 px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-bold text-base"
+                      required
+                    />
+                    <span class="text-caption text-secondary-500">Poin (Skala 0 - 100)</span>
+                  </div>
+                  <span class="text-[11px] text-secondary-400 mt-1 block">
+                    Peserta dengan skor di bawah nilai ini akan berstatus "BELUM MEMENUHI AMBANG BATAS".
+                  </span>
+                </div>
+
+                {/* 3. Catatan Profesional */}
+                <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                  <div class="font-bold text-amber-900 dark:text-amber-200 mb-1 flex items-center gap-1.5">
+                    <span>ℹ️</span> Catatan Profesional Koreksi Esai:
+                  </div>
+                  Sistem SIMAK secara otomatis mencantumkan pernyataan resmi pada layar peserta bahwa nilai yang
+                  ditampilkan bersifat sementara, khususnya bila naskah ujian memuat butir soal esai yang masih
+                  membutuhkan penilaian manual oleh pengampu.
+                </div>
+
+                <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    class="rounded-full text-caption"
+                    onClick={() => setShowSettingsModal(false)}
+                    disabled={isSavingSettings()}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    class="rounded-full text-caption font-semibold"
+                    disabled={isSavingSettings()}
+                  >
+                    {isSavingSettings() ? 'Menyimpan...' : 'Simpan Pengaturan'}
                   </Button>
                 </div>
               </form>

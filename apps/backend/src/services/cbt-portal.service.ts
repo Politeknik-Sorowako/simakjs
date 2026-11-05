@@ -714,11 +714,30 @@ export class CbtExamPortalService {
     const { attempt, exam } = row;
 
     if (attempt.status === 'SUBMITTED' || attempt.status === 'GRADED') {
+      const questionIds = (attempt.questionOrderJson as number[]) || [];
+      const questions =
+        questionIds.length > 0
+          ? await cbtDb
+              .select({ id: cbtQuestions.id, tipeSoal: cbtQuestions.tipeSoal })
+              .from(cbtQuestions)
+              .where(inArray(cbtQuestions.id, questionIds))
+          : [];
+      const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
+      const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
+      const finalScore = Number.parseFloat(attempt.finalScore);
+
       return {
         success: true,
         alreadySubmitted: true,
-        finalScore: Number.parseFloat(attempt.finalScore),
+        finalScore,
+        passingGrade,
         isPassed: attempt.isPassed,
+        hasEssayQuestions,
+        resultVisibility: exam.resultVisibility,
+        showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+        disclaimer: hasEssayQuestions
+          ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+          : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
       };
     }
 
@@ -801,6 +820,7 @@ export class CbtExamPortalService {
     const finalScore = objectiveScore;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
     const isPassed = finalScore >= passingGrade;
+    const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
 
     // Kunci attempt menjadi SUBMITTED
     await cbtDb
@@ -820,9 +840,14 @@ export class CbtExamPortalService {
       submittedAt: now.toISOString(),
       objectiveScore,
       finalScore,
+      passingGrade,
       isPassed,
+      hasEssayQuestions,
       resultVisibility: exam.resultVisibility,
       showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+      disclaimer: hasEssayQuestions
+        ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+        : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
     };
   }
 

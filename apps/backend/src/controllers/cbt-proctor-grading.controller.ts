@@ -353,4 +353,34 @@ export class CbtProctorGradingController {
       return { error: e instanceof Error ? e.message : 'Gagal mengekspor CSV nilai.' };
     }
   }
+
+  /**
+   * Memperbarui konfigurasi visibilitas nilai & passing grade sesi ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async updateScheduleSettings({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      if (Number.isNaN(scheduleId)) {
+        set.status = 400;
+        return { error: 'ID jadwal sesi tidak valid.' };
+      }
+
+      const result = await CbtProctorService.updateScheduleSettings(scheduleId, {
+        resultVisibility: body?.resultVisibility,
+        passingGrade: body?.passingGrade !== undefined ? Number(body.passingGrade) : undefined,
+      });
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui pengaturan sesi.' };
+    }
+  }
 }
