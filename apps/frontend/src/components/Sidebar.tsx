@@ -1223,6 +1223,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                 <A
                   href="/cbt"
                   target="_blank"
+                  end={true}
                   onClick={() => props.onClose()}
                   activeClass="text-action-ondark font-semibold"
                   inactiveClass="hover:text-white text-secondary-200"

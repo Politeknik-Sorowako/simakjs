@@ -99,7 +99,8 @@ export default function CbtGradingView() {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       let resJson: Record<string, unknown> | null = null;
       try {
@@ -123,7 +124,8 @@ export default function CbtGradingView() {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       let resJson: Record<string, unknown> | null = null;
       try {
@@ -176,9 +178,10 @@ export default function CbtGradingView() {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           attemptAnswerId: answerId,
@@ -233,9 +236,10 @@ export default function CbtGradingView() {
 
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/sync-scores`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(payload),
       });

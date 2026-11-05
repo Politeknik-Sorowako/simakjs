@@ -184,4 +184,43 @@ export class CbtExamPortalController {
       return { error: e instanceof Error ? e.message : 'Gagal mengakhiri ujian.' };
     }
   }
+
+  /**
+   * Buka Kembali Akses Ujian (Reset Attempt) oleh Pengawas / Admin
+   */
+  static async reopenAttempt({
+    body,
+    set,
+    getCurrentUser,
+  }: {
+    body: {
+      scheduleId: number;
+      participantId?: number;
+      nomorPeserta?: string;
+      roomToken?: string;
+      reason?: string;
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+    set: any;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+    getCurrentUser?: () => Promise<any>;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  }): Promise<any> {
+    try {
+      const currentUser = getCurrentUser ? await getCurrentUser() : null;
+      const result = await CbtExamPortalService.reopenAttempt({
+        scheduleId: Number(body.scheduleId),
+        participantId: body.participantId ? Number(body.participantId) : undefined,
+        nomorPeserta: body.nomorPeserta,
+        roomToken: body.roomToken,
+        reason: body.reason,
+        currentUser,
+      });
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuka kembali akses ujian.' };
+    }
+  }
 }

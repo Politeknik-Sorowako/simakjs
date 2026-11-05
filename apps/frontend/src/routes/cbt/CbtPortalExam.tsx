@@ -103,6 +103,11 @@ export default function CbtPortalExam() {
     max: number;
   } | null>(null);
   const [isCheckingLock, setIsCheckingLock] = createSignal(false);
+  const [startError, setStartError] = createSignal<string | null>(null);
+  const [showReopenModal, setShowReopenModal] = createSignal(false);
+  const [reopenToken, setReopenToken] = createSignal('');
+  const [reopenReason, setReopenReason] = createSignal('');
+  const [isReopening, setIsReopening] = createSignal(false);
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -158,6 +163,7 @@ export default function CbtPortalExam() {
 
       const res = await fetch(`${API_URL}/cbt/portal/session/start`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'x-cbt-session-token': sess.sessionToken,
@@ -179,6 +185,7 @@ export default function CbtPortalExam() {
       setRemainingSeconds(data.remainingSeconds);
       setViolationCount(data.cheatViolationCount || 0);
       setIsLocked(false);
+      setStartError(null);
       sessionStorage.removeItem('cbt_is_locked');
       sessionStorage.removeItem('cbt_lock_reason');
 
@@ -222,14 +229,52 @@ export default function CbtPortalExam() {
       setupProctoringListeners();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Gagal memulai ujian.';
+      setStartError(msg);
       if (msg.includes('TERKUNCI') || msg.toLowerCase().includes('terkunci')) {
         setIsLocked(true);
         setLockReason(msg);
         sessionStorage.setItem('cbt_is_locked', 'true');
         sessionStorage.setItem('cbt_lock_reason', msg);
-      } else {
-        alert(msg);
       }
+    }
+  };
+
+  const handleReopenExam = async (e?: Event) => {
+    if (e) e.preventDefault();
+    const sess = sessionData();
+    if (!sess) return;
+
+    setIsReopening(true);
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/session/reopen`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': sess.sessionToken,
+        },
+        body: JSON.stringify({
+          scheduleId: sess.schedule.id,
+          participantId: sess.participant.id,
+          roomToken: reopenToken().trim(),
+          reason: reopenReason().trim() || 'Izin pengerjaan ulang oleh pengawas / admin',
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal membuka kembali akses ujian.');
+
+      setStartError(null);
+      setIsLocked(false);
+      sessionStorage.removeItem('cbt_is_locked');
+      sessionStorage.removeItem('cbt_lock_reason');
+      setShowReopenModal(false);
+      alert(json.message || 'Akses ujian berhasil dibuka kembali!');
+      await handleStartExam();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal membuka kembali akses ujian.');
+    } finally {
+      setIsReopening(false);
     }
   };
 
@@ -558,15 +603,49 @@ export default function CbtPortalExam() {
               </ul>
             </div>
 
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              class="w-full py-4 rounded-full font-bold text-body"
-              onClick={handleStartExam}
-            >
-              Mulai Pengerjaan Ujian Sekarang
-            </Button>
+            <Show when={startError()}>
+              <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900 text-caption mb-5 space-y-2">
+                <div class="flex items-start gap-2.5">
+                  <span class="text-base">⚠️</span>
+                  <div>
+                    <p class="font-bold text-body">Pemberitahuan Sistem Ujian</p>
+                    <p class="mt-0.5">{startError()}</p>
+                  </div>
+                </div>
+                <div class="pt-2 border-t border-rose-200 dark:border-rose-900/60 flex items-center justify-between flex-wrap gap-2">
+                  <span class="text-[11px] text-rose-600 dark:text-rose-400">
+                    Perlu mengulang atau membuka kembali akses?
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-caption transition active:scale-95 shadow-sm"
+                    onClick={() => setShowReopenModal(true)}
+                  >
+                    🔓 Buka Kembali Akses Ujian
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <div class="flex flex-col gap-3">
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                class="w-full py-4 rounded-full font-bold text-body"
+                onClick={handleStartExam}
+              >
+                Mulai Pengerjaan Ujian Sekarang
+              </Button>
+
+              <button
+                type="button"
+                class="text-caption font-semibold text-action hover:underline py-1 text-center"
+                onClick={() => setShowReopenModal(true)}
+              >
+                🔓 Buka Kembali / Reset Sesi (Khusus Pengawas / Admin)
+              </button>
+            </div>
           </div>
         </div>
       </Show>
@@ -644,6 +723,13 @@ export default function CbtPortalExam() {
             >
               {isCheckingLock() ? 'Memeriksa Izin Pengawas...' : 'Periksa Izin Pengawas / Cek Status Kunci'}
             </Button>
+            <button
+              type="button"
+              class="mt-3 text-caption font-semibold text-rose-600 dark:text-rose-400 hover:underline block mx-auto"
+              onClick={() => setShowReopenModal(true)}
+            >
+              🔓 Buka Kunci dengan Token Pengawas / Admin
+            </button>
           </div>
         </div>
       </Show>
@@ -971,6 +1057,69 @@ export default function CbtPortalExam() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal Buka Kembali Akses Ujian (Izin Pengawas / Admin) */}
+      <Modal show={showReopenModal()} onClose={() => setShowReopenModal(false)} title="🔓 Buka Kembali Akses Ujian">
+        <form onSubmit={handleReopenExam} class="space-y-4">
+          <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption">
+            <p class="font-bold">Otorisasi Pengawas / Admin SIMAK:</p>
+            <p class="mt-0.5 text-[11px]">
+              Tindakan ini akan mereset status ujian peserta yang terkunci (LOCKED) atau telah selesai
+              (SUBMITTED/GRADED) agar peserta dapat memulai kembali pengerjaan dari awal. Jika Anda sedang login sebagai
+              Admin SIMAK, Anda dapat langsung mengklik tombol konfirmasi.
+            </p>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-caption text-secondary-700 dark:text-secondary-300 mb-1">
+              Token Ruang Ujian:
+            </label>
+            <input
+              type="text"
+              value={reopenToken()}
+              onInput={(e) => setReopenToken(e.currentTarget.value)}
+              placeholder="Contoh: 123456 (Diberikan oleh pengawas)"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-mono uppercase tracking-wider text-caption"
+            />
+            <p class="text-[11px] text-secondary-500 mt-1">
+              *Peserta ujian di lab dapat meminta pengawas untuk menginput token ruang atau akun pengawas.
+            </p>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-caption text-secondary-700 dark:text-secondary-300 mb-1">
+              Alasan Pembukaan Sesi (Opsional):
+            </label>
+            <input
+              type="text"
+              value={reopenReason()}
+              onInput={(e) => setReopenReason(e.currentTarget.value)}
+              placeholder="Contoh: Kendala jaringan / izin reset oleh pengawas"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action text-caption"
+            />
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+            <Button
+              type="button"
+              variant="secondary"
+              class="rounded-full text-caption"
+              onClick={() => setShowReopenModal(false)}
+              disabled={isReopening()}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              class="rounded-full text-caption font-semibold"
+              disabled={isReopening()}
+            >
+              {isReopening() ? 'Membuka Akses...' : 'Konfirmasi & Buka Akses'}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

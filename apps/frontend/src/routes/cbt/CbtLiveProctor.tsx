@@ -92,8 +92,9 @@ export default function CbtLiveProctor() {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor`, {
+        credentials: 'include',
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
 
@@ -143,9 +144,10 @@ export default function CbtLiveProctor() {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/unlock`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ attemptId, reason: 'Pengawas verifikasi situasi ruang' }),
       });
@@ -168,9 +170,10 @@ export default function CbtLiveProctor() {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/extra-time`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           attemptId: extraTimeAttemptId() || undefined,
@@ -207,9 +210,10 @@ export default function CbtLiveProctor() {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ attemptId, reason: 'Waktu ujian selesai / Instruksi pengawas' }),
       });
@@ -240,9 +244,10 @@ export default function CbtLiveProctor() {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/reset-attempt`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ attemptId, reason }),
       });
@@ -270,7 +275,8 @@ export default function CbtLiveProctor() {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/attempts/${attemptId}/cheat-logs`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       let resJson: Record<string, unknown> | null = null;
       try {
@@ -298,7 +304,8 @@ export default function CbtLiveProctor() {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/regenerate-token`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       let resJson: Record<string, unknown> | null = null;
       try {

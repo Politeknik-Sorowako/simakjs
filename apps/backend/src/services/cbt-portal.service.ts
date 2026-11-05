@@ -1,4 +1,4 @@
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
   cbtAttempts,
@@ -823,6 +823,97 @@ export class CbtExamPortalService {
       isPassed,
       resultVisibility: exam.resultVisibility,
       showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+    };
+  }
+
+  /**
+   * Membuka kembali akses ujian bagi peserta (reset attempt) dengan otorisasi pengawas / admin.
+   * Dapat dipanggil langsung dari portal ujian jika peserta terkunci atau telah submit
+   * dengan otorisasi akun Admin SIMAK atau input Token Ruang Ujian.
+   */
+  static async reopenAttempt({
+    scheduleId,
+    participantId,
+    nomorPeserta,
+    roomToken,
+    currentUser,
+    reason,
+  }: {
+    scheduleId: number;
+    participantId?: number;
+    nomorPeserta?: string;
+    roomToken?: string;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+    currentUser?: any;
+    reason?: string;
+  }) {
+    // 1. Cek jadwal sesi ujian
+    const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
+
+    if (!schedule) {
+      throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    }
+
+    // 2. Validasi otorisasi:
+    // Pengguna yang sedang login di SIMAK (admin/dosen/kaprodi/kemahasiswaan) ATAU token ruang yang valid
+    const allowedRoles = ['admin', 'super_admin', 'dosen', 'kaprodi', 'kemahasiswaan'];
+    const isAdminUser =
+      currentUser &&
+      (allowedRoles.includes(currentUser.role) ||
+        (Array.isArray(currentUser.roles) && currentUser.roles.some((r: string) => allowedRoles.includes(r))));
+
+    const isTokenValid =
+      roomToken && schedule.tokenRuang && schedule.tokenRuang.trim().toUpperCase() === roomToken.trim().toUpperCase();
+
+    if (!isAdminUser && !isTokenValid) {
+      throw new Error('Otorisasi gagal: Token Ruang Ujian salah atau Anda tidak memiliki hak akses Pengawas/Admin.');
+    }
+
+    // Tentukan participantId jika nomorPeserta diberikan
+    let targetParticipantId = participantId;
+    if (!targetParticipantId && nomorPeserta) {
+      const [p] = await cbtDb
+        .select()
+        .from(cbtParticipants)
+        .where(
+          and(
+            eq(cbtParticipants.scheduleId, scheduleId),
+            or(eq(cbtParticipants.nomorPeserta, nomorPeserta), eq(cbtParticipants.email, nomorPeserta)),
+          ),
+        )
+        .limit(1);
+
+      if (!p) {
+        throw new Error(`Peserta dengan nomor/email "${nomorPeserta}" tidak ditemukan pada jadwal ini.`);
+      }
+      targetParticipantId = p.id;
+    }
+
+    if (!targetParticipantId) {
+      throw new Error('ID atau Nomor Peserta wajib disertakan.');
+    }
+
+    // 3. Cari attempt peserta pada jadwal ini
+    const [attempt] = await cbtDb
+      .select()
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, scheduleId), eq(cbtAttempts.participantId, targetParticipantId)))
+      .orderBy(desc(cbtAttempts.id))
+      .limit(1);
+
+    if (attempt) {
+      await cbtDb.delete(cbtAttemptAnswers).where(eq(cbtAttemptAnswers.attemptId, attempt.id));
+      await cbtDb.delete(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.id));
+      await cbtDb.delete(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    }
+
+    const authorizedBy = isAdminUser
+      ? currentUser?.nama || currentUser?.email || 'Admin SIMAK'
+      : `Pengawas Ruang (${schedule.ruangan || 'Ruang CBT'})`;
+
+    return {
+      success: true,
+      message: `Akses ujian berhasil dibuka kembali oleh ${authorizedBy}. ${reason ? `(Catatan: ${reason})` : ''}`,
     };
   }
 }

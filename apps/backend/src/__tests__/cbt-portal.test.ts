@@ -267,4 +267,121 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(loginGoogleRes.participant.id).toBe(participant.id);
     expect(loginGoogleRes.sessionToken).toBeDefined();
   });
+
+  it('harus mengizinkan pengawas atau admin membukakan kembali akses exam (reopen/reset)', async () => {
+    const timestamp = Date.now();
+    const tokenRuang = 'REOPEN';
+    const now = new Date();
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_REOPEN_${timestamp}`,
+        judul: 'Bank Soal Reopen',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal Reopen?',
+        bobotDefault: '2.00',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtQuestionOptions).values({
+      questionId: q1.id,
+      label: 'A',
+      teksMarkdown: 'Jawaban Benar',
+      isCorrect: true,
+      urutan: 1,
+    });
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_REOPEN_${timestamp}`,
+        judul: 'Ujian Uji Reopen',
+        ownerUserId: 1,
+        durasiMenit: 60,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: q1.id,
+      urutan: 1,
+      bobot: '2.00',
+    });
+
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Uji Reopen',
+        tokenRuang,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `NIM_REOPEN_${timestamp}`,
+        namaLengkap: 'Peserta Uji Reopen',
+      })
+      .returning();
+
+    // 1. Mulai ujian lalu submit (status SUBMITTED)
+    const startRes = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: 'SESSION_TOKEN_REOPEN',
+    });
+    expect(startRes.attemptId).toBeDefined();
+
+    await CbtExamPortalService.finishExamAttempt(startRes.attemptId);
+
+    // 2. Jika mencoba start kembali tanpa reopen, harus throw error
+    expect(
+      CbtExamPortalService.startExamAttempt({
+        participantId: participant.id,
+        scheduleId: schedule.id,
+        activeSessionToken: 'SESSION_TOKEN_REOPEN',
+      }),
+    ).rejects.toThrow('Anda telah menyelesaikan dan mengirimkan hasil ujian ini.');
+
+    // 3. Reopen dengan token ruang salah harus ditolak
+    expect(
+      CbtExamPortalService.reopenAttempt({
+        scheduleId: schedule.id,
+        participantId: participant.id,
+        roomToken: 'WRONGTOKEN',
+      }),
+    ).rejects.toThrow('Otorisasi gagal');
+
+    // 4. Reopen dengan token ruang yang benar harus sukses
+    const reopenRes = await CbtExamPortalService.reopenAttempt({
+      scheduleId: schedule.id,
+      participantId: participant.id,
+      roomToken: tokenRuang,
+      reason: 'Izin pengerjaan ulang oleh pengawas',
+    });
+    expect(reopenRes.success).toBe(true);
+
+    // 5. Peserta sekarang dapat memulai ujian kembali secara fresh
+    const restartRes = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: 'SESSION_TOKEN_REOPEN',
+    });
+    expect(restartRes.attemptId).toBeDefined();
+    expect(restartRes.remainingSeconds).toBeGreaterThan(0);
+  });
 });

@@ -26,12 +26,21 @@ interface CbtScheduleItem {
 export default function CbtManagement() {
   const [copiedToken, setCopiedToken] = createSignal<string | null>(null);
   const [showGuideModal, setShowGuideModal] = createSignal(false);
+  const [showResetModal, setShowResetModal] = createSignal(false);
+  const [resetScheduleId, setResetScheduleId] = createSignal<number | null>(null);
+  const [resetNomorPeserta, setResetNomorPeserta] = createSignal('');
+  const [resetReason, setResetReason] = createSignal('');
+  const [isResetting, setIsResetting] = createSignal(false);
 
   const [schedules, { refetch }] = createResource(async (): Promise<CbtScheduleItem[]> => {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
       });
       if (!res.ok) throw new Error('Gagal memuat jadwal CBT');
       const json = await res.json();
@@ -45,6 +54,55 @@ export default function CbtManagement() {
     navigator.clipboard.writeText(token);
     setCopiedToken(token);
     setTimeout(() => setCopiedToken(null), 2000);
+  };
+
+  const handleOpenResetModal = (scheduleId?: number) => {
+    if (scheduleId) {
+      setResetScheduleId(scheduleId);
+    } else if (schedules() && schedules()!.length > 0) {
+      setResetScheduleId(schedules()![0].id);
+    }
+    setShowResetModal(true);
+  };
+
+  const handleResetParticipant = async (e: Event) => {
+    e.preventDefault();
+    const sId = resetScheduleId();
+    const nomor = resetNomorPeserta().trim();
+    if (!sId || !nomor) {
+      alert('Pilih jadwal sesi dan masukkan NIM / Nomor Peserta / Email.');
+      return;
+    }
+
+    setIsResetting(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/portal/session/reopen`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          scheduleId: sId,
+          nomorPeserta: nomor,
+          reason: resetReason().trim() || 'Reset sesi oleh Pengawas / Admin CBT',
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal me-reset sesi peserta.');
+      alert(json.message || 'Akses ujian peserta berhasil dibuka kembali!');
+      setShowResetModal(false);
+      setResetNomorPeserta('');
+      setResetReason('');
+      refetch();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.');
+    } finally {
+      setIsResetting(false);
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -78,7 +136,14 @@ export default function CbtManagement() {
             </p>
           </div>
 
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <Button
+              variant="secondary"
+              class="rounded-full text-caption flex items-center gap-1.5 border-action/30 text-action hover:bg-action/5"
+              onClick={() => handleOpenResetModal()}
+            >
+              🔓 Buka Akses Peserta
+            </Button>
             <Button variant="secondary" class="rounded-full text-caption" onClick={() => setShowGuideModal(true)}>
               📖 Panduan Naskah Soal
             </Button>
@@ -229,6 +294,15 @@ export default function CbtManagement() {
                           </button>
                         </div>
 
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResetModal(item.id)}
+                          class="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 text-caption font-semibold transition active:scale-95"
+                          title="Buka kembali akses / reset pengerjaan peserta"
+                        >
+                          🔓 Reset Peserta
+                        </button>
+
                         <A
                           href={`/cbt/proctor/${item.id}`}
                           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
@@ -315,6 +389,103 @@ export default function CbtManagement() {
                   Tutup Panduan
                 </Button>
               </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* Modal Buka Akses / Reset Ujian Peserta */}
+        <Show when={showResetModal()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl space-y-4">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3">
+                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                  <span>🔓</span> Buka Akses / Reset Ujian Peserta
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowResetModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleResetParticipant} class="space-y-4 text-caption">
+                <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900">
+                  <p class="font-semibold text-caption">Catatan Pengawas / Admin:</p>
+                  <p class="text-[11px] mt-0.5">
+                    Tindakan ini akan mereset status attempt peserta yang terkunci (LOCKED) atau telah selesai
+                    (SUBMITTED/GRADED) agar peserta dapat memulai kembali pengerjaan dari awal.
+                  </p>
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                    Jadwal Sesi Ujian:
+                  </label>
+                  <select
+                    value={resetScheduleId() || ''}
+                    onChange={(e) => setResetScheduleId(Number(e.currentTarget.value))}
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action"
+                    required
+                  >
+                    <For each={schedules()}>
+                      {(s) => (
+                        <option value={s.id}>
+                          {s.examJudul} - {s.namaSesi} (Token: {s.tokenRuang})
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                    NIM / Nomor Peserta / Email:
+                  </label>
+                  <input
+                    type="text"
+                    value={resetNomorPeserta()}
+                    onInput={(e) => setResetNomorPeserta(e.currentTarget.value)}
+                    placeholder="Contoh: 2101001 atau admin@simak.id"
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-mono"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                    Alasan Reset (Opsional):
+                  </label>
+                  <input
+                    type="text"
+                    value={resetReason()}
+                    onInput={(e) => setResetReason(e.currentTarget.value)}
+                    placeholder="Contoh: Kendala teknis peramban / izin pengerjaan ulang"
+                    class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action"
+                  />
+                </div>
+
+                <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    class="rounded-full text-caption"
+                    onClick={() => setShowResetModal(false)}
+                    disabled={isResetting()}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    class="rounded-full text-caption font-semibold"
+                    disabled={isResetting()}
+                  >
+                    {isResetting() ? 'Memproses Reset...' : 'Buka Akses Kembali'}
+                  </Button>
+                </div>
+              </form>
             </div>
           </div>
         </Show>
