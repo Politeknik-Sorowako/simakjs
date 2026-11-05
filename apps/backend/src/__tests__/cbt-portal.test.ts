@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'bun:test';
+import { app } from '../app';
+import {
+  cbtAttemptAnswers,
+  cbtAttempts,
+  cbtExamQuestions,
+  cbtExams,
+  cbtParticipants,
+  cbtQuestionBanks,
+  cbtQuestionOptions,
+  cbtQuestions,
+  cbtSchedules,
+} from '../models/cbt-schema';
+import { CbtExamPortalService } from '../services/cbt-portal.service';
+import { cbtDb } from '../utils/cbt-db';
+
+describe('CBT Exam Portal & Security Guard', () => {
+  it('harus memvalidasi login peserta dan menolak token ruang / PIN yang salah', async () => {
+    // 1. Coba login dengan data yang belum ada
+    const resFail = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nomorPeserta: 'NON_EXISTENT_999',
+          accessPin: '123456',
+          tokenRuang: 'INVALID',
+        }),
+      }),
+    );
+
+    expect(resFail.status).toBe(400);
+    const bodyFail = await resFail.json();
+    expect(bodyFail.error).toContain('tidak terdaftar');
+  });
+
+  it('alur lengkap pengerjaan ujian (Login -> Start -> Autosave -> Heartbeat -> Finish)', async () => {
+    // 1. Seed bank soal, exam, schedule, dan participant sementara
+    const timestamp = Date.now();
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_PORTAL_${timestamp}`,
+        judul: 'Bank Soal Uji Portal CBT',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Berapakah 2 + 3?',
+        bobotDefault: '2.00',
+      })
+      .returning();
+
+    const [optA] = await cbtDb
+      .insert(cbtQuestionOptions)
+      .values({
+        questionId: q1.id,
+        label: 'A',
+        teksMarkdown: '5',
+        isCorrect: true,
+        urutan: 1,
+      })
+      .returning();
+
+    const [optB] = await cbtDb
+      .insert(cbtQuestionOptions)
+      .values({
+        questionId: q1.id,
+        label: 'B',
+        teksMarkdown: '4',
+        isCorrect: false,
+        urutan: 2,
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_PORTAL_${timestamp}`,
+        judul: 'Ujian Uji Coba CBT',
+        ownerUserId: 1,
+        durasiMenit: 60,
+        passingGrade: '2.00',
+        maxCheatViolations: 2,
+        resultVisibility: 'IMMEDIATE',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: q1.id,
+      urutan: 1,
+      bobot: '2.00',
+    });
+
+    const tokenRuang = 'ABCXYZ';
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Ujian 1',
+        tokenRuang,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    const nomorPeserta = `PESERTA_${timestamp}`;
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta,
+        namaLengkap: 'Kandidat Ujian Portal',
+        accessPinEncrypted: 'PIN123',
+      })
+      .returning();
+
+    // 2. Test Login
+    const loginRes = await CbtExamPortalService.loginParticipant({
+      nomorPeserta,
+      accessPin: 'PIN123',
+      tokenRuang: 'abcxyz', // case-insensitive test
+    });
+
+    expect(loginRes.participant.nomorPeserta).toBe(nomorPeserta);
+    expect(loginRes.exam.durasiMenit).toBe(60);
+
+    // 3. Test Start Attempt
+    const attemptDetail = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: loginRes.sessionToken,
+    });
+
+    expect(attemptDetail.attemptId).toBeDefined();
+    expect(attemptDetail.status).toBe('IN_PROGRESS');
+    expect(attemptDetail.questions.length).toBe(1);
+    expect(attemptDetail.questions[0].pertanyaanMarkdown).toContain('2 + 3');
+    // Pastikan field isCorrect tidak bocor ke client!
+    // @ts-expect-error isCorrect tidak boleh ada di CbtClientQuestion opsi
+    expect(attemptDetail.questions[0].opsi[0].isCorrect).toBeUndefined();
+
+    // 4. Test Autosave Jawaban
+    const saveRes = await CbtExamPortalService.saveAnswer({
+      attemptId: attemptDetail.attemptId,
+      questionId: q1.id,
+      selectedOptionIds: [optA.id],
+      isDoubtful: false,
+    });
+    expect(saveRes.success).toBe(true);
+
+    // 5. Test Heartbeat & Proctoring Security Guard
+    const hbRes = await CbtExamPortalService.heartbeat({
+      attemptId: attemptDetail.attemptId,
+      cheatEvent: {
+        eventType: 'TAB_SWITCH',
+        keterangan: 'Peserta beralih ke tab peramban lain.',
+      },
+    });
+    expect(hbRes.success).toBe(true);
+    expect(hbRes.violationCount).toBe(1);
+    expect(hbRes.isLocked).toBe(false);
+
+    // 6. Test Pelanggaran Kedua (Mencapai batas maxCheatViolations = 2)
+    const hbLockRes = await CbtExamPortalService.heartbeat({
+      attemptId: attemptDetail.attemptId,
+      cheatEvent: {
+        eventType: 'EXIT_FULLSCREEN',
+        keterangan: 'Peserta keluar dari mode fullscreen.',
+      },
+    });
+    expect(hbLockRes.violationCount).toBe(2);
+    expect(hbLockRes.isLocked).toBe(true);
+    expect(hbLockRes.status).toBe('LOCKED');
+
+    // 7. Test Selesaikan Ujian & Auto-grading
+    const finishRes = await CbtExamPortalService.finishExamAttempt(attemptDetail.attemptId);
+    expect(finishRes.success).toBe(true);
+    expect(finishRes.objectiveScore).toBe(2.0);
+    expect(finishRes.finalScore).toBe(2.0);
+    expect(finishRes.isPassed).toBe(true);
+    expect(finishRes.showResultImmediate).toBe(true);
+  });
+});

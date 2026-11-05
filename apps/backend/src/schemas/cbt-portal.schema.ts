@@ -1,0 +1,46 @@
+import { t } from 'elysia';
+
+export const cbtPortalLoginSchema = {
+  body: t.Object({
+    nomorPeserta: t.String({ minLength: 1, error: 'Nomor peserta wajib diisi' }),
+    accessPin: t.String({ minLength: 1, error: 'Access PIN / Password wajib diisi' }),
+    tokenRuang: t.String({ minLength: 4, maxLength: 10, error: 'Token ruang ujian wajib diisi (4-10 karakter)' }),
+    deviceFingerprint: t.Optional(t.String()),
+  }),
+};
+
+export const cbtPortalAnswerSchema = {
+  body: t.Object({
+    attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
+    questionId: t.Number({ error: 'Question ID wajib diisi' }),
+    selectedOptionIds: t.Optional(t.Array(t.Number())),
+    answerText: t.Optional(t.String()),
+    isDoubtful: t.Optional(t.Boolean()),
+  }),
+};
+
+export const cbtPortalHeartbeatSchema = {
+  body: t.Object({
+    attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
+    cheatEvent: t.Optional(
+      t.Object({
+        eventType: t.Union([
+          t.Literal('TAB_SWITCH'),
+          t.Literal('WINDOW_BLUR'),
+          t.Literal('EXIT_FULLSCREEN'),
+          t.Literal('COPY_PASTE'),
+          t.Literal('DEVTOOLS'),
+          t.Literal('MULTI_DEVICE_ATTEMPT'),
+        ]),
+        keterangan: t.String(),
+        metadata: t.Optional(t.Record(t.String(), t.Any())),
+      }),
+    ),
+  }),
+};
+
+export const cbtPortalFinishSchema = {
+  body: t.Object({
+    attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
+  }),
+};

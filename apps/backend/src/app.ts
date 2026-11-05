@@ -20,6 +20,7 @@ import { bimbinganRoutes } from './routes/bimbingan.routes';
 import { bkdRoutes } from './routes/bkd.routes';
 import { capaianCplRoutes } from './routes/capaian-cpl.routes';
 import { capaianCpmkRoutes } from './routes/capaian-cpmk.routes';
+import { cbtPortalRoutes } from './routes/cbt-portal.routes';
 import { cbtTemplateImportRoutes } from './routes/cbt-template-import.routes';
 import { cplRoutes } from './routes/cpl.routes';
 import { cplMappingRoutes } from './routes/cpl-mapping.routes';
@@ -101,6 +102,7 @@ const PUBLIC_NO_SESSION_PATHS = [
   '/document-signatures/verify',
   '/payments/webhook',
   '/cbt/templates',
+  '/cbt/portal',
   '/api/cbt/media',
 ];
 
@@ -530,6 +532,7 @@ export const app = new Elysia()
   .use(mahasiswaKeluarRoutes)
   .use(paymentRoutes)
   .use(cbtTemplateImportRoutes)
+  .use(cbtPortalRoutes)
   .use(financeRoutes)
   .use(auditRoutes);
 
