@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { cbtAttempts, cbtExams, cbtParticipants, cbtSchedules } from '../models/cbt-schema';
 import {
   applications,
@@ -6,9 +6,14 @@ import {
   komponenNilai,
   krs,
   mahasiswa,
+  mataKuliah,
   nilaiKomponenMahasiswa,
+  nilaiSubKomponenMahasiswa,
+  periodeAkademik,
+  programStudi,
   selectionComponents,
   selectionScores,
+  subKomponenNilai,
 } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { db } from '../utils/db';
@@ -22,12 +27,107 @@ export interface CbtSyncResult {
   targetDetails: {
     targetType: string;
     komponenNama?: string;
+    subKomponenNama?: string;
     kelasNama?: string;
   };
   logs: string[];
 }
 
+export interface AcademicSyncTargetClass {
+  kelasId: number;
+  namaKelas: string;
+  kodeMk: string;
+  namaMk: string;
+  tahunAjaran: string;
+  prodiNama: string;
+  komponenList: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subKomponenList: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+}
+
 export class CbtSyncService {
+  /**
+   * Mengambil daftar target akademik (Kelas Kuliah, Komponen Nilai, & Sub-Komponen Nilai)
+   */
+  static async getAcademicSyncTargets(): Promise<AcademicSyncTargetClass[]> {
+    // Ambil kelas kuliah 100 teratas dengan join mata kuliah, periode, dan prodi
+    const kelasRows = await db
+      .select({
+        kelasId: kelasKuliah.id,
+        namaKelas: kelasKuliah.namaKelas,
+        kodeMk: mataKuliah.kode,
+        namaMk: mataKuliah.nama,
+        tahunAjaran: periodeAkademik.nama,
+        prodiNama: programStudi.nama,
+      })
+      .from(kelasKuliah)
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .innerJoin(periodeAkademik, eq(kelasKuliah.periodeId, periodeAkademik.id))
+      .leftJoin(programStudi, eq(mataKuliah.programStudiId, programStudi.id))
+      .orderBy(desc(kelasKuliah.id))
+      .limit(100);
+
+    if (kelasRows.length === 0) return [];
+
+    const kelasIds = kelasRows.map((k) => k.kelasId);
+
+    // Ambil semua komponen nilai untuk kelas-kelas ini
+    const compRows = await db.select().from(komponenNilai).where(inArray(komponenNilai.kelasKuliahId, kelasIds));
+
+    const compIds = compRows.map((c) => c.id);
+
+    // Ambil semua sub-komponen nilai
+    const subRows =
+      compIds.length > 0
+        ? await db.select().from(subKomponenNilai).where(inArray(subKomponenNilai.komponenNilaiId, compIds))
+        : [];
+
+    const subsByComp = new Map<number, Array<{ id: number; nama: string; bobot: number }>>();
+    for (const s of subRows) {
+      const list = subsByComp.get(s.komponenNilaiId) ?? [];
+      list.push({ id: s.id, nama: s.nama, bobot: s.bobot });
+      subsByComp.set(s.komponenNilaiId, list);
+    }
+
+    const compsByKelas = new Map<
+      number,
+      Array<{
+        id: number;
+        nama: string;
+        bobot: number;
+        subKomponenList: Array<{ id: number; nama: string; bobot: number }>;
+      }>
+    >();
+
+    for (const c of compRows) {
+      const list = compsByKelas.get(c.kelasKuliahId) ?? [];
+      list.push({
+        id: c.id,
+        nama: c.nama,
+        bobot: c.bobot,
+        subKomponenList: subsByComp.get(c.id) ?? [],
+      });
+      compsByKelas.set(c.kelasKuliahId, list);
+    }
+
+    return kelasRows.map((k) => ({
+      kelasId: k.kelasId,
+      namaKelas: k.namaKelas,
+      kodeMk: k.kodeMk,
+      namaMk: k.namaMk,
+      tahunAjaran: k.tahunAjaran,
+      prodiNama: k.prodiNama || 'Politeknik Sorowako',
+      komponenList: compsByKelas.get(k.kelasId) ?? [],
+    }));
+  }
+
   /**
    * Menyinkronkan nilai ujian CBT ke database Core SIMAK (KHS Mahasiswa atau PMB)
    */
@@ -35,21 +135,27 @@ export class CbtSyncService {
     scheduleId: number;
     currentUserId: number;
     targetType?: 'AKADEMIK' | 'PMB' | 'AUTO';
+    kelasKuliahId?: number;
     komponenNilaiId?: number;
     subKomponenNilaiId?: number;
     selectionComponentId?: number;
     createNewComponent?: boolean;
     newComponentName?: string;
+    createNewSubComponent?: boolean;
+    newSubComponentName?: string;
   }): Promise<CbtSyncResult> {
     const {
       scheduleId,
       currentUserId,
       targetType,
+      kelasKuliahId,
       komponenNilaiId,
       subKomponenNilaiId,
       selectionComponentId,
       createNewComponent,
       newComponentName,
+      createNewSubComponent,
+      newSubComponentName,
     } = params;
 
     // Ambil info jadwal dan paket ujian dari cbtDb
@@ -88,17 +194,17 @@ export class CbtSyncService {
     let syncedCount = 0;
     let skippedCount = 0;
 
-    // SKENARIO 1: Konteks AKADEMIK (Sinkronisasi ke Komponen Nilai Mahasiswa KHS)
+    // SKENARIO 1: Konteks AKADEMIK (Sinkronisasi ke Komponen / Sub-Komponen Nilai KHS)
     if (effectiveContext === 'AKADEMIK') {
+      const targetKelasId = kelasKuliahId || schedule.kelasKuliahId;
+      if (!targetKelasId) {
+        throw new Error('Kelas mata kuliah belum dipilih untuk jadwal atau sinkronisasi nilai ini.');
+      }
+
       let targetKomponenId = komponenNilaiId || schedule.komponenNilaiId;
 
       // OPSI: Buat komponen nilai baru otomatis dengan bobot 0%
       if (createNewComponent) {
-        const targetKelasId = schedule.kelasKuliahId;
-        if (!targetKelasId) {
-          throw new Error('Jadwal CBT ini belum terhubung ke kelas mata kuliah untuk membuat komponen nilai baru.');
-        }
-
         const compName = newComponentName?.trim() || `Ujian CBT: ${exam.judul}`;
         const [newComp] = await db
           .insert(komponenNilai)
@@ -110,18 +216,17 @@ export class CbtSyncService {
           .returning();
 
         targetKomponenId = newComp.id;
-        logs.push(`Komponen nilai baru dibuat: "${compName}" (Bobot 0%) pada kelas kuliah ID ${targetKelasId}.`);
+        logs.push(`Komponen nilai baru dibuat: "${compName}" (Bobot 0%) pada kelas ID ${targetKelasId}.`);
 
-        // Update schedule di cbtDb agar mereferensikan komponen baru ini
         await cbtDb
           .update(cbtSchedules)
-          .set({ komponenNilaiId: targetKomponenId })
+          .set({ kelasKuliahId: targetKelasId, komponenNilaiId: targetKomponenId })
           .where(eq(cbtSchedules.id, scheduleId));
       }
 
       if (!targetKomponenId) {
         throw new Error(
-          'Target Komponen Nilai belum ditentukan. Tentukan komponen nilai perkuliahan atau pilih opsi buat komponen baru (bobot 0%).',
+          'Target Komponen Nilai belum ditentukan. Pilih komponen nilai atau buat komponen baru (bobot 0%).',
         );
       }
 
@@ -140,13 +245,51 @@ export class CbtSyncService {
         throw new Error(`Komponen nilai ID ${targetKomponenId} tidak ditemukan di sistem SIMAK.`);
       }
 
+      let targetSubKomponenId = subKomponenNilaiId || schedule.subKomponenNilaiId;
+
+      // OPSI: Buat sub-komponen nilai baru otomatis di bawah komponen induk dengan bobot 0%
+      if (createNewSubComponent) {
+        const subName = newSubComponentName?.trim() || `Sesi CBT: ${schedule.namaSesi}`;
+        const [newSub] = await db
+          .insert(subKomponenNilai)
+          .values({
+            komponenNilaiId: targetKomponenId,
+            nama: subName,
+            bobot: 0,
+            urutan: 1,
+          })
+          .returning();
+
+        targetSubKomponenId = newSub.id;
+        logs.push(`Sub-komponen baru dibuat: "${subName}" (Bobot 0%) di bawah komponen "${compRecord.komponen.nama}".`);
+
+        await cbtDb
+          .update(cbtSchedules)
+          .set({
+            kelasKuliahId: targetKelasId,
+            komponenNilaiId: targetKomponenId,
+            subKomponenNilaiId: targetSubKomponenId,
+          })
+          .where(eq(cbtSchedules.id, scheduleId));
+      }
+
+      let subRecordName: string | undefined;
+      if (targetSubKomponenId) {
+        const [sub] = await db
+          .select()
+          .from(subKomponenNilai)
+          .where(eq(subKomponenNilai.id, targetSubKomponenId))
+          .limit(1);
+        subRecordName = sub?.nama;
+      }
+
       // Lakukan pencocokan peserta dengan data KRS di SIMAK
       for (const row of participantsWithAttempts) {
         const { participant, attempt } = row;
         const finalScore = Number.parseFloat(attempt.finalScore) || 0;
         const cleanNim = participant.nomorPeserta.trim();
 
-        // Cari data mahasiswa berdasarkan NIM atau Email
+        // Cari data mahasiswa berdasarkan NIM
         const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.nim, cleanNim)).limit(1);
 
         if (!mhs) {
@@ -168,41 +311,89 @@ export class CbtSyncService {
           continue;
         }
 
-        // Upsert nilai ke nilai_komponen_mahasiswa
-        const existing = await db
-          .select({ id: nilaiKomponenMahasiswa.id })
-          .from(nilaiKomponenMahasiswa)
-          .where(
-            and(
-              eq(nilaiKomponenMahasiswa.krsId, krsRow.id),
-              eq(nilaiKomponenMahasiswa.komponenNilaiId, targetKomponenId),
-            ),
-          )
-          .limit(1);
-
         const now = new Date();
-        if (existing.length > 0) {
-          await db
-            .update(nilaiKomponenMahasiswa)
-            .set({
+
+        if (targetSubKomponenId) {
+          // Sinkronisasi ke level SUB-KOMPONEN NILAI
+          const existingSub = await db
+            .select({ id: nilaiSubKomponenMahasiswa.id })
+            .from(nilaiSubKomponenMahasiswa)
+            .where(
+              and(
+                eq(nilaiSubKomponenMahasiswa.krsId, krsRow.id),
+                eq(nilaiSubKomponenMahasiswa.subKomponenNilaiId, targetSubKomponenId),
+              ),
+            )
+            .limit(1);
+
+          if (existingSub.length > 0) {
+            await db
+              .update(nilaiSubKomponenMahasiswa)
+              .set({
+                nilai: finalScore.toFixed(2),
+                updatedAt: now,
+              })
+              .where(eq(nilaiSubKomponenMahasiswa.id, existingSub[0].id));
+          } else {
+            await db.insert(nilaiSubKomponenMahasiswa).values({
+              krsId: krsRow.id,
+              subKomponenNilaiId: targetSubKomponenId,
               nilai: finalScore.toFixed(2),
+              createdAt: now,
               updatedAt: now,
-            })
-            .where(eq(nilaiKomponenMahasiswa.id, existing[0].id));
+            });
+          }
+
+          // Bersihkan entri langsung di nilai_komponen_mahasiswa agar simetri dengan SoT sub-komponen
+          await db
+            .delete(nilaiKomponenMahasiswa)
+            .where(
+              and(
+                eq(nilaiKomponenMahasiswa.krsId, krsRow.id),
+                eq(nilaiKomponenMahasiswa.komponenNilaiId, targetKomponenId),
+              ),
+            );
+
+          logs.push(
+            `Peserta ${participant.namaLengkap} (${cleanNim}): nilai ${finalScore.toFixed(2)} disinkronkan ke sub-komponen "${subRecordName || targetSubKomponenId}".`,
+          );
         } else {
-          await db.insert(nilaiKomponenMahasiswa).values({
-            krsId: krsRow.id,
-            komponenNilaiId: targetKomponenId,
-            nilai: finalScore.toFixed(2),
-            createdAt: now,
-            updatedAt: now,
-          });
+          // Sinkronisasi ke level KOMPONEN NILAI UTAMA
+          const existing = await db
+            .select({ id: nilaiKomponenMahasiswa.id })
+            .from(nilaiKomponenMahasiswa)
+            .where(
+              and(
+                eq(nilaiKomponenMahasiswa.krsId, krsRow.id),
+                eq(nilaiKomponenMahasiswa.komponenNilaiId, targetKomponenId),
+              ),
+            )
+            .limit(1);
+
+          if (existing.length > 0) {
+            await db
+              .update(nilaiKomponenMahasiswa)
+              .set({
+                nilai: finalScore.toFixed(2),
+                updatedAt: now,
+              })
+              .where(eq(nilaiKomponenMahasiswa.id, existing[0].id));
+          } else {
+            await db.insert(nilaiKomponenMahasiswa).values({
+              krsId: krsRow.id,
+              komponenNilaiId: targetKomponenId,
+              nilai: finalScore.toFixed(2),
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+
+          logs.push(
+            `Peserta ${participant.namaLengkap} (${cleanNim}): nilai ${finalScore.toFixed(2)} disinkronkan ke komponen "${compRecord.komponen.nama}".`,
+          );
         }
 
         syncedCount++;
-        logs.push(
-          `Peserta ${participant.namaLengkap} (${cleanNim}): nilai ${finalScore.toFixed(2)} berhasil disinkronkan.`,
-        );
       }
 
       return {
@@ -214,6 +405,7 @@ export class CbtSyncService {
         targetDetails: {
           targetType: 'AKADEMIK',
           komponenNama: compRecord.komponen.nama,
+          subKomponenNama: subRecordName,
           kelasNama: compRecord.kelas.namaKelas,
         },
         logs,

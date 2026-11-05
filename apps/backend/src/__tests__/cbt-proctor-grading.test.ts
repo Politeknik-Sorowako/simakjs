@@ -492,4 +492,82 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     expect(csvData).toContain('88.50');
     expect(csvData).toContain('LULUS');
   });
+
+  it('harus mendukung CRUD Paket Soal, Butir Soal, CRUD Sesi CBT, dan Portal Mahasiswa', async () => {
+    const timestamp = Date.now();
+    const user = { id: 1, nama: 'Admin CBT', email: 'admin@simak.id' };
+
+    // 1. Buat Paket Soal Baru
+    const createExamRes = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EXAM_CRUD_${timestamp}`,
+        judul: `Paket Ujian CRUD ${timestamp}`,
+        deskripsi: 'Deskripsi paket ujian',
+        durasiMenit: 45,
+        passingGrade: 65,
+      },
+      user,
+    );
+    expect(createExamRes.success).toBe(true);
+    const examId = createExamRes.data.id;
+
+    // 2. Tambah Butir Soal Manual
+    const addQRes = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Berapakah 10 + 10?',
+        bobot: 10,
+        opsi: [
+          { label: 'A', teksMarkdown: '15', isCorrect: false },
+          { label: 'B', teksMarkdown: '20', isCorrect: true },
+        ],
+      },
+      user.id,
+    );
+    expect(addQRes.success).toBe(true);
+
+    const questionsList = await CbtProctorService.getExamQuestions(examId);
+    expect(questionsList.questions.length).toBe(1);
+    expect(questionsList.questions[0].opsi.length).toBe(2);
+
+    // 3. Buat Sesi CBT Baru
+    const now = new Date();
+    const createSchedRes = await CbtProctorService.createSchedule(
+      {
+        examId,
+        namaSesi: `Sesi CRUD ${timestamp}`,
+        ruangan: 'Lab CBT Baru',
+        waktuMulai: now.toISOString(),
+        waktuSelesai: new Date(now.getTime() + 3600000).toISOString(),
+        tokenRuang: 'CRU123',
+      },
+      user.id,
+    );
+    expect(createSchedRes.success).toBe(true);
+    const schedId = createSchedRes.data.id;
+
+    // 4. Update Sesi CBT
+    const updateSchedRes = await CbtProctorService.updateSchedule(schedId, {
+      namaSesi: `Sesi CRUD Updated ${timestamp}`,
+      statusSesi: 'BERLANGSUNG',
+    });
+    expect(updateSchedRes.success).toBe(true);
+
+    // 5. Cek Target Akademik
+    const academicTargets = await CbtSyncService.getAcademicSyncTargets();
+    expect(Array.isArray(academicTargets)).toBe(true);
+
+    // 6. Cek Student Sessions
+    const studentSessions = await CbtProctorService.getStudentSessions({ id: 1, email: 'admin@simak.id' });
+    expect(studentSessions.upcoming).toBeDefined();
+    expect(studentSessions.history).toBeDefined();
+
+    // 7. Hapus Sesi & Paket
+    const delSchedRes = await CbtProctorService.deleteSchedule(schedId);
+    expect(delSchedRes.success).toBe(true);
+
+    const delExamRes = await CbtProctorService.deleteExam(examId);
+    expect(delExamRes.success).toBe(true);
+  });
 });

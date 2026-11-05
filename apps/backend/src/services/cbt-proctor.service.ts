@@ -3,12 +3,16 @@ import {
   cbtAttemptAnswers,
   cbtAttempts,
   cbtCheatLogs,
+  cbtExamQuestions,
   cbtExams,
   cbtParticipants,
+  cbtQuestionBanks,
+  cbtQuestionOptions,
+  cbtQuestions,
   cbtScheduleProctors,
   cbtSchedules,
 } from '../models/cbt-schema';
-import { krs, mahasiswa } from '../models/schema';
+import { kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { db } from '../utils/db';
 import { CbtExamPortalService } from './cbt-portal.service';
@@ -1035,6 +1039,700 @@ export class CbtProctorService {
         scheduleId,
         ...settings,
       },
+    };
+  }
+
+  /**
+   * Mengambil daftar seluruh paket soal CBT
+   */
+  static async getAllExams() {
+    const exams = await cbtDb
+      .select({
+        id: cbtExams.id,
+        kodeUjian: cbtExams.kodeUjian,
+        judul: cbtExams.judul,
+        deskripsi: cbtExams.deskripsi,
+        contextType: cbtExams.contextType,
+        visibilityScope: cbtExams.visibilityScope,
+        ownerUserId: cbtExams.ownerUserId,
+        ownerNamaSnapshot: cbtExams.ownerNamaSnapshot,
+        durasiMenit: cbtExams.durasiMenit,
+        passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        shuffleQuestions: cbtExams.shuffleQuestions,
+        shuffleOptions: cbtExams.shuffleOptions,
+        maxCheatViolations: cbtExams.maxCheatViolations,
+        resultVisibility: cbtExams.resultVisibility,
+        bankId: cbtExams.bankId,
+        totalSoal: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
+        totalSesi: sql<number>`(select count(*)::int from ${cbtSchedules} where ${cbtSchedules.examId} = ${cbtExams.id})`,
+        createdAt: cbtExams.createdAt,
+        updatedAt: cbtExams.updatedAt,
+      })
+      .from(cbtExams)
+      .orderBy(desc(cbtExams.id));
+
+    return exams;
+  }
+
+  /**
+   * Membuat paket soal CBT baru beserta bank soal induknya
+   */
+  static async createExam(
+    params: {
+      kodeUjian: string;
+      judul: string;
+      deskripsi?: string;
+      contextType?: 'AKADEMIK' | 'PMB' | 'PELATIHAN' | 'REKRUTMEN';
+      durasiMenit?: number;
+      passingGrade?: number;
+      shuffleQuestions?: boolean;
+      shuffleOptions?: boolean;
+      maxCheatViolations?: number;
+      resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+      mataKuliahId?: number;
+      programStudiId?: number;
+    },
+    user: { id: number; nama?: string; email?: string },
+  ) {
+    const cleanKode = params.kodeUjian.trim().toUpperCase();
+
+    // Pastikan kode belum dipakai
+    const [existing] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.kodeUjian, cleanKode)).limit(1);
+    if (existing) {
+      throw new Error(`Kode paket ujian '${cleanKode}' sudah digunakan.`);
+    }
+
+    // 1. Buat Bank Soal Induk
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_${cleanKode}_${Date.now()}`,
+        judul: `Bank Soal: ${params.judul.trim()}`,
+        deskripsi: params.deskripsi,
+        contextType: params.contextType || 'AKADEMIK',
+        ownerUserId: user.id,
+        ownerNamaSnapshot: user.nama || user.email || 'Pengampu CBT',
+        programStudiId: params.programStudiId,
+        mataKuliahId: params.mataKuliahId,
+      })
+      .returning();
+
+    // 2. Buat Paket Ujian
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: cleanKode,
+        judul: params.judul.trim(),
+        deskripsi: params.deskripsi,
+        contextType: params.contextType || 'AKADEMIK',
+        ownerUserId: user.id,
+        ownerNamaSnapshot: user.nama || user.email || 'Pengampu CBT',
+        bankId: bank.id,
+        durasiMenit: Number(params.durasiMenit) || 90,
+        passingGrade: (params.passingGrade !== undefined ? Number(params.passingGrade) : 60).toFixed(2),
+        shuffleQuestions: params.shuffleQuestions !== false,
+        shuffleOptions: params.shuffleOptions !== false,
+        maxCheatViolations: Number(params.maxCheatViolations) || 3,
+        resultVisibility: params.resultVisibility || 'AFTER_SESSION_END',
+        programStudiId: params.programStudiId,
+        mataKuliahId: params.mataKuliahId,
+      })
+      .returning();
+
+    return {
+      success: true,
+      message: `Paket soal '${exam.judul}' berhasil dibuat.`,
+      data: exam,
+    };
+  }
+
+  /**
+   * Memperbarui informasi paket soal CBT
+   */
+  static async updateExam(
+    examId: number,
+    params: {
+      judul?: string;
+      deskripsi?: string;
+      contextType?: 'AKADEMIK' | 'PMB' | 'PELATIHAN' | 'REKRUTMEN';
+      durasiMenit?: number;
+      passingGrade?: number;
+      shuffleQuestions?: boolean;
+      shuffleOptions?: boolean;
+      maxCheatViolations?: number;
+      resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+      mataKuliahId?: number;
+      programStudiId?: number;
+    },
+  ) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    const updateValues: Record<string, unknown> = {};
+    if (params.judul !== undefined) updateValues.judul = params.judul.trim();
+    if (params.deskripsi !== undefined) updateValues.deskripsi = params.deskripsi;
+    if (params.contextType !== undefined) updateValues.contextType = params.contextType;
+    if (params.durasiMenit !== undefined) updateValues.durasiMenit = Number(params.durasiMenit);
+    if (params.passingGrade !== undefined) updateValues.passingGrade = Number(params.passingGrade).toFixed(2);
+    if (params.shuffleQuestions !== undefined) updateValues.shuffleQuestions = params.shuffleQuestions;
+    if (params.shuffleOptions !== undefined) updateValues.shuffleOptions = params.shuffleOptions;
+    if (params.maxCheatViolations !== undefined) updateValues.maxCheatViolations = Number(params.maxCheatViolations);
+    if (params.resultVisibility !== undefined) updateValues.resultVisibility = params.resultVisibility;
+    if (params.mataKuliahId !== undefined) updateValues.mataKuliahId = params.mataKuliahId;
+    if (params.programStudiId !== undefined) updateValues.programStudiId = params.programStudiId;
+
+    if (Object.keys(updateValues).length > 0) {
+      await cbtDb.update(cbtExams).set(updateValues).where(eq(cbtExams.id, examId));
+    }
+
+    return {
+      success: true,
+      message: 'Paket soal berhasil diperbarui.',
+    };
+  }
+
+  /**
+   * Menghapus paket soal CBT
+   */
+  static async deleteExam(examId: number) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    // Cek apakah paket sedang dipakai di sesi jadwal
+    const [sched] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.examId, examId)).limit(1);
+    if (sched) {
+      throw new Error('Paket soal tidak dapat dihapus karena masih digunakan dalam jadwal sesi ujian CBT.');
+    }
+
+    // Hapus relasi exam_questions
+    await cbtDb.delete(cbtExamQuestions).where(eq(cbtExamQuestions.examId, examId));
+    await cbtDb.delete(cbtExams).where(eq(cbtExams.id, examId));
+
+    return {
+      success: true,
+      message: `Paket soal '${exam.judul}' berhasil dihapus.`,
+    };
+  }
+
+  /**
+   * Mengambil seluruh butir soal yang ada di paket ujian
+   */
+  static async getExamQuestions(examId: number) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    // Ambil butir soal dari cbtExamQuestions join cbtQuestions
+    const questions = await cbtDb
+      .select({
+        id: cbtQuestions.id,
+        examQuestionId: cbtExamQuestions.id,
+        urutan: cbtExamQuestions.urutan,
+        bobot: cbtExamQuestions.bobot,
+        tipeSoal: cbtQuestions.tipeSoal,
+        tingkatKesulitan: cbtQuestions.tingkatKesulitan,
+        pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
+        pedomanPenskoranMarkdown: cbtQuestions.pedomanPenskoranMarkdown,
+        kunciIsianSingkat: cbtQuestions.kunciIsianSingkat,
+        createdAt: cbtQuestions.createdAt,
+      })
+      .from(cbtExamQuestions)
+      .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+      .where(eq(cbtExamQuestions.examId, examId))
+      .orderBy(cbtExamQuestions.urutan);
+
+    if (questions.length === 0) {
+      return {
+        exam,
+        questions: [],
+      };
+    }
+
+    const qIds = questions.map((q) => q.id);
+
+    // Ambil seluruh opsi jawaban
+    const options = await cbtDb
+      .select()
+      .from(cbtQuestionOptions)
+      .where(inArray(cbtQuestionOptions.questionId, qIds))
+      .orderBy(cbtQuestionOptions.urutan);
+
+    const optionsByQ = new Map<number, typeof options>();
+    for (const opt of options) {
+      const list = optionsByQ.get(opt.questionId) ?? [];
+      list.push(opt);
+      optionsByQ.set(opt.questionId, list);
+    }
+
+    const mapped = questions.map((q) => ({
+      ...q,
+      opsi: (optionsByQ.get(q.id) ?? []).map((o) => ({
+        id: o.id,
+        label: o.label,
+        teksMarkdown: o.teksMarkdown,
+        isCorrect: o.isCorrect,
+        scoreWeight: Number(o.scoreWeight),
+      })),
+    }));
+
+    return {
+      exam,
+      questions: mapped,
+    };
+  }
+
+  /**
+   * Menambahkan atau memperbarui butir soal manual pada paket ujian
+   */
+  static async saveExamQuestion(
+    examId: number,
+    params: {
+      tipeSoal: 'SINGLE_CHOICE' | 'WEIGHTED_CHOICE' | 'MULTIPLE_CHOICE' | 'TRUE_FALSE' | 'SHORT_ANSWER' | 'ESSAY';
+      tingkatKesulitan?: 'MUDAH' | 'SEDANG' | 'SULIT';
+      pertanyaanMarkdown: string;
+      bobot?: number;
+      pedomanPenskoranMarkdown?: string;
+      kunciIsianSingkat?: string[];
+      opsi?: Array<{ label: string; teksMarkdown: string; isCorrect: boolean; scoreWeight?: number }>;
+    },
+    userId: number,
+    questionId?: number,
+  ) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    const targetBankId = exam.bankId;
+    if (!targetBankId) {
+      throw new Error('Bank soal induk paket ujian tidak terkonfigurasi.');
+    }
+
+    if (questionId) {
+      // Update existing question
+      await cbtDb
+        .update(cbtQuestions)
+        .set({
+          tipeSoal: params.tipeSoal,
+          tingkatKesulitan: params.tingkatKesulitan || 'SEDANG',
+          pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
+          bobotDefault: (params.bobot || 1).toFixed(2),
+          pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
+          kunciIsianSingkat: params.kunciIsianSingkat,
+        })
+        .where(eq(cbtQuestions.id, questionId));
+
+      if (params.bobot !== undefined) {
+        await cbtDb
+          .update(cbtExamQuestions)
+          .set({ bobot: params.bobot.toFixed(2) })
+          .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
+      }
+
+      // Re-create options
+      if (params.opsi) {
+        await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.questionId, questionId));
+        if (params.opsi.length > 0) {
+          await cbtDb.insert(cbtQuestionOptions).values(
+            params.opsi.map((o, idx) => ({
+              questionId,
+              label: o.label.toUpperCase(),
+              teksMarkdown: o.teksMarkdown,
+              isCorrect: o.isCorrect,
+              scoreWeight: (o.scoreWeight ?? (o.isCorrect ? 1 : 0)).toFixed(2),
+              urutan: idx + 1,
+            })),
+          );
+        }
+      }
+
+      return { success: true, message: 'Butir soal berhasil diperbarui.' };
+    }
+
+    // Insert new question
+    const [q] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: targetBankId,
+        tipeSoal: params.tipeSoal,
+        tingkatKesulitan: params.tingkatKesulitan || 'SEDANG',
+        pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
+        bobotDefault: (params.bobot || 1).toFixed(2),
+        pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
+        kunciIsianSingkat: params.kunciIsianSingkat,
+        createdBy: userId,
+      })
+      .returning();
+
+    if (params.opsi && params.opsi.length > 0) {
+      await cbtDb.insert(cbtQuestionOptions).values(
+        params.opsi.map((o, idx) => ({
+          questionId: q.id,
+          label: o.label.toUpperCase(),
+          teksMarkdown: o.teksMarkdown,
+          isCorrect: o.isCorrect,
+          scoreWeight: (o.scoreWeight ?? (o.isCorrect ? 1 : 0)).toFixed(2),
+          urutan: idx + 1,
+        })),
+      );
+    }
+
+    // Hitung urutan terakhir di cbtExamQuestions
+    const [lastQ] = await cbtDb
+      .select({ maxUrutan: sql<number>`coalesce(max(${cbtExamQuestions.urutan}), 0)::int` })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId));
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId,
+      questionId: q.id,
+      urutan: (lastQ?.maxUrutan || 0) + 1,
+      bobot: (params.bobot || 1).toFixed(2),
+    });
+
+    return { success: true, message: 'Butir soal baru berhasil ditambahkan ke paket ujian.' };
+  }
+
+  /**
+   * Menghapus butir soal dari paket ujian
+   */
+  static async deleteExamQuestion(examId: number, questionId: number) {
+    await cbtDb
+      .delete(cbtExamQuestions)
+      .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
+
+    await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.questionId, questionId));
+    await cbtDb.delete(cbtQuestions).where(eq(cbtQuestions.id, questionId));
+
+    return { success: true, message: 'Butir soal berhasil dihapus dari paket ujian.' };
+  }
+
+  /**
+   * Membuat jadwal sesi ujian CBT baru
+   */
+  static async createSchedule(
+    params: {
+      examId: number;
+      namaSesi: string;
+      ruangan?: string;
+      waktuMulai: string;
+      waktuSelesai: string;
+      tokenRuang?: string;
+      statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
+      kelasKuliahId?: number;
+      komponenNilaiId?: number;
+      subKomponenNilaiId?: number;
+      autoEnrollClass?: boolean;
+    },
+    userId: number,
+  ) {
+    const [exam] = await cbtDb
+      .select()
+      .from(cbtExams)
+      .where(eq(cbtExams.id, Number(params.examId)))
+      .limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    let token = params.tokenRuang?.trim().toUpperCase();
+    if (!token) {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      token = '';
+      for (let i = 0; i < 6; i++) {
+        token += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+    }
+
+    const [newSchedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: params.namaSesi.trim(),
+        ruangan: params.ruangan?.trim() || 'Online / Lab CBT',
+        waktuMulai: new Date(params.waktuMulai),
+        waktuSelesai: new Date(params.waktuSelesai),
+        tokenRuang: token,
+        statusSesi: params.statusSesi || 'TERJADWAL',
+        kelasKuliahId: params.kelasKuliahId ? Number(params.kelasKuliahId) : null,
+        komponenNilaiId: params.komponenNilaiId ? Number(params.komponenNilaiId) : null,
+        subKomponenNilaiId: params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null,
+        createdBy: userId,
+      })
+      .returning();
+
+    let enrolledCount = 0;
+
+    // Auto-enroll mahasiswa kelas kuliah bila opsi aktif
+    if (params.autoEnrollClass && params.kelasKuliahId) {
+      const mhsRows = await db
+        .select({
+          mahasiswaId: mahasiswa.id,
+          nim: mahasiswa.nim,
+          nama: mahasiswa.nama,
+          email: mahasiswa.email,
+        })
+        .from(krs)
+        .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+        .where(eq(krs.kelasKuliahId, Number(params.kelasKuliahId)));
+
+      for (const m of mhsRows) {
+        await cbtDb.insert(cbtParticipants).values({
+          scheduleId: newSchedule.id,
+          participantType: 'MAHASISWA',
+          nomorPeserta: m.nim,
+          namaLengkap: m.nama,
+          email: m.email,
+          mahasiswaId: m.mahasiswaId,
+        });
+        enrolledCount++;
+      }
+    }
+
+    return {
+      success: true,
+      message: `Sesi ujian '${newSchedule.namaSesi}' berhasil dibuat dengan token ${token}.${
+        enrolledCount > 0 ? ` (${enrolledCount} mahasiswa kelas otomatis didaftarkan)` : ''
+      }`,
+      data: newSchedule,
+    };
+  }
+
+  /**
+   * Memperbarui informasi sesi ujian CBT
+   */
+  static async updateSchedule(
+    scheduleId: number,
+    params: {
+      examId?: number;
+      namaSesi?: string;
+      ruangan?: string;
+      waktuMulai?: string;
+      waktuSelesai?: string;
+      tokenRuang?: string;
+      statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
+      kelasKuliahId?: number;
+      komponenNilaiId?: number;
+      subKomponenNilaiId?: number;
+      durasiMenit?: number;
+      passingGrade?: number;
+      resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+    },
+  ) {
+    const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
+    if (!schedule) {
+      throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    }
+
+    const updateSched: Record<string, unknown> = {};
+    if (params.examId !== undefined) updateSched.examId = Number(params.examId);
+    if (params.namaSesi !== undefined) updateSched.namaSesi = params.namaSesi.trim();
+    if (params.ruangan !== undefined) updateSched.ruangan = params.ruangan.trim();
+    if (params.waktuMulai !== undefined) updateSched.waktuMulai = new Date(params.waktuMulai);
+    if (params.waktuSelesai !== undefined) updateSched.waktuSelesai = new Date(params.waktuSelesai);
+    if (params.statusSesi !== undefined) updateSched.statusSesi = params.statusSesi;
+    if (params.tokenRuang !== undefined) updateSched.tokenRuang = params.tokenRuang.trim().toUpperCase();
+    if (params.kelasKuliahId !== undefined)
+      updateSched.kelasKuliahId = params.kelasKuliahId ? Number(params.kelasKuliahId) : null;
+    if (params.komponenNilaiId !== undefined)
+      updateSched.komponenNilaiId = params.komponenNilaiId ? Number(params.komponenNilaiId) : null;
+    if (params.subKomponenNilaiId !== undefined)
+      updateSched.subKomponenNilaiId = params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null;
+
+    if (Object.keys(updateSched).length > 0) {
+      await cbtDb.update(cbtSchedules).set(updateSched).where(eq(cbtSchedules.id, scheduleId));
+    }
+
+    // Update konfigurasi paket exam jika ada
+    const updateExam: Record<string, unknown> = {};
+    if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
+    if (params.passingGrade !== undefined) updateExam.passingGrade = Number(params.passingGrade).toFixed(2);
+    if (params.resultVisibility !== undefined) updateExam.resultVisibility = params.resultVisibility;
+
+    if (Object.keys(updateExam).length > 0) {
+      await cbtDb.update(cbtExams).set(updateExam).where(eq(cbtExams.id, schedule.examId));
+    }
+
+    return {
+      success: true,
+      message: 'Jadwal sesi ujian berhasil diperbarui.',
+    };
+  }
+
+  /**
+   * Menghapus sesi ujian CBT beserta peserta & catatan pengerjaan
+   */
+  static async deleteSchedule(scheduleId: number) {
+    const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
+    if (!schedule) {
+      throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    }
+
+    const attempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    const attIds = attempts.map((a) => a.id);
+
+    if (attIds.length > 0) {
+      await cbtDb.delete(cbtCheatLogs).where(inArray(cbtCheatLogs.attemptId, attIds));
+      await cbtDb.delete(cbtAttemptAnswers).where(inArray(cbtAttemptAnswers.attemptId, attIds));
+      await cbtDb.delete(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    }
+
+    await cbtDb.delete(cbtScheduleProctors).where(eq(cbtScheduleProctors.scheduleId, scheduleId));
+    await cbtDb.delete(cbtParticipants).where(eq(cbtParticipants.scheduleId, scheduleId));
+    await cbtDb.delete(cbtSchedules).where(eq(cbtSchedules.id, scheduleId));
+
+    return {
+      success: true,
+      message: `Sesi ujian '${schedule.namaSesi}' berhasil dihapus.`,
+    };
+  }
+
+  /**
+   * Mengambil daftar sesi CBT untuk Mahasiswa (Upcoming / Active & History yang pernah diikuti)
+   */
+  static async getStudentSessions(user: { id: number; email?: string }) {
+    // 1. Cari profil Mahasiswa berdasarkan email
+    const [mhs] = await db
+      .select({
+        id: mahasiswa.id,
+        nim: mahasiswa.nim,
+        nama: mahasiswa.nama,
+        email: mahasiswa.email,
+        programStudiId: mahasiswa.programStudiId,
+      })
+      .from(mahasiswa)
+      .where(eq(mahasiswa.email, user.email || ''))
+      .limit(1);
+
+    // 2. Ambil kelas kuliah yang diambil mahasiswa di KRS
+    let enrolledClassIds: number[] = [];
+    if (mhs) {
+      const krsRows = await db
+        .select({ kelasKuliahId: krs.kelasKuliahId })
+        .from(krs)
+        .where(eq(krs.mahasiswaId, mhs.id));
+      enrolledClassIds = krsRows.map((k) => k.kelasKuliahId);
+    }
+
+    // 3. Ambil seluruh jadwal sesi CBT yang relevan
+    const allSchedules = await cbtDb
+      .select({
+        scheduleId: cbtSchedules.id,
+        namaSesi: cbtSchedules.namaSesi,
+        ruangan: cbtSchedules.ruangan,
+        waktuMulai: cbtSchedules.waktuMulai,
+        waktuSelesai: cbtSchedules.waktuSelesai,
+        tokenRuang: cbtSchedules.tokenRuang,
+        statusSesi: cbtSchedules.statusSesi,
+        kelasKuliahId: cbtSchedules.kelasKuliahId,
+        examId: cbtExams.id,
+        examJudul: cbtExams.judul,
+        examKode: cbtExams.kodeUjian,
+        durasiMenit: cbtExams.durasiMenit,
+        passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        resultVisibility: cbtExams.resultVisibility,
+        contextType: cbtExams.contextType,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .orderBy(desc(cbtSchedules.waktuMulai));
+
+    // 4. Ambil catatan peserta dan attempt mahasiswa di cbtParticipants & cbtAttempts
+    const participantConditions = [eq(cbtParticipants.userId, user.id)];
+    if (mhs?.nim) {
+      participantConditions.push(eq(cbtParticipants.nomorPeserta, mhs.nim));
+    }
+    if (user.email) {
+      participantConditions.push(eq(cbtParticipants.email, user.email));
+    }
+
+    const participantRows = await cbtDb
+      .select({
+        participant: cbtParticipants,
+        attempt: cbtAttempts,
+      })
+      .from(cbtParticipants)
+      .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+      .where(or(...participantConditions));
+
+    const participantBySchedule = new Map<number, (typeof participantRows)[0]>();
+    for (const p of participantRows) {
+      participantBySchedule.set(p.participant.scheduleId, p);
+    }
+
+    // Filter jadwal yang relevan untuk mahasiswa
+    const relevantSchedules = allSchedules.filter((s) => {
+      if (participantBySchedule.has(s.scheduleId)) return true;
+      if (s.kelasKuliahId && enrolledClassIds.includes(s.kelasKuliahId)) return true;
+      return false;
+    });
+
+    const upcoming: Array<Record<string, unknown>> = [];
+    const history: Array<Record<string, unknown>> = [];
+
+    const now = new Date();
+
+    for (const s of relevantSchedules) {
+      const pData = participantBySchedule.get(s.scheduleId);
+      const attempt = pData?.attempt;
+
+      const isFinished =
+        attempt?.status === 'SUBMITTED' ||
+        attempt?.status === 'GRADED' ||
+        attempt?.status === 'DISQUALIFIED' ||
+        s.statusSesi === 'SELESAI' ||
+        s.statusSesi === 'DITUTUP';
+
+      // Hitung visibilitas nilai
+      let isScoreVisible = false;
+      if (s.resultVisibility === 'IMMEDIATE') {
+        isScoreVisible = true;
+      } else if (s.resultVisibility === 'AFTER_SESSION_END') {
+        isScoreVisible = s.statusSesi === 'SELESAI' || s.statusSesi === 'DITUTUP' || now > new Date(s.waktuSelesai);
+      }
+
+      const item = {
+        scheduleId: s.scheduleId,
+        namaSesi: s.namaSesi,
+        ruangan: s.ruangan,
+        waktuMulai: s.waktuMulai,
+        waktuSelesai: s.waktuSelesai,
+        tokenRuang: s.tokenRuang,
+        statusSesi: s.statusSesi,
+        examJudul: s.examJudul,
+        examKode: s.examKode,
+        durasiMenit: s.durasiMenit,
+        passingGrade: s.passingGrade,
+        contextType: s.contextType,
+        attemptStatus: attempt ? attempt.status : 'NOT_STARTED',
+        startedAt: attempt?.startedAt || null,
+        submittedAt: attempt?.submittedAt || null,
+        objectiveScore: isScoreVisible ? attempt?.objectiveScore || null : null,
+        essayScore: isScoreVisible ? attempt?.essayScore || null : null,
+        finalScore: isScoreVisible ? attempt?.finalScore || null : null,
+        isPassed: isScoreVisible ? attempt?.isPassed : null,
+        isScoreVisible,
+      };
+
+      if (isFinished) {
+        history.push(item);
+      } else {
+        upcoming.push(item);
+      }
+    }
+
+    return {
+      studentInfo: {
+        nama: mhs?.nama || user.email || 'Mahasiswa',
+        nim: mhs?.nim || '-',
+      },
+      upcoming,
+      history,
     };
   }
 }

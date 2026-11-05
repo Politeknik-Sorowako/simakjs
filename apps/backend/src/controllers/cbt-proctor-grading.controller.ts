@@ -435,19 +435,27 @@ export class CbtProctorGradingController {
 
       const scheduleId = Number(params?.scheduleId);
       const targetType = body?.targetType;
+      const kelasKuliahId = body?.kelasKuliahId ? Number(body.kelasKuliahId) : undefined;
       const komponenNilaiId = body?.komponenNilaiId ? Number(body.komponenNilaiId) : undefined;
+      const subKomponenNilaiId = body?.subKomponenNilaiId ? Number(body.subKomponenNilaiId) : undefined;
       const selectionComponentId = body?.selectionComponentId ? Number(body.selectionComponentId) : undefined;
       const createNewComponent = Boolean(body?.createNewComponent);
       const newComponentName = body?.newComponentName;
+      const createNewSubComponent = Boolean(body?.createNewSubComponent);
+      const newSubComponentName = body?.newSubComponentName;
 
       const result = await CbtSyncService.syncScoresToCore({
         scheduleId,
         currentUserId: user.id,
         targetType,
+        kelasKuliahId,
         komponenNilaiId,
+        subKomponenNilaiId,
         selectionComponentId,
         createNewComponent,
         newComponentName,
+        createNewSubComponent,
+        newSubComponentName,
       });
 
       return { success: true, data: result };
@@ -512,6 +520,257 @@ export class CbtProctorGradingController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memperbarui pengaturan sesi.' };
+    }
+  }
+
+  /**
+   * Mengambil target akademik (Kelas Kuliah, Komponen, Sub-Komponen) untuk sinkronisasi nilai
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getAcademicTargets({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const data = await CbtSyncService.getAcademicSyncTargets();
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat target akademik.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar seluruh paket soal CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getAllExams({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const data = await CbtProctorService.getAllExams();
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat daftar paket soal CBT.' };
+    }
+  }
+
+  /**
+   * Membuat paket soal CBT baru
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async createExam({ body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const result = await CbtProctorService.createExam(body, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuat paket soal CBT.' };
+    }
+  }
+
+  /**
+   * Memperbarui paket soal CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async updateExam({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      const result = await CbtProctorService.updateExam(examId, body);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui paket soal CBT.' };
+    }
+  }
+
+  /**
+   * Menghapus paket soal CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async deleteExam({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      const result = await CbtProctorService.deleteExam(examId);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menghapus paket soal CBT.' };
+    }
+  }
+
+  /**
+   * Mengambil butir soal pada paket ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getExamQuestions({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.getExamQuestions(examId);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat butir soal ujian.' };
+    }
+  }
+
+  /**
+   * Menyimpan butir soal baru atau update butir soal yang sudah ada
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async saveExamQuestion({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      const questionId = params?.questionId ? Number(params.questionId) : undefined;
+
+      const result = await CbtProctorService.saveExamQuestion(examId, body, user.id, questionId);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan butir soal.' };
+    }
+  }
+
+  /**
+   * Menghapus butir soal dari paket ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async deleteExamQuestion({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      const questionId = Number(params?.questionId);
+
+      const result = await CbtProctorService.deleteExamQuestion(examId, questionId);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menghapus butir soal.' };
+    }
+  }
+
+  /**
+   * Membuat sesi jadwal ujian CBT baru
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async createSchedule({ body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const result = await CbtProctorService.createSchedule(body, user.id);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuat sesi ujian CBT.' };
+    }
+  }
+
+  /**
+   * Memperbarui sesi jadwal ujian CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async updateSchedule({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.updateSchedule(scheduleId, body);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui sesi ujian CBT.' };
+    }
+  }
+
+  /**
+   * Menghapus sesi jadwal ujian CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async deleteSchedule({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.deleteSchedule(scheduleId);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menghapus sesi ujian CBT.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar sesi ujian untuk dashboard Mahasiswa (Upcoming & History)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getStudentSessions({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const data = await CbtProctorService.getStudentSessions(user);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat jadwal ujian mahasiswa.' };
     }
   }
 }

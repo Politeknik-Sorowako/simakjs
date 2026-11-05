@@ -12,6 +12,7 @@ interface GradingOverviewData {
     examJudul: string;
     passingGrade: number;
     contextType: string;
+    kelasKuliahId?: number | null;
   };
   statistics: {
     totalParticipants: number;
@@ -70,6 +71,25 @@ interface SyncModalResult {
   logs: string[];
 }
 
+interface AcademicTargetItem {
+  id: number;
+  nama: string;
+  kodeMk: string;
+  namaMk: string;
+  semester: string;
+  prodiNama: string;
+  components: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+}
+
 export default function CbtGradingView() {
   const params = useParams();
   const scheduleId = params.scheduleId;
@@ -87,8 +107,44 @@ export default function CbtGradingView() {
   const [isSyncing, setIsSyncing] = createSignal(false);
   const [syncResult, setSyncResult] = createSignal<SyncModalResult | null>(null);
   const [syncTargetType, setSyncTargetType] = createSignal<'AUTO' | 'AKADEMIK' | 'PMB'>('AUTO');
+  const [academicTargets, setAcademicTargets] = createSignal<AcademicTargetItem[]>([]);
+  const [loadingTargets, setLoadingTargets] = createSignal(false);
+  const [selectedKelasId, setSelectedKelasId] = createSignal<number | null>(null);
+  const [syncTier, setSyncTier] = createSignal<'MAIN' | 'SUB'>('MAIN');
+  const [selectedComponentId, setSelectedComponentId] = createSignal<number | null>(null);
+  const [selectedSubComponentId, setSelectedSubComponentId] = createSignal<number | null>(null);
   const [academicSyncMode, setAcademicSyncMode] = createSignal<'EXISTING' | 'NEW'>('EXISTING');
   const [newComponentName, setNewComponentName] = createSignal('');
+  const [createNewSubComponent, setCreateNewSubComponent] = createSignal(false);
+  const [newSubComponentName, setNewSubComponentName] = createSignal('');
+
+  const fetchAcademicTargets = async () => {
+    setLoadingTargets(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/academic-targets`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      const resJson = (await res.json()) as Record<string, unknown>;
+      if (res.ok && resJson.data) {
+        setAcademicTargets(resJson.data as AcademicTargetItem[]);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingTargets(false);
+    }
+  };
+
+  const openSyncModal = async () => {
+    setShowSyncModal(true);
+    setSyncResult(null);
+    await fetchAcademicTargets();
+    if (data()?.schedule.kelasKuliahId) {
+      setSelectedKelasId(data()?.schedule.kelasKuliahId || null);
+    }
+  };
 
   // Input State Koreksi Esai
   const [essayScores, setEssayScores] = createSignal<Record<number, number>>({});
@@ -210,9 +266,26 @@ export default function CbtGradingView() {
   };
 
   // Unduh CSV
-  const handleDownloadCsv = () => {
-    const token = localStorage.getItem('token');
-    window.open(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?token=${token}`, '_blank');
+  const handleDownloadCsv = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh berkas CSV rekap nilai.');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rekap-nilai-cbt-sesi-${scheduleId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+    }
   };
 
   // Eksekusi Sinkronisasi Nilai ke SIMAK
@@ -227,10 +300,30 @@ export default function CbtGradingView() {
       };
 
       if (syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO') {
-        if (academicSyncMode() === 'NEW') {
-          payload.createNewComponent = true;
-          payload.newComponentName =
-            newComponentName().trim() || `Ujian CBT: ${data()?.schedule.examJudul || 'Hasil Ujian'}`;
+        if (selectedKelasId()) {
+          payload.kelasKuliahId = selectedKelasId();
+        }
+
+        if (syncTier() === 'MAIN') {
+          if (academicSyncMode() === 'NEW') {
+            payload.createNewComponent = true;
+            payload.newComponentName =
+              newComponentName().trim() || `Ujian CBT: ${data()?.schedule.examJudul || 'Hasil Ujian'}`;
+          } else if (selectedComponentId()) {
+            payload.componentId = selectedComponentId();
+          }
+        } else {
+          // SUB-KOMPONEN
+          if (selectedComponentId()) {
+            payload.componentId = selectedComponentId();
+          }
+          if (createNewSubComponent()) {
+            payload.createNewSubComponent = true;
+            payload.newSubComponentName =
+              newSubComponentName().trim() || `Sub CBT - ${data()?.schedule.examJudul || 'Nilai'}`;
+          } else if (selectedSubComponentId()) {
+            payload.subComponentId = selectedSubComponentId();
+          }
         }
       }
 
@@ -308,10 +401,7 @@ export default function CbtGradingView() {
             </button>
 
             <Button
-              onClick={() => {
-                setShowSyncModal(true);
-                setSyncResult(null);
-              }}
+              onClick={openSyncModal}
               class="rounded-full text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
             >
               <span>⚡</span>
@@ -610,7 +700,7 @@ export default function CbtGradingView() {
         {/* Modal Sinkronisasi Nilai ke SIMAK / PMB */}
         <Show when={showSyncModal()}>
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
-            <div class="w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4">
+            <div class="w-full max-w-xl bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4 max-h-[90vh] overflow-y-auto">
               <div class="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
                   <span>⚡</span> Sinkronisasi Nilai ke Sistem Inti SIMAK
@@ -626,7 +716,7 @@ export default function CbtGradingView() {
 
               <p class="text-xs text-slate-500">
                 Fitur ini akan menyinkronkan seluruh nilai akhir peserta ujian CBT ke basis data perkuliahan SIMAK
-                (Komponen Nilai KHS Mahasiswa) atau Seleksi PMB secara atomik.
+                (Komponen/Sub-Komponen Nilai KHS Mahasiswa) atau Seleksi PMB secara atomik.
               </p>
 
               <div class="space-y-3">
@@ -670,58 +760,240 @@ export default function CbtGradingView() {
 
               {/* Opsi Komponen Nilai Kelas Perkuliahan */}
               <Show when={syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO'}>
-                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                  <span class="block text-xs font-semibold text-slate-800">Opsi Komponen Nilai Kelas Perkuliahan:</span>
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3.5">
+                  <span class="block text-xs font-semibold text-slate-800">Target Kelas & Komponen KHS:</span>
 
-                  <div class="space-y-2">
-                    <label class="flex items-start gap-2.5 text-xs cursor-pointer">
-                      <input
-                        type="radio"
-                        name="syncMode"
-                        checked={academicSyncMode() === 'EXISTING'}
-                        onChange={() => setAcademicSyncMode('EXISTING')}
-                        class="mt-0.5 text-blue-600"
-                      />
-                      <div>
-                        <span class="font-semibold text-slate-900">Sinkronkan ke Komponen Terjadwal</span>
-                        <p class="text-slate-500 text-[11px] mt-0.5">
-                          Menyinkronkan langsung ke komponen nilai yang telah ditentukan saat pembuatan jadwal ujian
-                          (misal UTS / UAS).
-                        </p>
-                      </div>
-                    </label>
-
-                    <label class="flex items-start gap-2.5 text-xs cursor-pointer">
-                      <input
-                        type="radio"
-                        name="syncMode"
-                        checked={academicSyncMode() === 'NEW'}
-                        onChange={() => setAcademicSyncMode('NEW')}
-                        class="mt-0.5 text-blue-600"
-                      />
-                      <div>
-                        <span class="font-semibold text-slate-900">Buat Komponen Baru Otomatis (Bobot Awal 0%)</span>
-                        <p class="text-slate-500 text-[11px] mt-0.5">
-                          Membuat komponen baru di kelas perkuliahan dengan bobot awal 0%. Nilai CBT langsung terekam
-                          tanpa merusak proporsi bobot nilai perkuliahan yang sudah berjalan, dan dapat disesuaikan
-                          kemudian oleh dosen pengampu.
-                        </p>
-                      </div>
-                    </label>
+                  {/* Dropdown Kelas Kuliah */}
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-700 mb-1">Pilih Kelas Perkuliahan:</label>
+                    <select
+                      value={selectedKelasId() || ''}
+                      onChange={(e) => {
+                        const val = e.currentTarget.value ? Number(e.currentTarget.value) : null;
+                        setSelectedKelasId(val);
+                        setSelectedComponentId(null);
+                        setSelectedSubComponentId(null);
+                      }}
+                      class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      <option value="">-- Gunakan Kelas Bawaan Sesi ({data()?.schedule.namaSesi}) --</option>
+                      <For each={academicTargets()}>
+                        {(target) => (
+                          <option value={target.id}>
+                            [{target.kodeMk}] {target.namaMk} - {target.nama} ({target.prodiNama})
+                          </option>
+                        )}
+                      </For>
+                    </select>
                   </div>
 
-                  <Show when={academicSyncMode() === 'NEW'}>
-                    <div class="pt-1">
-                      <label class="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Nama Komponen Nilai Baru:
+                  {/* Pilihan Tingkatan Target (Komponen Utama vs Sub-Komponen) */}
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Tingkatan Penilaian Target:
+                    </label>
+                    <div class="flex items-center gap-3">
+                      <label class="flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncTier"
+                          checked={syncTier() === 'MAIN'}
+                          onChange={() => setSyncTier('MAIN')}
+                          class="text-blue-600"
+                        />
+                        <span>Komponen Utama (UTS / UAS / dsb)</span>
                       </label>
-                      <input
-                        type="text"
-                        placeholder={`Contoh: Ujian CBT - ${data()?.schedule.examJudul || 'Mandiri'}`}
-                        value={newComponentName()}
-                        onInput={(e) => setNewComponentName(e.currentTarget.value)}
-                        class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                      />
+                      <label class="flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncTier"
+                          checked={syncTier() === 'SUB'}
+                          onChange={() => setSyncTier('SUB')}
+                          class="text-blue-600"
+                        />
+                        <span>Sub-Komponen Nilai (Tugas / Kuis)</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* KONDISI KOMPONEN UTAMA */}
+                  <Show when={syncTier() === 'MAIN'}>
+                    <div class="space-y-2 border-t border-slate-200/80 pt-2">
+                      <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncMode"
+                          checked={academicSyncMode() === 'EXISTING'}
+                          onChange={() => setAcademicSyncMode('EXISTING')}
+                          class="mt-0.5 text-blue-600"
+                        />
+                        <div>
+                          <span class="font-semibold text-slate-900">Sinkronkan ke Komponen Utama yang Ada</span>
+                          <p class="text-slate-500 text-[11px] mt-0.5">
+                            Menyinkronkan langsung ke komponen nilai yang terdaftar pada kelas mata kuliah.
+                          </p>
+                        </div>
+                      </label>
+
+                      <Show when={academicSyncMode() === 'EXISTING'}>
+                        <div class="pl-6">
+                          <select
+                            value={selectedComponentId() || ''}
+                            onChange={(e) =>
+                              setSelectedComponentId(e.currentTarget.value ? Number(e.currentTarget.value) : null)
+                            }
+                            class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          >
+                            <option value="">-- Pilih Komponen Nilai Kelas --</option>
+                            <For
+                              each={
+                                academicTargets().find(
+                                  (t) => t.id === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                                )?.components || []
+                              }
+                            >
+                              {(comp) => (
+                                <option value={comp.id}>
+                                  {comp.nama} (Bobot: {comp.bobot}%)
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        </div>
+                      </Show>
+
+                      <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncMode"
+                          checked={academicSyncMode() === 'NEW'}
+                          onChange={() => setAcademicSyncMode('NEW')}
+                          class="mt-0.5 text-blue-600"
+                        />
+                        <div>
+                          <span class="font-semibold text-slate-900">Buat Komponen Baru Otomatis (Bobot Awal 0%)</span>
+                          <p class="text-slate-500 text-[11px] mt-0.5">
+                            Membuat komponen baru di kelas perkuliahan dengan bobot awal 0%. Nilai CBT langsung terekam
+                            tanpa merusak proporsi bobot nilai perkuliahan yang sudah berjalan.
+                          </p>
+                        </div>
+                      </label>
+
+                      <Show when={academicSyncMode() === 'NEW'}>
+                        <div class="pl-6">
+                          <input
+                            type="text"
+                            placeholder={`Contoh: Ujian CBT - ${data()?.schedule.examJudul || 'Mandiri'}`}
+                            value={newComponentName()}
+                            onInput={(e) => setNewComponentName(e.currentTarget.value)}
+                            class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                      </Show>
+                    </div>
+                  </Show>
+
+                  {/* KONDISI SUB-KOMPONEN */}
+                  <Show when={syncTier() === 'SUB'}>
+                    <div class="space-y-2.5 border-t border-slate-200/80 pt-2">
+                      <div>
+                        <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Pilih Komponen Induk (Tempat Sub-Komponen Berada):
+                        </label>
+                        <select
+                          value={selectedComponentId() || ''}
+                          onChange={(e) => {
+                            setSelectedComponentId(e.currentTarget.value ? Number(e.currentTarget.value) : null);
+                            setSelectedSubComponentId(null);
+                          }}
+                          class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                        >
+                          <option value="">-- Pilih Komponen Induk --</option>
+                          <For
+                            each={
+                              academicTargets().find(
+                                (t) => t.id === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                              )?.components || []
+                            }
+                          >
+                            {(comp) => (
+                              <option value={comp.id}>
+                                {comp.nama} (Bobot Induk: {comp.bobot}%)
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </div>
+
+                      <div class="space-y-2">
+                        <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                          <input
+                            type="radio"
+                            name="subSyncMode"
+                            checked={!createNewSubComponent()}
+                            onChange={() => setCreateNewSubComponent(false)}
+                            class="mt-0.5 text-blue-600"
+                          />
+                          <div>
+                            <span class="font-semibold text-slate-900">Sinkronkan ke Sub-Komponen yang Sudah Ada</span>
+                          </div>
+                        </label>
+
+                        <Show when={!createNewSubComponent()}>
+                          <div class="pl-6">
+                            <select
+                              value={selectedSubComponentId() || ''}
+                              onChange={(e) =>
+                                setSelectedSubComponentId(e.currentTarget.value ? Number(e.currentTarget.value) : null)
+                              }
+                              class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            >
+                              <option value="">-- Pilih Sub-Komponen --</option>
+                              <For
+                                each={
+                                  academicTargets()
+                                    .find((t) => t.id === (selectedKelasId() || data()?.schedule.kelasKuliahId))
+                                    ?.components.find((c) => c.id === selectedComponentId())?.subComponents || []
+                                }
+                              >
+                                {(sub) => (
+                                  <option value={sub.id}>
+                                    {sub.nama} (Bobot: {sub.bobot}%)
+                                  </option>
+                                )}
+                              </For>
+                            </select>
+                          </div>
+                        </Show>
+
+                        <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                          <input
+                            type="radio"
+                            name="subSyncMode"
+                            checked={createNewSubComponent()}
+                            onChange={() => setCreateNewSubComponent(true)}
+                            class="mt-0.5 text-blue-600"
+                          />
+                          <div>
+                            <span class="font-semibold text-slate-900">Buat Sub-Komponen Baru (Bobot Awal 0%)</span>
+                            <p class="text-slate-500 text-[11px] mt-0.5">
+                              Membuat butir penilaian sub-komponen baru pada komponen induk terpilih.
+                            </p>
+                          </div>
+                        </label>
+
+                        <Show when={createNewSubComponent()}>
+                          <div class="pl-6">
+                            <input
+                              type="text"
+                              placeholder={`Contoh: Kuis CBT - ${data()?.schedule.examJudul || 'Pertemuan 1'}`}
+                              value={newSubComponentName()}
+                              onInput={(e) => setNewSubComponentName(e.currentTarget.value)}
+                              class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            />
+                          </div>
+                        </Show>
+                      </div>
                     </div>
                   </Show>
                 </div>

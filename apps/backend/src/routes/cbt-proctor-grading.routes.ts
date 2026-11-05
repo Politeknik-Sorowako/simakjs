@@ -5,6 +5,8 @@ import {
   cbtAddExtraTimeSchema,
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
+  cbtCreateExamSchema,
+  cbtCreateScheduleSchema,
   cbtForceSubmitSchema,
   cbtGradeEssaySchema,
   cbtPauseExamSchema,
@@ -13,18 +15,50 @@ import {
   cbtResumeExamSchema,
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
+  cbtUpdateExamSchema,
+  cbtUpdateScheduleSchema,
   cbtUpdateScheduleSettingsSchema,
+  cbtUpsertQuestionSchema,
 } from '../schemas/cbt-proctor-grading.schema';
 
 export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .use(authMiddleware)
   // 0. Manajemen Jadwal Sesi CBT
   .get('/schedules', CbtProctorGradingController.getAllSchedules)
+  .post('/schedules', CbtProctorGradingController.createSchedule, {
+    body: cbtCreateScheduleSchema,
+  })
+  .put('/schedules/:scheduleId', CbtProctorGradingController.updateSchedule, {
+    body: cbtUpdateScheduleSchema,
+  })
+  .delete('/schedules/:scheduleId', CbtProctorGradingController.deleteSchedule)
   .patch('/schedules/:scheduleId/settings', CbtProctorGradingController.updateScheduleSettings, {
     body: cbtUpdateScheduleSettingsSchema,
   })
 
-  // 1. Proctor Dashboard & Real-Time Monitoring
+  // 1. Paket & Bank Soal CBT
+  .get('/exams', CbtProctorGradingController.getAllExams)
+  .post('/exams', CbtProctorGradingController.createExam, {
+    body: cbtCreateExamSchema,
+  })
+  .put('/exams/:examId', CbtProctorGradingController.updateExam, {
+    body: cbtUpdateExamSchema,
+  })
+  .delete('/exams/:examId', CbtProctorGradingController.deleteExam)
+  .get('/exams/:examId/questions', CbtProctorGradingController.getExamQuestions)
+  .post('/exams/:examId/questions', CbtProctorGradingController.saveExamQuestion, {
+    body: cbtUpsertQuestionSchema,
+  })
+  .put('/exams/:examId/questions/:questionId', CbtProctorGradingController.saveExamQuestion, {
+    body: cbtUpsertQuestionSchema,
+  })
+  .delete('/exams/:examId/questions/:questionId', CbtProctorGradingController.deleteExamQuestion)
+
+  // 2. Mahasiswa & Target Akademik
+  .get('/student/sessions', CbtProctorGradingController.getStudentSessions)
+  .get('/academic-targets', CbtProctorGradingController.getAcademicTargets)
+
+  // 3. Proctor Dashboard & Real-Time Monitoring
   .get('/schedules/:scheduleId/proctor', CbtProctorGradingController.getProctorRoom)
   .post('/schedules/:scheduleId/proctor/unlock', CbtProctorGradingController.unlockParticipant, {
     body: cbtUnlockParticipantSchema,
@@ -56,14 +90,14 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   })
   .delete('/schedules/:scheduleId/proctor/participants/:participantId', CbtProctorGradingController.removeParticipant)
 
-  // 2. Grading & Essay Assessment
+  // 4. Grading & Essay Assessment
   .get('/schedules/:scheduleId/grading', CbtProctorGradingController.getGradingOverview)
   .get('/schedules/:scheduleId/grading/essays', CbtProctorGradingController.getPendingEssays)
   .post('/schedules/:scheduleId/grading/essays', CbtProctorGradingController.gradeEssay, {
     body: cbtGradeEssaySchema,
   })
 
-  // 3. Score Synchronization & Export
+  // 5. Score Synchronization & Export
   .post('/schedules/:scheduleId/sync-scores', CbtProctorGradingController.syncScores, {
     body: cbtSyncScoreSchema,
   })
