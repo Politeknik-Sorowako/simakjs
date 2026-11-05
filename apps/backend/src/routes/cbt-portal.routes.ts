@@ -30,4 +30,9 @@ export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
   })
   .post('/session/answer', CbtExamPortalController.saveAnswer, cbtPortalAnswerSchema)
   .post('/session/heartbeat', CbtExamPortalController.heartbeat, cbtPortalHeartbeatSchema)
-  .post('/session/finish', CbtExamPortalController.finishAttempt, cbtPortalFinishSchema);
+  .post('/session/finish', CbtExamPortalController.finishAttempt, cbtPortalFinishSchema)
+  .post('/upload', CbtExamPortalController.uploadAttachment, {
+    body: t.Object({
+      file: t.File(),
+    }),
+  });

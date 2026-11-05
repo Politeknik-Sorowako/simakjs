@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import { CbtExamPortalService } from '../services/cbt-portal.service';
 
 export class CbtExamPortalController {
@@ -221,6 +223,57 @@ export class CbtExamPortalController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal membuka kembali akses ujian.' };
+    }
+  }
+
+  /**
+   * Upload Berkas / Gambar Lampiran Jawaban Esai Peserta CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async uploadAttachment({ body, set }: any): Promise<any> {
+    try {
+      const file = body?.file;
+      if (!file || !(file instanceof File)) {
+        set.status = 400;
+        return { error: 'Berkas tidak ditemukan.' };
+      }
+
+      const allowedExtensions = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.docx', '.xlsx', '.zip', '.txt'];
+      const ext = extname(file.name).toLowerCase();
+      if (!allowedExtensions.includes(ext)) {
+        set.status = 400;
+        return {
+          error: `Format berkas tidak didukung (${ext}). Gunakan Gambar (PNG, JPG, WEBP) atau Dokumen (PDF, DOCX, XLSX, ZIP).`,
+        };
+      }
+
+      const maxBytes = 20 * 1024 * 1024; // 20MB
+      if (file.size > maxBytes) {
+        set.status = 400;
+        return { error: 'Ukuran berkas melebihi batas maksimal 20MB.' };
+      }
+
+      const storageDir = join(process.cwd(), 'storage', 'cbt-attachments');
+      await mkdir(storageDir, { recursive: true });
+
+      const safeRandom = Math.random().toString(36).substring(2, 10);
+      const safeFilename = `${Date.now()}-${safeRandom}${ext}`;
+      const filePath = join(storageDir, safeFilename);
+
+      await writeFile(filePath, new Uint8Array(await file.arrayBuffer()));
+
+      const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext);
+
+      return {
+        success: true,
+        fileName: file.name,
+        fileUrl: `/storage/cbt-attachments/${safeFilename}`,
+        isImage,
+        size: file.size,
+      };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal mengunggah berkas.' };
     }
   }
 }

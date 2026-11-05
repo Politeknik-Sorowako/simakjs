@@ -105,6 +105,8 @@ const PUBLIC_NO_SESSION_PATHS = [
   '/cbt/templates',
   '/cbt/portal',
   '/api/cbt/media',
+  '/storage/cbt-attachments',
+  '/api/storage/cbt-attachments',
 ];
 
 function isPublicNoSessionPath(path: string): boolean {
@@ -128,6 +130,7 @@ mkdirSync(join(process.cwd(), 'storage', 'sk-prodi'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'status-mahasiswa'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'skpi'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'pengumuman'), { recursive: true });
+mkdirSync(join(process.cwd(), 'storage', 'cbt-attachments'), { recursive: true });
 // Logo kop surat global (satu berkas logo.<ext> untuk semua dokumen cetak).
 mkdirSync(join(process.cwd(), 'storage', 'kop'), { recursive: true });
 
@@ -410,6 +413,38 @@ export const app = new Elysia()
       return { error: 'Berkas tidak ditemukan' };
     }
     const file = Bun.file(join(process.cwd(), 'storage', 'pengumuman', filename));
+    if (!(await file.exists())) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    set.headers['Content-Type'] = file.type || 'application/octet-stream';
+    set.headers['Cache-Control'] = 'public, max-age=86400';
+    return file;
+  })
+  .get('/storage/cbt-attachments/:filename', async ({ params, set }) => {
+    const raw = String(params.filename || '');
+    const filename = basename(raw);
+    if (filename !== raw || !/\.(pdf|docx|xlsx|pptx|zip|png|jpg|jpeg|webp|gif|txt)$/i.test(filename)) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    const file = Bun.file(join(process.cwd(), 'storage', 'cbt-attachments', filename));
+    if (!(await file.exists())) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    set.headers['Content-Type'] = file.type || 'application/octet-stream';
+    set.headers['Cache-Control'] = 'public, max-age=86400';
+    return file;
+  })
+  .get('/api/storage/cbt-attachments/:filename', async ({ params, set }) => {
+    const raw = String(params.filename || '');
+    const filename = basename(raw);
+    if (filename !== raw || !/\.(pdf|docx|xlsx|pptx|zip|png|jpg|jpeg|webp|gif|txt)$/i.test(filename)) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    const file = Bun.file(join(process.cwd(), 'storage', 'cbt-attachments', filename));
     if (!(await file.exists())) {
       set.status = 404;
       return { error: 'Berkas tidak ditemukan' };

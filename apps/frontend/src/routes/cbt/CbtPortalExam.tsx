@@ -1,5 +1,6 @@
 import { useNavigate } from '@solidjs/router';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
@@ -370,10 +371,12 @@ export default function CbtPortalExam() {
   };
 
   // Simpan Jawaban ke Server (Autosave)
-  const saveCurrentAnswerToServer = async (qId: number) => {
+  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
     const attId = attemptId();
     const currAns = answersMap()[qId];
-    if (!attId || !currAns) return;
+    if (!attId) return;
+
+    const answerText = customText !== undefined ? customText : currAns?.answerText;
 
     try {
       await fetch(`${API_URL}/cbt/portal/session/answer`, {
@@ -382,21 +385,21 @@ export default function CbtPortalExam() {
         body: JSON.stringify({
           attemptId: attId,
           questionId: qId,
-          selectedOptionIds: currAns.selectedOptionIds,
-          answerText: currAns.answerText,
-          isDoubtful: currAns.isDoubtful,
+          selectedOptionIds: currAns?.selectedOptionIds || [],
+          answerText: answerText || '',
+          isDoubtful: currAns?.isDoubtful || false,
         }),
       });
 
       setAnswersMap((prev) => ({
         ...prev,
-        [qId]: { ...prev[qId], isSaved: true },
+        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: true },
       }));
     } catch {
       // Tandai belum tersimpan
       setAnswersMap((prev) => ({
         ...prev,
-        [qId]: { ...prev[qId], isSaved: false },
+        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: false },
       }));
     }
   };
@@ -901,16 +904,31 @@ export default function CbtPortalExam() {
                   </Show>
 
                   {/* Input Isian Singkat / Esai */}
-                  <Show when={['SHORT_ANSWER', 'ESSAY'].includes(q().tipeSoal)}>
+                  <Show when={q().tipeSoal === 'ESSAY'} keyed>
+                    <div class="mb-8">
+                      <CbtEssayEditor
+                        attemptId={attemptId() || 0}
+                        questionId={q().id}
+                        value={currentAnswer()?.answerText || ''}
+                        disabled={isFinished() || isLocked()}
+                        onSaveToServer={async (text) => {
+                          await saveCurrentAnswerToServer(q().id, text);
+                        }}
+                      />
+                    </div>
+                  </Show>
+
+                  <Show when={q().tipeSoal === 'SHORT_ANSWER'}>
                     <div class="mb-8">
                       <label class="block text-caption font-semibold text-secondary-600 dark:text-secondary-400 mb-2">
-                        Tulis Jawaban Anda:
+                        Tulis Jawaban Singkat Anda:
                       </label>
-                      <textarea
-                        rows={q().tipeSoal === 'ESSAY' ? 8 : 2}
+                      <input
+                        type="text"
                         value={currentAnswer()?.answerText || ''}
                         onInput={(e) => handleInputText(e.currentTarget.value)}
-                        placeholder="Ketik jawaban di sini..."
+                        placeholder="Ketik jawaban singkat di sini..."
+                        disabled={isFinished() || isLocked()}
                         class="w-full p-4 rounded-2xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-body focus:outline-none focus:ring-2 focus:ring-action/30 focus:border-action"
                       />
                     </div>
