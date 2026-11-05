@@ -558,10 +558,13 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const academicTargets = await CbtSyncService.getAcademicSyncTargets();
     expect(Array.isArray(academicTargets)).toBe(true);
 
-    // 6. Cek Student Sessions
+    // 6. Cek Student Sessions (Token tidak boleh dibocorkan ke mahasiswa)
     const studentSessions = await CbtProctorService.getStudentSessions({ id: 1, email: 'admin@simak.id' });
     expect(studentSessions.upcoming).toBeDefined();
     expect(studentSessions.history).toBeDefined();
+    if (studentSessions.upcoming.length > 0) {
+      expect(studentSessions.upcoming[0].tokenRuang).toBeUndefined();
+    }
 
     // 7. Hapus Sesi & Paket
     const delSchedRes = await CbtProctorService.deleteSchedule(schedId);

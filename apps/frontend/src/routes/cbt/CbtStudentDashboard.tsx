@@ -11,7 +11,6 @@ interface StudentSessionItem {
   ruangan: string | null;
   waktuMulai: string;
   waktuSelesai: string;
-  tokenRuang: string;
   statusSesi: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
   examJudul: string;
   examKode: string;
@@ -77,9 +76,9 @@ export default function CbtStudentDashboard() {
   });
 
   const handleEnterExam = async (schedule: StudentSessionItem) => {
-    const inputToken = (tokenInputs()[schedule.scheduleId] || schedule.tokenRuang || '').trim().toUpperCase();
+    const inputToken = (tokenInputs()[schedule.scheduleId] || '').trim().toUpperCase();
     if (!inputToken) {
-      alert('Masukkan Token Ruang Ujian untuk bergabung.');
+      alert('Silakan masukkan Token Ruang Ujian yang diberikan oleh Pengawas di tempat ujian.');
       return;
     }
 
@@ -286,27 +285,32 @@ export default function CbtStudentDashboard() {
                             </div>
                           }
                         >
-                          <div class="flex items-center gap-2">
-                            <input
-                              type="text"
-                              placeholder="Ketik Token Ruang..."
-                              value={tokenInputs()[item.scheduleId] ?? item.tokenRuang ?? ''}
-                              onInput={(e) => {
-                                setTokenInputs({
-                                  ...tokenInputs(),
-                                  [item.scheduleId]: e.currentTarget.value.toUpperCase(),
-                                });
-                              }}
-                              class="flex-1 px-3.5 py-2 text-caption font-mono font-bold uppercase tracking-wider rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:outline-none focus:ring-2 focus:ring-action"
-                            />
-                            <Button
-                              variant="primary"
-                              class="rounded-full text-caption font-semibold px-5"
-                              disabled={enteringScheduleId() === item.scheduleId}
-                              onClick={() => handleEnterExam(item)}
-                            >
-                              {enteringScheduleId() === item.scheduleId ? 'Memasuki...' : 'Mulai / Masuk Ujian'}
-                            </Button>
+                          <div class="space-y-1.5">
+                            <div class="flex items-center gap-2">
+                              <input
+                                type="text"
+                                placeholder="Minta Token pada Pengawas..."
+                                value={tokenInputs()[item.scheduleId] || ''}
+                                onInput={(e) => {
+                                  setTokenInputs({
+                                    ...tokenInputs(),
+                                    [item.scheduleId]: e.currentTarget.value.toUpperCase(),
+                                  });
+                                }}
+                                class="flex-1 px-3.5 py-2 text-caption font-mono font-bold uppercase tracking-wider rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:outline-none focus:ring-2 focus:ring-action"
+                              />
+                              <Button
+                                variant="primary"
+                                class="rounded-full text-caption font-semibold px-5"
+                                disabled={enteringScheduleId() === item.scheduleId}
+                                onClick={() => handleEnterExam(item)}
+                              >
+                                {enteringScheduleId() === item.scheduleId ? 'Memasuki...' : 'Mulai / Masuk Ujian'}
+                              </Button>
+                            </div>
+                            <span class="text-[11px] text-secondary-500 dark:text-secondary-400 block">
+                              🔒 Minta 6 digit token ruang ujian kepada Pengawas di ruangan Anda.
+                            </span>
                           </div>
                         </Show>
                       </div>

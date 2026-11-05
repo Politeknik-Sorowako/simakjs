@@ -1702,7 +1702,8 @@ export class CbtProctorService {
         ruangan: s.ruangan,
         waktuMulai: s.waktuMulai,
         waktuSelesai: s.waktuSelesai,
-        tokenRuang: s.tokenRuang,
+        // Token ruang ujian sengaja TIDAK dikirimkan ke mahasiswa untuk mencegah login tanpa pengawasan.
+        // Mahasiswa wajib memintanya langsung pada pengawas di tempat ujian.
         statusSesi: s.statusSesi,
         examJudul: s.examJudul,
         examKode: s.examKode,
