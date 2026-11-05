@@ -54,7 +54,9 @@ export class CbtExamPortalController {
     try {
       const participantId = Number(body.participantId);
       const scheduleId = Number(body.scheduleId);
-      const activeSessionToken = (body.sessionToken || headers?.['x-cbt-session-token'] || `token_${Date.now()}`) as string;
+      const activeSessionToken = (body.sessionToken ||
+        headers?.['x-cbt-session-token'] ||
+        `token_${Date.now()}`) as string;
 
       const ipAddress = request.headers.get('x-forwarded-for') || '127.0.0.1';
       const userAgent = request.headers.get('user-agent') || 'Unknown';
@@ -119,7 +121,13 @@ export class CbtExamPortalController {
     body: {
       attemptId: number;
       cheatEvent?: {
-        eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+        eventType:
+          | 'TAB_SWITCH'
+          | 'WINDOW_BLUR'
+          | 'EXIT_FULLSCREEN'
+          | 'COPY_PASTE'
+          | 'DEVTOOLS'
+          | 'MULTI_DEVICE_ATTEMPT';
         keterangan: string;
         metadata?: Record<string, unknown>;
       };
