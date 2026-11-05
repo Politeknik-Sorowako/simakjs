@@ -43,4 +43,6 @@ export const cbtSyncScoreSchema = t.Object({
   komponenNilaiId: t.Optional(t.Numeric()),
   subKomponenNilaiId: t.Optional(t.Numeric()),
   selectionComponentId: t.Optional(t.Numeric()),
+  createNewComponent: t.Optional(t.Boolean()),
+  newComponentName: t.Optional(t.String()),
 });

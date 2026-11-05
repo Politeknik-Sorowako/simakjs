@@ -96,6 +96,13 @@ export default function CbtPortalExam() {
   const [maxViolations, setMaxViolations] = createSignal(3);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
   const [finishResult, setFinishResult] = createSignal<CbtFinishResult | null>(null);
+  const [cheatWarning, setCheatWarning] = createSignal<{
+    eventType: string;
+    keterangan: string;
+    count: number;
+    max: number;
+  } | null>(null);
+  const [isCheckingLock, setIsCheckingLock] = createSignal(false);
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -112,6 +119,16 @@ export default function CbtPortalExam() {
       setSessionData(data);
     } catch {
       navigate('/cbt/login');
+      return;
+    }
+
+    // Periksa apakah sebelumnya terkunci
+    if (sessionStorage.getItem('cbt_is_locked') === 'true') {
+      setIsLocked(true);
+      setLockReason(
+        sessionStorage.getItem('cbt_lock_reason') ||
+          'Sesi ujian Anda sedang TERKUNCI karena pelanggaran integritas ujian. Harap hubungi Pengawas Ruang / Admin.',
+      );
     }
 
     // Pasang Security Listener (Prevent Context Menu & Copy)
@@ -161,6 +178,9 @@ export default function CbtPortalExam() {
       setQuestions(data.questions || []);
       setRemainingSeconds(data.remainingSeconds);
       setViolationCount(data.cheatViolationCount || 0);
+      setIsLocked(false);
+      sessionStorage.removeItem('cbt_is_locked');
+      sessionStorage.removeItem('cbt_lock_reason');
 
       // Inisialisasi peta jawaban
       const map: Record<number, StudentAnswerState> = {};
@@ -201,7 +221,26 @@ export default function CbtPortalExam() {
       // Pasang Event Proctoring (Pindah Tab / Keluar Fullscreen)
       setupProctoringListeners();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memulai ujian.');
+      const msg = err instanceof Error ? err.message : 'Gagal memulai ujian.';
+      if (msg.includes('TERKUNCI') || msg.toLowerCase().includes('terkunci')) {
+        setIsLocked(true);
+        setLockReason(msg);
+        sessionStorage.setItem('cbt_is_locked', 'true');
+        sessionStorage.setItem('cbt_lock_reason', msg);
+      } else {
+        alert(msg);
+      }
+    }
+  };
+
+  const checkLockOrResume = async () => {
+    setIsCheckingLock(true);
+    try {
+      await handleStartExam();
+    } catch {
+      // status error akan mengupdate lockReason
+    } finally {
+      setIsCheckingLock(false);
     }
   };
 
@@ -258,7 +297,24 @@ export default function CbtPortalExam() {
       if (res.ok && data) {
         if (data.isLocked) {
           setIsLocked(true);
-          setLockReason((data.lockReason as string) || 'Ujian terkunci karena pelanggaran keamanan.');
+          const reason =
+            (data.lockReason as string) ||
+            'Layar ujian terkunci otomatis karena melebihi batas toleransi pelanggaran integritas ujian.';
+          setLockReason(reason);
+          sessionStorage.setItem('cbt_is_locked', 'true');
+          sessionStorage.setItem('cbt_lock_reason', reason);
+          setCheatWarning(null);
+        } else {
+          sessionStorage.removeItem('cbt_is_locked');
+          sessionStorage.removeItem('cbt_lock_reason');
+          if (cheatEvent) {
+            setCheatWarning({
+              eventType: cheatEvent.eventType,
+              keterangan: cheatEvent.keterangan,
+              count: (data.violationCount as number) || violationCount() + 1,
+              max: (data.maxCheatViolations as number) || maxViolations(),
+            });
+          }
         }
         setViolationCount((data.violationCount as number) || 0);
         setMaxViolations((data.maxCheatViolations as number) || 3);
@@ -579,8 +635,58 @@ export default function CbtPortalExam() {
             <p class="text-caption text-secondary-500 mb-6">
               Silakan panggil Pengawas Ruang ujian untuk melakukan verifikasi dan membuka kembali akses pengerjaan Anda.
             </p>
-            <Button type="button" variant="secondary" class="w-full rounded-full" onClick={() => sendHeartbeat()}>
-              Periksa Status Buka Kunci
+            <Button
+              type="button"
+              variant="secondary"
+              class="w-full rounded-full"
+              disabled={isCheckingLock()}
+              onClick={checkLockOrResume}
+            >
+              {isCheckingLock() ? 'Memeriksa Izin Pengawas...' : 'Periksa Izin Pengawas / Cek Status Kunci'}
+            </Button>
+          </div>
+        </div>
+      </Show>
+
+      {/* Modal Peringatan Pelanggaran Real-Time */}
+      <Show when={cheatWarning() && !isLocked() && !isFinished()}>
+        <div class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border-2 border-amber-500 shadow-2xl">
+            <div class="w-14 h-14 rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400 mx-auto flex items-center justify-center mb-3">
+              <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                />
+              </svg>
+            </div>
+            <h3 class="text-headline font-bold text-amber-600 dark:text-amber-400 mb-1">
+              Peringatan Integritas Ujian!
+            </h3>
+            <p class="text-caption text-secondary-600 dark:text-secondary-300 mb-4">{cheatWarning()?.keterangan}</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 mb-5 text-caption text-left">
+              <span class="font-bold text-amber-800 dark:text-amber-300 block">
+                Pelanggaran ke-{cheatWarning()?.count} dari batas maksimal {cheatWarning()?.max}.
+              </span>
+              <p class="text-secondary-500 dark:text-secondary-400 mt-1">
+                Jika Anda kembali melakukan pelanggaran hingga batas maksimal, layar akan TERKUNCI permanen dan hanya
+                dapat dibuka oleh Pengawas Ruang.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              class="w-full rounded-full bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              onClick={async () => {
+                setCheatWarning(null);
+                if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+                  await document.documentElement.requestFullscreen().catch(() => {});
+                }
+              }}
+            >
+              Saya Mengerti dan Kembali ke Ujian
             </Button>
           </div>
         </div>
@@ -770,27 +876,29 @@ export default function CbtPortalExam() {
             <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
               <For each={questions()}>
                 {(q, idx) => {
-                  const ans = () => answersMap()[q.id];
-                  const isAnswered = () =>
-                    ans() && (ans()!.selectedOptionIds.length > 0 || ans()!.answerText.trim().length > 0);
-                  const isDoubtful = () => ans()?.isDoubtful || false;
-                  const isCurrent = () => idx() === currentIndex();
+                  const getBtnClass = () => {
+                    const ans = answersMap()[q.id];
+                    const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
+                    const isDoubtful = ans?.isDoubtful;
+                    const isCurrent = idx() === currentIndex();
 
-                  let btnBg = 'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300';
-                  if (isDoubtful()) {
-                    btnBg = 'bg-amber-400 text-amber-950 font-bold';
-                  } else if (isAnswered()) {
-                    btnBg = 'bg-action text-white font-bold';
-                  }
+                    let bg =
+                      'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
+                    if (isDoubtful) {
+                      bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
+                    } else if (isAnswered) {
+                      bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
+                    }
+
+                    const ring = isCurrent
+                      ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
+                      : 'border border-secondary-200 dark:border-secondary-700';
+
+                    return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
+                  };
 
                   return (
-                    <button
-                      type="button"
-                      onClick={() => setCurrentIndex(idx())}
-                      class={`h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition active:scale-95 ${btnBg} ${
-                        isCurrent() ? 'ring-2 ring-secondary-900 dark:ring-white ring-offset-2' : ''
-                      }`}
-                    >
+                    <button type="button" onClick={() => setCurrentIndex(idx())} class={getBtnClass()}>
                       {idx() + 1}
                     </button>
                   );
@@ -801,16 +909,20 @@ export default function CbtPortalExam() {
             {/* Legend */}
             <div class="space-y-2 text-caption text-secondary-600 dark:text-secondary-400 border-t border-secondary-200 dark:border-secondary-800 pt-4 mt-auto">
               <div class="flex items-center gap-2">
-                <span class="w-3.5 h-3.5 rounded bg-action" />
+                <span class="w-3.5 h-3.5 rounded bg-emerald-600 dark:bg-emerald-500 shadow-sm" />
                 <span>Sudah dijawab ({countAnswered()})</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="w-3.5 h-3.5 rounded bg-amber-400" />
+                <span class="w-3.5 h-3.5 rounded bg-amber-400 dark:bg-amber-500 shadow-sm" />
                 <span>Ragu-ragu ({countDoubtful()})</span>
               </div>
               <div class="flex items-center gap-2">
                 <span class="w-3.5 h-3.5 rounded bg-secondary-200 dark:bg-secondary-700" />
                 <span>Belum dijawab ({questions().length - countAnswered()})</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded border-2 border-action bg-white dark:bg-secondary-800" />
+                <span>Sedang aktif / dipilih</span>
               </div>
             </div>
           </div>

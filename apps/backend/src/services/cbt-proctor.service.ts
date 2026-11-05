@@ -460,4 +460,36 @@ export class CbtProctorService {
       updatedAt: now.toISOString(),
     };
   }
+
+  /**
+   * Mengambil daftar seluruh jadwal sesi ujian CBT untuk Manajemen
+   */
+  static async getAllSchedules() {
+    const schedules = await cbtDb
+      .select({
+        id: cbtSchedules.id,
+        namaSesi: cbtSchedules.namaSesi,
+        ruangan: cbtSchedules.ruangan,
+        waktuMulai: cbtSchedules.waktuMulai,
+        waktuSelesai: cbtSchedules.waktuSelesai,
+        tokenRuang: cbtSchedules.tokenRuang,
+        tokenUpdatedAt: cbtSchedules.tokenUpdatedAt,
+        statusSesi: cbtSchedules.statusSesi,
+        kelasKuliahId: cbtSchedules.kelasKuliahId,
+        komponenNilaiId: cbtSchedules.komponenNilaiId,
+        examId: cbtExams.id,
+        examJudul: cbtExams.judul,
+        examKode: cbtExams.kodeUjian,
+        durasiMenit: cbtExams.durasiMenit,
+        contextType: cbtExams.contextType,
+        totalPeserta: sql<number>`count(${cbtParticipants.id})::int`,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .leftJoin(cbtParticipants, eq(cbtSchedules.id, cbtParticipants.scheduleId))
+      .groupBy(cbtSchedules.id, cbtExams.id)
+      .orderBy(desc(cbtSchedules.id));
+
+    return schedules;
+  }
 }

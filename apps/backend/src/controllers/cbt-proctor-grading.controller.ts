@@ -5,6 +5,26 @@ import type { AuthContext } from '../utils/types';
 
 export class CbtProctorGradingController {
   /**
+   * Mengambil daftar seluruh jadwal sesi ujian CBT untuk Manajemen
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getAllSchedules({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const data = await CbtProctorService.getAllSchedules();
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat daftar jadwal CBT.' };
+    }
+  }
+
+  /**
    * Mengambil data ruang live monitoring pengawas
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
@@ -290,6 +310,8 @@ export class CbtProctorGradingController {
       const targetType = body?.targetType;
       const komponenNilaiId = body?.komponenNilaiId ? Number(body.komponenNilaiId) : undefined;
       const selectionComponentId = body?.selectionComponentId ? Number(body.selectionComponentId) : undefined;
+      const createNewComponent = Boolean(body?.createNewComponent);
+      const newComponentName = body?.newComponentName;
 
       const result = await CbtSyncService.syncScoresToCore({
         scheduleId,
@@ -297,6 +319,8 @@ export class CbtProctorGradingController {
         targetType,
         komponenNilaiId,
         selectionComponentId,
+        createNewComponent,
+        newComponentName,
       });
 
       return { success: true, data: result };

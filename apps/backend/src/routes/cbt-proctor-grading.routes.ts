@@ -12,6 +12,9 @@ import {
 
 export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .use(authMiddleware)
+  // 0. Manajemen Jadwal Sesi CBT
+  .get('/schedules', CbtProctorGradingController.getAllSchedules)
+
   // 1. Proctor Dashboard & Real-Time Monitoring
   .get('/schedules/:scheduleId/proctor', CbtProctorGradingController.getProctorRoom)
   .post('/schedules/:scheduleId/proctor/unlock', CbtProctorGradingController.unlockParticipant, {

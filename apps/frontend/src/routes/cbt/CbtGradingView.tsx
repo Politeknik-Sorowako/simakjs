@@ -87,6 +87,8 @@ export default function CbtGradingView() {
   const [isSyncing, setIsSyncing] = createSignal(false);
   const [syncResult, setSyncResult] = createSignal<SyncModalResult | null>(null);
   const [syncTargetType, setSyncTargetType] = createSignal<'AUTO' | 'AKADEMIK' | 'PMB'>('AUTO');
+  const [academicSyncMode, setAcademicSyncMode] = createSignal<'EXISTING' | 'NEW'>('EXISTING');
+  const [newComponentName, setNewComponentName] = createSignal('');
 
   // Input State Koreksi Esai
   const [essayScores, setEssayScores] = createSignal<Record<number, number>>({});
@@ -217,15 +219,25 @@ export default function CbtGradingView() {
 
     try {
       const token = localStorage.getItem('token');
+      const payload: Record<string, unknown> = {
+        targetType: syncTargetType(),
+      };
+
+      if (syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO') {
+        if (academicSyncMode() === 'NEW') {
+          payload.createNewComponent = true;
+          payload.newComponentName =
+            newComponentName().trim() || `Ujian CBT: ${data()?.schedule.examJudul || 'Hasil Ujian'}`;
+        }
+      }
+
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/sync-scores`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          targetType: syncTargetType(),
-        }),
+        body: JSON.stringify(payload),
       });
 
       let resJson: Record<string, unknown> | null = null;
@@ -651,6 +663,65 @@ export default function CbtGradingView() {
                   </button>
                 </div>
               </div>
+
+              {/* Opsi Komponen Nilai Kelas Perkuliahan */}
+              <Show when={syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO'}>
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <span class="block text-xs font-semibold text-slate-800">Opsi Komponen Nilai Kelas Perkuliahan:</span>
+
+                  <div class="space-y-2">
+                    <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                      <input
+                        type="radio"
+                        name="syncMode"
+                        checked={academicSyncMode() === 'EXISTING'}
+                        onChange={() => setAcademicSyncMode('EXISTING')}
+                        class="mt-0.5 text-blue-600"
+                      />
+                      <div>
+                        <span class="font-semibold text-slate-900">Sinkronkan ke Komponen Terjadwal</span>
+                        <p class="text-slate-500 text-[11px] mt-0.5">
+                          Menyinkronkan langsung ke komponen nilai yang telah ditentukan saat pembuatan jadwal ujian
+                          (misal UTS / UAS).
+                        </p>
+                      </div>
+                    </label>
+
+                    <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                      <input
+                        type="radio"
+                        name="syncMode"
+                        checked={academicSyncMode() === 'NEW'}
+                        onChange={() => setAcademicSyncMode('NEW')}
+                        class="mt-0.5 text-blue-600"
+                      />
+                      <div>
+                        <span class="font-semibold text-slate-900">Buat Komponen Baru Otomatis (Bobot Awal 0%)</span>
+                        <p class="text-slate-500 text-[11px] mt-0.5">
+                          Membuat komponen baru di kelas perkuliahan dengan bobot awal 0%. Nilai CBT langsung terekam
+                          tanpa merusak proporsi bobot nilai perkuliahan yang sudah berjalan, dan dapat disesuaikan
+                          kemudian oleh dosen pengampu.
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+
+                  <Show when={academicSyncMode() === 'NEW'}>
+                    <div class="pt-1">
+                      <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Nama Komponen Nilai Baru:
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={`Contoh: Ujian CBT - ${data()?.schedule.examJudul || 'Mandiri'}`}
+                        value={newComponentName()}
+                        onInput={(e) => setNewComponentName(e.currentTarget.value)}
+                        class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      />
+                    </div>
+                  </Show>
+                </div>
+              </Show>
 
               {/* Tampilan Hasil Sinkronisasi */}
               <Show when={syncResult()}>

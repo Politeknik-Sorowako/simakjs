@@ -438,6 +438,12 @@ export class CbtExamPortalService {
       if (attempt.status === 'DISQUALIFIED') {
         throw new Error('Status ujian Anda telah didiskualifikasi oleh pengawas.');
       }
+      if (attempt.status === 'LOCKED') {
+        throw new Error(
+          attempt.lockReason ||
+            'Sesi ujian Anda sedang TERKUNCI karena pelanggaran integritas ujian. Harap hubungi Pengawas Ruang / Admin untuk membuka kunci.',
+        );
+      }
 
       // Update session token & heartbeat
       await cbtDb

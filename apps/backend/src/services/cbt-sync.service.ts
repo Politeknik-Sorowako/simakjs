@@ -38,8 +38,19 @@ export class CbtSyncService {
     komponenNilaiId?: number;
     subKomponenNilaiId?: number;
     selectionComponentId?: number;
+    createNewComponent?: boolean;
+    newComponentName?: string;
   }): Promise<CbtSyncResult> {
-    const { scheduleId, currentUserId, targetType, komponenNilaiId, selectionComponentId } = params;
+    const {
+      scheduleId,
+      currentUserId,
+      targetType,
+      komponenNilaiId,
+      subKomponenNilaiId,
+      selectionComponentId,
+      createNewComponent,
+      newComponentName,
+    } = params;
 
     // Ambil info jadwal dan paket ujian dari cbtDb
     const [scheduleRow] = await cbtDb
@@ -79,10 +90,38 @@ export class CbtSyncService {
 
     // SKENARIO 1: Konteks AKADEMIK (Sinkronisasi ke Komponen Nilai Mahasiswa KHS)
     if (effectiveContext === 'AKADEMIK') {
-      const targetKomponenId = komponenNilaiId || schedule.komponenNilaiId;
+      let targetKomponenId = komponenNilaiId || schedule.komponenNilaiId;
+
+      // OPSI: Buat komponen nilai baru otomatis dengan bobot 0%
+      if (createNewComponent) {
+        const targetKelasId = schedule.kelasKuliahId;
+        if (!targetKelasId) {
+          throw new Error('Jadwal CBT ini belum terhubung ke kelas mata kuliah untuk membuat komponen nilai baru.');
+        }
+
+        const compName = newComponentName?.trim() || `Ujian CBT: ${exam.judul}`;
+        const [newComp] = await db
+          .insert(komponenNilai)
+          .values({
+            kelasKuliahId: targetKelasId,
+            nama: compName,
+            bobot: 0,
+          })
+          .returning();
+
+        targetKomponenId = newComp.id;
+        logs.push(`Komponen nilai baru dibuat: "${compName}" (Bobot 0%) pada kelas kuliah ID ${targetKelasId}.`);
+
+        // Update schedule di cbtDb agar mereferensikan komponen baru ini
+        await cbtDb
+          .update(cbtSchedules)
+          .set({ komponenNilaiId: targetKomponenId })
+          .where(eq(cbtSchedules.id, scheduleId));
+      }
+
       if (!targetKomponenId) {
         throw new Error(
-          'Target Komponen Nilai belum dipilih. Tentukan komponen nilai perkuliahan untuk sinkronisasi KHS.',
+          'Target Komponen Nilai belum ditentukan. Tentukan komponen nilai perkuliahan atau pilih opsi buat komponen baru (bobot 0%).',
         );
       }
 
