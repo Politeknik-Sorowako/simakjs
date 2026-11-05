@@ -21,6 +21,7 @@ import { bkdRoutes } from './routes/bkd.routes';
 import { capaianCplRoutes } from './routes/capaian-cpl.routes';
 import { capaianCpmkRoutes } from './routes/capaian-cpmk.routes';
 import { cbtPortalRoutes } from './routes/cbt-portal.routes';
+import { cbtProctorGradingRoutes } from './routes/cbt-proctor-grading.routes';
 import { cbtTemplateImportRoutes } from './routes/cbt-template-import.routes';
 import { cplRoutes } from './routes/cpl.routes';
 import { cplMappingRoutes } from './routes/cpl-mapping.routes';
@@ -533,6 +534,7 @@ export const app = new Elysia()
   .use(paymentRoutes)
   .use(cbtTemplateImportRoutes)
   .use(cbtPortalRoutes)
+  .use(cbtProctorGradingRoutes)
   .use(financeRoutes)
   .use(auditRoutes);
 

@@ -1,0 +1,347 @@
+import { and, eq, inArray } from 'drizzle-orm';
+import { cbtAttempts, cbtExams, cbtParticipants, cbtSchedules } from '../models/cbt-schema';
+import {
+  applications,
+  kelasKuliah,
+  komponenNilai,
+  krs,
+  mahasiswa,
+  nilaiKomponenMahasiswa,
+  selectionComponents,
+  selectionScores,
+} from '../models/schema';
+import { cbtDb } from '../utils/cbt-db';
+import { db } from '../utils/db';
+
+export interface CbtSyncResult {
+  scheduleId: number;
+  contextType: string;
+  totalParticipants: number;
+  syncedCount: number;
+  skippedCount: number;
+  targetDetails: {
+    targetType: string;
+    komponenNama?: string;
+    kelasNama?: string;
+  };
+  logs: string[];
+}
+
+export class CbtSyncService {
+  /**
+   * Menyinkronkan nilai ujian CBT ke database Core SIMAK (KHS Mahasiswa atau PMB)
+   */
+  static async syncScoresToCore(params: {
+    scheduleId: number;
+    currentUserId: number;
+    targetType?: 'AKADEMIK' | 'PMB' | 'AUTO';
+    komponenNilaiId?: number;
+    subKomponenNilaiId?: number;
+    selectionComponentId?: number;
+  }): Promise<CbtSyncResult> {
+    const { scheduleId, currentUserId, targetType, komponenNilaiId, selectionComponentId } = params;
+
+    // Ambil info jadwal dan paket ujian dari cbtDb
+    const [scheduleRow] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!scheduleRow) {
+      throw new Error('Jadwal ujian tidak ditemukan.');
+    }
+
+    const { schedule, exam } = scheduleRow;
+    const effectiveContext = targetType && targetType !== 'AUTO' ? targetType : exam.contextType;
+
+    // Ambil peserta dan hasil attempt ujian yang sudah selesai (SUBMITTED / GRADED)
+    const participantsWithAttempts = await cbtDb
+      .select({
+        participant: cbtParticipants,
+        attempt: cbtAttempts,
+      })
+      .from(cbtParticipants)
+      .innerJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+      .where(and(eq(cbtParticipants.scheduleId, scheduleId), inArray(cbtAttempts.status, ['SUBMITTED', 'GRADED'])));
+
+    if (participantsWithAttempts.length === 0) {
+      throw new Error('Belum ada nilai peserta yang selesai untuk disinkronkan.');
+    }
+
+    const logs: string[] = [];
+    let syncedCount = 0;
+    let skippedCount = 0;
+
+    // SKENARIO 1: Konteks AKADEMIK (Sinkronisasi ke Komponen Nilai Mahasiswa KHS)
+    if (effectiveContext === 'AKADEMIK') {
+      const targetKomponenId = komponenNilaiId || schedule.komponenNilaiId;
+      if (!targetKomponenId) {
+        throw new Error(
+          'Target Komponen Nilai belum dipilih. Tentukan komponen nilai perkuliahan untuk sinkronisasi KHS.',
+        );
+      }
+
+      // Validasi komponen nilai dan kelas kuliah terkait di SIMAK DB
+      const [compRecord] = await db
+        .select({
+          komponen: komponenNilai,
+          kelas: kelasKuliah,
+        })
+        .from(komponenNilai)
+        .innerJoin(kelasKuliah, eq(komponenNilai.kelasKuliahId, kelasKuliah.id))
+        .where(eq(komponenNilai.id, targetKomponenId))
+        .limit(1);
+
+      if (!compRecord) {
+        throw new Error(`Komponen nilai ID ${targetKomponenId} tidak ditemukan di sistem SIMAK.`);
+      }
+
+      // Lakukan pencocokan peserta dengan data KRS di SIMAK
+      for (const row of participantsWithAttempts) {
+        const { participant, attempt } = row;
+        const finalScore = Number.parseFloat(attempt.finalScore) || 0;
+        const cleanNim = participant.nomorPeserta.trim();
+
+        // Cari data mahasiswa berdasarkan NIM atau Email
+        const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.nim, cleanNim)).limit(1);
+
+        if (!mhs) {
+          skippedCount++;
+          logs.push(`Peserta ${participant.namaLengkap} (${cleanNim}): dilewati (NIM tidak terdaftar di SIMAK).`);
+          continue;
+        }
+
+        // Cari KRS mahasiswa pada kelas kuliah yang bersangkutan
+        const [krsRow] = await db
+          .select()
+          .from(krs)
+          .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, compRecord.kelas.id)))
+          .limit(1);
+
+        if (!krsRow) {
+          skippedCount++;
+          logs.push(`Peserta ${participant.namaLengkap} (${cleanNim}): dilewati (KRS kelas kuliah tidak ditemukan).`);
+          continue;
+        }
+
+        // Upsert nilai ke nilai_komponen_mahasiswa
+        const existing = await db
+          .select({ id: nilaiKomponenMahasiswa.id })
+          .from(nilaiKomponenMahasiswa)
+          .where(
+            and(
+              eq(nilaiKomponenMahasiswa.krsId, krsRow.id),
+              eq(nilaiKomponenMahasiswa.komponenNilaiId, targetKomponenId),
+            ),
+          )
+          .limit(1);
+
+        const now = new Date();
+        if (existing.length > 0) {
+          await db
+            .update(nilaiKomponenMahasiswa)
+            .set({
+              nilai: finalScore.toFixed(2),
+              updatedAt: now,
+            })
+            .where(eq(nilaiKomponenMahasiswa.id, existing[0].id));
+        } else {
+          await db.insert(nilaiKomponenMahasiswa).values({
+            krsId: krsRow.id,
+            komponenNilaiId: targetKomponenId,
+            nilai: finalScore.toFixed(2),
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
+        syncedCount++;
+        logs.push(
+          `Peserta ${participant.namaLengkap} (${cleanNim}): nilai ${finalScore.toFixed(2)} berhasil disinkronkan.`,
+        );
+      }
+
+      return {
+        scheduleId,
+        contextType: 'AKADEMIK',
+        totalParticipants: participantsWithAttempts.length,
+        syncedCount,
+        skippedCount,
+        targetDetails: {
+          targetType: 'AKADEMIK',
+          komponenNama: compRecord.komponen.nama,
+          kelasNama: compRecord.kelas.namaKelas,
+        },
+        logs,
+      };
+    }
+
+    // SKENARIO 2: Konteks PMB (Sinkronisasi ke Komponen Seleksi PMB)
+    if (effectiveContext === 'PMB') {
+      const targetComponentId = selectionComponentId || schedule.selectionComponentId;
+      if (!targetComponentId) {
+        throw new Error('Target Komponen Seleksi PMB belum ditentukan untuk jadwal ujian ini.');
+      }
+
+      const [selComp] = await db
+        .select()
+        .from(selectionComponents)
+        .where(eq(selectionComponents.id, targetComponentId))
+        .limit(1);
+
+      if (!selComp) {
+        throw new Error(`Komponen seleksi PMB ID ${targetComponentId} tidak ditemukan.`);
+      }
+
+      for (const row of participantsWithAttempts) {
+        const { participant, attempt } = row;
+        const finalScore = Number.parseFloat(attempt.finalScore) || 0;
+        const noPeserta = participant.nomorPeserta.trim();
+
+        // Cari aplikasi pendaftar PMB berdasarkan nomor pendaftaran
+        const [appRow] = await db.select().from(applications).where(eq(applications.noPendaftar, noPeserta)).limit(1);
+
+        if (!appRow) {
+          skippedCount++;
+          logs.push(
+            `Pendaftar ${participant.namaLengkap} (${noPeserta}): dilewati (nomor pendaftaran PMB tidak cocok).`,
+          );
+          continue;
+        }
+
+        // Upsert nilai ke selection_scores
+        const existing = await db
+          .select({ id: selectionScores.id })
+          .from(selectionScores)
+          .where(and(eq(selectionScores.applicationId, appRow.id), eq(selectionScores.componentId, targetComponentId)))
+          .limit(1);
+
+        const now = new Date();
+        const noteText = `Sinkronisasi SIMAK CBT: ${schedule.namaSesi} (${new Date().toLocaleDateString('id-ID')})`;
+
+        if (existing.length > 0) {
+          await db
+            .update(selectionScores)
+            .set({
+              score: finalScore.toFixed(2),
+              scoredBy: currentUserId,
+              notes: noteText,
+            })
+            .where(eq(selectionScores.id, existing[0].id));
+        } else {
+          await db.insert(selectionScores).values({
+            applicationId: appRow.id,
+            componentId: targetComponentId,
+            score: finalScore.toFixed(2),
+            scoredBy: currentUserId,
+            notes: noteText,
+            createdAt: now,
+          });
+        }
+
+        syncedCount++;
+        logs.push(
+          `Pendaftar ${participant.namaLengkap} (${noPeserta}): nilai ${finalScore.toFixed(2)} berhasil disinkronkan ke PMB.`,
+        );
+      }
+
+      return {
+        scheduleId,
+        contextType: 'PMB',
+        totalParticipants: participantsWithAttempts.length,
+        syncedCount,
+        skippedCount,
+        targetDetails: {
+          targetType: 'PMB',
+          komponenNama: selComp.namaKomponen,
+        },
+        logs,
+      };
+    }
+
+    throw new Error(`Sinkronisasi otomatis untuk konteks '${effectiveContext}' belum didukung.`);
+  }
+
+  /**
+   * Menghasilkan file CSV rekapitulasi nilai ujian untuk diunduh
+   */
+  static async exportScoresCsv(scheduleId: number): Promise<string> {
+    const [scheduleRow] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!scheduleRow) {
+      throw new Error('Jadwal ujian tidak ditemukan.');
+    }
+
+    const { schedule, exam } = scheduleRow;
+
+    const participants = await cbtDb
+      .select({
+        participant: cbtParticipants,
+        attempt: cbtAttempts,
+      })
+      .from(cbtParticipants)
+      .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+      .where(eq(cbtParticipants.scheduleId, scheduleId))
+      .orderBy(cbtParticipants.nomorPeserta);
+
+    const headers = [
+      'No',
+      'Nomor Peserta',
+      'Nama Lengkap',
+      'Tipe Peserta',
+      'Email',
+      'Status Pengerjaan',
+      'Skor Objektif',
+      'Skor Esai',
+      'Nilai Akhir',
+      'Status Kelulusan',
+      'Waktu Mulai',
+      'Waktu Kumpul',
+    ];
+
+    const escapeCsv = (str: string | number | null | undefined) => {
+      if (str === null || str === undefined) return '""';
+      const clean = String(str).replace(/"/g, '""');
+      return `"${clean}"`;
+    };
+
+    const rows: string[] = [headers.join(',')];
+
+    participants.forEach((row, idx) => {
+      const p = row.participant;
+      const a = row.attempt;
+
+      rows.push(
+        [
+          idx + 1,
+          escapeCsv(p.nomorPeserta),
+          escapeCsv(p.namaLengkap),
+          escapeCsv(p.participantType),
+          escapeCsv(p.email),
+          escapeCsv(a ? a.status : 'BELUM_MULAI'),
+          escapeCsv(a?.objectiveScore ?? '-'),
+          escapeCsv(a?.essayScore ?? '-'),
+          escapeCsv(a?.finalScore ?? '-'),
+          escapeCsv(a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-'),
+          escapeCsv(a?.startedAt ? a.startedAt.toISOString() : '-'),
+          escapeCsv(a?.submittedAt ? a.submittedAt.toISOString() : '-'),
+        ].join(','),
+      );
+    });
+
+    return rows.join('\r\n');
+  }
+}
