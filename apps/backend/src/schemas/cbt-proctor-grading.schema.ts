@@ -115,9 +115,11 @@ export const cbtUpdateScheduleSettingsSchema = t.Object({
 });
 
 export const cbtCreateExamSchema = t.Object({
-  kodeUjian: t.String({ minLength: 2, maxLength: 50 }),
-  judul: t.String({ minLength: 3, maxLength: 255 }),
-  deskripsi: t.Optional(t.String()),
+  kodeUjian: t.Optional(t.String({ minLength: 2, maxLength: 50 })),
+  kode: t.Optional(t.String({ minLength: 2, maxLength: 50 })),
+  judul: t.String({ minLength: 2, maxLength: 255 }),
+  deskripsi: t.Optional(t.Union([t.String(), t.Null()])),
+  kategori: t.Optional(t.String()),
   contextType: t.Optional(
     t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('PELATIHAN'), t.Literal('REKRUTMEN')]),
   ),
@@ -132,8 +134,9 @@ export const cbtCreateExamSchema = t.Object({
 });
 
 export const cbtUpdateExamSchema = t.Object({
-  judul: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
-  deskripsi: t.Optional(t.String()),
+  judul: t.Optional(t.String({ minLength: 2, maxLength: 255 })),
+  deskripsi: t.Optional(t.Union([t.String(), t.Null()])),
+  kategori: t.Optional(t.String()),
   contextType: t.Optional(
     t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('PELATIHAN'), t.Literal('REKRUTMEN')]),
   ),

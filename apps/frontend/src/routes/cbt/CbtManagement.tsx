@@ -551,10 +551,12 @@ export default function CbtManagement() {
     try {
       const token = localStorage.getItem('token');
       const payload: Record<string, unknown> = {
+        kodeUjian: formExamKode().trim(),
         kode: formExamKode().trim(),
         judul: formExamJudul().trim(),
-        deskripsi: formExamDeskripsi().trim() || null,
+        deskripsi: formExamDeskripsi().trim() || undefined,
         kategori: formExamKategori().trim() || 'UTS',
+        contextType: formExamKategori().trim() === 'PMB' ? 'PMB' : 'AKADEMIK',
         durasiMenit: Number(formExamDurasi()) || 90,
         passingGrade: Number(formExamPassingGrade()) || 60,
       };

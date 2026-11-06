@@ -576,7 +576,23 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
 
-      const result = await CbtProctorService.createExam(body, user);
+      const kodeUjian = (body.kodeUjian || body.kode || '').trim();
+      if (!kodeUjian) {
+        set.status = 422;
+        return { error: 'Kode paket ujian wajib diisi.' };
+      }
+
+      const contextType = body.contextType || (body.kategori === 'PMB' ? 'PMB' : 'AKADEMIK');
+
+      const result = await CbtProctorService.createExam(
+        {
+          ...body,
+          kodeUjian,
+          deskripsi: body.deskripsi || undefined,
+          contextType,
+        },
+        user,
+      );
       return result;
     } catch (e: unknown) {
       set.status = 400;
@@ -597,7 +613,14 @@ export class CbtProctorGradingController {
       }
 
       const examId = Number(params?.examId);
-      const result = await CbtProctorService.updateExam(examId, body);
+      const contextType =
+        body.contextType || (body.kategori ? (body.kategori === 'PMB' ? 'PMB' : 'AKADEMIK') : undefined);
+
+      const result = await CbtProctorService.updateExam(examId, {
+        ...body,
+        deskripsi: body.deskripsi || undefined,
+        contextType,
+      });
       return result;
     } catch (e: unknown) {
       set.status = 400;
