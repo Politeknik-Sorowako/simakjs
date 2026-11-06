@@ -685,7 +685,55 @@ export class CbtProctorGradingController {
       const examId = Number(params?.examId);
       const questionId = params?.questionId ? Number(params.questionId) : undefined;
 
-      const result = await CbtProctorService.saveExamQuestion(examId, body, user.id, questionId);
+      // Normalisasi tipeSoal
+      let tipeSoal = body.tipeSoal;
+      if (tipeSoal === 'PILIHAN_GANDA') tipeSoal = 'SINGLE_CHOICE';
+      else if (tipeSoal === 'ESAI') tipeSoal = 'ESSAY';
+      else if (tipeSoal === 'ISIAN_SINGKAT') tipeSoal = 'SHORT_ANSWER';
+
+      const pertanyaanMarkdown = (body.pertanyaanMarkdown || body.pertanyaan || '').trim();
+      if (!pertanyaanMarkdown) {
+        set.status = 422;
+        return { error: 'Pertanyaan butir soal wajib diisi.' };
+      }
+
+      const pedomanPenskoranMarkdown = body.pedomanPenskoranMarkdown || body.rubrikPenskoran || undefined;
+
+      // Normalisasi opsi
+      let opsi = body.opsi;
+      if (Array.isArray(body.opsi)) {
+        // biome-ignore lint/suspicious/noExplicitAny: request body normalization
+        opsi = body.opsi.map((o: any) => ({
+          label: String(o.label || '').toUpperCase(),
+          teksMarkdown: o.teksMarkdown || o.text || '',
+          isCorrect:
+            o.isCorrect !== undefined
+              ? Boolean(o.isCorrect)
+              : body.kunciJawaban
+                ? String(body.kunciJawaban).toUpperCase() === String(o.label).toUpperCase()
+                : false,
+          scoreWeight: o.scoreWeight !== undefined ? Number(o.scoreWeight) : undefined,
+        }));
+      }
+
+      let kunciIsianSingkat = body.kunciIsianSingkat;
+      if (!kunciIsianSingkat && body.kunciJawaban && (tipeSoal === 'SHORT_ANSWER' || tipeSoal === 'ISIAN_SINGKAT')) {
+        kunciIsianSingkat = [String(body.kunciJawaban).trim()];
+      }
+
+      const result = await CbtProctorService.saveExamQuestion(
+        examId,
+        {
+          ...body,
+          tipeSoal,
+          pertanyaanMarkdown,
+          pedomanPenskoranMarkdown,
+          kunciIsianSingkat,
+          opsi,
+        },
+        user.id,
+        questionId,
+      );
       return result;
     } catch (e: unknown) {
       set.status = 400;
