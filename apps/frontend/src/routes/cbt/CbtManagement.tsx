@@ -3,6 +3,7 @@ import { createResource, createSignal, For, onMount, Show } from 'solid-js';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { API_URL, type SafeAny } from '../../utils/api';
 
@@ -49,6 +50,8 @@ interface CbtExamItem {
   passingGrade: number;
   status?: string;
   bankId: number | null;
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
   totalQuestions?: number;
   totalSoal?: number;
   totalBobot?: number;
@@ -63,6 +66,27 @@ interface CbtQuestionItem {
   opsi: Array<{ label: string; text: string }>;
   rubrikPenskoran: string | null;
   nomorUrut?: number;
+  topicId?: number | null;
+  topicNama?: string | null;
+  passageId?: number | null;
+  passageJudul?: string | null;
+  passageKonten?: string | null;
+}
+
+interface CbtTopicItem {
+  id: number;
+  bankId: number;
+  namaTopik: string;
+  deskripsi: string | null;
+  urutan: number;
+}
+
+interface CbtPassageItem {
+  id: number;
+  bankId: number;
+  judul: string;
+  kontenMarkdown: string;
+  audioUrl: string | null;
 }
 
 interface AcademicTargetItem {
@@ -154,6 +178,8 @@ export default function CbtManagement() {
   const [formExamKategori, setFormExamKategori] = createSignal('UTS');
   const [formExamDurasi, setFormExamDurasi] = createSignal(90);
   const [formExamPassingGrade, setFormExamPassingGrade] = createSignal(60);
+  const [formExamShuffleQuestions, setFormExamShuffleQuestions] = createSignal(true);
+  const [formExamShuffleOptions, setFormExamShuffleOptions] = createSignal(true);
   const [isSavingExam, setIsSavingExam] = createSignal(false);
 
   // ==================== STATE BUTIR SOAL ====================
@@ -161,6 +187,24 @@ export default function CbtManagement() {
   const [showQuestionsModal, setShowQuestionsModal] = createSignal(false);
   const [examQuestions, setExamQuestions] = createSignal<CbtQuestionItem[]>([]);
   const [loadingQuestions, setLoadingQuestions] = createSignal(false);
+
+  // State Topik & Wacana
+  const [examTopics, setExamTopics] = createSignal<CbtTopicItem[]>([]);
+  const [examPassages, setExamPassages] = createSignal<CbtPassageItem[]>([]);
+  const [qTopicId, setQTopicId] = createSignal<number | null>(null);
+  const [qPassageId, setQPassageId] = createSignal<number | null>(null);
+  const [qEditorTab, setQEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
+
+  // Inline topic creation
+  const [isAddingTopic, setIsAddingTopic] = createSignal(false);
+  const [newTopicName, setNewTopicName] = createSignal('');
+  const [isSavingTopic, setIsSavingTopic] = createSignal(false);
+
+  // Passage creation modal
+  const [showPassageModal, setShowPassageModal] = createSignal(false);
+  const [newPassageJudul, setNewPassageJudul] = createSignal('');
+  const [newPassageKonten, setNewPassageKonten] = createSignal('');
+  const [isSavingPassage, setIsSavingPassage] = createSignal(false);
 
   const [showUpsertQuestionModal, setShowUpsertQuestionModal] = createSignal(false);
   const [editingQuestionId, setEditingQuestionId] = createSignal<number | null>(null);
@@ -525,6 +569,8 @@ export default function CbtManagement() {
     setFormExamKategori('UTS');
     setFormExamDurasi(90);
     setFormExamPassingGrade(60);
+    setFormExamShuffleQuestions(true);
+    setFormExamShuffleOptions(true);
     setShowExamModal(true);
   };
 
@@ -537,6 +583,8 @@ export default function CbtManagement() {
     setFormExamKategori(exam.kategori || exam.contextType || 'UTS');
     setFormExamDurasi(exam.durasiMenit || 90);
     setFormExamPassingGrade(exam.passingGrade ?? 60);
+    setFormExamShuffleQuestions(exam.shuffleQuestions ?? true);
+    setFormExamShuffleOptions(exam.shuffleOptions ?? true);
     setShowExamModal(true);
   };
 
@@ -559,6 +607,8 @@ export default function CbtManagement() {
         contextType: formExamKategori().trim() === 'PMB' ? 'PMB' : 'AKADEMIK',
         durasiMenit: Number(formExamDurasi()) || 90,
         passingGrade: Number(formExamPassingGrade()) || 60,
+        shuffleQuestions: formExamShuffleQuestions(),
+        shuffleOptions: formExamShuffleOptions(),
       };
 
       const url = isEditingExam() ? `${API_URL}/cbt/exams/${editingExamId()}` : `${API_URL}/cbt/exams`;
@@ -653,6 +703,11 @@ export default function CbtManagement() {
             kunciJawaban: kunci,
             opsi: opsiList,
             rubrikPenskoran: q.pedomanPenskoranMarkdown || q.rubrikPenskoran || null,
+            topicId: q.topicId || null,
+            topicNama: q.topicNama || null,
+            passageId: q.passageId || null,
+            passageJudul: q.passageJudul || null,
+            passageKonten: q.passageKonten || null,
           };
         });
 
@@ -667,10 +722,32 @@ export default function CbtManagement() {
     }
   };
 
+  const fetchTopicsAndPassages = async (examId: number) => {
+    try {
+      const token = localStorage.getItem('token');
+      const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+      const [tRes, pRes] = await Promise.all([
+        fetch(`${API_URL}/cbt/exams/${examId}/topics`, { credentials: 'include', headers }),
+        fetch(`${API_URL}/cbt/exams/${examId}/passages`, { credentials: 'include', headers }),
+      ]);
+      if (tRes.ok) {
+        const tj = await tRes.json();
+        setExamTopics(tj.data || []);
+      }
+      if (pRes.ok) {
+        const pj = await pRes.json();
+        setExamPassages(pj.data || []);
+      }
+    } catch {
+      setExamTopics([]);
+      setExamPassages([]);
+    }
+  };
+
   const handleOpenQuestionsModal = async (exam: CbtExamItem) => {
     setSelectedExamForQuestions(exam);
     setShowQuestionsModal(true);
-    await fetchExamQuestions(exam.id);
+    await Promise.all([fetchExamQuestions(exam.id), fetchTopicsAndPassages(exam.id)]);
   };
 
   const handleOpenCreateQuestionModal = () => {
@@ -680,6 +757,11 @@ export default function CbtManagement() {
     setQBobot(2.5);
     setQKunci('A');
     setQRubrik('');
+    setQTopicId(null);
+    setQPassageId(null);
+    setQEditorTab('edit');
+    setIsAddingTopic(false);
+    setNewTopicName('');
     setQOpsi([
       { label: 'A', text: '' },
       { label: 'B', text: '' },
@@ -697,6 +779,11 @@ export default function CbtManagement() {
     setQBobot(q.bobot);
     setQKunci(q.kunciJawaban || 'A');
     setQRubrik(q.rubrikPenskoran || '');
+    setQTopicId(q.topicId ?? null);
+    setQPassageId(q.passageId ?? null);
+    setQEditorTab('edit');
+    setIsAddingTopic(false);
+    setNewTopicName('');
 
     const baseLabels = ['A', 'B', 'C', 'D', 'E'];
     const currentOps = q.opsi || [];
@@ -706,6 +793,93 @@ export default function CbtManagement() {
     });
     setQOpsi(populated);
     setShowUpsertQuestionModal(true);
+  };
+
+  let qTextareaRef: HTMLTextAreaElement | undefined;
+  const insertFormatting = (prefix: string, suffix = '', placeholder = '') => {
+    if (!qTextareaRef) {
+      setQPertanyaan((prev) => `${prev}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = qTextareaRef.selectionStart;
+    const end = qTextareaRef.selectionEnd;
+    const text = qPertanyaan();
+    const selectedText = text.substring(start, end) || placeholder;
+    const replacement = `${prefix}${selectedText}${suffix}`;
+    const newText = text.substring(0, start) + replacement + text.substring(end);
+    setQPertanyaan(newText);
+    setTimeout(() => {
+      if (qTextareaRef) {
+        qTextareaRef.focus();
+        qTextareaRef.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
+      }
+    }, 10);
+  };
+
+  const handleCreateTopic = async () => {
+    const exam = selectedExamForQuestions();
+    const name = newTopicName().trim();
+    if (!exam || !name) return;
+    setIsSavingTopic(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/topics`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ namaTopik: name }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal membuat topik');
+      setExamTopics((prev) => [...prev, json.data]);
+      setQTopicId(json.data.id);
+      setIsAddingTopic(false);
+      setNewTopicName('');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal membuat topik');
+    } finally {
+      setIsSavingTopic(false);
+    }
+  };
+
+  const handleCreatePassage = async (e: Event) => {
+    e.preventDefault();
+    const exam = selectedExamForQuestions();
+    if (!exam) return;
+    if (!newPassageJudul().trim() || !newPassageKonten().trim()) {
+      alert('Judul dan isi wacana bacaan wajib diisi.');
+      return;
+    }
+    setIsSavingPassage(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/passages`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          judul: newPassageJudul().trim(),
+          kontenMarkdown: newPassageKonten().trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal membuat wacana');
+      setExamPassages((prev) => [json.data, ...prev]);
+      setQPassageId(json.data.id);
+      setShowPassageModal(false);
+      setNewPassageJudul('');
+      setNewPassageKonten('');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal membuat wacana stimulus');
+    } finally {
+      setIsSavingPassage(false);
+    }
   };
 
   const handleSaveQuestion = async (e: Event) => {
@@ -728,6 +902,8 @@ export default function CbtManagement() {
         bobot: Number(qBobot()) || 1,
         rubrikPenskoran: qRubrik().trim() || undefined,
         pedomanPenskoranMarkdown: qRubrik().trim() || undefined,
+        topicId: qTopicId() || null,
+        passageId: qPassageId() || null,
         kunciJawaban: qTipe() === 'ESAI' ? undefined : qKunci().trim(),
         kunciIsianSingkat: qTipe() === 'ISIAN_SINGKAT' ? [qKunci().trim()] : undefined,
         opsi:
@@ -1180,7 +1356,11 @@ export default function CbtManagement() {
                             <span class="font-bold text-secondary-900 dark:text-secondary-100">
                               {exam.totalQuestions ?? exam.totalSoal ?? 0} Soal
                             </span>{' '}
-                            (Bobot: {exam.totalBobot ?? 100} Poin)
+                            (Bobot: {exam.totalBobot ?? 100} Poin) •{' '}
+                            <span class="text-secondary-500 font-medium text-[11px]">
+                              {exam.shuffleQuestions ? '🔀 Acak Soal' : 'Urutan Tetap'} •{' '}
+                              {exam.shuffleOptions ? '🔀 Acak Opsi' : 'Opsi Tetap'}
+                            </span>
                           </p>
                         </div>
 
@@ -1303,14 +1483,27 @@ export default function CbtManagement() {
                       {(q, idx) => (
                         <div class="p-4 rounded-2xl bg-white dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700/80 space-y-2 shadow-sm">
                           <div class="flex items-center justify-between">
-                            <div class="flex items-center gap-2">
-                              <span class="w-6 h-6 rounded-full bg-secondary-100 dark:bg-secondary-700 text-secondary-800 dark:text-secondary-200 flex items-center justify-center font-bold text-xs">
+                            <div class="flex items-center gap-2 flex-wrap">
+                              <span class="w-6 h-6 rounded-full bg-secondary-100 dark:bg-secondary-700 text-secondary-800 dark:text-secondary-200 flex items-center justify-center font-bold text-xs shrink-0">
                                 {idx() + 1}
                               </span>
                               <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
                                 {q.tipeSoal}
                               </span>
                               <span class="text-xs text-secondary-500 font-semibold">Bobot: {q.bobot} Poin</span>
+                              <Show when={q.topicNama}>
+                                <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
+                                  📂 {q.topicNama}
+                                </span>
+                              </Show>
+                              <Show when={q.passageJudul}>
+                                <span
+                                  class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 truncate max-w-[200px]"
+                                  title={q.passageJudul || ''}
+                                >
+                                  📖 {q.passageJudul}
+                                </span>
+                              </Show>
                             </div>
                             <div class="flex items-center gap-1.5">
                               <button
@@ -1332,8 +1525,8 @@ export default function CbtManagement() {
                             </div>
                           </div>
 
-                          <div class="text-xs text-secondary-900 dark:text-secondary-100 whitespace-pre-line font-medium">
-                            {q.pertanyaan}
+                          <div class="text-xs text-secondary-900 dark:text-secondary-100 font-medium">
+                            <MarkdownViewer content={q.pertanyaan} />
                           </div>
 
                           {/* Pilihan Ganda Options */}
@@ -1386,11 +1579,17 @@ export default function CbtManagement() {
         {/* ======================================================== */}
         <Show when={showUpsertQuestionModal()}>
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-2xl w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+            <div class="max-w-3xl w-full max-h-[92vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
               <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
-                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
-                  <span>✏️</span> {editingQuestionId() ? 'Edit Butir Soal' : 'Tambah Butir Soal Baru'}
-                </h3>
+                <div>
+                  <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                    <span>✏️</span> {editingQuestionId() ? 'Edit Butir Soal' : 'Tambah Butir Soal Baru'}
+                  </h3>
+                  <p class="text-[11px] text-secondary-500">
+                    Paket: {selectedExamForQuestions()?.judul} (
+                    {selectedExamForQuestions()?.kode || selectedExamForQuestions()?.kodeUjian})
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowUpsertQuestionModal(false)}
@@ -1401,7 +1600,8 @@ export default function CbtManagement() {
               </div>
 
               <form onSubmit={handleSaveQuestion} class="flex-1 overflow-y-auto space-y-4 py-3 pr-1 text-caption">
-                <div class="grid grid-cols-2 gap-3">
+                {/* 1. Baris Tipe, Bobot, dan Topik Soal */}
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
                       Tipe Butir Soal:
@@ -1431,25 +1631,265 @@ export default function CbtManagement() {
                       required
                     />
                   </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-1">
+                      <label class="font-semibold text-secondary-700 dark:text-secondary-300">Topik / Kelompok:</label>
+                      <Show when={!isAddingTopic()}>
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingTopic(true)}
+                          class="text-[11px] text-action font-semibold hover:underline"
+                        >
+                          + Topik Baru
+                        </button>
+                      </Show>
+                    </div>
+
+                    <Show
+                      when={isAddingTopic()}
+                      fallback={
+                        <select
+                          value={qTopicId() ?? ''}
+                          onChange={(e) => setQTopicId(e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+                          class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                        >
+                          <option value="">-- Tanpa Topik (Umum) --</option>
+                          <For each={examTopics()}>{(top) => <option value={top.id}>{top.namaTopik}</option>}</For>
+                        </select>
+                      }
+                    >
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          placeholder="Nama topik..."
+                          value={newTopicName()}
+                          onInput={(e) => setNewTopicName(e.currentTarget.value)}
+                          class="flex-1 px-2.5 py-1.5 rounded-xl border border-secondary-300 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSavingTopic() || !newTopicName().trim()}
+                          onClick={handleCreateTopic}
+                          class="px-2.5 py-1.5 rounded-xl bg-action text-white text-xs font-semibold hover:bg-action-focus disabled:opacity-50"
+                        >
+                          {isSavingTopic() ? '...' : 'Simpan'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddingTopic(false);
+                            setNewTopicName('');
+                          }}
+                          class="px-2 py-1.5 rounded-xl bg-secondary-100 text-secondary-600 text-xs hover:bg-secondary-200"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </Show>
+                  </div>
                 </div>
 
-                <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Isi Pertanyaan Soal (Markdown / Formula):
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={qPertanyaan()}
-                    onInput={(e) => setQPertanyaan(e.currentTarget.value)}
-                    placeholder="Tuliskan butir soal di sini..."
-                    class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-sans"
-                    required
-                  />
+                {/* 2. Teks Bacaan (Wacana Stimulus Bersama) */}
+                <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/60 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <label class="font-semibold text-secondary-800 dark:text-secondary-200 text-xs flex items-center gap-1.5">
+                      <span>📖</span> Tautkan Wacana Stimulus (Teks Bacaan Bersama):
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassageModal(true)}
+                      class="text-[11px] px-2.5 py-1 rounded-full bg-action/10 text-action hover:bg-action/20 font-semibold transition"
+                    >
+                      + Buat Wacana Baru
+                    </button>
+                  </div>
+
+                  <select
+                    value={qPassageId() ?? ''}
+                    onChange={(e) => setQPassageId(e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+                    class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                  >
+                    <option value="">-- Tanpa Wacana (Soal Mandiri / Berdiri Sendiri) --</option>
+                    <For each={examPassages()}>{(pas) => <option value={pas.id}>{pas.judul}</option>}</For>
+                  </select>
+
+                  {/* Pratinjau Wacana Terpilih */}
+                  <Show when={qPassageId()}>
+                    {(() => {
+                      const selectedPas = () => examPassages().find((p) => p.id === qPassageId());
+                      return (
+                        <div class="p-3 rounded-xl bg-white dark:bg-secondary-800 border border-indigo-200 dark:border-indigo-900/60 text-xs space-y-1">
+                          <div class="flex items-center justify-between">
+                            <span class="font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                              <span>📄</span> {selectedPas()?.judul}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQPassageId(null)}
+                              class="text-[11px] text-rose-500 hover:underline font-semibold"
+                            >
+                              Lepas Wacana
+                            </button>
+                          </div>
+                          <p class="text-[11px] text-secondary-600 dark:text-secondary-400 line-clamp-2 italic">
+                            {selectedPas()?.kontenMarkdown}
+                          </p>
+                        </div>
+                      );
+                    })()}
+                  </Show>
+                </div>
+
+                {/* 3. Editor Pertanyaan Rich-Text Markdown */}
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between flex-wrap gap-2">
+                    <label class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                      Isi Pertanyaan Soal (Markdown / Formula / Gambar):
+                    </label>
+
+                    {/* Mode Tampilan Switcher */}
+                    <div class="inline-flex rounded-lg border border-secondary-200 dark:border-secondary-700 p-0.5 bg-secondary-100 dark:bg-secondary-800 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setQEditorTab('edit')}
+                        class={`px-2.5 py-1 rounded-md font-semibold transition ${
+                          qEditorTab() === 'edit'
+                            ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                            : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                        }`}
+                      >
+                        Tulis
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQEditorTab('split')}
+                        class={`px-2.5 py-1 rounded-md font-semibold transition ${
+                          qEditorTab() === 'split'
+                            ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                            : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                        }`}
+                      >
+                        Berdampingan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQEditorTab('preview')}
+                        class={`px-2.5 py-1 rounded-md font-semibold transition ${
+                          qEditorTab() === 'preview'
+                            ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                            : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                        }`}
+                      >
+                        Pratinjau
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Toolbar Markdown Formatting */}
+                  <Show when={qEditorTab() !== 'preview'}>
+                    <div class="flex items-center gap-1 p-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800/60 flex-wrap text-xs">
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('**', '**', 'teks tebal')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-bold"
+                        title="Tebal (Bold)"
+                      >
+                        B
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('*', '*', 'teks miring')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 italic font-serif"
+                        title="Miring (Italic)"
+                      >
+                        I
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('### ', '\n', 'Subjudul')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-bold text-[11px]"
+                        title="Heading 3"
+                      >
+                        H3
+                      </button>
+                      <span class="w-px h-4 bg-secondary-300 dark:bg-secondary-600 mx-1" />
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('`', '`', 'kode')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-mono text-[11px]"
+                        title="Kode Inline"
+                      >
+                        &lt;/&gt;
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('$', '$', 'f(x) = \\frac{a}{b}')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-mono text-[11px] text-action font-bold"
+                        title="Rumus Matematika KaTeX ($...$)"
+                      >
+                        fx
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('- ', '\n', 'Butir poin')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
+                        title="Daftar Poin"
+                      >
+                        ≡
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('\n| Kolom 1 | Kolom 2 |\n|---|---|\n| Data A | Data B |\n')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
+                        title="Sisipkan Tabel"
+                      >
+                        ▦
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertFormatting('![Keterangan Gambar](', ')', 'https://domain.com/gambar.png')}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
+                        title="Sisipkan Gambar"
+                      >
+                        🖼️
+                      </button>
+                    </div>
+                  </Show>
+
+                  {/* Panel Editor Textarea / Split / Preview */}
+                  <div class={`grid gap-3 ${qEditorTab() === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
+                    <Show when={qEditorTab() !== 'preview'}>
+                      <textarea
+                        ref={qTextareaRef}
+                        rows={qEditorTab() === 'split' ? 6 : 5}
+                        value={qPertanyaan()}
+                        onInput={(e) => setQPertanyaan(e.currentTarget.value)}
+                        placeholder="Tuliskan butir soal di sini menggunakan format teks bebas, Markdown, atau rumus KaTeX ($...$)..."
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono leading-relaxed"
+                        required
+                      />
+                    </Show>
+
+                    <Show when={qEditorTab() !== 'edit'}>
+                      <div class="p-3.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800/80 overflow-y-auto max-h-56 min-h-[140px]">
+                        <span class="text-[10px] font-bold text-secondary-400 uppercase tracking-wider block mb-1.5 border-b border-secondary-100 dark:border-secondary-700/60 pb-1">
+                          Pratinjau Rendisi Layar Peserta:
+                        </span>
+                        <Show
+                          when={qPertanyaan().trim()}
+                          fallback={<p class="text-xs text-secondary-400 italic">Belum ada isi pertanyaan...</p>}
+                        >
+                          <MarkdownViewer content={qPertanyaan()} />
+                        </Show>
+                      </div>
+                    </Show>
+                  </div>
                 </div>
 
                 {/* Bagian Pilihan Ganda */}
                 <Show when={qTipe() === 'PILIHAN_GANDA'}>
-                  <div class="space-y-2 pt-1 border-t border-secondary-100 dark:border-secondary-800">
+                  <div class="space-y-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
                     <div class="flex items-center justify-between">
                       <label class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
                         Pilihan Jawaban (A-E):
@@ -1459,7 +1899,7 @@ export default function CbtManagement() {
                         <select
                           value={qKunci()}
                           onChange={(e) => setQKunci(e.currentTarget.value)}
-                          class="px-2 py-0.5 rounded-lg border border-secondary-300 bg-emerald-50 text-emerald-800 font-bold"
+                          class="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold focus:ring-2 focus:ring-emerald-500"
                         >
                           <option value="A">A</option>
                           <option value="B">B</option>
@@ -1473,15 +1913,18 @@ export default function CbtManagement() {
                     <For each={qOpsi()}>
                       {(op, idx) => (
                         <div class="flex items-center gap-2">
-                          <span
-                            class={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
+                          <button
+                            type="button"
+                            onClick={() => setQKunci(op.label)}
+                            class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
                               qKunci() === op.label
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-secondary-200 text-secondary-700'
+                                ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400'
+                                : 'bg-secondary-200 text-secondary-700 hover:bg-secondary-300'
                             }`}
+                            title={`Jadikan ${op.label} sebagai kunci`}
                           >
                             {op.label}
-                          </span>
+                          </button>
                           <input
                             type="text"
                             placeholder={`Pilihan ${op.label}...`}
@@ -1491,7 +1934,11 @@ export default function CbtManagement() {
                               updated[idx()] = { label: op.label, text: e.currentTarget.value };
                               setQOpsi(updated);
                             }}
-                            class="flex-1 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                            class={`flex-1 px-3 py-1.5 rounded-xl border text-xs focus:ring-2 focus:ring-action transition ${
+                              qKunci() === op.label
+                                ? 'border-emerald-300 bg-emerald-50/20 dark:border-emerald-700/60'
+                                : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100'
+                            }`}
                           />
                         </div>
                       )}
@@ -1548,6 +1995,75 @@ export default function CbtManagement() {
                     class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus"
                   >
                     {isSavingQuestion() ? 'Menyimpan...' : 'Simpan Butir Soal'}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </Show>
+
+        {/* Modal Buat Wacana Stimulus Baru */}
+        <Show when={showPassageModal()}>
+          <div class="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-lg w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
+                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                  <span>📖</span> Buat Wacana Stimulus Baru
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPassageModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleCreatePassage} class="space-y-3.5 py-4 text-caption">
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                    Judul Wacana / Stimulus: *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Wacana Studi Kasus Pemeliharaan Boiler PLTU"
+                    value={newPassageJudul()}
+                    onInput={(e) => setNewPassageJudul(e.currentTarget.value)}
+                    class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-xs focus:ring-2 focus:ring-action"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                    Isi Teks Bacaan (Markdown): *
+                  </label>
+                  <textarea
+                    rows={6}
+                    placeholder="Tuliskan teks narasi, artikel, atau studi kasus bacaan di sini..."
+                    value={newPassageKonten()}
+                    onInput={(e) => setNewPassageKonten(e.currentTarget.value)}
+                    class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-xs focus:ring-2 focus:ring-action font-sans"
+                    required
+                  />
+                </div>
+
+                <div class="flex items-center justify-end gap-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setShowPassageModal(false)}
+                    disabled={isSavingPassage()}
+                    class="rounded-full text-xs"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isSavingPassage()}
+                    class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus"
+                  >
+                    {isSavingPassage() ? 'Menyimpan...' : 'Simpan Wacana'}
                   </Button>
                 </div>
               </form>
@@ -2416,6 +2932,31 @@ export default function CbtManagement() {
                       class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
                     />
                   </div>
+                </div>
+
+                {/* Pengaturan Pengacakan (Shuffling) */}
+                <div class="p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/50 border border-secondary-200 dark:border-secondary-700/60 space-y-2">
+                  <span class="text-[10px] font-bold text-secondary-500 uppercase tracking-wider block">
+                    Pengacakan Soal & Pilihan Jawaban
+                  </span>
+                  <label class="flex items-center gap-2.5 cursor-pointer text-xs text-secondary-800 dark:text-secondary-200 font-medium select-none">
+                    <input
+                      type="checkbox"
+                      checked={formExamShuffleQuestions()}
+                      onChange={(e) => setFormExamShuffleQuestions(e.currentTarget.checked)}
+                      class="rounded text-action focus:ring-action"
+                    />
+                    <span>🔀 Acak Urutan Butir Soal untuk Tiap Peserta</span>
+                  </label>
+                  <label class="flex items-center gap-2.5 cursor-pointer text-xs text-secondary-800 dark:text-secondary-200 font-medium select-none">
+                    <input
+                      type="checkbox"
+                      checked={formExamShuffleOptions()}
+                      onChange={(e) => setFormExamShuffleOptions(e.currentTarget.checked)}
+                      class="rounded text-action focus:ring-action"
+                    />
+                    <span>🔀 Acak Urutan Opsi Pilihan (A-E) untuk Tiap Butir PG</span>
+                  </label>
                 </div>
 
                 <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">

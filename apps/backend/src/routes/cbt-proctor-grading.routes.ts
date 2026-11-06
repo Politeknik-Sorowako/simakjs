@@ -6,7 +6,9 @@ import {
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
   cbtCreateExamSchema,
+  cbtCreatePassageSchema,
   cbtCreateScheduleSchema,
+  cbtCreateTopicSchema,
   cbtForceSubmitSchema,
   cbtGradeEssaySchema,
   cbtPauseExamSchema,
@@ -53,6 +55,14 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtUpsertQuestionSchema,
   })
   .delete('/exams/:examId/questions/:questionId', CbtProctorGradingController.deleteExamQuestion)
+  .get('/exams/:examId/topics', CbtProctorGradingController.getExamTopics)
+  .post('/exams/:examId/topics', CbtProctorGradingController.createExamTopic, {
+    body: cbtCreateTopicSchema,
+  })
+  .get('/exams/:examId/passages', CbtProctorGradingController.getExamPassages)
+  .post('/exams/:examId/passages', CbtProctorGradingController.createExamPassage, {
+    body: cbtCreatePassageSchema,
+  })
 
   // 2. Mahasiswa & Target Akademik
   .get('/student/sessions', CbtProctorGradingController.getStudentSessions)

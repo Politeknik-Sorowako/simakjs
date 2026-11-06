@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   cbtExamQuestions,
   cbtExams,
@@ -173,10 +173,15 @@ export class CbtTemplateImportController {
           // Tautkan otomatis ke paket ujian (cbtExams) yang menggunakan bank soal ini
           const relatedExams = await tx.select({ id: cbtExams.id }).from(cbtExams).where(eq(cbtExams.bankId, bankId));
           for (const ex of relatedExams) {
+            const [lastQ] = await tx
+              .select({ maxUrutan: sql<number>`coalesce(max(${cbtExamQuestions.urutan}), 0)::int` })
+              .from(cbtExamQuestions)
+              .where(eq(cbtExamQuestions.examId, ex.id));
+
             await tx.insert(cbtExamQuestions).values({
               examId: ex.id,
               questionId: insertedQ.id,
-              urutan: savedCount + 1,
+              urutan: (lastQ?.maxUrutan || 0) + 1,
               bobot: q.bobot.toString(),
             });
           }

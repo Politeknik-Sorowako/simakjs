@@ -721,6 +721,20 @@ export class CbtProctorGradingController {
         kunciIsianSingkat = [String(body.kunciJawaban).trim()];
       }
 
+      const topicId =
+        body.topicId !== undefined && body.topicId !== null && body.topicId !== ''
+          ? Number(body.topicId)
+          : body.topicId === null || body.topicId === ''
+            ? null
+            : undefined;
+
+      const passageId =
+        body.passageId !== undefined && body.passageId !== null && body.passageId !== ''
+          ? Number(body.passageId)
+          : body.passageId === null || body.passageId === ''
+            ? null
+            : undefined;
+
       const result = await CbtProctorService.saveExamQuestion(
         examId,
         {
@@ -730,6 +744,8 @@ export class CbtProctorGradingController {
           pedomanPenskoranMarkdown,
           kunciIsianSingkat,
           opsi,
+          topicId,
+          passageId,
         },
         user.id,
         questionId,
@@ -761,6 +777,93 @@ export class CbtProctorGradingController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal menghapus butir soal.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar topik soal pada paket ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getExamTopics({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.getExamTopics(examId);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat topik soal.' };
+    }
+  }
+
+  /**
+   * Membuat topik soal baru
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async createExamTopic({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.createExamTopic(examId, {
+        namaTopik: body.namaTopik,
+        deskripsi: body.deskripsi,
+      });
+      return { success: true, message: 'Topik soal berhasil ditambahkan.', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuat topik soal.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar wacana stimulus bersama pada paket ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getExamPassages({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.getExamPassages(examId);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat wacana stimulus.' };
+    }
+  }
+
+  /**
+   * Membuat wacana stimulus bersama baru
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async createExamPassage({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.createExamPassage(examId, {
+        judul: body.judul,
+        kontenMarkdown: body.kontenMarkdown,
+        audioUrl: body.audioUrl,
+      });
+      return { success: true, message: 'Wacana stimulus berhasil ditambahkan.', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuat wacana stimulus.' };
     }
   }
 

@@ -459,9 +459,38 @@ CONTOH FORMAT SOAL FLEKSIBEL:
         });
       }
     } else {
-      // Jika tidak ada nomor terdeteksi sama sekali, anggap seluruh isi sebagai 1 butir soal jika ada teks
-      if (normalized.trim()) {
-        chunks.push({ no: 1, content: normalized.trim() });
+      // Jika tidak ada nomor angka eksplisit (1., 2.), cek apakah butir soal dipisahkan oleh tag kunci (#Kunci: X / Kunci: X)
+      const lines = normalized.split('\n');
+      let currentLines: string[] = [];
+      let waitingForMetaAfterKey = false;
+      let qCounter = 1;
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        const isKey = /^#?(?:KUNCI|JAWABAN|ANSWER)\s*[:=]\s*[A-E]/i.test(line);
+        const isMeta = /^#?(?:PEMBAHASAN|BOBOT|TIPE|OPSI|RUBRIK|KESULITAN|SUBCPMK|TOPIK)\s*[:=]/i.test(line);
+
+        if (waitingForMetaAfterKey) {
+          if (isMeta) {
+            currentLines.push(line);
+            continue;
+          } else {
+            if (currentLines.length > 0) {
+              chunks.push({ no: qCounter++, content: currentLines.join('\n') });
+              currentLines = [];
+            }
+            waitingForMetaAfterKey = false;
+          }
+        }
+
+        currentLines.push(line);
+        if (isKey) {
+          waitingForMetaAfterKey = true;
+        }
+      }
+      if (currentLines.length > 0) {
+        chunks.push({ no: qCounter++, content: currentLines.join('\n') });
       }
     }
 
@@ -627,6 +656,24 @@ CONTOH FORMAT SOAL FLEKSIBEL:
           .map((k) => k.trim().toUpperCase())
           .filter(Boolean),
       );
+
+      // Bila opsi jawaban tidak memiliki prefix huruf (mis. 'A.', 'B.') pada Word/naskah bebas,
+      // ekstraksi baris-baris opsi yang terletak di akhir teks pertanyaan sebelum tag Kunci
+      if (optionMap.size === 0 && kunciSet.size > 0) {
+        const promptLines = item.pertanyaanMarkdown
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (promptLines.length >= 3) {
+          const numOptions = Math.min(5, Math.max(2, promptLines.length - 1));
+          const extractedOpts = promptLines.slice(promptLines.length - numOptions);
+          item.pertanyaanMarkdown = promptLines.slice(0, promptLines.length - numOptions).join('\n');
+          const labels = ['A', 'B', 'C', 'D', 'E'];
+          extractedOpts.forEach((txt, idx) => {
+            optionMap.set(labels[idx], txt);
+          });
+        }
+      }
 
       if (item.tipeSoal === 'SHORT_ANSWER') {
         item.kunciIsianSingkat = kunciRaw

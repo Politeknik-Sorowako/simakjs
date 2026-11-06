@@ -9,7 +9,9 @@ import {
   cbtParticipants,
   cbtQuestionBanks,
   cbtQuestionOptions,
+  cbtQuestionPassages,
   cbtQuestions,
+  cbtQuestionTopics,
   cbtScheduleProctors,
   cbtSchedules,
 } from '../models/cbt-schema';
@@ -1263,7 +1265,7 @@ export class CbtProctorService {
       throw new Error('Paket soal tidak ditemukan.');
     }
 
-    // Ambil butir soal dari cbtExamQuestions join cbtQuestions
+    // Ambil butir soal dari cbtExamQuestions join cbtQuestions join topics & passages
     const questions = await cbtDb
       .select({
         id: cbtQuestions.id,
@@ -1275,10 +1277,17 @@ export class CbtProctorService {
         pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
         pedomanPenskoranMarkdown: cbtQuestions.pedomanPenskoranMarkdown,
         kunciIsianSingkat: cbtQuestions.kunciIsianSingkat,
+        topicId: cbtQuestions.topicId,
+        topicNama: cbtQuestionTopics.namaTopik,
+        passageId: cbtQuestions.passageId,
+        passageJudul: cbtQuestionPassages.judul,
+        passageKonten: cbtQuestionPassages.kontenMarkdown,
         createdAt: cbtQuestions.createdAt,
       })
       .from(cbtExamQuestions)
       .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+      .leftJoin(cbtQuestionTopics, eq(cbtQuestions.topicId, cbtQuestionTopics.id))
+      .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
       .where(eq(cbtExamQuestions.examId, examId))
       .orderBy(cbtExamQuestions.urutan);
 
@@ -1323,6 +1332,77 @@ export class CbtProctorService {
   }
 
   /**
+   * Mengambil topik soal untuk sebuah ujian/bank soal
+   */
+  static async getExamTopics(examId: number) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam || !exam.bankId) return [];
+    return cbtDb
+      .select()
+      .from(cbtQuestionTopics)
+      .where(eq(cbtQuestionTopics.bankId, exam.bankId))
+      .orderBy(cbtQuestionTopics.urutan);
+  }
+
+  /**
+   * Menambahkan topik soal baru
+   */
+  static async createExamTopic(examId: number, params: { namaTopik: string; deskripsi?: string }) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam || !exam.bankId) throw new Error('Paket soal tidak ditemukan.');
+
+    const [lastTopic] = await cbtDb
+      .select({ maxUrutan: sql<number>`coalesce(max(${cbtQuestionTopics.urutan}), 0)::int` })
+      .from(cbtQuestionTopics)
+      .where(eq(cbtQuestionTopics.bankId, exam.bankId));
+
+    const [newTopic] = await cbtDb
+      .insert(cbtQuestionTopics)
+      .values({
+        bankId: exam.bankId,
+        namaTopik: params.namaTopik.trim(),
+        deskripsi: params.deskripsi?.trim() || null,
+        urutan: (lastTopic?.maxUrutan || 0) + 1,
+      })
+      .returning();
+
+    return newTopic;
+  }
+
+  /**
+   * Mengambil wacana stimulus bersama untuk sebuah ujian/bank soal
+   */
+  static async getExamPassages(examId: number) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam || !exam.bankId) return [];
+    return cbtDb
+      .select()
+      .from(cbtQuestionPassages)
+      .where(eq(cbtQuestionPassages.bankId, exam.bankId))
+      .orderBy(desc(cbtQuestionPassages.id));
+  }
+
+  /**
+   * Menambahkan wacana stimulus bersama baru
+   */
+  static async createExamPassage(examId: number, params: { judul: string; kontenMarkdown: string; audioUrl?: string }) {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam || !exam.bankId) throw new Error('Paket soal tidak ditemukan.');
+
+    const [newPassage] = await cbtDb
+      .insert(cbtQuestionPassages)
+      .values({
+        bankId: exam.bankId,
+        judul: params.judul.trim(),
+        kontenMarkdown: params.kontenMarkdown.trim(),
+        audioUrl: params.audioUrl?.trim() || null,
+      })
+      .returning();
+
+    return newPassage;
+  }
+
+  /**
    * Menambahkan atau memperbarui butir soal manual pada paket ujian
    */
   static async saveExamQuestion(
@@ -1334,6 +1414,8 @@ export class CbtProctorService {
       bobot?: number;
       pedomanPenskoranMarkdown?: string;
       kunciIsianSingkat?: string[];
+      topicId?: number | null;
+      passageId?: number | null;
       opsi?: Array<{ label: string; teksMarkdown: string; isCorrect: boolean; scoreWeight?: number }>;
     },
     userId: number,
@@ -1360,6 +1442,8 @@ export class CbtProctorService {
           bobotDefault: (params.bobot || 1).toFixed(2),
           pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
           kunciIsianSingkat: params.kunciIsianSingkat,
+          topicId: params.topicId !== undefined ? params.topicId : undefined,
+          passageId: params.passageId !== undefined ? params.passageId : undefined,
         })
         .where(eq(cbtQuestions.id, questionId));
 
@@ -1395,6 +1479,8 @@ export class CbtProctorService {
       .insert(cbtQuestions)
       .values({
         bankId: targetBankId,
+        topicId: params.topicId || null,
+        passageId: params.passageId || null,
         tipeSoal: params.tipeSoal,
         tingkatKesulitan: params.tingkatKesulitan || 'SEDANG',
         pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
