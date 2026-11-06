@@ -1,8 +1,10 @@
 import { useNavigate } from '@solidjs/router';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
+import { API_URL } from '../../utils/api';
 
 interface CbtOption {
   id: number;
@@ -67,9 +69,12 @@ interface CbtFinishResult {
   submittedAt: string;
   objectiveScore: number;
   finalScore: number;
+  passingGrade?: number;
   isPassed: boolean;
   resultVisibility: string;
   showResultImmediate: boolean;
+  hasEssayQuestions?: boolean;
+  disclaimer?: string;
 }
 
 export default function CbtPortalExam() {
@@ -95,6 +100,19 @@ export default function CbtPortalExam() {
   const [maxViolations, setMaxViolations] = createSignal(3);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
   const [finishResult, setFinishResult] = createSignal<CbtFinishResult | null>(null);
+  const [cheatWarning, setCheatWarning] = createSignal<{
+    eventType: string;
+    keterangan: string;
+    count: number;
+    max: number;
+  } | null>(null);
+  const [isCheckingLock, setIsCheckingLock] = createSignal(false);
+  const [startError, setStartError] = createSignal<string | null>(null);
+  const [showReopenModal, setShowReopenModal] = createSignal(false);
+  const [reopenToken, setReopenToken] = createSignal('');
+  const [reopenReason, setReopenReason] = createSignal('');
+  const [isReopening, setIsReopening] = createSignal(false);
+  const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -111,6 +129,16 @@ export default function CbtPortalExam() {
       setSessionData(data);
     } catch {
       navigate('/cbt/login');
+      return;
+    }
+
+    // Periksa apakah sebelumnya terkunci
+    if (sessionStorage.getItem('cbt_is_locked') === 'true') {
+      setIsLocked(true);
+      setLockReason(
+        sessionStorage.getItem('cbt_lock_reason') ||
+          'Sesi ujian Anda sedang TERKUNCI karena pelanggaran integritas ujian. Harap hubungi Pengawas Ruang / Admin.',
+      );
     }
 
     // Pasang Security Listener (Prevent Context Menu & Copy)
@@ -138,8 +166,9 @@ export default function CbtPortalExam() {
         await document.documentElement.requestFullscreen().catch(() => {});
       }
 
-      const res = await fetch('/cbt/portal/session/start', {
+      const res = await fetch(`${API_URL}/cbt/portal/session/start`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'x-cbt-session-token': sess.sessionToken,
@@ -160,6 +189,10 @@ export default function CbtPortalExam() {
       setQuestions(data.questions || []);
       setRemainingSeconds(data.remainingSeconds);
       setViolationCount(data.cheatViolationCount || 0);
+      setIsLocked(false);
+      setStartError(null);
+      sessionStorage.removeItem('cbt_is_locked');
+      sessionStorage.removeItem('cbt_lock_reason');
 
       // Inisialisasi peta jawaban
       const map: Record<number, StudentAnswerState> = {};
@@ -182,8 +215,9 @@ export default function CbtPortalExam() {
       setAnswersMap(map);
       setIsExamStarted(true);
 
-      // Jalankan Timer 1 Detik
+      // Jalankan Timer 1 Detik (Timer dibekukan otomatis jika layar terkunci/dijeda kendala teknis)
       timerInterval = window.setInterval(() => {
+        if (isLocked()) return;
         setRemainingSeconds((prev) => {
           if (prev <= 1) {
             if (timerInterval) clearInterval(timerInterval);
@@ -200,12 +234,106 @@ export default function CbtPortalExam() {
       // Pasang Event Proctoring (Pindah Tab / Keluar Fullscreen)
       setupProctoringListeners();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memulai ujian.');
+      const msg = err instanceof Error ? err.message : 'Gagal memulai ujian.';
+      setStartError(msg);
+      if (msg.includes('TERKUNCI') || msg.toLowerCase().includes('terkunci')) {
+        setIsLocked(true);
+        setLockReason(msg);
+        sessionStorage.setItem('cbt_is_locked', 'true');
+        sessionStorage.setItem('cbt_lock_reason', msg);
+      }
+    }
+  };
+
+  const handleReopenExam = async (e?: Event) => {
+    if (e) e.preventDefault();
+    const sess = sessionData();
+    if (!sess) return;
+
+    setIsReopening(true);
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/session/reopen`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': sess.sessionToken,
+        },
+        body: JSON.stringify({
+          scheduleId: sess.schedule.id,
+          participantId: sess.participant.id,
+          roomToken: reopenToken().trim(),
+          reason: reopenReason().trim() || 'Izin pengerjaan ulang oleh pengawas / admin',
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal membuka kembali akses ujian.');
+
+      setStartError(null);
+      setIsLocked(false);
+      sessionStorage.removeItem('cbt_is_locked');
+      sessionStorage.removeItem('cbt_lock_reason');
+      setShowReopenModal(false);
+      alert(json.message || 'Akses ujian berhasil dibuka kembali!');
+      await handleStartExam();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal membuka kembali akses ujian.');
+    } finally {
+      setIsReopening(false);
+    }
+  };
+
+  const checkLockOrResume = async () => {
+    setIsCheckingLock(true);
+    try {
+      await handleStartExam();
+    } catch {
+      // status error akan mengupdate lockReason
+    } finally {
+      setIsCheckingLock(false);
     }
   };
 
   const setupProctoringListeners = () => {
+    let filePickerTimer: number | undefined;
+
+    const handleFilePickerStart = () => {
+      setIsFilePickerActive(true);
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      // Timeout pengaman maksimal 60 detik jika browser tidak memicu focus / end
+      filePickerTimer = window.setTimeout(() => {
+        setIsFilePickerActive(false);
+      }, 60000);
+    };
+
+    const handleFilePickerEnd = () => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      // Grace period 2.5 detik agar pengguna kembali ke window dan fullscreen dapat dipulihkan
+      filePickerTimer = window.setTimeout(() => {
+        setIsFilePickerActive(false);
+        // Pulihkan fullscreen jika sempat keluar otomatis saat dialog file OS terbuka
+        if (
+          document.documentElement.requestFullscreen &&
+          !document.fullscreenElement &&
+          isExamStarted() &&
+          !isFinished()
+        ) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      }, 2500);
+    };
+
+    const handleWindowFocus = () => {
+      if (isFilePickerActive()) {
+        handleFilePickerEnd();
+      }
+    };
+
     const handleVisibilityChange = () => {
+      // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
+      if (isFilePickerActive()) return;
+
       if (document.hidden && isExamStarted() && !isFinished()) {
         sendHeartbeat({
           eventType: 'TAB_SWITCH',
@@ -215,6 +343,9 @@ export default function CbtPortalExam() {
     };
 
     const handleFullscreenChange = () => {
+      // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
+      if (isFilePickerActive()) return;
+
       if (!document.fullscreenElement && isExamStarted() && !isFinished()) {
         sendHeartbeat({
           eventType: 'EXIT_FULLSCREEN',
@@ -223,10 +354,17 @@ export default function CbtPortalExam() {
       }
     };
 
+    window.addEventListener('cbt:file-picker-start', handleFilePickerStart);
+    window.addEventListener('cbt:file-picker-end', handleFilePickerEnd);
+    window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     onCleanup(() => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
+      window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
+      window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     });
@@ -238,7 +376,7 @@ export default function CbtPortalExam() {
     if (!attId || isFinished()) return;
 
     try {
-      const res = await fetch('/cbt/portal/session/heartbeat', {
+      const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -247,14 +385,37 @@ export default function CbtPortalExam() {
         }),
       });
 
-      const data = await res.json();
-      if (res.ok) {
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // ignore non-json
+      }
+
+      if (res.ok && data) {
         if (data.isLocked) {
           setIsLocked(true);
-          setLockReason(data.lockReason || 'Ujian terkunci karena pelanggaran keamanan.');
+          const reason =
+            (data.lockReason as string) ||
+            'Layar ujian terkunci otomatis karena melebihi batas toleransi pelanggaran integritas ujian.';
+          setLockReason(reason);
+          sessionStorage.setItem('cbt_is_locked', 'true');
+          sessionStorage.setItem('cbt_lock_reason', reason);
+          setCheatWarning(null);
+        } else {
+          sessionStorage.removeItem('cbt_is_locked');
+          sessionStorage.removeItem('cbt_lock_reason');
+          if (cheatEvent) {
+            setCheatWarning({
+              eventType: cheatEvent.eventType,
+              keterangan: cheatEvent.keterangan,
+              count: (data.violationCount as number) || violationCount() + 1,
+              max: (data.maxCheatViolations as number) || maxViolations(),
+            });
+          }
         }
-        setViolationCount(data.violationCount || 0);
-        setMaxViolations(data.maxCheatViolations || 3);
+        setViolationCount((data.violationCount as number) || 0);
+        setMaxViolations((data.maxCheatViolations as number) || 3);
       }
     } catch {
       // Abaikan kendala jaringan sementara pada heartbeat
@@ -262,33 +423,35 @@ export default function CbtPortalExam() {
   };
 
   // Simpan Jawaban ke Server (Autosave)
-  const saveCurrentAnswerToServer = async (qId: number) => {
+  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
     const attId = attemptId();
     const currAns = answersMap()[qId];
-    if (!attId || !currAns) return;
+    if (!attId) return;
+
+    const answerText = customText !== undefined ? customText : currAns?.answerText;
 
     try {
-      await fetch('/cbt/portal/session/answer', {
+      await fetch(`${API_URL}/cbt/portal/session/answer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           attemptId: attId,
           questionId: qId,
-          selectedOptionIds: currAns.selectedOptionIds,
-          answerText: currAns.answerText,
-          isDoubtful: currAns.isDoubtful,
+          selectedOptionIds: currAns?.selectedOptionIds || [],
+          answerText: answerText || '',
+          isDoubtful: currAns?.isDoubtful || false,
         }),
       });
 
       setAnswersMap((prev) => ({
         ...prev,
-        [qId]: { ...prev[qId], isSaved: true },
+        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: true },
       }));
     } catch {
       // Tandai belum tersimpan
       setAnswersMap((prev) => ({
         ...prev,
-        [qId]: { ...prev[qId], isSaved: false },
+        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: false },
       }));
     }
   };
@@ -387,21 +550,31 @@ export default function CbtPortalExam() {
     setShowFinishModal(false);
 
     try {
-      const res = await fetch('/cbt/portal/session/finish', {
+      const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ attemptId: attId }),
       });
 
-      const data = await res.json();
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal mengirimkan ujian.');
+        throw new Error(
+          (data?.error as string) ||
+            (data?.message as string) ||
+            `Gagal mengirimkan ujian (${res.status} ${res.statusText}).`,
+        );
       }
 
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
       setIsFinished(true);
-      setFinishResult(data);
+      setFinishResult(data as unknown as CbtFinishResult);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Terjadi kendala saat mengumpulkan ujian.');
     } finally {
@@ -485,15 +658,49 @@ export default function CbtPortalExam() {
               </ul>
             </div>
 
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              class="w-full py-4 rounded-full font-bold text-body"
-              onClick={handleStartExam}
-            >
-              Mulai Pengerjaan Ujian Sekarang
-            </Button>
+            <Show when={startError()}>
+              <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900 text-caption mb-5 space-y-2">
+                <div class="flex items-start gap-2.5">
+                  <span class="text-base">⚠️</span>
+                  <div>
+                    <p class="font-bold text-body">Pemberitahuan Sistem Ujian</p>
+                    <p class="mt-0.5">{startError()}</p>
+                  </div>
+                </div>
+                <div class="pt-2 border-t border-rose-200 dark:border-rose-900/60 flex items-center justify-between flex-wrap gap-2">
+                  <span class="text-[11px] text-rose-600 dark:text-rose-400">
+                    Perlu mengulang atau membuka kembali akses?
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-caption transition active:scale-95 shadow-sm"
+                    onClick={() => setShowReopenModal(true)}
+                  >
+                    🔓 Buka Kembali Akses Ujian
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <div class="flex flex-col gap-3">
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                class="w-full py-4 rounded-full font-bold text-body"
+                onClick={handleStartExam}
+              >
+                Mulai Pengerjaan Ujian Sekarang
+              </Button>
+
+              <button
+                type="button"
+                class="text-caption font-semibold text-action hover:underline py-1 text-center"
+                onClick={() => setShowReopenModal(true)}
+              >
+                🔓 Buka Kembali / Reset Sesi (Khusus Pengawas / Admin)
+              </button>
+            </div>
           </div>
         </div>
       </Show>
@@ -512,9 +719,28 @@ export default function CbtPortalExam() {
               Terima kasih telah mengikuti ujian ini. Seluruh respon jawaban Anda telah tersimpan secara aman di sistem.
             </p>
 
-            <Show when={finishResult()?.showResultImmediate}>
-              <div class="p-4 rounded-2xl bg-action/5 border border-action/20 mb-6 space-y-2">
-                <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">Nilai Akhir Anda:</p>
+            <Show
+              when={finishResult()?.showResultImmediate}
+              fallback={
+                <div class="p-5 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 mb-6 text-caption text-secondary-600 dark:text-secondary-300 space-y-2">
+                  <div class="font-bold text-secondary-900 dark:text-secondary-100 text-body flex items-center justify-center gap-1.5">
+                    <span>📊</span>
+                    <span>Hasil Ujian Disembunyikan</span>
+                  </div>
+                  <p class="text-caption text-secondary-500 leading-relaxed">
+                    Sesuai kebijakan pengawas dan panitia ujian, perolehan nilai tidak ditampilkan secara langsung.
+                    Nilai resmi akan diumumkan setelah seluruh sesi dan proses penilaian selesai.
+                  </p>
+                  <p class="text-[11px] text-secondary-400 italic">
+                    Seluruh berkas jawaban dan naskah esai Anda telah tersimpan secara permanen.
+                  </p>
+                </div>
+              }
+            >
+              <div class="p-5 rounded-2xl bg-action/5 border border-action/20 mb-4 space-y-2">
+                <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">
+                  Nilai Akhir Sementara:
+                </p>
                 <p class="text-title-1 font-bold text-action">{finishResult()?.finalScore}</p>
                 <span
                   class={`inline-block px-3 py-1 rounded-full text-caption font-semibold ${
@@ -525,6 +751,26 @@ export default function CbtPortalExam() {
                 >
                   {finishResult()?.isPassed ? 'MEMENUHI AMBANG BATAS' : 'BELUM MEMENUHI AMBANG BATAS'}
                 </span>
+                <p class="text-[11px] text-secondary-400">
+                  Ambang Batas (Passing Grade):{' '}
+                  <span class="font-semibold text-secondary-700 dark:text-secondary-300">
+                    {finishResult()?.passingGrade ?? 60} Poin
+                  </span>
+                </p>
+              </div>
+
+              {/* Catatan / Pernyataan Profesional */}
+              <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 mb-6 text-left">
+                <div class="flex items-start gap-2.5">
+                  <span class="text-amber-600 dark:text-amber-400 text-base leading-none mt-0.5">ℹ️</span>
+                  <div class="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    <strong class="font-semibold block mb-0.5 text-amber-900 dark:text-amber-200">
+                      Pernyataan Resmi Nilai:
+                    </strong>
+                    {finishResult()?.disclaimer ||
+                      'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'}
+                  </div>
+                </div>
               </div>
             </Show>
 
@@ -562,8 +808,65 @@ export default function CbtPortalExam() {
             <p class="text-caption text-secondary-500 mb-6">
               Silakan panggil Pengawas Ruang ujian untuk melakukan verifikasi dan membuka kembali akses pengerjaan Anda.
             </p>
-            <Button type="button" variant="secondary" class="w-full rounded-full" onClick={() => sendHeartbeat()}>
-              Periksa Status Buka Kunci
+            <Button
+              type="button"
+              variant="secondary"
+              class="w-full rounded-full"
+              disabled={isCheckingLock()}
+              onClick={checkLockOrResume}
+            >
+              {isCheckingLock() ? 'Memeriksa Izin Pengawas...' : 'Periksa Izin Pengawas / Cek Status Kunci'}
+            </Button>
+            <button
+              type="button"
+              class="mt-3 text-caption font-semibold text-rose-600 dark:text-rose-400 hover:underline block mx-auto"
+              onClick={() => setShowReopenModal(true)}
+            >
+              🔓 Buka Kunci dengan Token Pengawas / Admin
+            </button>
+          </div>
+        </div>
+      </Show>
+
+      {/* Modal Peringatan Pelanggaran Real-Time */}
+      <Show when={cheatWarning() && !isLocked() && !isFinished()}>
+        <div class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border-2 border-amber-500 shadow-2xl">
+            <div class="w-14 h-14 rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400 mx-auto flex items-center justify-center mb-3">
+              <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                />
+              </svg>
+            </div>
+            <h3 class="text-headline font-bold text-amber-600 dark:text-amber-400 mb-1">
+              Peringatan Integritas Ujian!
+            </h3>
+            <p class="text-caption text-secondary-600 dark:text-secondary-300 mb-4">{cheatWarning()?.keterangan}</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 mb-5 text-caption text-left">
+              <span class="font-bold text-amber-800 dark:text-amber-300 block">
+                Pelanggaran ke-{cheatWarning()?.count} dari batas maksimal {cheatWarning()?.max}.
+              </span>
+              <p class="text-secondary-500 dark:text-secondary-400 mt-1">
+                Jika Anda kembali melakukan pelanggaran hingga batas maksimal, layar akan TERKUNCI permanen dan hanya
+                dapat dibuka oleh Pengawas Ruang.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              class="w-full rounded-full bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              onClick={async () => {
+                setCheatWarning(null);
+                if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+                  await document.documentElement.requestFullscreen().catch(() => {});
+                }
+              }}
+            >
+              Saya Mengerti dan Kembali ke Ujian
             </Button>
           </div>
         </div>
@@ -692,16 +995,31 @@ export default function CbtPortalExam() {
                   </Show>
 
                   {/* Input Isian Singkat / Esai */}
-                  <Show when={['SHORT_ANSWER', 'ESSAY'].includes(q().tipeSoal)}>
+                  <Show when={q().tipeSoal === 'ESSAY'} keyed>
+                    <div class="mb-8">
+                      <CbtEssayEditor
+                        attemptId={attemptId() || 0}
+                        questionId={q().id}
+                        value={currentAnswer()?.answerText || ''}
+                        disabled={isFinished() || isLocked()}
+                        onSaveToServer={async (text) => {
+                          await saveCurrentAnswerToServer(q().id, text);
+                        }}
+                      />
+                    </div>
+                  </Show>
+
+                  <Show when={q().tipeSoal === 'SHORT_ANSWER'}>
                     <div class="mb-8">
                       <label class="block text-caption font-semibold text-secondary-600 dark:text-secondary-400 mb-2">
-                        Tulis Jawaban Anda:
+                        Tulis Jawaban Singkat Anda:
                       </label>
-                      <textarea
-                        rows={q().tipeSoal === 'ESSAY' ? 8 : 2}
+                      <input
+                        type="text"
                         value={currentAnswer()?.answerText || ''}
                         onInput={(e) => handleInputText(e.currentTarget.value)}
-                        placeholder="Ketik jawaban di sini..."
+                        placeholder="Ketik jawaban singkat di sini..."
+                        disabled={isFinished() || isLocked()}
                         class="w-full p-4 rounded-2xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-body focus:outline-none focus:ring-2 focus:ring-action/30 focus:border-action"
                       />
                     </div>
@@ -753,27 +1071,29 @@ export default function CbtPortalExam() {
             <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
               <For each={questions()}>
                 {(q, idx) => {
-                  const ans = () => answersMap()[q.id];
-                  const isAnswered = () =>
-                    ans() && (ans()!.selectedOptionIds.length > 0 || ans()!.answerText.trim().length > 0);
-                  const isDoubtful = () => ans()?.isDoubtful || false;
-                  const isCurrent = () => idx() === currentIndex();
+                  const getBtnClass = () => {
+                    const ans = answersMap()[q.id];
+                    const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
+                    const isDoubtful = ans?.isDoubtful;
+                    const isCurrent = idx() === currentIndex();
 
-                  let btnBg = 'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300';
-                  if (isDoubtful()) {
-                    btnBg = 'bg-amber-400 text-amber-950 font-bold';
-                  } else if (isAnswered()) {
-                    btnBg = 'bg-action text-white font-bold';
-                  }
+                    let bg =
+                      'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
+                    if (isDoubtful) {
+                      bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
+                    } else if (isAnswered) {
+                      bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
+                    }
+
+                    const ring = isCurrent
+                      ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
+                      : 'border border-secondary-200 dark:border-secondary-700';
+
+                    return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
+                  };
 
                   return (
-                    <button
-                      type="button"
-                      onClick={() => setCurrentIndex(idx())}
-                      class={`h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition active:scale-95 ${btnBg} ${
-                        isCurrent() ? 'ring-2 ring-secondary-900 dark:ring-white ring-offset-2' : ''
-                      }`}
-                    >
+                    <button type="button" onClick={() => setCurrentIndex(idx())} class={getBtnClass()}>
                       {idx() + 1}
                     </button>
                   );
@@ -784,16 +1104,20 @@ export default function CbtPortalExam() {
             {/* Legend */}
             <div class="space-y-2 text-caption text-secondary-600 dark:text-secondary-400 border-t border-secondary-200 dark:border-secondary-800 pt-4 mt-auto">
               <div class="flex items-center gap-2">
-                <span class="w-3.5 h-3.5 rounded bg-action" />
+                <span class="w-3.5 h-3.5 rounded bg-emerald-600 dark:bg-emerald-500 shadow-sm" />
                 <span>Sudah dijawab ({countAnswered()})</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="w-3.5 h-3.5 rounded bg-amber-400" />
+                <span class="w-3.5 h-3.5 rounded bg-amber-400 dark:bg-amber-500 shadow-sm" />
                 <span>Ragu-ragu ({countDoubtful()})</span>
               </div>
               <div class="flex items-center gap-2">
                 <span class="w-3.5 h-3.5 rounded bg-secondary-200 dark:bg-secondary-700" />
                 <span>Belum dijawab ({questions().length - countAnswered()})</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded border-2 border-action bg-white dark:bg-secondary-800" />
+                <span>Sedang aktif / dipilih</span>
               </div>
             </div>
           </div>
@@ -842,6 +1166,69 @@ export default function CbtPortalExam() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal Buka Kembali Akses Ujian (Izin Pengawas / Admin) */}
+      <Modal show={showReopenModal()} onClose={() => setShowReopenModal(false)} title="🔓 Buka Kembali Akses Ujian">
+        <form onSubmit={handleReopenExam} class="space-y-4">
+          <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption">
+            <p class="font-bold">Otorisasi Pengawas / Admin SIMAK:</p>
+            <p class="mt-0.5 text-[11px]">
+              Tindakan ini akan mereset status ujian peserta yang terkunci (LOCKED) atau telah selesai
+              (SUBMITTED/GRADED) agar peserta dapat memulai kembali pengerjaan dari awal. Jika Anda sedang login sebagai
+              Admin SIMAK, Anda dapat langsung mengklik tombol konfirmasi.
+            </p>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-caption text-secondary-700 dark:text-secondary-300 mb-1">
+              Token Ruang Ujian:
+            </label>
+            <input
+              type="text"
+              value={reopenToken()}
+              onInput={(e) => setReopenToken(e.currentTarget.value)}
+              placeholder="Contoh: 123456 (Diberikan oleh pengawas)"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-mono uppercase tracking-wider text-caption"
+            />
+            <p class="text-[11px] text-secondary-500 mt-1">
+              *Peserta ujian di lab dapat meminta pengawas untuk menginput token ruang atau akun pengawas.
+            </p>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-caption text-secondary-700 dark:text-secondary-300 mb-1">
+              Alasan Pembukaan Sesi (Opsional):
+            </label>
+            <input
+              type="text"
+              value={reopenReason()}
+              onInput={(e) => setReopenReason(e.currentTarget.value)}
+              placeholder="Contoh: Kendala jaringan / izin reset oleh pengawas"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action text-caption"
+            />
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+            <Button
+              type="button"
+              variant="secondary"
+              class="rounded-full text-caption"
+              onClick={() => setShowReopenModal(false)}
+              disabled={isReopening()}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              class="rounded-full text-caption font-semibold"
+              disabled={isReopening()}
+            >
+              {isReopening() ? 'Membuka Akses...' : 'Konfirmasi & Buka Akses'}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

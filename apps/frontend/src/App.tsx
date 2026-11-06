@@ -119,6 +119,10 @@ const TugasAkhirBeritaAcaraCetak = lazy(() => import('./routes/TugasAkhirBeritaA
 const TugasAkhirPengesahanCetak = lazy(() => import('./routes/TugasAkhirPengesahanCetak'));
 const CbtPortalLogin = lazy(() => import('./routes/cbt/CbtPortalLogin'));
 const CbtPortalExam = lazy(() => import('./routes/cbt/CbtPortalExam'));
+const CbtLiveProctor = lazy(() => import('./routes/cbt/CbtLiveProctor'));
+const CbtGradingView = lazy(() => import('./routes/cbt/CbtGradingView'));
+const CbtManagement = lazy(() => import('./routes/cbt/CbtManagement'));
+const CbtStudentDashboard = lazy(() => import('./routes/cbt/CbtStudentDashboard'));
 
 import { isCbtDomain } from './utils/host';
 
@@ -240,6 +244,38 @@ function AppContent() {
           <Route path="/cbt" component={CbtPortalLogin} />
           <Route path="/cbt/login" component={CbtPortalLogin} />
           <Route path="/cbt/exam" component={CbtPortalExam} />
+          <Route
+            path="/cbt/manage"
+            element={
+              <ProtectedRoute>
+                <CbtManagement />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/proctor/:scheduleId"
+            element={
+              <ProtectedRoute>
+                <CbtLiveProctor />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/grading/:scheduleId"
+            element={
+              <ProtectedRoute>
+                <CbtGradingView />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/mahasiswa"
+            element={
+              <ProtectedRoute>
+                <CbtStudentDashboard />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Protected Routes */}
           <Route

@@ -1,0 +1,199 @@
+import { t } from 'elysia';
+
+export const cbtUnlockParticipantSchema = t.Object({
+  attemptId: t.Numeric(),
+  reason: t.Optional(t.String()),
+});
+
+export const cbtAddExtraTimeSchema = t.Object({
+  attemptId: t.Optional(t.Numeric()),
+  extraMinutes: t.Integer({ minimum: 1, maximum: 180 }),
+  reason: t.Optional(t.String()),
+});
+
+export const cbtForceSubmitSchema = t.Object({
+  attemptId: t.Optional(t.Numeric()),
+  reason: t.Optional(t.String()),
+});
+
+export const cbtPauseExamSchema = t.Object({
+  attemptId: t.Optional(t.Numeric()),
+  reason: t.Optional(t.String()),
+  freezeTimer: t.Optional(t.Boolean()),
+});
+
+export const cbtResumeExamSchema = t.Object({
+  attemptId: t.Optional(t.Numeric()),
+  reason: t.Optional(t.String()),
+});
+
+export const cbtRegenerateTokenSchema = t.Object({
+  customToken: t.Optional(t.String()),
+});
+
+export const cbtAddParticipantSchema = t.Object({
+  nomorPeserta: t.String({ minLength: 1 }),
+  namaLengkap: t.String({ minLength: 1 }),
+  participantType: t.Optional(t.Union([t.Literal('MAHASISWA'), t.Literal('PMB'), t.Literal('EXTERNAL')])),
+  email: t.Optional(t.String()),
+  instansiAtauProdi: t.Optional(t.String()),
+  mahasiswaId: t.Optional(t.Numeric()),
+});
+
+export const cbtBulkAddParticipantsSchema = t.Object({
+  sourceType: t.Optional(t.Union([t.Literal('MANUAL_LIST'), t.Literal('KELAS_KULIAH'), t.Literal('RAW_TEXT')])),
+  kelasKuliahId: t.Optional(t.Numeric()),
+  rawText: t.Optional(t.String()),
+  participants: t.Optional(
+    t.Array(
+      t.Object({
+        nomorPeserta: t.String(),
+        namaLengkap: t.Optional(t.String()),
+        email: t.Optional(t.String()),
+        instansiAtauProdi: t.Optional(t.String()),
+        participantType: t.Optional(t.Union([t.Literal('MAHASISWA'), t.Literal('PMB'), t.Literal('EXTERNAL')])),
+      }),
+    ),
+  ),
+});
+
+export const cbtResetAttemptSchema = t.Object({
+  attemptId: t.Numeric(),
+  reason: t.String({ minLength: 3 }),
+});
+
+export const cbtGradeEssaySchema = t.Object({
+  attemptAnswerId: t.Numeric(),
+  score: t.Numeric({ minimum: 0 }),
+  feedback: t.Optional(t.String()),
+});
+
+export const cbtBatchGradeEssaySchema = t.Object({
+  scheduleId: t.Numeric(),
+  grades: t.Array(
+    t.Object({
+      attemptAnswerId: t.Numeric(),
+      score: t.Numeric({ minimum: 0 }),
+      feedback: t.Optional(t.String()),
+    }),
+  ),
+});
+
+export const cbtSyncScoreSchema = t.Object({
+  targetType: t.Optional(t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('AUTO')])),
+  kelasKuliahId: t.Optional(t.Numeric()),
+  komponenNilaiId: t.Optional(t.Numeric()),
+  subKomponenNilaiId: t.Optional(t.Numeric()),
+  selectionComponentId: t.Optional(t.Numeric()),
+  createNewComponent: t.Optional(t.Boolean()),
+  newComponentName: t.Optional(t.String()),
+  createNewSubComponent: t.Optional(t.Boolean()),
+  newSubComponentName: t.Optional(t.String()),
+});
+
+export const cbtUpdateScheduleSettingsSchema = t.Object({
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  waktuMulai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.String()),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  batasGabungMenit: t.Optional(t.Numeric({ minimum: 0, maximum: 180 })),
+});
+
+export const cbtCreateExamSchema = t.Object({
+  kodeUjian: t.String({ minLength: 2, maxLength: 50 }),
+  judul: t.String({ minLength: 3, maxLength: 255 }),
+  deskripsi: t.Optional(t.String()),
+  contextType: t.Optional(
+    t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('PELATIHAN'), t.Literal('REKRUTMEN')]),
+  ),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  shuffleQuestions: t.Optional(t.Boolean()),
+  shuffleOptions: t.Optional(t.Boolean()),
+  maxCheatViolations: t.Optional(t.Numeric({ minimum: 1, maximum: 20 })),
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+  mataKuliahId: t.Optional(t.Numeric()),
+  programStudiId: t.Optional(t.Numeric()),
+});
+
+export const cbtUpdateExamSchema = t.Object({
+  judul: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+  deskripsi: t.Optional(t.String()),
+  contextType: t.Optional(
+    t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('PELATIHAN'), t.Literal('REKRUTMEN')]),
+  ),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  shuffleQuestions: t.Optional(t.Boolean()),
+  shuffleOptions: t.Optional(t.Boolean()),
+  maxCheatViolations: t.Optional(t.Numeric({ minimum: 1, maximum: 20 })),
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+  mataKuliahId: t.Optional(t.Numeric()),
+  programStudiId: t.Optional(t.Numeric()),
+});
+
+export const cbtUpsertQuestionSchema = t.Object({
+  tipeSoal: t.Union([
+    t.Literal('SINGLE_CHOICE'),
+    t.Literal('WEIGHTED_CHOICE'),
+    t.Literal('MULTIPLE_CHOICE'),
+    t.Literal('TRUE_FALSE'),
+    t.Literal('SHORT_ANSWER'),
+    t.Literal('ESSAY'),
+  ]),
+  tingkatKesulitan: t.Optional(t.Union([t.Literal('MUDAH'), t.Literal('SEDANG'), t.Literal('SULIT')])),
+  pertanyaanMarkdown: t.String({ minLength: 1 }),
+  bobot: t.Optional(t.Numeric({ minimum: 0.1, maximum: 100 })),
+  kunciIsianSingkat: t.Optional(t.Array(t.String())),
+  pedomanPenskoranMarkdown: t.Optional(t.String()),
+  opsi: t.Optional(
+    t.Array(
+      t.Object({
+        label: t.String({ maxLength: 10 }),
+        teksMarkdown: t.String(),
+        isCorrect: t.Boolean(),
+        scoreWeight: t.Optional(t.Numeric()),
+      }),
+    ),
+  ),
+});
+
+export const cbtCreateScheduleSchema = t.Object({
+  examId: t.Numeric(),
+  namaSesi: t.String({ minLength: 3, maxLength: 255 }),
+  ruangan: t.Optional(t.String()),
+  waktuMulai: t.String(),
+  waktuSelesai: t.Optional(t.String()),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI')])),
+  tokenRuang: t.Optional(t.String()),
+  statusSesi: t.Optional(
+    t.Union([t.Literal('TERJADWAL'), t.Literal('BERLANGSUNG'), t.Literal('SELESAI'), t.Literal('DITUTUP')]),
+  ),
+  kelasKuliahId: t.Optional(t.Numeric()),
+  komponenNilaiId: t.Optional(t.Numeric()),
+  subKomponenNilaiId: t.Optional(t.Numeric()),
+  autoEnrollClass: t.Optional(t.Boolean()),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+});
+
+export const cbtUpdateScheduleSchema = t.Object({
+  examId: t.Optional(t.Numeric()),
+  namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+  ruangan: t.Optional(t.String()),
+  waktuMulai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.String()),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI')])),
+  tokenRuang: t.Optional(t.String()),
+  statusSesi: t.Optional(
+    t.Union([t.Literal('TERJADWAL'), t.Literal('BERLANGSUNG'), t.Literal('SELESAI'), t.Literal('DITUTUP')]),
+  ),
+  kelasKuliahId: t.Optional(t.Numeric()),
+  komponenNilaiId: t.Optional(t.Numeric()),
+  subKomponenNilaiId: t.Optional(t.Numeric()),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+});

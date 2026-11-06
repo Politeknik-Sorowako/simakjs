@@ -1,4 +1,4 @@
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
   cbtAttempts,
@@ -133,7 +133,19 @@ export class CbtExamPortalService {
       if (candidates.length > 0) {
         authenticatedParticipant = candidates[0];
       } else {
-        throw new Error('Akun Google / SIMAK Anda tidak terdaftar pada sesi ujian dengan token ruangan ini.');
+        const [sched] = await cbtDb
+          .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+          .from(cbtSchedules)
+          .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
+          .limit(1);
+
+        if (!sched) {
+          throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+        }
+
+        throw new Error(
+          `Akun Google / SIMAK Anda (${simakUser.nama || simakUser.email}) tidak terdaftar sebagai peserta pada sesi ujian "${sched.namaSesi}".`,
+        );
       }
     }
 
@@ -163,32 +175,52 @@ export class CbtExamPortalService {
           isSimakPassMatch = false;
         }
 
-        if (isSimakPassMatch) {
-          // Password SIMAK valid! Cari peserta CBT yang cocok dengan jadwal token ruang ini
-          const candidates = await cbtDb
-            .select({
-              participant: cbtParticipants,
-              schedule: cbtSchedules,
-              exam: cbtExams,
-            })
-            .from(cbtParticipants)
-            .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
-            .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-            .where(
-              and(
-                sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
-                or(
-                  eq(cbtParticipants.userId, candidateUser.id),
-                  eq(cbtParticipants.email, candidateUser.email),
-                  eq(cbtParticipants.nomorPeserta, effIdentifier),
-                ),
+        if (!isSimakPassMatch) {
+          throw new Error('Password akun SIMAK tidak sesuai.');
+        }
+
+        // Ambil kemungkinan identifier peserta (email atau NIM)
+        const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.email, candidateUser.email)).limit(1);
+        const possibleIds = [candidateUser.email, effIdentifier, mhs?.nim].filter(Boolean) as string[];
+
+        // Cari peserta CBT yang cocok dengan jadwal token ruang ini
+        const candidates = await cbtDb
+          .select({
+            participant: cbtParticipants,
+            schedule: cbtSchedules,
+            exam: cbtExams,
+          })
+          .from(cbtParticipants)
+          .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
+          .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+          .where(
+            and(
+              sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
+              or(
+                eq(cbtParticipants.userId, candidateUser.id),
+                eq(cbtParticipants.email, candidateUser.email),
+                inArray(cbtParticipants.nomorPeserta, possibleIds),
               ),
-            )
+            ),
+          )
+          .limit(1);
+
+        if (candidates.length > 0) {
+          authenticatedParticipant = candidates[0];
+        } else {
+          const [sched] = await cbtDb
+            .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+            .from(cbtSchedules)
+            .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
             .limit(1);
 
-          if (candidates.length > 0) {
-            authenticatedParticipant = candidates[0];
+          if (!sched) {
+            throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
           }
+
+          throw new Error(
+            `Akun SIMAK (${candidateUser.nama || candidateUser.email}) tidak terdaftar sebagai peserta pada sesi ujian "${sched.namaSesi}" (Token: ${cleanTokenRuang}).`,
+          );
         }
       }
     }
@@ -204,11 +236,28 @@ export class CbtExamPortalService {
         .from(cbtParticipants)
         .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
         .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-        .where(eq(cbtParticipants.nomorPeserta, effIdentifier))
+        .where(
+          and(
+            sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
+            eq(cbtParticipants.nomorPeserta, effIdentifier),
+          ),
+        )
         .limit(1);
 
       if (!guestParticipant) {
-        throw new Error('Nomor peserta atau akun tidak terdaftar pada sesi ujian manapun.');
+        const [sched] = await cbtDb
+          .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+          .from(cbtSchedules)
+          .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
+          .limit(1);
+
+        if (!sched) {
+          throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+        }
+
+        throw new Error(
+          `Nomor peserta atau akun "${effIdentifier}" tidak terdaftar pada sesi ujian "${sched.namaSesi}" (Token: ${cleanTokenRuang}).`,
+        );
       }
 
       // Validasi Token Ruangan (case-insensitive)
@@ -250,6 +299,46 @@ export class CbtExamPortalService {
     // Validasi Status Sesi
     if (s.statusSesi === 'DITUTUP' || s.statusSesi === 'SELESAI') {
       throw new Error('Sesi ujian ini telah selesai atau ditutup oleh panitia.');
+    }
+
+    const nowTime = new Date();
+    // Validasi Batas Waktu Mulai & Berakhir Sesi (Berikan buffer toleransi 10 menit sebelum jam mulai)
+    if (s.waktuMulai && nowTime.getTime() < s.waktuMulai.getTime() - 10 * 60 * 1000 && s.statusSesi !== 'BERLANGSUNG') {
+      const formattedStart = s.waktuMulai.toLocaleString('id-ID', {
+        timeZone: 'Asia/Makassar',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      throw new Error(`Sesi ujian belum dibuka. Jadwal mulai: ${formattedStart} WITA.`);
+    }
+
+    if (s.waktuSelesai && nowTime.getTime() > s.waktuSelesai.getTime()) {
+      const formattedEnd = s.waktuSelesai.toLocaleString('id-ID', {
+        timeZone: 'Asia/Makassar',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      throw new Error(`Sesi ujian telah berakhir pada ${formattedEnd} WITA.`);
+    }
+
+    // Validasi Batas Toleransi Keterlambatan Bergabung (Late Join Limit)
+    if (s.catatanPengawas) {
+      try {
+        const parsedNote = JSON.parse(s.catatanPengawas);
+        const lateLimit = Number(parsedNote?.batasGabungMenit);
+        if (lateLimit && lateLimit > 0 && s.waktuMulai) {
+          const maxJoinTime = new Date(s.waktuMulai.getTime() + lateLimit * 60 * 1000);
+          if (nowTime.getTime() > maxJoinTime.getTime()) {
+            throw new Error(
+              `Batas waktu bergabung untuk sesi ini telah berakhir (toleransi keterlambatan maksimal ${lateLimit} menit). Silakan hubungi pengawas ruang.`,
+            );
+          }
+        }
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message.includes('Batas waktu bergabung')) {
+          throw err;
+        }
+      }
     }
 
     // Validasi Eligibilitas Peserta
@@ -388,6 +477,12 @@ export class CbtExamPortalService {
       }
       if (attempt.status === 'DISQUALIFIED') {
         throw new Error('Status ujian Anda telah didiskualifikasi oleh pengawas.');
+      }
+      if (attempt.status === 'LOCKED') {
+        throw new Error(
+          attempt.lockReason ||
+            'Sesi ujian Anda sedang TERKUNCI karena pelanggaran integritas ujian. Harap hubungi Pengawas Ruang / Admin untuk membuka kunci.',
+        );
       }
 
       // Update session token & heartbeat
@@ -659,11 +754,30 @@ export class CbtExamPortalService {
     const { attempt, exam } = row;
 
     if (attempt.status === 'SUBMITTED' || attempt.status === 'GRADED') {
+      const questionIds = (attempt.questionOrderJson as number[]) || [];
+      const questions =
+        questionIds.length > 0
+          ? await cbtDb
+              .select({ id: cbtQuestions.id, tipeSoal: cbtQuestions.tipeSoal })
+              .from(cbtQuestions)
+              .where(inArray(cbtQuestions.id, questionIds))
+          : [];
+      const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
+      const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
+      const finalScore = Number.parseFloat(attempt.finalScore);
+
       return {
         success: true,
         alreadySubmitted: true,
-        finalScore: Number.parseFloat(attempt.finalScore),
+        finalScore,
+        passingGrade,
         isPassed: attempt.isPassed,
+        hasEssayQuestions,
+        resultVisibility: exam.resultVisibility,
+        showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+        disclaimer: hasEssayQuestions
+          ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+          : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
       };
     }
 
@@ -746,6 +860,7 @@ export class CbtExamPortalService {
     const finalScore = objectiveScore;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
     const isPassed = finalScore >= passingGrade;
+    const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
 
     // Kunci attempt menjadi SUBMITTED
     await cbtDb
@@ -765,9 +880,105 @@ export class CbtExamPortalService {
       submittedAt: now.toISOString(),
       objectiveScore,
       finalScore,
+      passingGrade,
       isPassed,
+      hasEssayQuestions,
       resultVisibility: exam.resultVisibility,
       showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+      disclaimer: hasEssayQuestions
+        ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+        : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
+    };
+  }
+
+  /**
+   * Membuka kembali akses ujian bagi peserta (reset attempt) dengan otorisasi pengawas / admin.
+   * Dapat dipanggil langsung dari portal ujian jika peserta terkunci atau telah submit
+   * dengan otorisasi akun Admin SIMAK atau input Token Ruang Ujian.
+   */
+  static async reopenAttempt({
+    scheduleId,
+    participantId,
+    nomorPeserta,
+    roomToken,
+    currentUser,
+    reason,
+  }: {
+    scheduleId: number;
+    participantId?: number;
+    nomorPeserta?: string;
+    roomToken?: string;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+    currentUser?: any;
+    reason?: string;
+  }) {
+    // 1. Cek jadwal sesi ujian
+    const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
+
+    if (!schedule) {
+      throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    }
+
+    // 2. Validasi otorisasi:
+    // Pengguna yang sedang login di SIMAK (admin/dosen/kaprodi/kemahasiswaan) ATAU token ruang yang valid
+    const allowedRoles = ['admin', 'super_admin', 'dosen', 'kaprodi', 'kemahasiswaan'];
+    const isAdminUser =
+      currentUser &&
+      (allowedRoles.includes(currentUser.role) ||
+        (Array.isArray(currentUser.roles) && currentUser.roles.some((r: string) => allowedRoles.includes(r))));
+
+    const isTokenValid =
+      roomToken && schedule.tokenRuang && schedule.tokenRuang.trim().toUpperCase() === roomToken.trim().toUpperCase();
+
+    if (!isAdminUser && !isTokenValid) {
+      throw new Error('Otorisasi gagal: Token Ruang Ujian salah atau Anda tidak memiliki hak akses Pengawas/Admin.');
+    }
+
+    // Tentukan participantId jika nomorPeserta diberikan
+    let targetParticipantId = participantId;
+    if (!targetParticipantId && nomorPeserta) {
+      const [p] = await cbtDb
+        .select()
+        .from(cbtParticipants)
+        .where(
+          and(
+            eq(cbtParticipants.scheduleId, scheduleId),
+            or(eq(cbtParticipants.nomorPeserta, nomorPeserta), eq(cbtParticipants.email, nomorPeserta)),
+          ),
+        )
+        .limit(1);
+
+      if (!p) {
+        throw new Error(`Peserta dengan nomor/email "${nomorPeserta}" tidak ditemukan pada jadwal ini.`);
+      }
+      targetParticipantId = p.id;
+    }
+
+    if (!targetParticipantId) {
+      throw new Error('ID atau Nomor Peserta wajib disertakan.');
+    }
+
+    // 3. Cari attempt peserta pada jadwal ini
+    const [attempt] = await cbtDb
+      .select()
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, scheduleId), eq(cbtAttempts.participantId, targetParticipantId)))
+      .orderBy(desc(cbtAttempts.id))
+      .limit(1);
+
+    if (attempt) {
+      await cbtDb.delete(cbtAttemptAnswers).where(eq(cbtAttemptAnswers.attemptId, attempt.id));
+      await cbtDb.delete(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.id));
+      await cbtDb.delete(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    }
+
+    const authorizedBy = isAdminUser
+      ? currentUser?.nama || currentUser?.email || 'Admin SIMAK'
+      : `Pengawas Ruang (${schedule.ruangan || 'Ruang CBT'})`;
+
+    return {
+      success: true,
+      message: `Akses ujian berhasil dibuka kembali oleh ${authorizedBy}. ${reason ? `(Catatan: ${reason})` : ''}`,
     };
   }
 }

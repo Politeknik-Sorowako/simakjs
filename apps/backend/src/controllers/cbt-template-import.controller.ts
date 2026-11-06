@@ -1,5 +1,12 @@
 import { eq } from 'drizzle-orm';
-import { cbtQuestionBanks, cbtQuestionOptions, cbtQuestions, cbtQuestionTopics } from '../models/cbt-schema';
+import {
+  cbtExamQuestions,
+  cbtExams,
+  cbtQuestionBanks,
+  cbtQuestionOptions,
+  cbtQuestions,
+  cbtQuestionTopics,
+} from '../models/cbt-schema';
 import { CbtTemplateImportService, type ParsedQuestionItem } from '../services/cbt-template-import.service';
 import { cbtDb } from '../utils/cbt-db';
 import type { AuthContext } from '../utils/types';
@@ -161,6 +168,17 @@ export class CbtTemplateImportController {
               urutan: idx + 1,
             }));
             await tx.insert(cbtQuestionOptions).values(optionValues);
+          }
+
+          // Tautkan otomatis ke paket ujian (cbtExams) yang menggunakan bank soal ini
+          const relatedExams = await tx.select({ id: cbtExams.id }).from(cbtExams).where(eq(cbtExams.bankId, bankId));
+          for (const ex of relatedExams) {
+            await tx.insert(cbtExamQuestions).values({
+              examId: ex.id,
+              questionId: insertedQ.id,
+              urutan: savedCount + 1,
+              bobot: q.bobot.toString(),
+            });
           }
 
           savedCount++;

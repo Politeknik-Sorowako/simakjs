@@ -1388,11 +1388,25 @@ export default function BapPresensi() {
 
               {/* Right Attendance Table */}
               <div class="bg-white border border-secondary-100 rounded-2xl p-6 lg:col-span-2 flex flex-col gap-4 dark:bg-secondary-900 dark:border-secondary-800">
-                <div class="flex items-center justify-between border-b pb-4">
+                <div class="flex items-center justify-between border-b pb-4 flex-wrap gap-2">
                   <h3 class="font-bold text-secondary-800 dark:text-white">Presensi Kehadiran Mahasiswa</h3>
-                  <Button onClick={handleSaveAttendance} variant="success">
-                    Simpan Presensi
-                  </Button>
+                  <div class="flex items-center gap-2">
+                    <Show when={selectedBapId()}>
+                      <A
+                        href={`/cbt/manage?fromBap=1&kelasKuliahId=${selectedKelasId()}&pertemuanKe=${
+                          bapData()?.find((b) => b.id === selectedBapId())?.pertemuanKe || ''
+                        }&materi=${encodeURIComponent(bapData()?.find((b) => b.id === selectedBapId())?.materi || '')}`}
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-caption font-semibold bg-action/10 hover:bg-action/20 text-action transition active:scale-95 border border-action/20 shadow-sm"
+                        title="Buat sesi ujian daring CBT untuk kelas dan pertemuan BAP ini"
+                      >
+                        <span>⚡</span>
+                        <span>Buat Sesi CBT</span>
+                      </A>
+                    </Show>
+                    <Button onClick={handleSaveAttendance} variant="success">
+                      Simpan Presensi
+                    </Button>
+                  </div>
                 </div>
 
                 <div class="overflow-x-auto">

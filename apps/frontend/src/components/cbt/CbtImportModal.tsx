@@ -1,4 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
+import { API_URL } from '../../utils/api';
 import { Button } from '../ui/Button';
 import { MarkdownViewer } from '../ui/MarkdownViewer';
 import { Modal } from '../ui/Modal';
@@ -23,13 +24,15 @@ export interface ParsedQuestion {
 }
 
 interface CbtImportModalProps {
-  show: boolean;
-  bankId: number;
+  show?: boolean;
+  bankId?: number;
   onClose: () => void;
-  onSuccessSave: (count: number) => void;
+  onSuccessSave?: (count: number) => void;
+  onSuccess?: () => void;
 }
 
 export function CbtImportModal(props: CbtImportModalProps) {
+  const effectiveBankId = () => props.bankId || 1;
   const [selectedFile, setSelectedFile] = createSignal<File | null>(null);
   const [isParsing, setIsParsing] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
@@ -43,7 +46,7 @@ export function CbtImportModal(props: CbtImportModalProps) {
   } | null>(null);
 
   const handleDownloadTemplate = (format: 'docx' | 'markdown' | 'csv') => {
-    window.open(`/api/cbt/templates/${format}`, '_blank');
+    window.open(`${API_URL}/cbt/templates/${format}`, '_blank');
   };
 
   const handleFileChange = (e: Event) => {
@@ -66,12 +69,17 @@ export function CbtImportModal(props: CbtImportModalProps) {
     setErrorMsg('');
 
     try {
+      const token = localStorage.getItem('token');
       const formData = new FormData();
-      formData.append('bankId', props.bankId.toString());
+      formData.append('bankId', effectiveBankId().toString());
       formData.append('file', file);
 
-      const res = await fetch(`/api/cbt/banks/${props.bankId}/import/parse`, {
+      const res = await fetch(`${API_URL}/cbt/banks/${effectiveBankId()}/import/parse`, {
         method: 'POST',
+        credentials: 'include',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: formData,
       });
 
@@ -96,15 +104,18 @@ export function CbtImportModal(props: CbtImportModalProps) {
     setErrorMsg('');
 
     try {
+      const token = localStorage.getItem('token');
       const validQuestions = pr.questions.filter((q) => !q.errors || q.errors.length === 0);
 
-      const res = await fetch(`/api/cbt/banks/${props.bankId}/import/save`, {
+      const res = await fetch(`${API_URL}/cbt/banks/${effectiveBankId()}/import/save`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          bankId: props.bankId,
+          bankId: effectiveBankId(),
           questions: validQuestions,
         }),
       });
@@ -114,7 +125,12 @@ export function CbtImportModal(props: CbtImportModalProps) {
         throw new Error(data.error || 'Gagal menyimpan soal ke database.');
       }
 
-      props.onSuccessSave(data.savedCount || validQuestions.length);
+      if (props.onSuccessSave) {
+        props.onSuccessSave(data.savedCount || validQuestions.length);
+      }
+      if (props.onSuccess) {
+        props.onSuccess();
+      }
       props.onClose();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan butir soal.');
@@ -125,7 +141,7 @@ export function CbtImportModal(props: CbtImportModalProps) {
 
   return (
     <Modal
-      show={props.show}
+      show={props.show ?? true}
       onClose={props.onClose}
       title="Impor Soal Massal (Word, Markdown, CSV, Google Docs)"
       maxWidth="2xl"

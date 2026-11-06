@@ -1,0 +1,1072 @@
+import { A, useParams } from '@solidjs/router';
+import { createSignal, For, onMount, Show } from 'solid-js';
+import { MainLayout } from '../../components/MainLayout';
+import { Button } from '../../components/ui/Button';
+import { API_URL } from '../../utils/api';
+
+interface GradingOverviewData {
+  schedule: {
+    id: number;
+    namaSesi: string;
+    ruangan: string | null;
+    examJudul: string;
+    passingGrade: number;
+    contextType: string;
+    kelasKuliahId?: number | null;
+  };
+  statistics: {
+    totalParticipants: number;
+    submittedCount: number;
+    averageScore: number;
+    highestScore: number;
+    lowestScore: number;
+    passCount: number;
+    failCount: number;
+    passRate: number;
+  };
+  results: Array<{
+    participantId: number;
+    nomorPeserta: string;
+    namaLengkap: string;
+    tipePeserta: string;
+    email: string | null;
+    status: string;
+    attemptId: number | null;
+    objectiveScore: number | null;
+    essayScore: number | null;
+    finalScore: number | null;
+    isPassed: boolean | null;
+    pendingEssayCount: number;
+    submittedAt: string | null;
+  }>;
+}
+
+interface PendingEssayItem {
+  answerId: number;
+  attemptId: number;
+  participantName: string;
+  nomorPeserta: string;
+  questionId: number;
+  pertanyaanMarkdown: string;
+  rubrikPenskoran: string | null;
+  maxBobot: number;
+  answerText: string;
+  attachmentUrl: string | null;
+  currentScore: number;
+  graderFeedback: string | null;
+  isGraded: boolean;
+}
+
+interface SyncModalResult {
+  scheduleId: number;
+  contextType: string;
+  totalParticipants: number;
+  syncedCount: number;
+  skippedCount: number;
+  targetDetails: {
+    targetType: string;
+    komponenNama?: string;
+    kelasNama?: string;
+  };
+  logs: string[];
+}
+
+interface AcademicTargetItem {
+  id: number;
+  kelasId?: number;
+  nama: string;
+  namaKelas?: string;
+  kodeMk: string;
+  namaMk: string;
+  semester: string;
+  tahunAjaran?: string;
+  prodiNama: string;
+  components?: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+  komponenList?: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+}
+
+export default function CbtGradingView() {
+  const params = useParams();
+  const scheduleId = params.scheduleId;
+
+  const [activeTab, setActiveTab] = createSignal<'overview' | 'essays'>('overview');
+  const [data, setData] = createSignal<GradingOverviewData | null>(null);
+  const [essays, setEssays] = createSignal<PendingEssayItem[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [loadingEssays, setLoadingEssays] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const [searchQuery, setSearchQuery] = createSignal('');
+
+  // Sync Modal State
+  const [showSyncModal, setShowSyncModal] = createSignal(false);
+  const [isSyncing, setIsSyncing] = createSignal(false);
+  const [syncResult, setSyncResult] = createSignal<SyncModalResult | null>(null);
+  const [syncTargetType, setSyncTargetType] = createSignal<'AUTO' | 'AKADEMIK' | 'PMB'>('AUTO');
+  const [academicTargets, setAcademicTargets] = createSignal<AcademicTargetItem[]>([]);
+  const [loadingTargets, setLoadingTargets] = createSignal(false);
+  const [selectedKelasId, setSelectedKelasId] = createSignal<number | null>(null);
+  const [syncTier, setSyncTier] = createSignal<'MAIN' | 'SUB'>('MAIN');
+  const [selectedComponentId, setSelectedComponentId] = createSignal<number | null>(null);
+  const [selectedSubComponentId, setSelectedSubComponentId] = createSignal<number | null>(null);
+  const [academicSyncMode, setAcademicSyncMode] = createSignal<'EXISTING' | 'NEW'>('EXISTING');
+  const [newComponentName, setNewComponentName] = createSignal('');
+  const [createNewSubComponent, setCreateNewSubComponent] = createSignal(false);
+  const [newSubComponentName, setNewSubComponentName] = createSignal('');
+
+  const fetchAcademicTargets = async () => {
+    setLoadingTargets(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/academic-targets`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      const resJson = (await res.json()) as Record<string, unknown>;
+      if (res.ok && resJson.data) {
+        setAcademicTargets(resJson.data as AcademicTargetItem[]);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingTargets(false);
+    }
+  };
+
+  const openSyncModal = async () => {
+    setShowSyncModal(true);
+    setSyncResult(null);
+    await fetchAcademicTargets();
+    if (data()?.schedule.kelasKuliahId) {
+      setSelectedKelasId(data()?.schedule.kelasKuliahId || null);
+    }
+  };
+
+  // Input State Koreksi Esai
+  const [essayScores, setEssayScores] = createSignal<Record<number, number>>({});
+  const [essayFeedbacks, setEssayFeedbacks] = createSignal<Record<number, string>>({});
+  const [savingEssayId, setSavingEssayId] = createSignal<number | null>(null);
+
+  const fetchOverview = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal memuat rekap nilai.');
+
+      setData(resJson?.data as unknown as GradingOverviewData);
+      setError('');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchEssays = async () => {
+    setLoadingEssays(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal memuat lembar esai.');
+
+      const items: PendingEssayItem[] = (resJson?.data as unknown as PendingEssayItem[]) || [];
+      setEssays(items);
+
+      // Inisialisasi form values
+      const initialScores: Record<number, number> = {};
+      const initialFeedbacks: Record<number, string> = {};
+      items.forEach((item) => {
+        initialScores[item.answerId] = item.currentScore;
+        initialFeedbacks[item.answerId] = item.graderFeedback || '';
+      });
+      setEssayScores(initialScores);
+      setEssayFeedbacks(initialFeedbacks);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memuat daftar esai.');
+    } finally {
+      setLoadingEssays(false);
+    }
+  };
+
+  onMount(() => {
+    fetchOverview();
+  });
+
+  const handleTabChange = (tab: 'overview' | 'essays') => {
+    setActiveTab(tab);
+    if (tab === 'essays' && essays().length === 0) {
+      fetchEssays();
+    }
+  };
+
+  // Simpan Penilaian Esai
+  const handleSaveEssayGrade = async (answerId: number, maxBobot: number) => {
+    const score = essayScores()[answerId] ?? 0;
+    if (score < 0 || score > maxBobot) {
+      alert(`Skor harus berada di antara 0 dan ${maxBobot}`);
+      return;
+    }
+
+    setSavingEssayId(answerId);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          attemptAnswerId: answerId,
+          score,
+          feedback: essayFeedbacks()[answerId] || undefined,
+        }),
+      });
+
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal menyimpan nilai esai.');
+
+      // Refresh list esai dan data overview
+      await fetchEssays();
+      await fetchOverview();
+      alert('Nilai esai berhasil disimpan dan nilai akhir peserta diperbarui!');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menyimpan nilai esai.');
+    } finally {
+      setSavingEssayId(null);
+    }
+  };
+
+  // Unduh CSV
+  const handleDownloadCsv = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh berkas CSV rekap nilai.');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rekap-nilai-cbt-sesi-${scheduleId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+    }
+  };
+
+  // Eksekusi Sinkronisasi Nilai ke SIMAK
+  const handleSyncScores = async () => {
+    setIsSyncing(true);
+    setSyncResult(null);
+
+    try {
+      const token = localStorage.getItem('token');
+      const payload: Record<string, unknown> = {
+        targetType: syncTargetType(),
+      };
+
+      if (syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO') {
+        if (selectedKelasId()) {
+          payload.kelasKuliahId = selectedKelasId();
+        }
+
+        if (syncTier() === 'MAIN') {
+          if (academicSyncMode() === 'NEW') {
+            payload.createNewComponent = true;
+            payload.newComponentName =
+              newComponentName().trim() || `Ujian CBT: ${data()?.schedule.examJudul || 'Hasil Ujian'}`;
+          } else if (selectedComponentId()) {
+            payload.componentId = selectedComponentId();
+          }
+        } else {
+          // SUB-KOMPONEN
+          if (selectedComponentId()) {
+            payload.componentId = selectedComponentId();
+          }
+          if (createNewSubComponent()) {
+            payload.createNewSubComponent = true;
+            payload.newSubComponentName =
+              newSubComponentName().trim() || `Sub CBT - ${data()?.schedule.examJudul || 'Nilai'}`;
+          } else if (selectedSubComponentId()) {
+            payload.subComponentId = selectedSubComponentId();
+          }
+        }
+      }
+
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/sync-scores`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal menyinkronkan nilai.');
+
+      setSyncResult(resJson?.data as unknown as SyncModalResult);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal sinkronisasi nilai.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const filteredResults = () => {
+    const d = data();
+    if (!d) return [];
+
+    const q = searchQuery().toLowerCase().trim();
+    if (!q) return d.results;
+
+    return d.results.filter(
+      (r) =>
+        r.namaLengkap.toLowerCase().includes(q) ||
+        r.nomorPeserta.toLowerCase().includes(q) ||
+        (r.email && r.email.toLowerCase().includes(q)),
+    );
+  };
+
+  return (
+    <MainLayout>
+      <div class="space-y-6 pb-12">
+        {/* Header Rekap Penilaian */}
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <A
+                href={`/cbt/proctor/${scheduleId}`}
+                class="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors"
+              >
+                <span>← Kembali ke Ruang Pengawas</span>
+              </A>
+              <span class="text-xs text-slate-400">• Sesi #{scheduleId}</span>
+            </div>
+            <h1 class="text-2xl font-bold tracking-tight text-slate-900">Rekapitulasi Nilai & Penilaian Ujian</h1>
+            <p class="text-sm text-slate-500 mt-0.5">
+              {data()?.schedule.examJudul} • Passing Grade:{' '}
+              <span class="font-bold text-slate-700">{data()?.schedule.passingGrade}</span>
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all"
+            >
+              <span>📥</span>
+              <span>Unduh CSV</span>
+            </button>
+
+            <Button
+              onClick={openSyncModal}
+              class="rounded-full text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
+            >
+              <span>⚡</span>
+              <span>Sinkronkan ke SIMAK</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Error Alert */}
+        <Show when={error()}>
+          <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">{error()}</div>
+        </Show>
+
+        <Show
+          when={!loading()}
+          fallback={<div class="p-8 text-center text-slate-500">Memuat rekapitulasi nilai...</div>}
+        >
+          {/* Kartu Statistik Hasil Ujian */}
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Tingkat Kelulusan</div>
+              <div class="mt-2 text-2xl font-bold text-slate-900">{data()?.statistics.passRate}%</div>
+              <div class="text-xs text-emerald-600 font-medium mt-1">
+                {data()?.statistics.passCount} lulus dari {data()?.statistics.submittedCount} peserta
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Rata-Rata Nilai</div>
+              <div class="mt-2 text-2xl font-bold text-blue-600">{data()?.statistics.averageScore}</div>
+              <div class="text-xs text-slate-500 mt-1">Skala 0 - 100</div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Nilai Tertinggi</div>
+              <div class="mt-2 text-2xl font-bold text-slate-900">{data()?.statistics.highestScore}</div>
+              <div class="text-xs text-slate-500 mt-1">Skor maksimum ujian</div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Nilai Terendah</div>
+              <div class="mt-2 text-2xl font-bold text-slate-900">{data()?.statistics.lowestScore}</div>
+              <div class="text-xs text-slate-500 mt-1">Skor minimum peserta</div>
+            </div>
+          </div>
+
+          {/* Capsule Tab Switcher */}
+          <div class="flex items-center gap-2 border-b border-slate-200">
+            <button
+              type="button"
+              onClick={() => handleTabChange('overview')}
+              class={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-all ${
+                activeTab() === 'overview'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Rekap Nilai Peserta ({data()?.results.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('essays')}
+              class={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+                activeTab() === 'essays'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>Koreksi Esai Manual</span>
+              <Show when={data()?.results.some((r) => r.pendingEssayCount > 0)}>
+                <span class="h-2 w-2 rounded-full bg-amber-500" />
+              </Show>
+            </button>
+          </div>
+
+          {/* TAB 1: REKAP NILAI PESERTA */}
+          <Show when={activeTab() === 'overview'}>
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-4">
+              <div class="flex items-center justify-between">
+                <div class="text-sm font-semibold text-slate-800">Daftar Hasil Nilai Peserta</div>
+                <div class="relative w-64">
+                  <input
+                    type="text"
+                    placeholder="Cari nama / NIM..."
+                    value={searchQuery()}
+                    onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                    class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                  <span class="absolute left-2.5 top-2 text-slate-400 text-xs">🔍</span>
+                </div>
+              </div>
+
+              <div class="overflow-x-auto rounded-xl border border-slate-200/70">
+                <table class="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr class="bg-slate-50/80 text-slate-500 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
+                      <th class="py-3 px-4">Peserta</th>
+                      <th class="py-3 px-4">Status Pengerjaan</th>
+                      <th class="py-3 px-4 text-center">Skor Objektif</th>
+                      <th class="py-3 px-4 text-center">Skor Esai</th>
+                      <th class="py-3 px-4 text-center">Nilai Akhir</th>
+                      <th class="py-3 px-4 text-center">Kelulusan</th>
+                      <th class="py-3 px-4 text-right">Esai Pending</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    <For each={filteredResults()}>
+                      {(r) => (
+                        <tr class="hover:bg-slate-50/60 transition-colors">
+                          <td class="py-3.5 px-4">
+                            <div class="font-semibold text-slate-900">{r.namaLengkap}</div>
+                            <div class="text-xs text-slate-500 font-mono mt-0.5">{r.nomorPeserta}</div>
+                          </td>
+
+                          <td class="py-3.5 px-4">
+                            <span
+                              class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                r.status === 'GRADED' || r.status === 'SUBMITTED'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : r.status === 'LOCKED'
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                          </td>
+
+                          <td class="py-3.5 px-4 text-center font-mono text-slate-700">
+                            {r.objectiveScore !== null ? r.objectiveScore.toFixed(2) : '-'}
+                          </td>
+
+                          <td class="py-3.5 px-4 text-center font-mono text-slate-700">
+                            {r.essayScore !== null ? r.essayScore.toFixed(2) : '-'}
+                          </td>
+
+                          <td class="py-3.5 px-4 text-center">
+                            <span class="text-base font-bold font-mono text-blue-600">
+                              {r.finalScore !== null ? r.finalScore.toFixed(2) : '-'}
+                            </span>
+                          </td>
+
+                          <td class="py-3.5 px-4 text-center">
+                            <Show when={r.isPassed !== null} fallback={<span class="text-xs text-slate-400">-</span>}>
+                              <span
+                                class={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                  r.isPassed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {r.isPassed ? 'LULUS' : 'TIDAK LULUS'}
+                              </span>
+                            </Show>
+                          </td>
+
+                          <td class="py-3.5 px-4 text-right">
+                            <Show when={r.pendingEssayCount > 0}>
+                              <button
+                                type="button"
+                                onClick={() => handleTabChange('essays')}
+                                class="inline-flex items-center gap-1 text-xs font-bold text-amber-600 hover:underline"
+                              >
+                                <span>✍️ {r.pendingEssayCount} belum dinilai</span>
+                              </button>
+                            </Show>
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </Show>
+
+          {/* TAB 2: KOREKSI ESAI MANUAL */}
+          <Show when={activeTab() === 'essays'}>
+            <div class="space-y-4">
+              <Show
+                when={!loadingEssays()}
+                fallback={<div class="p-8 text-center text-slate-500">Memuat lembar jawaban esai...</div>}
+              >
+                <For
+                  each={essays()}
+                  fallback={
+                    <div class="p-12 text-center bg-white rounded-2xl border border-slate-200/80 text-slate-400">
+                      Tidak ada soal esai yang perlu dikoreksi pada jadwal ujian ini.
+                    </div>
+                  }
+                >
+                  {(item) => (
+                    <div class="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-sm space-y-4">
+                      {/* Header Soal & Mahasiswa */}
+                      <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                        <div>
+                          <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider">
+                            Peserta: <span class="text-slate-800 font-bold">{item.participantName}</span> (
+                            {item.nomorPeserta})
+                          </div>
+                          <div class="text-xs text-slate-400 mt-0.5">Soal #{item.questionId}</div>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                          <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+                            Bobot Maksimal: {item.maxBobot} Poin
+                          </span>
+                          <Show when={item.isGraded}>
+                            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              ✓ Sudah Dinilai
+                            </span>
+                          </Show>
+                        </div>
+                      </div>
+
+                      {/* Pertanyaan Soal */}
+                      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/60">
+                        <div class="text-xs font-bold text-slate-700 uppercase mb-1">Pertanyaan Ujian:</div>
+                        <div class="text-sm text-slate-900 whitespace-pre-wrap">{item.pertanyaanMarkdown}</div>
+
+                        <Show when={item.rubrikPenskoran}>
+                          <div class="mt-3 pt-2 border-t border-slate-200/60 text-xs text-slate-600">
+                            <span class="font-bold">Pedoman Penskoran:</span> {item.rubrikPenskoran}
+                          </div>
+                        </Show>
+                      </div>
+
+                      {/* Jawaban Peserta */}
+                      <div class="p-4 rounded-xl bg-blue-50/40 border border-blue-200/60 space-y-2">
+                        <div class="text-xs font-bold text-blue-900 uppercase">Jawaban Peserta:</div>
+                        <div class="text-sm text-slate-900 whitespace-pre-wrap bg-white p-3.5 rounded-lg border border-blue-100 font-serif leading-relaxed">
+                          {item.answerText || '(Peserta tidak mengisi jawaban teks)'}
+                        </div>
+
+                        <Show when={item.attachmentUrl}>
+                          <div class="pt-1">
+                            <a
+                              href={item.attachmentUrl!}
+                              target="_blank"
+                              rel="noreferrer"
+                              class="inline-flex items-center gap-1.5 text-xs text-blue-700 font-semibold hover:underline"
+                            >
+                              <span>📎 Buka Berkas Lampiran Jawaban</span>
+                            </a>
+                          </div>
+                        </Show>
+                      </div>
+
+                      {/* Form Penilaian & Feedback */}
+                      <div class="flex flex-col md:flex-row items-end gap-3 pt-2">
+                        <div class="w-full md:w-40">
+                          <label class="block text-xs font-bold text-slate-700 mb-1">
+                            Beri Skor (0 - {item.maxBobot})
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max={item.maxBobot}
+                            step="0.5"
+                            value={essayScores()[item.answerId] ?? 0}
+                            onInput={(e) => {
+                              const val = Number.parseFloat(e.currentTarget.value) || 0;
+                              setEssayScores({ ...essayScores(), [item.answerId]: val });
+                            }}
+                            class="w-full px-3 py-2 text-sm font-bold font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                          />
+                        </div>
+
+                        <div class="w-full flex-1">
+                          <label class="block text-xs font-bold text-slate-700 mb-1">Catatan Korektor / Feedback</label>
+                          <input
+                            type="text"
+                            placeholder="Tuliskan catatan perbaikan atau apresiasi jawaban..."
+                            value={essayFeedbacks()[item.answerId] ?? ''}
+                            onInput={(e) => {
+                              setEssayFeedbacks({ ...essayFeedbacks(), [item.answerId]: e.currentTarget.value });
+                            }}
+                            class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                          />
+                        </div>
+
+                        <Button
+                          onClick={() => handleSaveEssayGrade(item.answerId, item.maxBobot)}
+                          disabled={savingEssayId() === item.answerId}
+                          class="rounded-xl text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2"
+                        >
+                          {savingEssayId() === item.answerId ? 'Menyimpan...' : 'Simpan Nilai'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </div>
+          </Show>
+        </Show>
+
+        {/* Modal Sinkronisasi Nilai ke SIMAK / PMB */}
+        <Show when={showSyncModal()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
+            <div class="w-full max-w-xl bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span>⚡</span> Sinkronisasi Nilai ke Sistem Inti SIMAK
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowSyncModal(false)}
+                  class="text-slate-400 hover:text-slate-600 p-1 text-sm font-semibold"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <p class="text-xs text-slate-500">
+                Fitur ini akan menyinkronkan seluruh nilai akhir peserta ujian CBT ke basis data perkuliahan SIMAK
+                (Komponen/Sub-Komponen Nilai KHS Mahasiswa) atau Seleksi PMB secara atomik.
+              </p>
+
+              <div class="space-y-3">
+                <label class="block text-xs font-semibold text-slate-700">Target Sistem Tujuan</label>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSyncTargetType('AUTO')}
+                    class={`py-2 text-xs font-semibold rounded-xl border transition-all ${
+                      syncTargetType() === 'AUTO'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    Otomatis ({data()?.schedule.contextType})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncTargetType('AKADEMIK')}
+                    class={`py-2 text-xs font-semibold rounded-xl border transition-all ${
+                      syncTargetType() === 'AKADEMIK'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    KHS Perkuliahan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncTargetType('PMB')}
+                    class={`py-2 text-xs font-semibold rounded-xl border transition-all ${
+                      syncTargetType() === 'PMB'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    Seleksi PMB
+                  </button>
+                </div>
+              </div>
+
+              {/* Opsi Komponen Nilai Kelas Perkuliahan */}
+              <Show when={syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO'}>
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3.5">
+                  <span class="block text-xs font-semibold text-slate-800">Target Kelas & Komponen KHS:</span>
+
+                  {/* Dropdown Kelas Kuliah */}
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-700 mb-1">Pilih Kelas Perkuliahan:</label>
+                    <select
+                      value={selectedKelasId() || ''}
+                      onChange={(e) => {
+                        const val = e.currentTarget.value ? Number(e.currentTarget.value) : null;
+                        setSelectedKelasId(val);
+                        setSelectedComponentId(null);
+                        setSelectedSubComponentId(null);
+                      }}
+                      class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      <option value="">-- Gunakan Kelas Bawaan Sesi ({data()?.schedule.namaSesi}) --</option>
+                      <For each={academicTargets()}>
+                        {(target) => (
+                          <option value={target.id}>
+                            [{target.kodeMk}] {target.namaMk} - {target.nama} ({target.prodiNama})
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                  </div>
+
+                  {/* Pilihan Tingkatan Target (Komponen Utama vs Sub-Komponen) */}
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Tingkatan Penilaian Target:
+                    </label>
+                    <div class="flex items-center gap-3">
+                      <label class="flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncTier"
+                          checked={syncTier() === 'MAIN'}
+                          onChange={() => setSyncTier('MAIN')}
+                          class="text-blue-600"
+                        />
+                        <span>Komponen Utama (UTS / UAS / dsb)</span>
+                      </label>
+                      <label class="flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncTier"
+                          checked={syncTier() === 'SUB'}
+                          onChange={() => setSyncTier('SUB')}
+                          class="text-blue-600"
+                        />
+                        <span>Sub-Komponen Nilai (Tugas / Kuis)</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* KONDISI KOMPONEN UTAMA */}
+                  <Show when={syncTier() === 'MAIN'}>
+                    <div class="space-y-2 border-t border-slate-200/80 pt-2">
+                      <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncMode"
+                          checked={academicSyncMode() === 'EXISTING'}
+                          onChange={() => setAcademicSyncMode('EXISTING')}
+                          class="mt-0.5 text-blue-600"
+                        />
+                        <div>
+                          <span class="font-semibold text-slate-900">Sinkronkan ke Komponen Utama yang Ada</span>
+                          <p class="text-slate-500 text-[11px] mt-0.5">
+                            Menyinkronkan langsung ke komponen nilai yang terdaftar pada kelas mata kuliah.
+                          </p>
+                        </div>
+                      </label>
+
+                      <Show when={academicSyncMode() === 'EXISTING'}>
+                        <div class="pl-6">
+                          <select
+                            value={selectedComponentId() || ''}
+                            onChange={(e) =>
+                              setSelectedComponentId(e.currentTarget.value ? Number(e.currentTarget.value) : null)
+                            }
+                            class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          >
+                            <option value="">-- Pilih Komponen Nilai Kelas --</option>
+                            <For
+                              each={
+                                academicTargets().find(
+                                  (t) => (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                                )?.components || []
+                              }
+                            >
+                              {(comp) => (
+                                <option value={comp.id}>
+                                  {comp.nama} (Bobot: {comp.bobot}%)
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        </div>
+                      </Show>
+
+                      <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                        <input
+                          type="radio"
+                          name="syncMode"
+                          checked={academicSyncMode() === 'NEW'}
+                          onChange={() => setAcademicSyncMode('NEW')}
+                          class="mt-0.5 text-blue-600"
+                        />
+                        <div>
+                          <span class="font-semibold text-slate-900">Buat Komponen Baru Otomatis (Bobot Awal 0%)</span>
+                          <p class="text-slate-500 text-[11px] mt-0.5">
+                            Membuat komponen baru di kelas perkuliahan dengan bobot awal 0%. Nilai CBT langsung terekam
+                            tanpa merusak proporsi bobot nilai perkuliahan yang sudah berjalan.
+                          </p>
+                        </div>
+                      </label>
+
+                      <Show when={academicSyncMode() === 'NEW'}>
+                        <div class="pl-6">
+                          <input
+                            type="text"
+                            placeholder={`Contoh: Ujian CBT - ${data()?.schedule.examJudul || 'Mandiri'}`}
+                            value={newComponentName()}
+                            onInput={(e) => setNewComponentName(e.currentTarget.value)}
+                            class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                          />
+                        </div>
+                      </Show>
+                    </div>
+                  </Show>
+
+                  {/* KONDISI SUB-KOMPONEN */}
+                  <Show when={syncTier() === 'SUB'}>
+                    <div class="space-y-2.5 border-t border-slate-200/80 pt-2">
+                      <div>
+                        <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Pilih Komponen Induk (Tempat Sub-Komponen Berada):
+                        </label>
+                        <select
+                          value={selectedComponentId() || ''}
+                          onChange={(e) => {
+                            setSelectedComponentId(e.currentTarget.value ? Number(e.currentTarget.value) : null);
+                            setSelectedSubComponentId(null);
+                          }}
+                          class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                        >
+                          <option value="">-- Pilih Komponen Induk --</option>
+                          <For
+                            each={
+                              academicTargets().find(
+                                (t) => (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                              )?.components || []
+                            }
+                          >
+                            {(comp) => (
+                              <option value={comp.id}>
+                                {comp.nama} (Bobot Induk: {comp.bobot}%)
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </div>
+
+                      <div class="space-y-2">
+                        <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                          <input
+                            type="radio"
+                            name="subSyncMode"
+                            checked={!createNewSubComponent()}
+                            onChange={() => setCreateNewSubComponent(false)}
+                            class="mt-0.5 text-blue-600"
+                          />
+                          <div>
+                            <span class="font-semibold text-slate-900">Sinkronkan ke Sub-Komponen yang Sudah Ada</span>
+                          </div>
+                        </label>
+
+                        <Show when={!createNewSubComponent()}>
+                          <div class="pl-6">
+                            <select
+                              value={selectedSubComponentId() || ''}
+                              onChange={(e) =>
+                                setSelectedSubComponentId(e.currentTarget.value ? Number(e.currentTarget.value) : null)
+                              }
+                              class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            >
+                              <option value="">-- Pilih Sub-Komponen --</option>
+                              <For
+                                each={
+                                  academicTargets()
+                                    .find(
+                                      (t) =>
+                                        (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                                    )
+                                    ?.components?.find((c) => c.id === selectedComponentId())?.subComponents || []
+                                }
+                              >
+                                {(sub) => (
+                                  <option value={sub.id}>
+                                    {sub.nama} (Bobot: {sub.bobot}%)
+                                  </option>
+                                )}
+                              </For>
+                            </select>
+                          </div>
+                        </Show>
+
+                        <label class="flex items-start gap-2.5 text-xs cursor-pointer">
+                          <input
+                            type="radio"
+                            name="subSyncMode"
+                            checked={createNewSubComponent()}
+                            onChange={() => setCreateNewSubComponent(true)}
+                            class="mt-0.5 text-blue-600"
+                          />
+                          <div>
+                            <span class="font-semibold text-slate-900">Buat Sub-Komponen Baru (Bobot Awal 0%)</span>
+                            <p class="text-slate-500 text-[11px] mt-0.5">
+                              Membuat butir penilaian sub-komponen baru pada komponen induk terpilih.
+                            </p>
+                          </div>
+                        </label>
+
+                        <Show when={createNewSubComponent()}>
+                          <div class="pl-6">
+                            <input
+                              type="text"
+                              placeholder={`Contoh: Kuis CBT - ${data()?.schedule.examJudul || 'Pertemuan 1'}`}
+                              value={newSubComponentName()}
+                              onInput={(e) => setNewSubComponentName(e.currentTarget.value)}
+                              class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            />
+                          </div>
+                        </Show>
+                      </div>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+
+              {/* Tampilan Hasil Sinkronisasi */}
+              <Show when={syncResult()}>
+                <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs text-emerald-800">
+                  <div class="font-bold flex items-center gap-1.5 text-sm">
+                    <span>✓</span> Sinkronisasi Berhasil!
+                  </div>
+                  <div>
+                    Disinkronkan: <span class="font-bold">{syncResult()?.syncedCount}</span> peserta • Dilewati:{' '}
+                    <span class="font-bold">{syncResult()?.skippedCount}</span>
+                  </div>
+                  <Show when={syncResult()?.targetDetails.komponenNama}>
+                    <div>
+                      Komponen Target: <span class="font-semibold">{syncResult()?.targetDetails.komponenNama}</span>
+                    </div>
+                  </Show>
+                  <div class="max-h-32 overflow-y-auto space-y-1 pt-1 font-mono text-[11px] text-slate-600">
+                    <For each={syncResult()?.logs}>{(log) => <div>• {log}</div>}</For>
+                  </div>
+                </div>
+              </Show>
+
+              <div class="flex justify-end gap-2 pt-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => setShowSyncModal(false)}
+                  disabled={isSyncing()}
+                  class="rounded-full text-xs"
+                >
+                  Tutup
+                </Button>
+                <Button
+                  onClick={handleSyncScores}
+                  disabled={isSyncing()}
+                  class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                >
+                  {isSyncing() ? 'Menyinkronkan...' : 'Mulai Sinkronisasi Sekarang'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+      </div>
+    </MainLayout>
+  );
+}

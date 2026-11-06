@@ -21,6 +21,7 @@ import { bkdRoutes } from './routes/bkd.routes';
 import { capaianCplRoutes } from './routes/capaian-cpl.routes';
 import { capaianCpmkRoutes } from './routes/capaian-cpmk.routes';
 import { cbtPortalRoutes } from './routes/cbt-portal.routes';
+import { cbtProctorGradingRoutes } from './routes/cbt-proctor-grading.routes';
 import { cbtTemplateImportRoutes } from './routes/cbt-template-import.routes';
 import { cplRoutes } from './routes/cpl.routes';
 import { cplMappingRoutes } from './routes/cpl-mapping.routes';
@@ -104,6 +105,8 @@ const PUBLIC_NO_SESSION_PATHS = [
   '/cbt/templates',
   '/cbt/portal',
   '/api/cbt/media',
+  '/storage/cbt-attachments',
+  '/api/storage/cbt-attachments',
 ];
 
 function isPublicNoSessionPath(path: string): boolean {
@@ -127,6 +130,7 @@ mkdirSync(join(process.cwd(), 'storage', 'sk-prodi'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'status-mahasiswa'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'skpi'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'pengumuman'), { recursive: true });
+mkdirSync(join(process.cwd(), 'storage', 'cbt-attachments'), { recursive: true });
 // Logo kop surat global (satu berkas logo.<ext> untuk semua dokumen cetak).
 mkdirSync(join(process.cwd(), 'storage', 'kop'), { recursive: true });
 
@@ -212,12 +216,20 @@ export const app = new Elysia()
   )
   .use(
     cors({
-      origin: process.env.CORS_ORIGIN
-        ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
-        : ['http://localhost:8080', 'http://localhost:3000'],
+      origin: (request: Request) => {
+        const origin = request.headers.get('origin');
+        if (!origin) return true;
+        const allowed = process.env.CORS_ORIGIN
+          ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
+          : ['http://localhost:8080', 'http://localhost:3000', 'http://localhost:3001'];
+        if (allowed.includes(origin)) return true;
+        if (/^https?:\/\/([a-z0-9-]+\.)?localhost(:\d+)?$/.test(origin)) return true;
+        if (/^https?:\/\/([a-z0-9-]+\.)?politekniksorowako\.ac\.id(:\d+)?$/.test(origin)) return true;
+        return false;
+      },
       credentials: true,
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Background'],
-      exposeHeaders: ['X-Refresh-Token'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Background', 'X-CBT-Session-Token', 'x-cbt-session-token'],
+      exposeHeaders: ['X-Refresh-Token', 'Content-Disposition'],
     }),
   )
   .onError(({ code, error, set }) => {
@@ -409,6 +421,38 @@ export const app = new Elysia()
     set.headers['Cache-Control'] = 'public, max-age=86400';
     return file;
   })
+  .get('/storage/cbt-attachments/:filename', async ({ params, set }) => {
+    const raw = String(params.filename || '');
+    const filename = basename(raw);
+    if (filename !== raw || !/\.(pdf|docx|xlsx|pptx|zip|png|jpg|jpeg|webp|gif|txt)$/i.test(filename)) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    const file = Bun.file(join(process.cwd(), 'storage', 'cbt-attachments', filename));
+    if (!(await file.exists())) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    set.headers['Content-Type'] = file.type || 'application/octet-stream';
+    set.headers['Cache-Control'] = 'public, max-age=86400';
+    return file;
+  })
+  .get('/api/storage/cbt-attachments/:filename', async ({ params, set }) => {
+    const raw = String(params.filename || '');
+    const filename = basename(raw);
+    if (filename !== raw || !/\.(pdf|docx|xlsx|pptx|zip|png|jpg|jpeg|webp|gif|txt)$/i.test(filename)) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    const file = Bun.file(join(process.cwd(), 'storage', 'cbt-attachments', filename));
+    if (!(await file.exists())) {
+      set.status = 404;
+      return { error: 'Berkas tidak ditemukan' };
+    }
+    set.headers['Content-Type'] = file.type || 'application/octet-stream';
+    set.headers['Cache-Control'] = 'public, max-age=86400';
+    return file;
+  })
   .use(authMiddleware)
   .onBeforeHandle(auditBeforeHandle)
   .onBeforeHandle(async ({ jwt, set, cookie, headers, path }) => {
@@ -533,6 +577,7 @@ export const app = new Elysia()
   .use(paymentRoutes)
   .use(cbtTemplateImportRoutes)
   .use(cbtPortalRoutes)
+  .use(cbtProctorGradingRoutes)
   .use(financeRoutes)
   .use(auditRoutes);
 
