@@ -22,10 +22,12 @@ import { prodiController } from '../controllers/prodiController';
 import { settingsController } from '../controllers/settingsController';
 import { API_URL, fetchApi } from '../utils/api';
 import { fmtTanggal, fmtWaktu, getTodayString } from '../utils/format';
+import { formatNamaGelar } from '../utils/nama-gelar';
 
 interface SesiDetailModalProps {
   open: boolean;
   sesi: SesiBimbingan | null;
+  dosenPaNama?: string | null;
   viewer: 'mahasiswa' | 'staff';
   draft: string;
   sending: boolean;
@@ -70,8 +72,18 @@ function SesiDetailModal(props: SesiDetailModalProps) {
         {(sesi) => (
           <div class="flex flex-col gap-4">
             {/* Metadata */}
-            <div class="flex items-center justify-between text-fine text-secondary-500 dark:text-secondary-300">
-              <span>📅 {fmtTanggal(sesi().tanggalBimbingan)}</span>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-fine text-secondary-500 dark:text-secondary-300">
+              <div class="flex flex-wrap items-center gap-3">
+                <span>📅 {fmtTanggal(sesi().tanggalBimbingan)}</span>
+                <Show when={props.dosenPaNama || sesi().dosenNama || sesi().dosenPaNama}>
+                  {(nama) => (
+                    <span class="inline-flex items-center gap-1 font-medium">
+                      <span>• 👨‍🏫 Dosen PA:</span>
+                      <strong class="text-secondary-800 dark:text-white font-semibold">{nama()}</strong>
+                    </span>
+                  )}
+                </Show>
+              </div>
               <span
                 class={`font-bold px-2 py-0.5 rounded text-fine ${
                   sesi().statusBkd
@@ -95,6 +107,9 @@ function SesiDetailModal(props: SesiDetailModalProps) {
             <div class="p-3 bg-action-50/50 border border-action-100/60 rounded-xl dark:bg-accent-950/20 dark:border-accent-900/40">
               <span class="text-fine font-bold text-action uppercase tracking-wider block mb-0.5">
                 Solusi & Masukan Dosen PA
+                <Show when={props.dosenPaNama || sesi().dosenNama || sesi().dosenPaNama}>
+                  {(nama) => ` (${nama()})`}
+                </Show>
               </span>
               <MarkdownViewer content={sesi().solusi} />
             </div>
@@ -716,6 +731,32 @@ export default function Bimbingan() {
     return auth.hasRole(['mahasiswa']) ? studentBimbingan() : selectedBimbingan();
   };
 
+  const activeDosenPaNama = () => {
+    const bimb = currentBimbinganData();
+    if (bimb?.dosenNama) return bimb.dosenNama;
+    if (bimb?.dosenPaNama) return bimb.dosenPaNama;
+    if (bimb?.dosen?.nama) {
+      return formatNamaGelar(bimb.dosen.nama, bimb.dosen.gelarDepan, bimb.dosen.gelarBelakang);
+    }
+    if (auth.hasRole(['mahasiswa'])) {
+      const pa = mhsProfile()?.dosenPa;
+      if (pa) {
+        const paRec = pa as Record<string, unknown>;
+        return formatNamaGelar(
+          pa.nama,
+          typeof paRec.gelarDepan === 'string' ? paRec.gelarDepan : null,
+          typeof paRec.gelarBelakang === 'string' ? paRec.gelarBelakang : null,
+        );
+      }
+    }
+    const mhsId = selectedMhsId();
+    if (mhsId) {
+      const found = monitoringList()?.find((item) => item.id === mhsId);
+      if (found?.dosenPaNama) return found.dosenPaNama;
+    }
+    return null;
+  };
+
   const handleUpdateBimbingan = async (e: Event) => {
     e.preventDefault();
     const targetId = selectedMhsId();
@@ -951,7 +992,17 @@ export default function Bimbingan() {
             {/* Catatan Dosen PA & Riwayat Sesi (chat dihilangkan sementara) */}
             <div class="bg-white p-6 rounded-2xl border border-secondary-100 flex flex-col gap-4 dark:bg-secondary-900 dark:border-secondary-800">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-2">
-                <h3 class="font-bold text-secondary-800 dark:text-white">Catatan Dosen PA</h3>
+                <div class="flex flex-col">
+                  <h3 class="font-bold text-secondary-800 dark:text-white">Catatan Dosen PA</h3>
+                  <Show when={activeDosenPaNama()}>
+                    {(paNama) => (
+                      <p class="text-caption text-secondary-500 dark:text-secondary-400">
+                        Dosen Pembimbing Akademik:{' '}
+                        <span class="font-semibold text-secondary-700 dark:text-secondary-200">{paNama()}</span>
+                      </p>
+                    )}
+                  </Show>
+                </div>
                 <Show when={studentBimbingan()?.isReadByMahasiswa === false}>
                   <div class="flex items-center gap-2">
                     <span class="text-fine font-semibold text-amber-600 dark:text-amber-400">• Belum Dibaca</span>
@@ -999,10 +1050,22 @@ export default function Bimbingan() {
                       const replyCount = () => sesi.balasan?.length ?? 0;
                       return (
                         <div class="p-4 bg-secondary-50 border border-secondary-100 rounded-xl flex flex-col gap-2 dark:bg-secondary-800 dark:border-secondary-700">
-                          <div class="flex items-center justify-between border-b pb-1">
-                            <span class="font-bold text-caption text-secondary-700 dark:text-white">
-                              Pertemuan Ke-{sesi.pertemuanKe}
-                            </span>
+                          <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b pb-1 gap-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="font-bold text-caption text-secondary-700 dark:text-white">
+                                Pertemuan Ke-{sesi.pertemuanKe}
+                              </span>
+                              <Show when={activeDosenPaNama() || sesi.dosenNama || sesi.dosenPaNama}>
+                                {(paNama) => (
+                                  <span class="text-fine text-secondary-500 dark:text-secondary-400">
+                                    • Dosen PA:{' '}
+                                    <strong class="text-secondary-700 dark:text-secondary-200 font-semibold">
+                                      {paNama()}
+                                    </strong>
+                                  </span>
+                                )}
+                              </Show>
+                            </div>
                             <span class="text-fine text-secondary-400 dark:text-secondary-300 font-mono">
                               {fmtTanggal(sesi.tanggalBimbingan)}
                             </span>
@@ -1190,9 +1253,19 @@ export default function Bimbingan() {
                         <h3 class="font-bold text-secondary-800 text-base dark:text-white">
                           📋 Sesi Bimbingan: {selectedMhsNama()}
                         </h3>
-                        <span class="text-fine text-secondary-400 dark:text-secondary-300">
-                          Riwayat asistensi, tugas akhir, skripsi & konsultasi akademik
-                        </span>
+                        <div class="flex flex-wrap items-center gap-2 text-fine text-secondary-400 dark:text-secondary-300">
+                          <span>Riwayat asistensi, tugas akhir, skripsi &amp; konsultasi akademik</span>
+                          <Show when={activeDosenPaNama()}>
+                            {(paNama) => (
+                              <span>
+                                • Dosen PA:{' '}
+                                <strong class="text-secondary-700 dark:text-secondary-200 font-semibold">
+                                  {paNama()}
+                                </strong>
+                              </span>
+                            )}
+                          </Show>
+                        </div>
                       </div>
                       <div class="flex items-center gap-2">
                         <button
@@ -1246,7 +1319,7 @@ export default function Bimbingan() {
                             return (
                               <div class="p-4 bg-white border border-secondary-100 rounded-2xl flex flex-col gap-2 relative dark:bg-secondary-900 dark:border-secondary-800">
                                 <div class="flex items-center justify-between border-b border-secondary-100 pb-2 dark:border-secondary-800">
-                                  <div class="flex items-center gap-2">
+                                  <div class="flex flex-wrap items-center gap-2">
                                     <span class="font-bold text-caption text-action bg-action-50 px-2 py-0.5 rounded-lg dark:bg-brand-900/30 dark:text-brand-300">
                                       Pertemuan Ke-{sesi.pertemuanKe}
                                     </span>
@@ -1254,6 +1327,16 @@ export default function Bimbingan() {
                                       {(kat) => (
                                         <span class="px-2 py-0.5 bg-action-50 text-action border border-action-100 rounded-lg text-fine font-bold dark:bg-action-ondark/30 dark:text-action-200 dark:text-action-ondark dark:border-accent-800">
                                           {kat().nama}
+                                        </span>
+                                      )}
+                                    </Show>
+                                    <Show when={activeDosenPaNama() || sesi.dosenNama || sesi.dosenPaNama}>
+                                      {(paNama) => (
+                                        <span class="text-fine text-secondary-500 dark:text-secondary-400">
+                                          • Dosen PA:{' '}
+                                          <strong class="text-secondary-700 dark:text-secondary-200 font-semibold">
+                                            {paNama()}
+                                          </strong>
                                         </span>
                                       )}
                                     </Show>
@@ -2006,6 +2089,7 @@ export default function Bimbingan() {
       <SesiDetailModal
         open={activeSesiId() !== null}
         sesi={activeSesi()}
+        dosenPaNama={activeDosenPaNama()}
         viewer={auth.hasRole(['mahasiswa']) ? 'mahasiswa' : 'staff'}
         draft={activeSesiDraft()}
         sending={activeSesiSending()}
