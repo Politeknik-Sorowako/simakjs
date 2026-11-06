@@ -34,16 +34,39 @@ export interface CbtSyncResult {
 }
 
 export interface AcademicSyncTargetClass {
+  id: number;
   kelasId: number;
+  nama: string;
   namaKelas: string;
   kodeMk: string;
   namaMk: string;
+  semester: string;
   tahunAjaran: string;
   prodiNama: string;
+  components: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
   komponenList: Array<{
     id: number;
     nama: string;
     bobot: number;
+    subComponents: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
     subKomponenList: Array<{
       id: number;
       nama: string;
@@ -117,15 +140,34 @@ export class CbtSyncService {
       compsByKelas.set(c.kelasKuliahId, list);
     }
 
-    return kelasRows.map((k) => ({
-      kelasId: k.kelasId,
-      namaKelas: k.namaKelas,
-      kodeMk: k.kodeMk,
-      namaMk: k.namaMk,
-      tahunAjaran: k.tahunAjaran,
-      prodiNama: k.prodiNama || 'Politeknik Sorowako',
-      komponenList: compsByKelas.get(k.kelasId) ?? [],
-    }));
+    return kelasRows.map((k) => {
+      const compList = compsByKelas.get(k.kelasId) ?? [];
+      const formattedComps = compList.map((c) => ({
+        id: c.id,
+        nama: c.nama,
+        bobot: c.bobot,
+        subComponents: c.subKomponenList.map((s) => ({
+          id: s.id,
+          nama: s.nama,
+          bobot: s.bobot,
+        })),
+        subKomponenList: c.subKomponenList,
+      }));
+
+      return {
+        id: k.kelasId,
+        kelasId: k.kelasId,
+        nama: k.namaKelas,
+        namaKelas: k.namaKelas,
+        kodeMk: k.kodeMk,
+        namaMk: k.namaMk,
+        semester: k.tahunAjaran,
+        tahunAjaran: k.tahunAjaran,
+        prodiNama: k.prodiNama || 'Politeknik Sorowako',
+        components: formattedComps,
+        komponenList: formattedComps,
+      };
+    });
   }
 
   /**

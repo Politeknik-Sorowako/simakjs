@@ -73,16 +73,39 @@ interface SyncModalResult {
 
 interface AcademicTargetItem {
   id: number;
+  kelasId?: number;
   nama: string;
+  namaKelas?: string;
   kodeMk: string;
   namaMk: string;
   semester: string;
+  tahunAjaran?: string;
   prodiNama: string;
-  components: Array<{
+  components?: Array<{
     id: number;
     nama: string;
     bobot: number;
-    subComponents: Array<{
+    subComponents?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+  komponenList?: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents?: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList?: Array<{
       id: number;
       nama: string;
       bobot: number;
@@ -848,7 +871,7 @@ export default function CbtGradingView() {
                             <For
                               each={
                                 academicTargets().find(
-                                  (t) => t.id === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                                  (t) => (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
                                 )?.components || []
                               }
                             >
@@ -912,7 +935,7 @@ export default function CbtGradingView() {
                           <For
                             each={
                               academicTargets().find(
-                                (t) => t.id === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                                (t) => (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
                               )?.components || []
                             }
                           >
@@ -952,8 +975,11 @@ export default function CbtGradingView() {
                               <For
                                 each={
                                   academicTargets()
-                                    .find((t) => t.id === (selectedKelasId() || data()?.schedule.kelasKuliahId))
-                                    ?.components.find((c) => c.id === selectedComponentId())?.subComponents || []
+                                    .find(
+                                      (t) =>
+                                        (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
+                                    )
+                                    ?.components?.find((c) => c.id === selectedComponentId())?.subComponents || []
                                 }
                               >
                                 {(sub) => (

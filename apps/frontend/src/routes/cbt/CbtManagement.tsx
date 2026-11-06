@@ -29,16 +29,19 @@ interface CbtScheduleItem {
 
 interface CbtExamItem {
   id: number;
-  kode: string;
+  kode?: string;
+  kodeUjian?: string;
   judul: string;
   deskripsi: string | null;
-  kategori: string;
+  kategori?: string;
+  contextType?: string;
   durasiMenit: number;
   passingGrade: number;
-  status: string;
+  status?: string;
   bankId: number | null;
-  totalQuestions: number;
-  totalBobot: number;
+  totalQuestions?: number;
+  totalSoal?: number;
+  totalBobot?: number;
 }
 
 interface CbtQuestionItem {
@@ -53,11 +56,14 @@ interface CbtQuestionItem {
 }
 
 interface AcademicTargetItem {
-  id: number;
-  nama: string;
+  id?: number;
+  kelasId?: number;
+  nama?: string;
+  namaKelas?: string;
   kodeMk: string;
   namaMk: string;
-  semester: string;
+  semester?: string;
+  tahunAjaran?: string;
   prodiNama: string;
 }
 
@@ -499,10 +505,10 @@ export default function CbtManagement() {
   const handleOpenEditExamModal = (exam: CbtExamItem) => {
     setIsEditingExam(true);
     setEditingExamId(exam.id);
-    setFormExamKode(exam.kode);
+    setFormExamKode(exam.kode || exam.kodeUjian || '');
     setFormExamJudul(exam.judul);
     setFormExamDeskripsi(exam.deskripsi || '');
-    setFormExamKategori(exam.kategori || 'UTS');
+    setFormExamKategori(exam.kategori || exam.contextType || 'UTS');
     setFormExamDurasi(exam.durasiMenit || 90);
     setFormExamPassingGrade(exam.passingGrade ?? 60);
     setShowExamModal(true);
@@ -1079,10 +1085,10 @@ export default function CbtManagement() {
                         <div class="space-y-1.5 flex-1 min-w-0">
                           <div class="flex items-center gap-2 flex-wrap">
                             <span class="px-2 py-0.5 rounded-md font-mono text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                              {exam.kode}
+                              {exam.kode || exam.kodeUjian}
                             </span>
                             <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-action/10 text-action">
-                              {exam.kategori}
+                              {exam.kategori || exam.contextType || 'AKADEMIK'}
                             </span>
                             <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 truncate">
                               {exam.judul}
@@ -1093,9 +1099,9 @@ export default function CbtManagement() {
                             {exam.deskripsi || 'Tidak ada deskripsi'} • Durasi: {exam.durasiMenit} Menit • Passing
                             Grade: {exam.passingGrade} • Total:{' '}
                             <span class="font-bold text-secondary-900 dark:text-secondary-100">
-                              {exam.totalQuestions} Soal
+                              {exam.totalQuestions ?? exam.totalSoal ?? 0} Soal
                             </span>{' '}
-                            (Bobot: {exam.totalBobot} Poin)
+                            (Bobot: {exam.totalBobot ?? 100} Poin)
                           </p>
                         </div>
 
@@ -1106,7 +1112,7 @@ export default function CbtManagement() {
                             onClick={() => handleOpenQuestionsModal(exam)}
                             class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
                           >
-                            <span>📋</span> Kelola Butir Soal ({exam.totalQuestions})
+                            <span>📋</span> Kelola Butir Soal ({exam.totalQuestions ?? exam.totalSoal ?? 0})
                           </button>
 
                           <button
@@ -1482,7 +1488,10 @@ export default function CbtManagement() {
                 </button>
               </div>
 
-              <form onSubmit={handleSaveSchedule} class="flex-1 overflow-y-auto space-y-3.5 py-3 pr-1 text-caption">
+              <form
+                onSubmit={handleSaveSchedule}
+                class="flex-1 overflow-y-auto space-y-3.5 py-3 pr-1 pb-24 text-caption"
+              >
                 {/* Banner BAP jika dibuka dari halaman BAP */}
                 <Show when={bapContextInfo()}>
                   <div class="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2">
@@ -1510,10 +1519,10 @@ export default function CbtManagement() {
                       label="Pilih Paket Soal Ujian (Ketik Kode atau Judul)"
                       options={(exams() || []).map((ex) => ({
                         value: ex.id,
-                        label: `[${ex.kode}] ${ex.judul} (${ex.totalQuestions} Soal • ${ex.durasiMenit}m)`,
+                        label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul} (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
                       }))}
-                      value={formExamId()}
-                      onChange={(val) => setFormExamId(Number(val))}
+                      value={formExamId() ?? ''}
+                      onChange={(val) => setFormExamId(val ? Number(val) : null)}
                       placeholder="Cari kode atau judul paket soal..."
                       required
                     />
@@ -1695,8 +1704,8 @@ export default function CbtManagement() {
                     options={[
                       { value: '', label: '-- Tanpa Kelas Khusus / Ujian Terbuka --' },
                       ...(academicTargets() || []).map((target) => ({
-                        value: target.id,
-                        label: `[${target.kodeMk}] ${target.namaMk} - ${target.nama} (${target.prodiNama})`,
+                        value: target.id ?? target.kelasId ?? '',
+                        label: `[${target.kodeMk}] ${target.namaMk} - ${target.nama || target.namaKelas || ''} (${target.prodiNama})`,
                       })),
                     ]}
                     value={formKelasKuliahId() ?? ''}

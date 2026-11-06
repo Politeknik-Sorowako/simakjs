@@ -1049,9 +1049,11 @@ export class CbtProctorService {
     const exams = await cbtDb
       .select({
         id: cbtExams.id,
+        kode: cbtExams.kodeUjian,
         kodeUjian: cbtExams.kodeUjian,
         judul: cbtExams.judul,
         deskripsi: cbtExams.deskripsi,
+        kategori: cbtExams.contextType,
         contextType: cbtExams.contextType,
         visibilityScope: cbtExams.visibilityScope,
         ownerUserId: cbtExams.ownerUserId,
@@ -1063,7 +1065,9 @@ export class CbtProctorService {
         maxCheatViolations: cbtExams.maxCheatViolations,
         resultVisibility: cbtExams.resultVisibility,
         bankId: cbtExams.bankId,
+        totalQuestions: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
         totalSoal: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
+        totalBobot: sql<number>`coalesce((select sum(ceq.bobot)::int from ${cbtExamQuestions} ceq where ceq.exam_id = ${cbtExams.id}), 100)`,
         totalSesi: sql<number>`(select count(*)::int from ${cbtSchedules} where ${cbtSchedules.examId} = ${cbtExams.id})`,
         createdAt: cbtExams.createdAt,
         updatedAt: cbtExams.updatedAt,
