@@ -4,7 +4,7 @@ import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
-import { API_URL } from '../../utils/api';
+import { API_URL, type SafeAny } from '../../utils/api';
 
 interface CbtScheduleItem {
   id: number;
@@ -619,7 +619,46 @@ export default function CbtManagement() {
       });
       const json = await res.json();
       if (res.ok && json.data) {
-        setExamQuestions(json.data as CbtQuestionItem[]);
+        // Backend mengembalikan { exam, questions: [...] } atau array langsung
+        const rawList = Array.isArray(json.data)
+          ? json.data
+          : Array.isArray(json.data.questions)
+            ? json.data.questions
+            : [];
+
+        const normalized: CbtQuestionItem[] = rawList.map((q: SafeAny, idx: number) => {
+          const opsiList = Array.isArray(q.opsi)
+            ? q.opsi.map((op: SafeAny) => ({
+                label: op.label || '',
+                text: op.teksMarkdown || op.text || '',
+              }))
+            : [];
+
+          const correctOpt = Array.isArray(q.opsi) ? q.opsi.find((o: SafeAny) => o.isCorrect) : undefined;
+          const kunci =
+            q.kunciJawaban ||
+            (correctOpt ? correctOpt.label : null) ||
+            (Array.isArray(q.kunciIsianSingkat) ? q.kunciIsianSingkat.join(', ') : null);
+
+          let tipe: 'PILIHAN_GANDA' | 'ESAI' | 'ISIAN_SINGKAT' = 'PILIHAN_GANDA';
+          if (q.tipeSoal === 'ESSAY' || q.tipeSoal === 'ESAI') tipe = 'ESAI';
+          else if (q.tipeSoal === 'SHORT_ANSWER' || q.tipeSoal === 'ISIAN_SINGKAT') tipe = 'ISIAN_SINGKAT';
+
+          return {
+            id: q.id,
+            nomorUrut: q.urutan ?? idx + 1,
+            tipeSoal: tipe,
+            pertanyaan: q.pertanyaanMarkdown || q.pertanyaan || '',
+            bobot: Number(q.bobot) || 1,
+            kunciJawaban: kunci,
+            opsi: opsiList,
+            rubrikPenskoran: q.pedomanPenskoranMarkdown || q.rubrikPenskoran || null,
+          };
+        });
+
+        setExamQuestions(normalized);
+      } else {
+        setExamQuestions([]);
       }
     } catch {
       setExamQuestions([]);
@@ -685,10 +724,23 @@ export default function CbtManagement() {
       const payload: Record<string, unknown> = {
         tipeSoal: qTipe(),
         pertanyaan: qPertanyaan().trim(),
+        pertanyaanMarkdown: qPertanyaan().trim(),
         bobot: Number(qBobot()) || 1,
-        rubrikPenskoran: qRubrik().trim() || null,
-        kunciJawaban: qTipe() === 'ESAI' ? null : qKunci().trim(),
-        opsi: qTipe() === 'PILIHAN_GANDA' ? qOpsi().filter((o) => o.text.trim().length > 0) : undefined,
+        rubrikPenskoran: qRubrik().trim() || undefined,
+        pedomanPenskoranMarkdown: qRubrik().trim() || undefined,
+        kunciJawaban: qTipe() === 'ESAI' ? undefined : qKunci().trim(),
+        kunciIsianSingkat: qTipe() === 'ISIAN_SINGKAT' ? [qKunci().trim()] : undefined,
+        opsi:
+          qTipe() === 'PILIHAN_GANDA'
+            ? qOpsi()
+                .filter((o) => o.text.trim().length > 0)
+                .map((o) => ({
+                  label: o.label.toUpperCase(),
+                  teksMarkdown: o.text.trim(),
+                  text: o.text.trim(),
+                  isCorrect: qKunci().trim().toUpperCase() === o.label.toUpperCase(),
+                }))
+            : undefined,
       };
 
       const url = editingQuestionId()
@@ -1189,7 +1241,8 @@ export default function CbtManagement() {
                     <span>📋</span> Butir Soal: {selectedExamForQuestions()?.judul}
                   </h3>
                   <p class="text-xs text-secondary-500">
-                    Kode: {selectedExamForQuestions()?.kode} • Total {examQuestions().length} butir soal terdaftar
+                    Kode: {selectedExamForQuestions()?.kode || selectedExamForQuestions()?.kodeUjian} • Total{' '}
+                    {(examQuestions() || []).length} butir soal terdaftar
                   </p>
                 </div>
                 <button
@@ -1219,7 +1272,13 @@ export default function CbtManagement() {
                   </Button>
                 </div>
                 <span class="text-xs text-secondary-400">
-                  Total Bobot: {examQuestions().reduce((sum, q) => sum + (q.bobot || 0), 0)} Poin
+                  Total Bobot:{' '}
+                  {Array.isArray(examQuestions())
+                    ? examQuestions()
+                        .reduce((sum, q) => sum + (Number(q.bobot) || 0), 0)
+                        .toFixed(1)
+                    : '0.0'}{' '}
+                  Poin
                 </span>
               </div>
 
@@ -1230,7 +1289,7 @@ export default function CbtManagement() {
                   fallback={<div class="p-8 text-center text-secondary-400 text-xs">Memuat butir soal...</div>}
                 >
                   <Show
-                    when={examQuestions().length > 0}
+                    when={(examQuestions() || []).length > 0}
                     fallback={
                       <div class="p-8 text-center text-secondary-400 text-xs space-y-2">
                         <p>Belum ada butir soal dalam paket ini.</p>
