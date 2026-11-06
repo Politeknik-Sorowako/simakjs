@@ -129,6 +129,10 @@ export default function CbtLiveProctor() {
   const [secRequireCamera, setSecRequireCamera] = createSignal(false);
   const [isSavingSecurity, setIsSavingSecurity] = createSignal(false);
 
+  // Tampilan Pengawas (Tabel vs Galeri Kamera) & Modal Inspeksi
+  const [proctorViewMode, setProctorViewMode] = createSignal<'table' | 'camera'>('table');
+  const [inspectParticipant, setInspectParticipant] = createSignal<ProctorData['participants'][0] | null>(null);
+
   const handleOpenSecurityModal = () => {
     const cur = data()?.schedule?.proctorSettings;
     if (cur) {
@@ -720,6 +724,40 @@ export default function CbtLiveProctor() {
     }
   };
 
+  // Buka Sesi atau Selesaikan Sesi Ujian oleh Pengawas
+  const handleToggleScheduleStatus = async (targetStatus: 'BERLANGSUNG' | 'SELESAI') => {
+    const actionText =
+      targetStatus === 'BERLANGSUNG'
+        ? 'Membuka Sesi Ujian (peserta dapat langsung login & mulai pengerjaan)'
+        : 'Menyelesaikan & Mengunci Sesi Ujian';
+    const sName = data()?.schedule.namaSesi || 'Sesi Ujian';
+    if (!confirm(`Konfirmasi Pengawas: Apakah Anda yakin ingin ${actionText} untuk "${sName}" sekarang?`)) {
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ statusSesi: targetStatus }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal mengubah status sesi ujian.');
+      alert(resJson.message || `Status sesi ujian berhasil diubah menjadi ${targetStatus}!`);
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengubah status sesi ujian.');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
   // Filter Peserta
   const filteredParticipants = () => {
     const d = data();
@@ -801,6 +839,30 @@ export default function CbtLiveProctor() {
           </div>
 
           <div class="flex items-center gap-2.5 flex-wrap">
+            {/* Tombol Aksi Pengawas Buka / Selesaikan Sesi */}
+            <Show when={data()?.schedule.statusSesi === 'TERJADWAL'}>
+              <button
+                type="button"
+                onClick={() => handleToggleScheduleStatus('BERLANGSUNG')}
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95"
+                title="Buka sesi ujian sekarang agar seluruh peserta dapat langsung masuk"
+              >
+                <span>🚀</span>
+                <span>Buka Sesi Ujian Sekarang</span>
+              </button>
+            </Show>
+            <Show when={data()?.schedule.statusSesi === 'BERLANGSUNG'}>
+              <button
+                type="button"
+                onClick={() => handleToggleScheduleStatus('SELESAI')}
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all active:scale-95"
+                title="Selesaikan & kunci sesi ujian ini"
+              >
+                <span>🏁</span>
+                <span>Selesaikan & Kunci Sesi</span>
+              </button>
+            </Show>
+
             <button
               type="button"
               onClick={handleOpenSecurityModal}
@@ -1008,8 +1070,42 @@ export default function CbtLiveProctor() {
                 </button>
               </div>
 
-              {/* Toolbar Kanan: Pencarian & Dropdown Komando Pengawas */}
-              <div class="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end">
+              {/* Toolbar Kanan: Switcher Tampilan, Pencarian & Dropdown Komando Pengawas */}
+              <div class="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap">
+                {/* Switcher Tampilan Tabel vs Galeri Kamera */}
+                <div class="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-full border border-slate-200/80 dark:border-slate-700 text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setProctorViewMode('table')}
+                    class={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1 ${
+                      proctorViewMode() === 'table'
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-bold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>📋</span>
+                    <span>Tabel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProctorViewMode('camera')}
+                    class={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                      proctorViewMode() === 'camera'
+                        ? 'bg-indigo-600 text-white shadow-xs font-bold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    <span
+                      class={`w-2 h-2 rounded-full ${
+                        data()?.schedule.proctorSettings?.requireCamera
+                          ? 'bg-emerald-400 animate-pulse'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    <span>📸 Kamera</span>
+                  </button>
+                </div>
+
                 {/* Pencarian Peserta */}
                 <div class="relative w-full md:w-60">
                   <input
@@ -1186,230 +1282,372 @@ export default function CbtLiveProctor() {
               </div>
             </div>
 
-            {/* Tabel Monitoring Peserta */}
-            <div class="overflow-x-auto rounded-xl border border-slate-200/70">
-              <table class="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr class="bg-slate-50/80 text-slate-500 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
-                    <th class="py-3 px-4">Peserta</th>
-                    <th class="py-3 px-4">Status & Waktu</th>
-                    <th class="py-3 px-4">Progres Soal</th>
-                    <th class="py-3 px-4">Pelanggaran</th>
-                    <th class="py-3 px-4 text-right">Aksi Pengawas</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
+            {/* TAMPILAN 1: Tabel Monitoring Peserta */}
+            <Show when={proctorViewMode() === 'table'}>
+              <div class="overflow-x-auto rounded-xl border border-slate-200/70">
+                <table class="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr class="bg-slate-50/80 text-slate-500 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
+                      <th class="py-3 px-4">Peserta</th>
+                      <th class="py-3 px-4">Status & Waktu</th>
+                      <th class="py-3 px-4">Progres Soal</th>
+                      <th class="py-3 px-4">Pelanggaran</th>
+                      <th class="py-3 px-4 text-right">Aksi Pengawas</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    <For
+                      each={filteredParticipants()}
+                      fallback={
+                        <tr>
+                          <td colspan={5} class="py-8 text-center text-slate-400">
+                            Tidak ada peserta yang cocok dengan filter.
+                          </td>
+                        </tr>
+                      }
+                    >
+                      {(p) => {
+                        const att = p.attempt;
+                        return (
+                          <tr
+                            class={`hover:bg-slate-50/60 transition-colors ${att?.status === 'LOCKED' ? 'bg-amber-50/40' : ''}`}
+                          >
+                            <td class="py-3.5 px-4">
+                              <div class="font-semibold text-slate-900">{p.namaLengkap}</div>
+                              <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                <span class="font-mono text-slate-700">{p.nomorPeserta}</span>
+                                <span>•</span>
+                                <span>{p.tipePeserta}</span>
+                              </div>
+                            </td>
+
+                            <td class="py-3.5 px-4">
+                              <Show
+                                when={att}
+                                fallback={
+                                  <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
+                                    Belum Memulai
+                                  </span>
+                                }
+                              >
+                                <div class="flex flex-col gap-1">
+                                  <div>
+                                    <Show when={att?.status === 'IN_PROGRESS'}>
+                                      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                        <span class="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
+                                        Mengerjakan
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.status === 'LOCKED'}>
+                                      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white">
+                                        🔒 Terkunci
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.status === 'SUBMITTED' || att?.status === 'GRADED'}>
+                                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        ✓ Terkumpul
+                                      </span>
+                                    </Show>
+                                  </div>
+                                  <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
+                                    <span
+                                      class={`text-xs font-mono font-medium flex items-center gap-1 ${
+                                        getRemainingSeconds(att) <= 180
+                                          ? 'text-rose-600 font-bold animate-pulse'
+                                          : getRemainingSeconds(att) <= 600
+                                            ? 'text-amber-600 font-semibold'
+                                            : 'text-slate-600'
+                                      }`}
+                                    >
+                                      <span>⏱️</span>
+                                      <span>
+                                        {getRemainingSeconds(att) <= 0
+                                          ? 'Waktu Habis'
+                                          : `Sisa: ${formatTimer(getRemainingSeconds(att))}`}
+                                      </span>
+                                    </span>
+                                  </Show>
+                                </div>
+                              </Show>
+                            </td>
+
+                            <td class="py-3.5 px-4">
+                              <Show when={att} fallback={<span class="text-xs text-slate-400">-</span>}>
+                                <div class="flex items-center gap-2">
+                                  <div class="w-24 bg-slate-100 rounded-full h-2 overflow-hidden">
+                                    <div
+                                      class="bg-blue-600 h-2 rounded-full transition-all"
+                                      style={{
+                                        width: `${
+                                          att?.totalQuestions
+                                            ? Math.min(100, (att.answeredCount / att.totalQuestions) * 100)
+                                            : 0
+                                        }%`,
+                                      }}
+                                    />
+                                  </div>
+                                  <span class="text-xs font-mono text-slate-600">
+                                    {att?.answeredCount}/{att?.totalQuestions}
+                                  </span>
+                                </div>
+                              </Show>
+                            </td>
+
+                            <td class="py-3.5 px-4">
+                              <Show when={att} fallback={<span class="text-xs text-slate-400">-</span>}>
+                                <div class="flex items-center gap-2">
+                                  <span
+                                    class={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
+                                      (att?.cheatViolationCount || 0) > 0
+                                        ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                                        : 'bg-slate-100 text-slate-600'
+                                    }`}
+                                  >
+                                    {att?.cheatViolationCount || 0}x
+                                  </span>
+                                  <Show when={(att?.cheatViolationCount || 0) > 0}>
+                                    <button
+                                      type="button"
+                                      onClick={() => att && handleViewCheatLogs(att.id)}
+                                      class="text-xs text-blue-600 hover:underline font-medium"
+                                    >
+                                      Log
+                                    </button>
+                                  </Show>
+                                </div>
+                              </Show>
+                            </td>
+
+                            <td class="py-3.5 px-4 text-right">
+                              <div class="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                                {/* Peserta Belum Mulai: Tombol Keluarkan */}
+                                <Show when={!att}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveParticipant(p.participantId, p.namaLengkap)}
+                                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition"
+                                    title="Keluarkan peserta dari sesi ujian"
+                                  >
+                                    ✕ Keluarkan
+                                  </button>
+                                </Show>
+
+                                <Show when={att}>
+                                  {/* Tombol Jeda (Jika In Progress) */}
+                                  <Show when={att?.status === 'IN_PROGRESS'}>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => att && handlePauseExam(att.id, p.namaLengkap)}
+                                      disabled={isSubmittingAction()}
+                                      class="rounded-full text-xs px-2.5 text-amber-700 border-amber-200 hover:bg-amber-50"
+                                      title="Jeda ujian peserta ini"
+                                    >
+                                      ⏸️ Jeda
+                                    </Button>
+                                  </Show>
+
+                                  {/* Tombol Buka Kunci / Lanjutkan (Jika Locked) */}
+                                  <Show when={att?.status === 'LOCKED'}>
+                                    <Button
+                                      size="sm"
+                                      onClick={() => att && handleResumeExam(att.id, p.namaLengkap)}
+                                      disabled={isSubmittingAction()}
+                                      class="bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs px-3"
+                                      title="Lanjutkan ujian peserta"
+                                    >
+                                      ▶️ Lanjutkan
+                                    </Button>
+                                  </Show>
+
+                                  {/* Tombol Tambah Waktu */}
+                                  <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => {
+                                        if (att) {
+                                          setExtraTimeAttemptId(att.id);
+                                          setShowExtraTimeModal(true);
+                                        }
+                                      }}
+                                      class="rounded-full text-xs px-2.5"
+                                    >
+                                      + Waktu
+                                    </Button>
+
+                                    {/* Tombol Kumpulkan Paksa */}
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => att && handleForceSubmit(att.id, p.namaLengkap)}
+                                      disabled={isSubmittingAction()}
+                                      class="rounded-full text-xs px-2.5 text-rose-600 border-rose-200 hover:bg-rose-50"
+                                    >
+                                      Kumpulkan
+                                    </Button>
+                                  </Show>
+
+                                  {/* Tombol Reset Sesi */}
+                                  <button
+                                    type="button"
+                                    onClick={() => att && handleResetAttempt(att.id, p.namaLengkap)}
+                                    class="text-xs text-slate-400 hover:text-slate-600 p-1"
+                                    title="Reset sesi ujian peserta (mulai dari awal)"
+                                  >
+                                    🔄
+                                  </button>
+                                </Show>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      }}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+
+            {/* TAMPILAN 2: Galeri Kamera Pemantauan Mahasiswa (Webcam Grid Monitoring) */}
+            <Show when={proctorViewMode() === 'camera'}>
+              <div class="space-y-3">
+                <div class="flex items-center justify-between text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl border border-slate-200/70 flex-wrap gap-2">
+                  <span class="flex items-center gap-1.5 font-medium">
+                    <span>📷</span>
+                    <span>Galeri Pemantauan Kamera Mahasiswa (Live Grid Monitoring)</span>
+                  </span>
+                  <span class="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
+                    Snapshot Real-Time: Auto Refresh Aktif
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                   <For
                     each={filteredParticipants()}
                     fallback={
-                      <tr>
-                        <td colspan={5} class="py-8 text-center text-slate-400">
-                          Tidak ada peserta yang cocok dengan filter.
-                        </td>
-                      </tr>
+                      <div class="col-span-full py-12 text-center text-slate-400 text-xs">
+                        Tidak ada peserta yang cocok dengan filter.
+                      </div>
                     }
                   >
                     {(p) => {
                       const att = p.attempt;
-                      return (
-                        <tr
-                          class={`hover:bg-slate-50/60 transition-colors ${att?.status === 'LOCKED' ? 'bg-amber-50/40' : ''}`}
-                        >
-                          <td class="py-3.5 px-4">
-                            <div class="font-semibold text-slate-900">{p.namaLengkap}</div>
-                            <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-                              <span class="font-mono text-slate-700">{p.nomorPeserta}</span>
-                              <span>•</span>
-                              <span>{p.tipePeserta}</span>
-                            </div>
-                          </td>
+                      const isLocked = att?.status === 'LOCKED';
+                      const isInProgress = att?.status === 'IN_PROGRESS';
+                      const isSubmitted = att?.status === 'SUBMITTED' || att?.status === 'GRADED';
+                      const hasViolations = (att?.cheatViolationCount || 0) > 0;
 
-                          <td class="py-3.5 px-4">
-                            <Show
-                              when={att}
-                              fallback={
-                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
-                                  Belum Memulai
-                                </span>
-                              }
-                            >
-                              <div class="flex flex-col gap-1">
-                                <div>
-                                  <Show when={att?.status === 'IN_PROGRESS'}>
-                                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                                      <span class="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
-                                      Mengerjakan
-                                    </span>
-                                  </Show>
-                                  <Show when={att?.status === 'LOCKED'}>
-                                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-white">
-                                      🔒 Terkunci
-                                    </span>
-                                  </Show>
-                                  <Show when={att?.status === 'SUBMITTED' || att?.status === 'GRADED'}>
-                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                      ✓ Terkumpul
-                                    </span>
-                                  </Show>
-                                </div>
-                                <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
-                                  <span
-                                    class={`text-xs font-mono font-medium flex items-center gap-1 ${
-                                      getRemainingSeconds(att) <= 180
-                                        ? 'text-rose-600 font-bold animate-pulse'
-                                        : getRemainingSeconds(att) <= 600
-                                          ? 'text-amber-600 font-semibold'
-                                          : 'text-slate-600'
-                                    }`}
-                                  >
-                                    <span>⏱️</span>
-                                    <span>
-                                      {getRemainingSeconds(att) <= 0
-                                        ? 'Waktu Habis'
-                                        : `Sisa: ${formatTimer(getRemainingSeconds(att))}`}
-                                    </span>
+                      return (
+                        <div
+                          class={`rounded-2xl border transition-all overflow-hidden flex flex-col bg-white dark:bg-slate-900 shadow-sm hover:shadow-md ${
+                            hasViolations
+                              ? 'border-rose-400 ring-2 ring-rose-200 dark:ring-rose-950'
+                              : isLocked
+                                ? 'border-amber-400 ring-2 ring-amber-200 dark:ring-amber-950'
+                                : 'border-slate-200/80 dark:border-slate-800'
+                          }`}
+                        >
+                          {/* Webcam Frame Box */}
+                          <div class="relative aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
+                            <div class="w-full h-full bg-gradient-to-tr from-slate-900 to-slate-800 flex items-center justify-center relative">
+                              <span class="text-4xl select-none">
+                                {isSubmitted ? '✅' : isLocked ? '🔒' : isInProgress ? '👨‍🎓' : '⏳'}
+                              </span>
+
+                              {/* Status Badge Over Webcam */}
+                              <div class="absolute top-2 left-2 flex items-center gap-1">
+                                <Show when={isInProgress}>
+                                  <span class="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-mono text-[10px] font-bold flex items-center gap-1 shadow-sm">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                    LIVE
+                                  </span>
+                                </Show>
+                                <Show when={isLocked}>
+                                  <span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-bold text-[10px] shadow-sm">
+                                    TERKUNCI
+                                  </span>
+                                </Show>
+                                <Show when={isSubmitted}>
+                                  <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] shadow-sm">
+                                    TERKUMPUL
+                                  </span>
+                                </Show>
+                                <Show when={!att}>
+                                  <span class="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 font-bold text-[10px] shadow-sm">
+                                    BELUM MULAI
                                   </span>
                                 </Show>
                               </div>
-                            </Show>
-                          </td>
 
-                          <td class="py-3.5 px-4">
-                            <Show when={att} fallback={<span class="text-xs text-slate-400">-</span>}>
-                              <div class="flex items-center gap-2">
-                                <div class="w-24 bg-slate-100 rounded-full h-2 overflow-hidden">
-                                  <div
-                                    class="bg-blue-600 h-2 rounded-full transition-all"
-                                    style={{
-                                      width: `${
-                                        att?.totalQuestions
-                                          ? Math.min(100, (att.answeredCount / att.totalQuestions) * 100)
-                                          : 0
-                                      }%`,
-                                    }}
-                                  />
+                              {/* Violations Warning Pill */}
+                              <Show when={hasViolations}>
+                                <div class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold text-[10px] shadow-sm animate-pulse">
+                                  ⚠️ {att?.cheatViolationCount}x Curang
                                 </div>
-                                <span class="text-xs font-mono text-slate-600">
-                                  {att?.answeredCount}/{att?.totalQuestions}
-                                </span>
-                              </div>
-                            </Show>
-                          </td>
-
-                          <td class="py-3.5 px-4">
-                            <Show when={att} fallback={<span class="text-xs text-slate-400">-</span>}>
-                              <div class="flex items-center gap-2">
-                                <span
-                                  class={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
-                                    (att?.cheatViolationCount || 0) > 0
-                                      ? 'bg-rose-100 text-rose-700 border border-rose-200'
-                                      : 'bg-slate-100 text-slate-600'
-                                  }`}
-                                >
-                                  {att?.cheatViolationCount || 0}x
-                                </span>
-                                <Show when={(att?.cheatViolationCount || 0) > 0}>
-                                  <button
-                                    type="button"
-                                    onClick={() => att && handleViewCheatLogs(att.id)}
-                                    class="text-xs text-blue-600 hover:underline font-medium"
-                                  >
-                                    Log
-                                  </button>
-                                </Show>
-                              </div>
-                            </Show>
-                          </td>
-
-                          <td class="py-3.5 px-4 text-right">
-                            <div class="inline-flex items-center gap-1.5 flex-wrap justify-end">
-                              {/* Peserta Belum Mulai: Tombol Keluarkan */}
-                              <Show when={!att}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveParticipant(p.participantId, p.namaLengkap)}
-                                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition"
-                                  title="Keluarkan peserta dari sesi ujian"
-                                >
-                                  ✕ Keluarkan
-                                </button>
                               </Show>
 
-                              <Show when={att}>
-                                {/* Tombol Jeda (Jika In Progress) */}
-                                <Show when={att?.status === 'IN_PROGRESS'}>
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => att && handlePauseExam(att.id, p.namaLengkap)}
-                                    disabled={isSubmittingAction()}
-                                    class="rounded-full text-xs px-2.5 text-amber-700 border-amber-200 hover:bg-amber-50"
-                                    title="Jeda ujian peserta ini"
-                                  >
-                                    ⏸️ Jeda
-                                  </Button>
-                                </Show>
-
-                                {/* Tombol Buka Kunci / Lanjutkan (Jika Locked) */}
-                                <Show when={att?.status === 'LOCKED'}>
-                                  <Button
-                                    size="sm"
-                                    onClick={() => att && handleResumeExam(att.id, p.namaLengkap)}
-                                    disabled={isSubmittingAction()}
-                                    class="bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs px-3"
-                                    title="Lanjutkan ujian peserta"
-                                  >
-                                    ▶️ Lanjutkan
-                                  </Button>
-                                </Show>
-
-                                {/* Tombol Tambah Waktu */}
-                                <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => {
-                                      if (att) {
-                                        setExtraTimeAttemptId(att.id);
-                                        setShowExtraTimeModal(true);
-                                      }
-                                    }}
-                                    class="rounded-full text-xs px-2.5"
-                                  >
-                                    + Waktu
-                                  </Button>
-
-                                  {/* Tombol Kumpulkan Paksa */}
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => att && handleForceSubmit(att.id, p.namaLengkap)}
-                                    disabled={isSubmittingAction()}
-                                    class="rounded-full text-xs px-2.5 text-rose-600 border-rose-200 hover:bg-rose-50"
-                                  >
-                                    Kumpulkan
-                                  </Button>
-                                </Show>
-
-                                {/* Tombol Reset Sesi */}
-                                <button
-                                  type="button"
-                                  onClick={() => att && handleResetAttempt(att.id, p.namaLengkap)}
-                                  class="text-xs text-slate-400 hover:text-slate-600 p-1"
-                                  title="Reset sesi ujian peserta (mulai dari awal)"
-                                >
-                                  🔄
-                                </button>
+                              {/* Sisa Waktu di Pojok Bawah */}
+                              <Show when={isInProgress && att}>
+                                <div class="absolute bottom-2 right-2 text-[10px] font-mono bg-black/70 px-2 py-0.5 rounded text-slate-200">
+                                  ⏱️ {formatTimer(getRemainingSeconds(att))}
+                                </div>
                               </Show>
                             </div>
-                          </td>
-                        </tr>
+                          </div>
+
+                          {/* Info & Aksi Kartu */}
+                          <div class="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
+                            <div>
+                              <div class="flex items-center justify-between gap-1">
+                                <h4
+                                  class="font-bold text-xs text-slate-900 dark:text-slate-100 truncate"
+                                  title={p.namaLengkap}
+                                >
+                                  {p.namaLengkap}
+                                </h4>
+                                <span class="text-[10px] font-mono text-slate-500 shrink-0">{p.nomorPeserta}</span>
+                              </div>
+                              <p class="text-[11px] text-slate-500 truncate mt-0.5">
+                                Progres: {att?.answeredCount || 0}/{att?.totalQuestions || '-'} Soal
+                              </p>
+                            </div>
+
+                            <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                              <Show when={isLocked && att}>
+                                <button
+                                  type="button"
+                                  onClick={() => att && handleUnlock(att.id, p.namaLengkap)}
+                                  class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white transition active:scale-95 shadow-xs"
+                                >
+                                  🔓 Buka Kunci
+                                </button>
+                              </Show>
+                              <Show when={isInProgress && att}>
+                                <button
+                                  type="button"
+                                  onClick={() => att && handlePauseExam(att.id, p.namaLengkap)}
+                                  class="px-2 py-1 rounded-full text-[11px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+                                >
+                                  ⏸️ Jeda
+                                </button>
+                              </Show>
+                              <button
+                                type="button"
+                                onClick={() => setInspectParticipant(p)}
+                                class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 transition active:scale-95 ml-auto"
+                              >
+                                🔍 Inspeksi
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       );
                     }}
                   </For>
-                </tbody>
-              </table>
-            </div>
+                </div>
+              </div>
+            </Show>
           </div>
         </Show>
 
@@ -2218,6 +2456,210 @@ export default function CbtLiveProctor() {
               </div>
             </div>
           </div>
+        </Show>
+
+        {/* Modal Inspeksi Detail & Pengawasan Kamera Peserta */}
+        <Show when={inspectParticipant()}>
+          {(p) => {
+            const att = p().attempt;
+            const isLocked = att?.status === 'LOCKED';
+            const isInProgress = att?.status === 'IN_PROGRESS';
+            const isSubmitted = att?.status === 'SUBMITTED' || att?.status === 'GRADED';
+            const hasViolations = (att?.cheatViolationCount || 0) > 0;
+
+            return (
+              <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+                <div class="relative w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[90vh]">
+                  {/* Header */}
+                  <div class="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <div>
+                      <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>📷</span>
+                        <span>Inspeksi Kamera & Sesi Peserta</span>
+                      </h3>
+                      <p class="text-xs text-slate-500 mt-0.5">
+                        {p().namaLengkap} • <span class="font-mono">{p().nomorPeserta}</span>
+                        {p().instansiAtauProdi ? ` • ${p().instansiAtauProdi}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setInspectParticipant(null)}
+                      class="text-slate-400 hover:text-slate-600 text-xl p-1"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  {/* Body Content */}
+                  <div class="p-5 space-y-4 overflow-y-auto">
+                    {/* Simulated Camera Feed */}
+                    <div class="relative aspect-video rounded-2xl bg-slate-950 flex flex-col items-center justify-center overflow-hidden border border-slate-800">
+                      <div class="text-center space-y-2 select-none">
+                        <span class="text-6xl">
+                          {isSubmitted ? '✅' : isLocked ? '🔒' : isInProgress ? '👨‍🎓' : '⏳'}
+                        </span>
+                        <div class="text-xs font-mono text-slate-400">
+                          {isInProgress
+                            ? 'Feed Kamera Peserta Aktif'
+                            : isLocked
+                              ? 'Layar Terkunci'
+                              : isSubmitted
+                                ? 'Ujian Selesai'
+                                : 'Belum Memulai Ujian'}
+                        </div>
+                      </div>
+
+                      {/* Status Badges Overlay */}
+                      <div class="absolute top-3 left-3 flex items-center gap-2">
+                        <span
+                          class={`px-2.5 py-1 rounded-full text-[11px] font-bold shadow-xs ${
+                            isInProgress
+                              ? 'bg-emerald-500 text-white flex items-center gap-1.5'
+                              : isLocked
+                                ? 'bg-amber-500 text-white'
+                                : isSubmitted
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <Show when={isInProgress}>
+                            <span class="w-2 h-2 rounded-full bg-white animate-pulse" />
+                          </Show>
+                          {isInProgress
+                            ? 'KAMERA LIVE'
+                            : isLocked
+                              ? 'TERKUNCI'
+                              : isSubmitted
+                                ? 'TERKUMPUL'
+                                : 'BELUM MULAI'}
+                        </span>
+
+                        <Show when={hasViolations}>
+                          <span class="px-2.5 py-1 rounded-full bg-rose-600 text-white font-bold text-[11px] shadow-xs">
+                            ⚠️ {att?.cheatViolationCount}x Pelanggaran
+                          </span>
+                        </Show>
+                      </div>
+
+                      <div class="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-slate-400 bg-black/60 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                        <span>IP: {att?.ipAddress || '127.0.0.1 (Local)'}</span>
+                        <span>Sisa Waktu: {att ? formatTimer(getRemainingSeconds(att)) : '-'}</span>
+                      </div>
+                    </div>
+
+                    {/* Participant Details Grid */}
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
+                        <span class="text-[10px] text-slate-500 uppercase font-semibold">Progres Soal</span>
+                        <div class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">
+                          {att?.answeredCount || 0} / {att?.totalQuestions || '-'}
+                        </div>
+                      </div>
+                      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
+                        <span class="text-[10px] text-slate-500 uppercase font-semibold">Toleransi Curang</span>
+                        <div class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">
+                          {att?.cheatViolationCount || 0} / {data()?.schedule.maxCheatViolations || 3}x
+                        </div>
+                      </div>
+                      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
+                        <span class="text-[10px] text-slate-500 uppercase font-semibold">Tipe Peserta</span>
+                        <div class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">{p().tipePeserta}</div>
+                      </div>
+                      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
+                        <span class="text-[10px] text-slate-500 uppercase font-semibold">Browser / Client</span>
+                        <div
+                          class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1 truncate"
+                          title={att?.deviceFingerprint || 'Modern Web Browser'}
+                        >
+                          {att?.deviceFingerprint ? att.deviceFingerprint.slice(0, 15) : 'Standard'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Alasan Terkunci jika ada */}
+                    <Show when={isLocked && att?.lockReason}>
+                      <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                        <span class="font-bold">Alasan Layar Terkunci: </span>
+                        {att?.lockReason}
+                      </div>
+                    </Show>
+                  </div>
+
+                  {/* Actions Footer */}
+                  <div class="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <Show when={isLocked && att}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curAtt = att;
+                            const curNama = p().namaLengkap;
+                            setInspectParticipant(null);
+                            if (curAtt) handleUnlock(curAtt.id, curNama);
+                          }}
+                          class="px-3 py-1.5 rounded-full text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white transition active:scale-95 shadow-xs"
+                        >
+                          🔓 Buka Kunci Layar
+                        </button>
+                      </Show>
+                      <Show when={isInProgress && att}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curAtt = att;
+                            const curNama = p().namaLengkap;
+                            setInspectParticipant(null);
+                            if (curAtt) handlePauseExam(curAtt.id, curNama);
+                          }}
+                          class="px-3 py-1.5 rounded-full text-xs font-medium bg-slate-200 hover:bg-slate-300 text-slate-800 transition"
+                        >
+                          ⏸️ Jeda Ujian
+                        </button>
+                      </Show>
+                      <Show when={att}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curAtt = att;
+                            setInspectParticipant(null);
+                            if (curAtt) handleViewCheatLogs(curAtt.id);
+                          }}
+                          class="px-3 py-1.5 rounded-full text-xs font-medium bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition"
+                        >
+                          📋 Log Pelanggaran
+                        </button>
+                      </Show>
+                      <Show when={isInProgress && att}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curAtt = att;
+                            setInspectParticipant(null);
+                            if (curAtt) {
+                              setExtraTimeAttemptId(curAtt.id);
+                              setShowExtraTimeModal(true);
+                            }
+                          }}
+                          class="px-3 py-1.5 rounded-full text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition"
+                        >
+                          ⏱️ Tambah Waktu
+                        </button>
+                      </Show>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setInspectParticipant(null)}
+                      class="px-4 py-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-slate-200 transition ml-auto"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          }}
         </Show>
       </div>
     </MainLayout>

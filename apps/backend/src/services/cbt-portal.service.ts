@@ -615,9 +615,9 @@ export class CbtExamPortalService {
               maxAudioPlay: qRow.passage.maxAudioPlay,
             }
           : null,
-        opsi: opts.map((o) => ({
+        opsi: opts.map((o, optIdx) => ({
           id: o.id,
-          label: o.label,
+          label: String.fromCharCode(65 + optIdx),
           teksMarkdown: o.teksMarkdown,
           mediaUrl: o.mediaUrl,
         })),
