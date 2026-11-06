@@ -200,8 +200,8 @@ export default function CbtManagement() {
   const [newTopicName, setNewTopicName] = createSignal('');
   const [isSavingTopic, setIsSavingTopic] = createSignal(false);
 
-  // Passage creation modal
-  const [showPassageModal, setShowPassageModal] = createSignal(false);
+  // Inline passage creation (In-situ expandable drawer)
+  const [isAddingPassage, setIsAddingPassage] = createSignal(false);
   const [newPassageJudul, setNewPassageJudul] = createSignal('');
   const [newPassageKonten, setNewPassageKonten] = createSignal('');
   const [isSavingPassage, setIsSavingPassage] = createSignal(false);
@@ -762,6 +762,9 @@ export default function CbtManagement() {
     setQEditorTab('edit');
     setIsAddingTopic(false);
     setNewTopicName('');
+    setIsAddingPassage(false);
+    setNewPassageJudul('');
+    setNewPassageKonten('');
     setQOpsi([
       { label: 'A', text: '' },
       { label: 'B', text: '' },
@@ -784,6 +787,9 @@ export default function CbtManagement() {
     setQEditorTab('edit');
     setIsAddingTopic(false);
     setNewTopicName('');
+    setIsAddingPassage(false);
+    setNewPassageJudul('');
+    setNewPassageKonten('');
 
     const baseLabels = ['A', 'B', 'C', 'D', 'E'];
     const currentOps = q.opsi || [];
@@ -845,8 +851,7 @@ export default function CbtManagement() {
     }
   };
 
-  const handleCreatePassage = async (e: Event) => {
-    e.preventDefault();
+  const handleSaveInlinePassage = async () => {
     const exam = selectedExamForQuestions();
     if (!exam) return;
     if (!newPassageJudul().trim() || !newPassageKonten().trim()) {
@@ -872,7 +877,7 @@ export default function CbtManagement() {
       if (!res.ok) throw new Error(json.error || 'Gagal membuat wacana');
       setExamPassages((prev) => [json.data, ...prev]);
       setQPassageId(json.data.id);
-      setShowPassageModal(false);
+      setIsAddingPassage(false);
       setNewPassageJudul('');
       setNewPassageKonten('');
     } catch (err: unknown) {
@@ -1691,28 +1696,100 @@ export default function CbtManagement() {
                 </div>
 
                 {/* 2. Teks Bacaan (Wacana Stimulus Bersama) */}
-                <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/60 space-y-2">
+                <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/60 space-y-2.5">
                   <div class="flex items-center justify-between">
                     <label class="font-semibold text-secondary-800 dark:text-secondary-200 text-xs flex items-center gap-1.5">
                       <span>📖</span> Tautkan Wacana Stimulus (Teks Bacaan Bersama):
                     </label>
                     <button
                       type="button"
-                      onClick={() => setShowPassageModal(true)}
-                      class="text-[11px] px-2.5 py-1 rounded-full bg-action/10 text-action hover:bg-action/20 font-semibold transition"
+                      onClick={() => setIsAddingPassage(!isAddingPassage())}
+                      class={`text-[11px] px-3 py-1 rounded-full font-semibold transition flex items-center gap-1 shadow-xs ${
+                        isAddingPassage()
+                          ? 'bg-secondary-200 text-secondary-700 hover:bg-secondary-300 dark:bg-secondary-700 dark:text-secondary-200'
+                          : 'bg-action text-white hover:bg-action-focus'
+                      }`}
                     >
-                      + Buat Wacana Baru
+                      <span>{isAddingPassage() ? '✕' : '+'}</span>
+                      <span>{isAddingPassage() ? 'Batal Wacana' : 'Buat Wacana Baru'}</span>
                     </button>
                   </div>
 
-                  <select
-                    value={qPassageId() ?? ''}
-                    onChange={(e) => setQPassageId(e.currentTarget.value ? Number(e.currentTarget.value) : null)}
-                    class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                  >
-                    <option value="">-- Tanpa Wacana (Soal Mandiri / Berdiri Sendiri) --</option>
-                    <For each={examPassages()}>{(pas) => <option value={pas.id}>{pas.judul}</option>}</For>
-                  </select>
+                  {/* Dropdown Pemilihan Wacana (disembunyikan saat sedang menulis wacana baru) */}
+                  <Show when={!isAddingPassage()}>
+                    <select
+                      value={qPassageId() ?? ''}
+                      onChange={(e) => setQPassageId(e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+                      class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                    >
+                      <option value="">-- Tanpa Wacana (Soal Mandiri / Berdiri Sendiri) --</option>
+                      <For each={examPassages()}>{(pas) => <option value={pas.id}>{pas.judul}</option>}</For>
+                    </select>
+                  </Show>
+
+                  {/* FORM INLINE MEKAR (IN-SITU COLLAPSIBLE CARD - BEBAS MODAL STACKING) */}
+                  <Show when={isAddingPassage()}>
+                    <div class="bg-white dark:bg-secondary-800/95 p-4 rounded-2xl border border-blue-300 dark:border-blue-700/70 shadow-sm space-y-3 animate-fade-in">
+                      <div class="flex items-center justify-between border-b border-blue-100 dark:border-blue-900/50 pb-2">
+                        <span class="font-bold text-blue-900 dark:text-blue-300 text-xs flex items-center gap-1.5">
+                          <span>📝</span> Tulis Wacana Stimulus Baru (In-Situ)
+                        </span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold">
+                          Otomatis Tertaut
+                        </span>
+                      </div>
+
+                      <div>
+                        <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-[11px] mb-1">
+                          Judul Wacana / Stimulus: *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: Studi Kasus Efisiensi Motor Bakar 4 Langkah"
+                          value={newPassageJudul()}
+                          onInput={(e) => setNewPassageJudul(e.currentTarget.value)}
+                          class="w-full px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                        />
+                      </div>
+
+                      <div>
+                        <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-[11px] mb-1">
+                          Isi Teks Bacaan (Markdown): *
+                        </label>
+                        <textarea
+                          rows={4}
+                          placeholder="Tuliskan narasi, artikel, atau data teknis stimulus di sini..."
+                          value={newPassageKonten()}
+                          onInput={(e) => setNewPassageKonten(e.currentTarget.value)}
+                          class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-sans"
+                        />
+                      </div>
+
+                      <div class="flex items-center justify-end gap-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          class="rounded-full text-xs"
+                          onClick={() => {
+                            setIsAddingPassage(false);
+                            setNewPassageJudul('');
+                            setNewPassageKonten('');
+                          }}
+                        >
+                          Batal
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          disabled={isSavingPassage() || !newPassageJudul().trim() || !newPassageKonten().trim()}
+                          onClick={handleSaveInlinePassage}
+                          class="rounded-full text-xs font-semibold shadow-xs"
+                        >
+                          {isSavingPassage() ? 'Menyimpan...' : 'Simpan & Tautkan Wacana'}
+                        </Button>
+                      </div>
+                    </div>
+                  </Show>
 
                   {/* Pratinjau Wacana Terpilih */}
                   <Show when={qPassageId()}>
@@ -1995,75 +2072,6 @@ export default function CbtManagement() {
                     class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus"
                   >
                     {isSavingQuestion() ? 'Menyimpan...' : 'Simpan Butir Soal'}
-                  </Button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </Show>
-
-        {/* Modal Buat Wacana Stimulus Baru */}
-        <Show when={showPassageModal()}>
-          <div class="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-lg w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
-              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
-                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
-                  <span>📖</span> Buat Wacana Stimulus Baru
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowPassageModal(false)}
-                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleCreatePassage} class="space-y-3.5 py-4 text-caption">
-                <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Judul Wacana / Stimulus: *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: Wacana Studi Kasus Pemeliharaan Boiler PLTU"
-                    value={newPassageJudul()}
-                    onInput={(e) => setNewPassageJudul(e.currentTarget.value)}
-                    class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-xs focus:ring-2 focus:ring-action"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Isi Teks Bacaan (Markdown): *
-                  </label>
-                  <textarea
-                    rows={6}
-                    placeholder="Tuliskan teks narasi, artikel, atau studi kasus bacaan di sini..."
-                    value={newPassageKonten()}
-                    onInput={(e) => setNewPassageKonten(e.currentTarget.value)}
-                    class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-xs focus:ring-2 focus:ring-action font-sans"
-                    required
-                  />
-                </div>
-
-                <div class="flex items-center justify-end gap-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setShowPassageModal(false)}
-                    disabled={isSavingPassage()}
-                    class="rounded-full text-xs"
-                  >
-                    Batal
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={isSavingPassage()}
-                    class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus"
-                  >
-                    {isSavingPassage() ? 'Menyimpan...' : 'Simpan Wacana'}
                   </Button>
                 </div>
               </form>
