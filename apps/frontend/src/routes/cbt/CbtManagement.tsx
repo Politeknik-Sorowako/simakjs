@@ -233,6 +233,46 @@ export default function CbtManagement() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
+  const formatScheduleDateTime = (waktuMulaiStr?: string, waktuSelesaiStr?: string) => {
+    if (!waktuMulaiStr) return { dateStr: '-', timeStr: '-', statusType: 'upcoming', statusLabel: 'Terjadwal' };
+    const start = new Date(waktuMulaiStr);
+    const end = waktuSelesaiStr ? new Date(waktuSelesaiStr) : null;
+    const now = new Date();
+
+    const dateStr = start.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const startHours = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+    const endHours = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
+    const timeStr = end ? `${startHours} - ${endHours} WITA` : `${startHours} WITA`;
+
+    let statusType: 'upcoming' | 'ongoing' | 'finished' = 'upcoming';
+    let statusLabel = 'Akan Datang';
+
+    if (end && now > end) {
+      statusType = 'finished';
+      statusLabel = 'Telah Selesai';
+    } else if (now >= start && (!end || now <= end)) {
+      statusType = 'ongoing';
+      statusLabel = 'Sedang Berlangsung';
+    } else {
+      const diffMinutes = Math.round((start.getTime() - now.getTime()) / 60000);
+      if (diffMinutes > 0 && diffMinutes <= 120) {
+        statusLabel = `Mulai dlm ${diffMinutes} mnt`;
+      } else if (diffMinutes > 120 && diffMinutes <= 1440) {
+        const hours = Math.round(diffMinutes / 60);
+        statusLabel = `Mulai dlm ${hours} jam`;
+      }
+    }
+
+    return { dateStr, timeStr, statusType, statusLabel };
+  };
+
   // Resources
   const [schedules, { refetch: refetchSchedules }] = createResource(async (): Promise<CbtScheduleItem[]> => {
     try {
@@ -509,6 +549,37 @@ export default function CbtManagement() {
     }
   };
 
+  // Cepat Buka / Selesaikan Sesi Ujian Langsung dari Kartu
+  const handleQuickToggleSessionStatus = async (scheduleId: number, currentStatus: string, namaSesi: string) => {
+    const newStatus = currentStatus === 'TERJADWAL' ? 'BERLANGSUNG' : 'SELESAI';
+    const actionText =
+      newStatus === 'BERLANGSUNG'
+        ? 'Membuka Sesi Ujian (peserta dapat langsung login)'
+        : 'Menyelesaikan / Menutup Sesi Ujian';
+    if (!confirm(`Konfirmasi: Apakah Anda yakin ingin ${actionText} untuk "${namaSesi}" sekarang?`)) {
+      return;
+    }
+
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ statusSesi: newStatus }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal mengubah status sesi ujian.');
+      alert(json.message || `Status sesi ujian berhasil diubah menjadi ${newStatus}!`);
+      refetchSchedules();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengubah status sesi.');
+    }
+  };
+
   // Reset Akses Peserta
   const handleOpenResetModal = (scheduleId?: number) => {
     if (scheduleId) {
@@ -765,6 +836,7 @@ export default function CbtManagement() {
     setIsAddingPassage(false);
     setNewPassageJudul('');
     setNewPassageKonten('');
+    setPassageEditorTab('write');
     setQOpsi([
       { label: 'A', text: '' },
       { label: 'B', text: '' },
@@ -790,6 +862,7 @@ export default function CbtManagement() {
     setIsAddingPassage(false);
     setNewPassageJudul('');
     setNewPassageKonten('');
+    setPassageEditorTab('write');
 
     const baseLabels = ['A', 'B', 'C', 'D', 'E'];
     const currentOps = q.opsi || [];
@@ -818,6 +891,28 @@ export default function CbtManagement() {
       if (qTextareaRef) {
         qTextareaRef.focus();
         qTextareaRef.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
+      }
+    }, 10);
+  };
+
+  const [passageEditorTab, setPassageEditorTab] = createSignal<'write' | 'split' | 'preview'>('write');
+  let passageTextareaRef: HTMLTextAreaElement | undefined;
+  const insertPassageFormatting = (prefix: string, suffix = '', placeholder = '') => {
+    if (!passageTextareaRef) {
+      setNewPassageKonten((prev) => `${prev}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = passageTextareaRef.selectionStart;
+    const end = passageTextareaRef.selectionEnd;
+    const text = newPassageKonten();
+    const selectedText = text.substring(start, end) || placeholder;
+    const replacement = `${prefix}${selectedText}${suffix}`;
+    const newText = text.substring(0, start) + replacement + text.substring(end);
+    setNewPassageKonten(newText);
+    setTimeout(() => {
+      if (passageTextareaRef) {
+        passageTextareaRef.focus();
+        passageTextareaRef.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
       }
     }, 10);
   };
@@ -1176,118 +1271,170 @@ export default function CbtManagement() {
               >
                 <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
                   <For each={schedules()}>
-                    {(item) => (
-                      <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-                        {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
-                        <A
-                          href={`/cbt/proctor/${item.id}`}
-                          class="space-y-1.5 flex-1 min-w-0 group cursor-pointer block"
-                          title="Klik untuk membuka Ruang Pengawas Ujian CBT"
-                        >
-                          <div class="flex items-center gap-2.5 flex-wrap">
-                            <span
-                              class={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border uppercase tracking-wider ${getStatusBadge(
-                                item.statusSesi,
-                              )}`}
-                            >
-                              {item.statusSesi}
-                            </span>
-                            <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
-                              {item.contextType}
-                            </span>
-                            <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 group-hover:text-action dark:group-hover:text-action-light transition-colors truncate flex items-center gap-2">
-                              <span>{item.namaSesi}</span>
-                              <span class="text-[11px] font-semibold text-action opacity-0 group-hover:opacity-100 transition-opacity">
-                                📡 Masuk Pengawasan →
-                              </span>
-                            </h4>
-                          </div>
-
-                          <p class="text-caption text-secondary-600 dark:text-secondary-400">
-                            <span class="font-semibold text-secondary-800 dark:text-secondary-200">
-                              Paket Soal: [{item.examKode}] {item.examJudul}
-                            </span>{' '}
-                            • Ruangan: {item.ruangan || 'Online / Lab CBT'} • Durasi: {item.durasiMenit} Menit •
-                            Terdaftar:{' '}
-                            <span class="font-bold text-secondary-800 dark:text-secondary-200">
-                              {item.totalPeserta}
-                            </span>{' '}
-                            peserta • Passing Grade:{' '}
-                            <span class="font-bold text-action">{item.passingGrade ?? 60}</span> • Nilai:{' '}
-                            <span class="font-semibold text-secondary-700 dark:text-secondary-300">
-                              {item.resultVisibility === 'IMMEDIATE'
-                                ? 'Langsung'
-                                : item.resultVisibility === 'HIDDEN'
-                                  ? 'Disembunyikan'
-                                  : 'Selesai Sesi'}
-                            </span>
-                          </p>
-                        </A>
-
-                        {/* Token Ruang & Action Buttons */}
-                        <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap">
-                          <div class="flex items-center gap-2 bg-secondary-100 dark:bg-secondary-800 px-3 py-1.5 rounded-2xl border border-secondary-200 dark:border-secondary-700">
-                            <span class="text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
-                              Token:
-                            </span>
-                            <span class="font-mono font-bold text-secondary-900 dark:text-secondary-100 tracking-wider">
-                              {item.tokenRuang}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyToken(item.tokenRuang)}
-                              class="text-secondary-400 hover:text-action p-1 transition"
-                              title="Salin Token Ruang"
-                            >
-                              <Show when={copiedToken() === item.tokenRuang} fallback="📋">
-                                <span class="text-emerald-600 font-bold text-xs">✓</span>
-                              </Show>
-                            </button>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditScheduleModal(item, 'general')}
-                            class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
-                            title="Edit Data & Pengaturan Sesi Ujian"
-                          >
-                            ✏️ Edit
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadScheduleCsv(item.id)}
-                            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-caption font-semibold transition active:scale-95"
-                            title="Unduh Rekap Nilai Peserta (CSV)"
-                          >
-                            📥 CSV
-                          </button>
-
+                    {(item) => {
+                      const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai);
+                      return (
+                        <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                          {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
                           <A
                             href={`/cbt/proctor/${item.id}`}
-                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
+                            class="space-y-1.5 flex-1 min-w-0 group cursor-pointer block"
+                            title="Klik untuk membuka Ruang Pengawas Ujian CBT"
                           >
-                            📡 Pengawas
+                            <div class="flex items-center gap-2.5 flex-wrap">
+                              <span
+                                class={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border uppercase tracking-wider ${getStatusBadge(
+                                  item.statusSesi,
+                                )}`}
+                              >
+                                {item.statusSesi}
+                              </span>
+                              <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
+                                {item.contextType}
+                              </span>
+                              {/* Tanggal & Waktu Pelaksanaan */}
+                              <span class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-200 text-[11px] font-semibold border border-secondary-200 dark:border-secondary-700">
+                                <span>📅</span>
+                                <span>{schedInfo.dateStr}</span>
+                                <span>•</span>
+                                <span>⏰</span>
+                                <span>{schedInfo.timeStr}</span>
+                              </span>
+                              {/* Status Waktu Relatif */}
+                              <Show when={schedInfo.statusType === 'ongoing'}>
+                                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                  Sedang Berlangsung
+                                </span>
+                              </Show>
+                              <Show when={schedInfo.statusType === 'upcoming'}>
+                                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                  <span>⏳</span>
+                                  <span>{schedInfo.statusLabel}</span>
+                                </span>
+                              </Show>
+                              <Show when={schedInfo.statusType === 'finished'}>
+                                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-secondary-100 text-secondary-500 dark:bg-secondary-800 dark:text-secondary-400">
+                                  <span>🏁</span>
+                                  <span>Selesai</span>
+                                </span>
+                              </Show>
+                              <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 group-hover:text-action dark:group-hover:text-action-light transition-colors truncate flex items-center gap-2">
+                                <span>{item.namaSesi}</span>
+                                <span class="text-[11px] font-semibold text-action opacity-0 group-hover:opacity-100 transition-opacity">
+                                  📡 Masuk Pengawasan →
+                                </span>
+                              </h4>
+                            </div>
+
+                            <p class="text-caption text-secondary-600 dark:text-secondary-400">
+                              <span class="font-semibold text-secondary-800 dark:text-secondary-200">
+                                Paket Soal: [{item.examKode}] {item.examJudul}
+                              </span>{' '}
+                              • Ruangan: {item.ruangan || 'Online / Lab CBT'} • Durasi: {item.durasiMenit} Menit •
+                              Terdaftar:{' '}
+                              <span class="font-bold text-secondary-800 dark:text-secondary-200">
+                                {item.totalPeserta}
+                              </span>{' '}
+                              peserta • Passing Grade:{' '}
+                              <span class="font-bold text-action">{item.passingGrade ?? 60}</span> • Nilai:{' '}
+                              <span class="font-semibold text-secondary-700 dark:text-secondary-300">
+                                {item.resultVisibility === 'IMMEDIATE'
+                                  ? 'Langsung'
+                                  : item.resultVisibility === 'HIDDEN'
+                                    ? 'Disembunyikan'
+                                    : 'Selesai Sesi'}
+                              </span>
+                            </p>
                           </A>
 
-                          <A
-                            href={`/cbt/grading/${item.id}`}
-                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
-                          >
-                            📝 KHS
-                          </A>
+                          {/* Token Ruang & Action Buttons */}
+                          <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap">
+                            <div class="flex items-center gap-2 bg-secondary-100 dark:bg-secondary-800 px-3 py-1.5 rounded-2xl border border-secondary-200 dark:border-secondary-700">
+                              <span class="text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
+                                Token:
+                              </span>
+                              <span class="font-mono font-bold text-secondary-900 dark:text-secondary-100 tracking-wider">
+                                {item.tokenRuang}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyToken(item.tokenRuang)}
+                                class="text-secondary-400 hover:text-action p-1 transition"
+                                title="Salin Token Ruang"
+                              >
+                                <Show when={copiedToken() === item.tokenRuang} fallback="📋">
+                                  <span class="text-emerald-600 font-bold text-xs">✓</span>
+                                </Show>
+                              </button>
+                            </div>
 
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
-                            class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95"
-                            title="Hapus Sesi Ujian"
-                          >
-                            🗑️
-                          </button>
+                            {/* Tombol Aksi Cepat Buka / Selesaikan Sesi */}
+                            <Show when={item.statusSesi === 'TERJADWAL'}>
+                              <button
+                                type="button"
+                                onClick={() => handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)}
+                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-caption font-bold transition active:scale-95 shadow-xs"
+                                title="Buka akses ujian langsung untuk peserta sekarang juga"
+                              >
+                                <span>🚀 Buka Sesi</span>
+                              </button>
+                            </Show>
+                            <Show when={item.statusSesi === 'BERLANGSUNG'}>
+                              <button
+                                type="button"
+                                onClick={() => handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)}
+                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-caption font-bold transition active:scale-95 shadow-xs"
+                                title="Selesaikan & tutup sesi ujian ini"
+                              >
+                                <span>🏁 Selesai Sesi</span>
+                              </button>
+                            </Show>
+
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditScheduleModal(item, 'general')}
+                              class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
+                              title="Edit Data & Pengaturan Sesi Ujian"
+                            >
+                              ✏️ Edit
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadScheduleCsv(item.id)}
+                              class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-caption font-semibold transition active:scale-95"
+                              title="Unduh Rekap Nilai Peserta (CSV)"
+                            >
+                              📥 CSV
+                            </button>
+
+                            <A
+                              href={`/cbt/proctor/${item.id}`}
+                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
+                            >
+                              📡 Pengawas
+                            </A>
+
+                            <A
+                              href={`/cbt/grading/${item.id}`}
+                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
+                            >
+                              📝 KHS
+                            </A>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
+                              class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95"
+                              title="Hapus Sesi Ujian"
+                            >
+                              🗑️
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    }}
                   </For>
                 </div>
               </Show>
@@ -1752,17 +1899,168 @@ export default function CbtManagement() {
                         />
                       </div>
 
-                      <div>
-                        <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-[11px] mb-1">
-                          Isi Teks Bacaan (Markdown): *
-                        </label>
-                        <textarea
-                          rows={4}
-                          placeholder="Tuliskan narasi, artikel, atau data teknis stimulus di sini..."
-                          value={newPassageKonten()}
-                          onInput={(e) => setNewPassageKonten(e.currentTarget.value)}
-                          class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-sans"
-                        />
+                      <div class="space-y-2">
+                        <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
+                          <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-[11px]">
+                            Isi Teks Wacana (Markdown / Tabel / Formula): *
+                          </label>
+
+                          {/* Mode Switcher Wacana */}
+                          <div class="inline-flex rounded-lg border border-secondary-200 dark:border-secondary-700 p-0.5 bg-secondary-100 dark:bg-secondary-800 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => setPassageEditorTab('write')}
+                              class={`px-2.5 py-0.5 rounded-md font-semibold transition ${
+                                passageEditorTab() === 'write'
+                                  ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                                  : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                              }`}
+                            >
+                              Tulis
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPassageEditorTab('split')}
+                              class={`px-2.5 py-0.5 rounded-md font-semibold transition ${
+                                passageEditorTab() === 'split'
+                                  ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                                  : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                              }`}
+                            >
+                              Berdampingan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPassageEditorTab('preview')}
+                              class={`px-2.5 py-0.5 rounded-md font-semibold transition ${
+                                passageEditorTab() === 'preview'
+                                  ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                                  : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                              }`}
+                            >
+                              Pratinjau
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Toolbar Format Wacana */}
+                        <Show when={passageEditorTab() !== 'preview'}>
+                          <div class="flex items-center gap-1 p-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800/60 flex-wrap text-xs">
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('**', '**', 'teks tebal')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-bold"
+                              title="Tebal (Bold)"
+                            >
+                              B
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('*', '*', 'teks miring')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 italic font-serif"
+                              title="Miring (Italic)"
+                            >
+                              I
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('### ', '\n', 'Subjudul')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-bold text-[11px]"
+                              title="Heading 3"
+                            >
+                              H3
+                            </button>
+                            <span class="w-px h-4 bg-secondary-300 dark:bg-secondary-600 mx-1" />
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('- ', '\n', 'Butir stimulus')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
+                              title="Daftar Poin"
+                            >
+                              ≡
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('1. ', '\n', 'Langkah')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
+                              title="Daftar Nomor"
+                            >
+                              1.
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('> ', '\n', 'Kutipan referensi/studi kasus')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 italic"
+                              title="Kutipan"
+                            >
+                              “
+                            </button>
+                            <span class="w-px h-4 bg-secondary-300 dark:bg-secondary-600 mx-1" />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                insertPassageFormatting(
+                                  '\n| Parameter | Nilai Uji | Satuan |\n|---|---|---|\n| Tekanan (P) | 12.5 | bar |\n',
+                                )
+                              }
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 text-[11px]"
+                              title="Sisipkan Tabel"
+                            >
+                              ▦ Tabel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('$', '$', 'P = \\rho \\cdot g \\cdot Q \\cdot H')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-mono text-[11px] text-action font-bold"
+                              title="Rumus Matematika KaTeX ($...$)"
+                            >
+                              fx Rumus
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => insertPassageFormatting('`', '`', 'kode')}
+                              class="px-2 py-0.5 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-mono text-[11px]"
+                              title="Kode / Variabel"
+                            >
+                              &lt;/&gt;
+                            </button>
+                          </div>
+                        </Show>
+
+                        {/* Panel Tulis & Pratinjau */}
+                        <div
+                          class={`grid gap-2 ${passageEditorTab() === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
+                        >
+                          <Show when={passageEditorTab() !== 'preview'}>
+                            <textarea
+                              ref={passageTextareaRef}
+                              rows={passageEditorTab() === 'split' ? 6 : 5}
+                              placeholder="Tuliskan narasi, artikel, data tabel, atau studi kasus teknis stimulus di sini..."
+                              value={newPassageKonten()}
+                              onInput={(e) => setNewPassageKonten(e.currentTarget.value)}
+                              class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono"
+                            />
+                          </Show>
+
+                          <Show when={passageEditorTab() !== 'write'}>
+                            <div class="p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-900/50 max-h-[220px] overflow-y-auto">
+                              <span class="text-[10px] font-bold text-secondary-400 uppercase tracking-wider block mb-1">
+                                Pratinjau Tampilan Peserta:
+                              </span>
+                              <div class="prose dark:prose-invert max-w-none text-xs">
+                                <MarkdownViewer content={newPassageKonten()} />
+                              </div>
+                            </div>
+                          </Show>
+                        </div>
+
+                        <div class="flex items-center justify-between text-[11px] text-secondary-400 px-1">
+                          <span>
+                            Karakter: {newPassageKonten().length} • Kata:{' '}
+                            {newPassageKonten().trim() ? newPassageKonten().trim().split(/\s+/).length : 0}
+                          </span>
+                          <span class="text-action font-semibold text-[10px]">GFM Markdown & Rumus KaTeX Aktif</span>
+                        </div>
                       </div>
 
                       <div class="flex items-center justify-end gap-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
