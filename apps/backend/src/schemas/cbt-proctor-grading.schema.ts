@@ -170,6 +170,8 @@ export const cbtUpsertQuestionSchema = t.Object({
   kunciJawaban: t.Optional(t.Union([t.String(), t.Null()])),
   pedomanPenskoranMarkdown: t.Optional(t.Union([t.String(), t.Null()])),
   rubrikPenskoran: t.Optional(t.Union([t.String(), t.Null()])),
+  topicId: t.Optional(t.Union([t.Numeric(), t.Null()])),
+  passageId: t.Optional(t.Union([t.Numeric(), t.Null()])),
   opsi: t.Optional(
     t.Array(
       t.Object({
@@ -181,6 +183,17 @@ export const cbtUpsertQuestionSchema = t.Object({
       }),
     ),
   ),
+});
+
+export const cbtCreateTopicSchema = t.Object({
+  namaTopik: t.String({ minLength: 2, maxLength: 255 }),
+  deskripsi: t.Optional(t.Union([t.String(), t.Null()])),
+});
+
+export const cbtCreatePassageSchema = t.Object({
+  judul: t.String({ minLength: 2, maxLength: 255 }),
+  kontenMarkdown: t.String({ minLength: 5 }),
+  audioUrl: t.Optional(t.Union([t.String(), t.Null()])),
 });
 
 export const cbtCreateScheduleSchema = t.Object({

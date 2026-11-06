@@ -140,6 +140,63 @@ BOBOT_OPSI: A:5, B:2
     expect(q3.pedomanPenskoranMarkdown).toBeUndefined(); // dilewati
   });
 
+  it('harus sukses mem-parse naskah tanpa penomoran eksplisit dan opsi tanpa prefix huruf yang dipisahkan oleh #Kunci', () => {
+    const rawText = `Manajemen pemeliharaan mesin adalah kegiatan untuk mengatur dan mengendalikan aktivitas perawatan agar mesin selalu dalam kondisi ....
+Mahal
+Cepat rusak
+Siap digunakan
+Jarang dipakai
+Tidak dipelihara
+#Kunci: C
+
+Istilah downtime dalam pemeliharaan mesin berarti ....
+Waktu mesin beroperasi maksimal
+Waktu mesin tidak dapat beroperasi
+Waktu mesin dibersihkan
+Waktu mesin dipasang
+Waktu mesin disimpan
+#Kunci: B
+
+Perawatan yang dilakukan setelah mesin rusak disebut ....
+A. Preventive maintenance
+B. Predictive maintenance
+C. Scheduled maintenance
+D. Breakdown maintenance
+E. Condition maintenance
+#Kunci: D`;
+
+    const res = CbtTemplateImportService.parseFlexibleNumberedText(rawText);
+    expect(res.success).toBe(true);
+    expect(res.totalSoal).toBe(3);
+    expect(res.validSoal).toBe(3);
+
+    // Soal 1: Opsi tanpa prefix huruf
+    const q1 = res.questions[0];
+    expect(q1.pertanyaanMarkdown).toBe(
+      'Manajemen pemeliharaan mesin adalah kegiatan untuk mengatur dan mengendalikan aktivitas perawatan agar mesin selalu dalam kondisi ....',
+    );
+    expect(q1.opsi.length).toBe(5);
+    expect(q1.opsi[0].label).toBe('A');
+    expect(q1.opsi[0].teksMarkdown).toBe('Mahal');
+    expect(q1.opsi[2].label).toBe('C');
+    expect(q1.opsi[2].teksMarkdown).toBe('Siap digunakan');
+    expect(q1.opsi[2].isCorrect).toBe(true);
+
+    // Soal 2: Opsi tanpa prefix huruf
+    const q2 = res.questions[1];
+    expect(q2.opsi.length).toBe(5);
+    expect(q2.opsi[1].label).toBe('B');
+    expect(q2.opsi[1].teksMarkdown).toBe('Waktu mesin tidak dapat beroperasi');
+    expect(q2.opsi[1].isCorrect).toBe(true);
+
+    // Soal 3: Opsi dengan prefix huruf
+    const q3 = res.questions[2];
+    expect(q3.opsi.length).toBe(5);
+    expect(q3.opsi[3].label).toBe('D');
+    expect(q3.opsi[3].teksMarkdown).toBe('Breakdown maintenance');
+    expect(q3.opsi[3].isCorrect).toBe(true);
+  });
+
   it('endpoint GET /cbt/templates/:format harus mengembalikan file template yang sesuai', async () => {
     const resDocx = await app.handle(new Request('http://localhost/cbt/templates/docx'));
     expect(resDocx.status).toBe(200);
