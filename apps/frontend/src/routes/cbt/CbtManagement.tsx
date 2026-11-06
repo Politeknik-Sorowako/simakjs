@@ -25,6 +25,16 @@ interface CbtScheduleItem {
   resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
   contextType: string;
   totalPeserta: number;
+  proctorSettings?: {
+    allowedBrowsers?: string[];
+    blockMobile?: boolean;
+    maxCheatViolations?: number;
+    requireFullscreen?: boolean;
+    disableRightClick?: boolean;
+    preventAppSwitch?: boolean;
+    preventScreenCapture?: boolean;
+    requireCamera?: boolean;
+  };
 }
 
 interface CbtExamItem {
@@ -107,7 +117,32 @@ export default function CbtManagement() {
   const [formStatusSesi, setFormStatusSesi] = createSignal<'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP'>(
     'TERJADWAL',
   );
+  const [formAllowedBrowsers, setFormAllowedBrowsers] = createSignal<string[]>(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+  const [formBlockMobile, setFormBlockMobile] = createSignal(true);
+  const [formMaxCheatViolations, setFormMaxCheatViolations] = createSignal(3);
+  const [formRequireFullscreen, setFormRequireFullscreen] = createSignal(true);
+  const [formDisableRightClick, setFormDisableRightClick] = createSignal(true);
+  const [formPreventAppSwitch, setFormPreventAppSwitch] = createSignal(true);
+  const [formPreventScreenCapture, setFormPreventScreenCapture] = createSignal(true);
+  const [formRequireCamera, setFormRequireCamera] = createSignal(false);
   const [isSavingSchedule, setIsSavingSchedule] = createSignal(false);
+
+  const handleToggleFormBrowser = (code: string) => {
+    const list = [...formAllowedBrowsers()];
+    const idx = list.indexOf(code);
+    if (idx > -1) {
+      if (list.length > 1) list.splice(idx, 1);
+    } else {
+      list.push(code);
+    }
+    setFormAllowedBrowsers(list);
+  };
+
+  const handleSetFormBrowserPreset = (preset: 'all' | 'standard' | 'seb_only') => {
+    if (preset === 'all') setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI', 'SEB']);
+    else if (preset === 'standard') setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+    else if (preset === 'seb_only') setFormAllowedBrowsers(['SEB']);
+  };
 
   // ==================== STATE PAKET SOAL ====================
   const [showExamModal, setShowExamModal] = createSignal(false);
@@ -274,6 +309,14 @@ export default function CbtManagement() {
     setFormKelasKuliahId(null);
     setFormAutoEnrollClass(true);
     setFormStatusSesi('TERJADWAL');
+    setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+    setFormBlockMobile(true);
+    setFormMaxCheatViolations(3);
+    setFormRequireFullscreen(true);
+    setFormDisableRightClick(true);
+    setFormPreventAppSwitch(true);
+    setFormPreventScreenCapture(true);
+    setFormRequireCamera(false);
     setShowScheduleModal(true);
   };
 
@@ -294,6 +337,32 @@ export default function CbtManagement() {
     setFormKelasKuliahId(item.kelasKuliahId);
     setFormAutoEnrollClass(false);
     setFormStatusSesi(item.statusSesi);
+
+    const ps = item.proctorSettings;
+    if (ps) {
+      setFormAllowedBrowsers(
+        ps.allowedBrowsers && ps.allowedBrowsers.length > 0
+          ? ps.allowedBrowsers
+          : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+      );
+      setFormBlockMobile(ps.blockMobile !== false);
+      setFormMaxCheatViolations(ps.maxCheatViolations ?? 3);
+      setFormRequireFullscreen(ps.requireFullscreen !== false);
+      setFormDisableRightClick(ps.disableRightClick !== false);
+      setFormPreventAppSwitch(ps.preventAppSwitch !== false);
+      setFormPreventScreenCapture(ps.preventScreenCapture !== false);
+      setFormRequireCamera(Boolean(ps.requireCamera));
+    } else {
+      setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+      setFormBlockMobile(true);
+      setFormMaxCheatViolations(3);
+      setFormRequireFullscreen(true);
+      setFormDisableRightClick(true);
+      setFormPreventAppSwitch(true);
+      setFormPreventScreenCapture(true);
+      setFormRequireCamera(false);
+    }
+
     setShowScheduleModal(true);
   };
 
@@ -323,6 +392,16 @@ export default function CbtManagement() {
         resultVisibility: formResultVisibility(),
         tokenRuang: formTokenRuang().trim() || undefined,
         kelasKuliahId: formKelasKuliahId() || undefined,
+        proctorSettings: {
+          allowedBrowsers: formAllowedBrowsers(),
+          blockMobile: formBlockMobile(),
+          maxCheatViolations: Number(formMaxCheatViolations()),
+          requireFullscreen: formRequireFullscreen(),
+          disableRightClick: formDisableRightClick(),
+          preventAppSwitch: formPreventAppSwitch(),
+          preventScreenCapture: formPreventScreenCapture(),
+          requireCamera: formRequireCamera(),
+        },
       };
 
       let url = `${API_URL}/cbt/schedules`;
@@ -1456,7 +1535,7 @@ export default function CbtManagement() {
                       : 'text-secondary-500 hover:text-secondary-800 dark:hover:text-secondary-200'
                   }`}
                 >
-                  ⚙️ Opsi Penilaian & Hasil
+                  ⚙️ Opsi Penilaian & Keamanan Proctor
                 </button>
               </div>
 
@@ -1847,6 +1926,303 @@ export default function CbtManagement() {
                       Sistem SIMAK secara otomatis mencantumkan pernyataan resmi pada layar peserta bahwa nilai yang
                       ditampilkan bersifat sementara, khususnya bila naskah ujian memuat butir soal esai yang masih
                       membutuhkan penilaian manual oleh pengampu.
+                    </div>
+
+                    <hr class="border-secondary-200 dark:border-secondary-700/80 my-2" />
+
+                    {/* ======================================================== */}
+                    {/* BAGIAN KEAMANAN PROCTOR & PERIZINAN BROWSER             */}
+                    {/* ======================================================== */}
+                    <div class="space-y-4">
+                      {/* Sub-header */}
+                      <div class="flex items-center justify-between flex-wrap gap-2">
+                        <div>
+                          <div class="font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                            <span>🛡️</span> Batasan Pengawas & Keamanan Proctor
+                          </div>
+                          <p class="text-[11px] text-secondary-500">
+                            Konfigurasi browser yang diperkenankan dan kebijakan pengamanan anti-kecurangan ruang ujian.
+                          </p>
+                        </div>
+                        {/* Quick Presets */}
+                        <div class="flex items-center gap-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => handleSetFormBrowserPreset('all')}
+                            class="px-2.5 py-1 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-600 dark:text-secondary-300 hover:bg-secondary-200 text-[11px]"
+                          >
+                            Semua
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetFormBrowserPreset('standard')}
+                            class="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 font-semibold text-[11px]"
+                          >
+                            Standar Desktop
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetFormBrowserPreset('seb_only')}
+                            class="px-2.5 py-1 rounded-full bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 font-semibold text-[11px]"
+                          >
+                            Hanya SEB
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Jenis Browser yang Diperkenankan */}
+                      <div class="space-y-2">
+                        <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                          Jenis Browser yang Diperkenankan:
+                        </label>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {/* Chrome */}
+                          <label class="flex items-center justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                            <div class="flex items-center gap-2">
+                              <span>🟡</span>
+                              <div>
+                                <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs">
+                                  Google Chrome
+                                </div>
+                                <div class="text-[10px] text-secondary-400">Desktop v90+</div>
+                              </div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={formAllowedBrowsers().includes('CHROME')}
+                              onChange={() => handleToggleFormBrowser('CHROME')}
+                              class="w-4 h-4 rounded text-action"
+                            />
+                          </label>
+
+                          {/* Edge */}
+                          <label class="flex items-center justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                            <div class="flex items-center gap-2">
+                              <span>🔵</span>
+                              <div>
+                                <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs">
+                                  Microsoft Edge
+                                </div>
+                                <div class="text-[10px] text-secondary-400">Chromium v90+</div>
+                              </div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={formAllowedBrowsers().includes('EDGE')}
+                              onChange={() => handleToggleFormBrowser('EDGE')}
+                              class="w-4 h-4 rounded text-action"
+                            />
+                          </label>
+
+                          {/* Firefox */}
+                          <label class="flex items-center justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                            <div class="flex items-center gap-2">
+                              <span>🦊</span>
+                              <div>
+                                <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs">
+                                  Mozilla Firefox
+                                </div>
+                                <div class="text-[10px] text-secondary-400">Quantum v90+</div>
+                              </div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={formAllowedBrowsers().includes('FIREFOX')}
+                              onChange={() => handleToggleFormBrowser('FIREFOX')}
+                              class="w-4 h-4 rounded text-action"
+                            />
+                          </label>
+
+                          {/* Safari */}
+                          <label class="flex items-center justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                            <div class="flex items-center gap-2">
+                              <span>🧭</span>
+                              <div>
+                                <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs">
+                                  Apple Safari
+                                </div>
+                                <div class="text-[10px] text-secondary-400">macOS Safari 14+</div>
+                              </div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={formAllowedBrowsers().includes('SAFARI')}
+                              onChange={() => handleToggleFormBrowser('SAFARI')}
+                              class="w-4 h-4 rounded text-action"
+                            />
+                          </label>
+
+                          {/* SEB */}
+                          <label class="col-span-1 sm:col-span-2 flex items-center justify-between p-2.5 rounded-2xl border border-purple-200 dark:border-purple-800 bg-purple-50/40 dark:bg-purple-950/20 cursor-pointer transition">
+                            <div class="flex items-center gap-2">
+                              <span>🔒</span>
+                              <div>
+                                <div class="font-semibold text-purple-900 dark:text-purple-200 text-xs flex items-center gap-1.5">
+                                  <span>Safe Exam Browser (SEB)</span>
+                                  <span class="px-1.5 py-0.5 rounded-full text-[9px] bg-purple-200 text-purple-800 font-bold">
+                                    Kiosk Mode
+                                  </span>
+                                </div>
+                                <div class="text-[10px] text-purple-700/80 dark:text-purple-300/70">
+                                  Wajib menggunakan aplikasi SEB resmi terinstal pada laptop peserta.
+                                </div>
+                              </div>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={formAllowedBrowsers().includes('SEB')}
+                              onChange={() => handleToggleFormBrowser('SEB')}
+                              class="w-4 h-4 rounded text-purple-600"
+                            />
+                          </label>
+                        </div>
+
+                        {/* Blokir Mobile */}
+                        <label class="flex items-center gap-2.5 p-2.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={formBlockMobile()}
+                            onChange={(e) => setFormBlockMobile(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-action"
+                          />
+                          <div class="text-xs">
+                            <span class="font-semibold text-secondary-900 dark:text-secondary-100">
+                              Tolak Perangkat Seluler (Smartphone / Tablet)
+                            </span>
+                            <p class="text-secondary-500 text-[10px]">
+                              Peserta hanya diizinkan mengakses dari PC / Laptop dengan keyboard fisik.
+                            </p>
+                          </div>
+                        </label>
+                      </div>
+
+                      {/* Batasan Pelanggaran & Toleransi */}
+                      <div class="p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 space-y-2">
+                        <div class="flex items-center justify-between">
+                          <span class="text-xs font-semibold text-secondary-700 dark:text-secondary-300">
+                            Batas Maksimum Pelanggaran (Alt-Tab / Blur):
+                          </span>
+                          <span class="font-mono text-xs font-bold text-action bg-action/10 px-2 py-0.5 rounded-lg border border-action/20">
+                            {formMaxCheatViolations() === 0
+                              ? '0x (Tanpa Toleransi / Langsung Kunci)'
+                              : `${formMaxCheatViolations()} Kali`}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="10"
+                          step="1"
+                          value={formMaxCheatViolations()}
+                          onInput={(e) => setFormMaxCheatViolations(Number(e.currentTarget.value))}
+                          class="w-full h-2 bg-secondary-200 dark:bg-secondary-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                        />
+                        <div class="flex justify-between text-[10px] text-secondary-400 font-medium">
+                          <span>0 (Langsung Kunci)</span>
+                          <span>3x (Rekomendasi)</span>
+                          <span>5x</span>
+                          <span>10x (Fleksibel)</span>
+                        </div>
+                      </div>
+
+                      {/* Checkbox Pengamanan Aktif */}
+                      <div class="space-y-2">
+                        <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                          Fitur Keamanan & Pengawasan Aktif:
+                        </label>
+
+                        {/* Fullscreen */}
+                        <label class="flex items-start justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                          <div class="space-y-0.5 pr-3">
+                            <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs flex items-center gap-1.5">
+                              <span>🖥️</span> Wajibkan Mode Layar Penuh (Fullscreen Lock)
+                            </div>
+                            <p class="text-[10px] text-secondary-500">
+                              Ujian wajib dibuka dalam mode fullscreen. Menekan Escape dihitung sebagai pelanggaran.
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formRequireFullscreen()}
+                            onChange={(e) => setFormRequireFullscreen(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-action mt-0.5"
+                          />
+                        </label>
+
+                        {/* Disable Right Click */}
+                        <label class="flex items-start justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                          <div class="space-y-0.5 pr-3">
+                            <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs flex items-center gap-1.5">
+                              <span>🚫</span> Blokir Klik Kanan, Salin Teks, & Inspect Element
+                            </div>
+                            <p class="text-[10px] text-secondary-500">
+                              Mencegah klik kanan, pintasan copy/paste (Ctrl+C), dan tombol DevTools (F12,
+                              Ctrl+Shift+I).
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formDisableRightClick()}
+                            onChange={(e) => setFormDisableRightClick(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-action mt-0.5"
+                          />
+                        </label>
+
+                        {/* Prevent App Switch */}
+                        <label class="flex items-start justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                          <div class="space-y-0.5 pr-3">
+                            <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs flex items-center gap-1.5">
+                              <span>🪟</span> Cegah Berbagi Layar & Pindah Aplikasi (Blur Detection)
+                            </div>
+                            <p class="text-[10px] text-secondary-500">
+                              Mendeteksi saat jendela browser kehilangan fokus ke software lain atau screen-sharing.
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formPreventAppSwitch()}
+                            onChange={(e) => setFormPreventAppSwitch(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-action mt-0.5"
+                          />
+                        </label>
+
+                        {/* Prevent Screen Capture */}
+                        <label class="flex items-start justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50/50 cursor-pointer transition">
+                          <div class="space-y-0.5 pr-3">
+                            <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs flex items-center gap-1.5">
+                              <span>📸</span> Cegah Tangkapan & Rekam Layar (Capture Prevention)
+                            </div>
+                            <p class="text-[10px] text-secondary-500">
+                              Mendeteksi tombol PrintScreen / Win+Shift+S dan otomatis mengosongkan papan klip.
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formPreventScreenCapture()}
+                            onChange={(e) => setFormPreventScreenCapture(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-action mt-0.5"
+                          />
+                        </label>
+
+                        {/* Camera Monitoring */}
+                        <label class="flex items-start justify-between p-2.5 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/30 dark:bg-amber-950/20 hover:bg-amber-50/50 cursor-pointer transition">
+                          <div class="space-y-0.5 pr-3">
+                            <div class="font-semibold text-amber-900 dark:text-amber-200 text-xs flex items-center gap-1.5">
+                              <span>📷</span> Aktifkan Pengawasan Kamera (Webcam Monitoring)
+                            </div>
+                            <p class="text-[10px] text-amber-700/80 dark:text-amber-300/70">
+                              Wajibkan akses kamera depan saat masuk ujian untuk memverifikasi identitas peserta secara
+                              visual.
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formRequireCamera()}
+                            onChange={(e) => setFormRequireCamera(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-amber-600 mt-0.5"
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
                 </Show>

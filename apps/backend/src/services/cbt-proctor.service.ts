@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
+  type CbtProctorSettings,
   cbtAttemptAnswers,
   cbtAttempts,
   cbtCheatLogs,
@@ -185,7 +186,17 @@ export class CbtProctorService {
         examJudul: exam.judul,
         examKode: exam.kodeUjian,
         durasiMenit: exam.durasiMenit,
-        maxCheatViolations: exam.maxCheatViolations,
+        maxCheatViolations: schedule.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 3,
+        proctorSettings: schedule.proctorSettings || {
+          allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+          blockMobile: true,
+          maxCheatViolations: exam.maxCheatViolations ?? 3,
+          requireFullscreen: exam.requireFullscreen ?? true,
+          disableRightClick: true,
+          preventAppSwitch: true,
+          preventScreenCapture: true,
+          requireCamera: false,
+        },
       },
       proctors: proctors.map((pr) => ({
         id: pr.id,
@@ -948,6 +959,7 @@ export class CbtProctorService {
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
         resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
+        proctorSettings: cbtSchedules.proctorSettings,
         totalPeserta: sql<number>`count(${cbtParticipants.id})::int`,
       })
       .from(cbtSchedules)
@@ -971,10 +983,15 @@ export class CbtProctorService {
       waktuSelesai?: string;
       durasiMenit?: number;
       batasGabungMenit?: number;
+      proctorSettings?: CbtProctorSettings;
     },
   ) {
     const [schedule] = await cbtDb
-      .select({ examId: cbtSchedules.examId, catatanPengawas: cbtSchedules.catatanPengawas })
+      .select({
+        examId: cbtSchedules.examId,
+        catatanPengawas: cbtSchedules.catatanPengawas,
+        proctorSettings: cbtSchedules.proctorSettings,
+      })
       .from(cbtSchedules)
       .where(eq(cbtSchedules.id, scheduleId))
       .limit(1);
@@ -987,6 +1004,8 @@ export class CbtProctorService {
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       passingGrade?: string;
       durasiMenit?: number;
+      maxCheatViolations?: number;
+      requireFullscreen?: boolean;
     } = {};
 
     if (settings.resultVisibility) {
@@ -998,6 +1017,12 @@ export class CbtProctorService {
     if (settings.durasiMenit !== undefined) {
       examUpdate.durasiMenit = Number(settings.durasiMenit);
     }
+    if (settings.proctorSettings?.maxCheatViolations !== undefined) {
+      examUpdate.maxCheatViolations = Number(settings.proctorSettings.maxCheatViolations);
+    }
+    if (settings.proctorSettings?.requireFullscreen !== undefined) {
+      examUpdate.requireFullscreen = Boolean(settings.proctorSettings.requireFullscreen);
+    }
 
     if (Object.keys(examUpdate).length > 0) {
       await cbtDb.update(cbtExams).set(examUpdate).where(eq(cbtExams.id, schedule.examId));
@@ -1007,6 +1032,7 @@ export class CbtProctorService {
       waktuMulai?: Date;
       waktuSelesai?: Date;
       catatanPengawas?: string;
+      proctorSettings?: CbtProctorSettings;
     } = {};
 
     if (settings.waktuMulai) {
@@ -1014,6 +1040,12 @@ export class CbtProctorService {
     }
     if (settings.waktuSelesai) {
       schedUpdate.waktuSelesai = new Date(settings.waktuSelesai);
+    }
+    if (settings.proctorSettings) {
+      schedUpdate.proctorSettings = {
+        ...(schedule.proctorSettings || {}),
+        ...settings.proctorSettings,
+      };
     }
     if (settings.batasGabungMenit !== undefined) {
       let notesObj: Record<string, unknown> = {};
@@ -1436,6 +1468,7 @@ export class CbtProctorService {
       durasiMenit?: number;
       passingGrade?: number;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+      proctorSettings?: CbtProctorSettings;
     },
     userId: number,
   ) {
@@ -1479,6 +1512,16 @@ export class CbtProctorService {
         kelasKuliahId: params.kelasKuliahId ? Number(params.kelasKuliahId) : null,
         komponenNilaiId: params.komponenNilaiId ? Number(params.komponenNilaiId) : null,
         subKomponenNilaiId: params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null,
+        proctorSettings: params.proctorSettings || {
+          allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+          blockMobile: true,
+          maxCheatViolations: exam.maxCheatViolations ?? 3,
+          requireFullscreen: exam.requireFullscreen ?? true,
+          disableRightClick: true,
+          preventAppSwitch: true,
+          preventScreenCapture: true,
+          requireCamera: false,
+        },
         createdBy: userId,
       })
       .returning();
@@ -1549,6 +1592,7 @@ export class CbtProctorService {
       durasiMenit?: number;
       passingGrade?: number;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
+      proctorSettings?: CbtProctorSettings;
     },
   ) {
     const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
@@ -1570,6 +1614,7 @@ export class CbtProctorService {
       updateSched.komponenNilaiId = params.komponenNilaiId ? Number(params.komponenNilaiId) : null;
     if (params.subKomponenNilaiId !== undefined)
       updateSched.subKomponenNilaiId = params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null;
+    if (params.proctorSettings !== undefined) updateSched.proctorSettings = params.proctorSettings;
 
     if (Object.keys(updateSched).length > 0) {
       await cbtDb.update(cbtSchedules).set(updateSched).where(eq(cbtSchedules.id, scheduleId));

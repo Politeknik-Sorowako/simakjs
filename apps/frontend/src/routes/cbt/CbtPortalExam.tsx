@@ -62,6 +62,16 @@ interface CbtSessionData {
     navigationMode: string;
     passingGrade: number;
   };
+  proctorSettings?: {
+    allowedBrowsers?: string[];
+    blockMobile?: boolean;
+    maxCheatViolations?: number;
+    requireFullscreen?: boolean;
+    disableRightClick?: boolean;
+    preventAppSwitch?: boolean;
+    preventScreenCapture?: boolean;
+    requireCamera?: boolean;
+  };
 }
 
 interface CbtFinishResult {
@@ -113,6 +123,16 @@ export default function CbtPortalExam() {
   const [reopenReason, setReopenReason] = createSignal('');
   const [isReopening, setIsReopening] = createSignal(false);
   const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
+  const [proctorSettings, setProctorSettings] = createSignal<CbtSessionData['proctorSettings']>(undefined);
+  const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
+
+  const stopCamera = () => {
+    const stream = cameraStream();
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      setCameraStream(null);
+    }
+  };
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -127,6 +147,12 @@ export default function CbtPortalExam() {
     try {
       const data = JSON.parse(rawData);
       setSessionData(data);
+      if (data.proctorSettings) {
+        setProctorSettings(data.proctorSettings);
+        if (data.proctorSettings.maxCheatViolations !== undefined) {
+          setMaxViolations(data.proctorSettings.maxCheatViolations);
+        }
+      }
     } catch {
       navigate('/cbt/login');
       return;
@@ -141,15 +167,71 @@ export default function CbtPortalExam() {
       );
     }
 
-    // Pasang Security Listener (Prevent Context Menu & Copy)
-    const handleContextMenu = (e: MouseEvent) => e.preventDefault();
-    const handleCopy = (e: ClipboardEvent) => e.preventDefault();
+    // Pasang Security Listener (Prevent Context Menu, Copy, Shortcuts & PrintScreen)
+    const handleContextMenu = (e: MouseEvent) => {
+      if (proctorSettings()?.disableRightClick !== false) {
+        e.preventDefault();
+      }
+    };
+    const handleCopy = (e: ClipboardEvent) => {
+      if (proctorSettings()?.disableRightClick !== false) {
+        e.preventDefault();
+      }
+    };
+    const handleCut = (e: ClipboardEvent) => {
+      if (proctorSettings()?.disableRightClick !== false) {
+        e.preventDefault();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const ps = proctorSettings();
+
+      // Screen capture prevention
+      if (ps?.preventScreenCapture !== false) {
+        if (
+          e.key === 'PrintScreen' ||
+          (e.ctrlKey && e.key === 'p') ||
+          (e.metaKey && e.shiftKey && (e.key === '3' || e.key === '4' || e.key === 's'))
+        ) {
+          e.preventDefault();
+          navigator.clipboard?.writeText('').catch(() => {});
+          sendHeartbeat({
+            eventType: 'DEVTOOLS',
+            keterangan: 'Peserta mencoba mengambil tangkapan layar (PrintScreen / Shortcut Screenshot).',
+          });
+          return;
+        }
+      }
+
+      // DevTools & Shortcuts blocking
+      if (ps?.disableRightClick !== false) {
+        if (
+          e.key === 'F12' ||
+          (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J' || e.key === 'C')) ||
+          (e.metaKey && e.altKey && (e.key === 'i' || e.key === 'j' || e.key === 'c')) ||
+          (e.ctrlKey && (e.key === 'u' || e.key === 's'))
+        ) {
+          e.preventDefault();
+          sendHeartbeat({
+            eventType: 'DEVTOOLS',
+            keterangan: 'Peserta mencoba membuka Inspect Element / Developer Tools.',
+          });
+          return;
+        }
+      }
+    };
+
     window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('copy', handleCopy);
+    window.addEventListener('cut', handleCut);
+    window.addEventListener('keydown', handleKeyDown);
 
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('copy', handleCopy);
+      window.removeEventListener('cut', handleCut);
+      window.removeEventListener('keydown', handleKeyDown);
+      stopCamera();
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
     });
@@ -193,6 +275,29 @@ export default function CbtPortalExam() {
       setStartError(null);
       sessionStorage.removeItem('cbt_is_locked');
       sessionStorage.removeItem('cbt_lock_reason');
+
+      if (data.proctorSettings) {
+        setProctorSettings(data.proctorSettings);
+        if (data.proctorSettings.maxCheatViolations !== undefined) {
+          setMaxViolations(data.proctorSettings.maxCheatViolations);
+        }
+      }
+
+      // Aktifkan Webcam jika diwajibkan oleh aturan pengawas
+      const effectivePs = data.proctorSettings || proctorSettings();
+      if (effectivePs?.requireCamera) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 320, height: 240, facingMode: 'user' },
+            audio: false,
+          });
+          setCameraStream(stream);
+        } catch {
+          throw new Error(
+            'Kamera web pengawasan wajib diizinkan untuk memulai ujian ini. Mohon berikan izin kamera pada browser Anda.',
+          );
+        }
+      }
 
       // Inisialisasi peta jawaban
       const map: Record<number, StudentAnswerState> = {};
@@ -330,6 +435,16 @@ export default function CbtPortalExam() {
       }
     };
 
+    const handleWindowBlur = () => {
+      if (isFilePickerActive()) return;
+      if (proctorSettings()?.preventAppSwitch !== false && isExamStarted() && !isFinished()) {
+        sendHeartbeat({
+          eventType: 'TAB_SWITCH',
+          keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
+        });
+      }
+    };
+
     const handleVisibilityChange = () => {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
       if (isFilePickerActive()) return;
@@ -357,6 +472,7 @@ export default function CbtPortalExam() {
     window.addEventListener('cbt:file-picker-start', handleFilePickerStart);
     window.addEventListener('cbt:file-picker-end', handleFilePickerEnd);
     window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
@@ -365,6 +481,7 @@ export default function CbtPortalExam() {
       window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
       window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
       window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     });
@@ -573,6 +690,7 @@ export default function CbtPortalExam() {
 
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
+      stopCamera();
       setIsFinished(true);
       setFinishResult(data as unknown as CbtFinishResult);
     } catch (err: unknown) {
@@ -649,12 +767,28 @@ export default function CbtPortalExam() {
               </div>
             </div>
 
-            <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption mb-6 space-y-1">
-              <p class="font-semibold">⚠️ Tata Tertib Keamanan Ujian:</p>
+            <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption mb-6 space-y-1.5">
+              <p class="font-bold flex items-center gap-1.5">
+                <span>🛡️</span> Tata Tertib & Batasan Proctor Ujian:
+              </p>
               <ul class="list-disc list-inside space-y-0.5 text-caption">
                 <li>Ujian wajib dijalankan dalam mode layar penuh (Fullscreen).</li>
-                <li>Dilarang berpindah tab peramban atau membuka aplikasi lain.</li>
-                <li>Pelanggaran tercatat otomatis dan layar akan terkunci jika melewati batas toleransi.</li>
+                <li>Dilarang berpindah tab peramban atau meminimumkan jendela ujian.</li>
+                <li>
+                  Toleransi pelanggaran pindah jendela: maksimal <strong>{maxViolations()} kali</strong> (layar otomatis
+                  terkunci jika terlampaui).
+                </li>
+                <Show when={proctorSettings()?.disableRightClick !== false}>
+                  <li>Klik kanan, salin teks, dan pintasan Developer Tools dinonaktifkan.</li>
+                </Show>
+                <Show when={proctorSettings()?.preventScreenCapture !== false}>
+                  <li>Tangkapan layar (PrintScreen / Shortcut) dilarang dan otomatis tercatat sebagai pelanggaran.</li>
+                </Show>
+                <Show when={proctorSettings()?.requireCamera}>
+                  <li class="font-semibold text-rose-700 dark:text-rose-400">
+                    📷 Kamera web wajib diaktifkan selama ujian berlangsung untuk verifikasi pengawas.
+                  </li>
+                </Show>
               </ul>
             </div>
 
@@ -1122,6 +1256,31 @@ export default function CbtPortalExam() {
             </div>
           </div>
         </div>
+
+        {/* Floating Webcam Monitor Preview */}
+        <Show when={proctorSettings()?.requireCamera && cameraStream()}>
+          <div class="fixed bottom-4 right-4 z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col items-center gap-1.5 w-44 animate-fade-in pointer-events-none">
+            <div class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800">
+              <video
+                ref={(el) => {
+                  if (el && cameraStream()) {
+                    el.srcObject = cameraStream();
+                    el.play().catch(() => {});
+                  }
+                }}
+                autoplay
+                playsinline
+                muted
+                class="w-full h-full object-cover -scale-x-100"
+              />
+              <div class="absolute top-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[9px] text-white font-mono font-bold">
+                <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                <span>LIVE</span>
+              </div>
+            </div>
+            <span class="text-[10px] text-slate-300 font-medium">📷 Pengawasan Kamera Aktif</span>
+          </div>
+        </Show>
       </Show>
 
       {/* Modal Konfirmasi Selesai Ujian */}

@@ -4,6 +4,17 @@ import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { API_URL } from '../../utils/api';
 
+interface ProctorSettingsData {
+  allowedBrowsers?: string[];
+  blockMobile?: boolean;
+  maxCheatViolations?: number;
+  requireFullscreen?: boolean;
+  disableRightClick?: boolean;
+  preventAppSwitch?: boolean;
+  preventScreenCapture?: boolean;
+  requireCamera?: boolean;
+}
+
 interface ProctorData {
   schedule: {
     id: number;
@@ -18,6 +29,7 @@ interface ProctorData {
     examKode: string;
     durasiMenit: number;
     maxCheatViolations: number;
+    proctorSettings?: ProctorSettingsData;
   };
   statistics: {
     totalParticipants: number;
@@ -102,6 +114,112 @@ export default function CbtLiveProctor() {
   const [newEmail, setNewEmail] = createSignal('');
   const [newProdi, setNewProdi] = createSignal('');
 
+  // Dropdown Komando Pengawas
+  const [isActionsDropdownOpen, setIsActionsDropdownOpen] = createSignal(false);
+
+  // Modal Batasan Proctor & Keamanan
+  const [showSecurityModal, setShowSecurityModal] = createSignal(false);
+  const [secAllowedBrowsers, setSecAllowedBrowsers] = createSignal<string[]>(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+  const [secBlockMobile, setSecBlockMobile] = createSignal(true);
+  const [secMaxCheatViolations, setSecMaxCheatViolations] = createSignal(3);
+  const [secRequireFullscreen, setSecRequireFullscreen] = createSignal(true);
+  const [secDisableRightClick, setSecDisableRightClick] = createSignal(true);
+  const [secPreventAppSwitch, setSecPreventAppSwitch] = createSignal(true);
+  const [secPreventScreenCapture, setSecPreventScreenCapture] = createSignal(true);
+  const [secRequireCamera, setSecRequireCamera] = createSignal(false);
+  const [isSavingSecurity, setIsSavingSecurity] = createSignal(false);
+
+  const handleOpenSecurityModal = () => {
+    const cur = data()?.schedule?.proctorSettings;
+    if (cur) {
+      setSecAllowedBrowsers(
+        cur.allowedBrowsers && cur.allowedBrowsers.length > 0
+          ? cur.allowedBrowsers
+          : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+      );
+      setSecBlockMobile(cur.blockMobile !== false);
+      setSecMaxCheatViolations(cur.maxCheatViolations ?? data()?.schedule?.maxCheatViolations ?? 3);
+      setSecRequireFullscreen(cur.requireFullscreen !== false);
+      setSecDisableRightClick(cur.disableRightClick !== false);
+      setSecPreventAppSwitch(cur.preventAppSwitch !== false);
+      setSecPreventScreenCapture(cur.preventScreenCapture !== false);
+      setSecRequireCamera(Boolean(cur.requireCamera));
+    } else {
+      setSecAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+      setSecBlockMobile(true);
+      setSecMaxCheatViolations(data()?.schedule?.maxCheatViolations ?? 3);
+      setSecRequireFullscreen(true);
+      setSecDisableRightClick(true);
+      setSecPreventAppSwitch(true);
+      setSecPreventScreenCapture(true);
+      setSecRequireCamera(false);
+    }
+    setShowSecurityModal(true);
+  };
+
+  const handleToggleBrowser = (browserCode: string) => {
+    const list = [...secAllowedBrowsers()];
+    const idx = list.indexOf(browserCode);
+    if (idx > -1) {
+      if (list.length > 1) {
+        list.splice(idx, 1);
+      }
+    } else {
+      list.push(browserCode);
+    }
+    setSecAllowedBrowsers(list);
+  };
+
+  const handleSetBrowserPreset = (preset: 'all' | 'standard' | 'seb_only') => {
+    if (preset === 'all') {
+      setSecAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI', 'SEB']);
+    } else if (preset === 'standard') {
+      setSecAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
+    } else if (preset === 'seb_only') {
+      setSecAllowedBrowsers(['SEB']);
+    }
+  };
+
+  const handleSaveSecuritySettings = async () => {
+    setIsSavingSecurity(true);
+    try {
+      const token = localStorage.getItem('token');
+      const payload = {
+        proctorSettings: {
+          allowedBrowsers: secAllowedBrowsers(),
+          blockMobile: secBlockMobile(),
+          maxCheatViolations: Number(secMaxCheatViolations()),
+          requireFullscreen: secRequireFullscreen(),
+          disableRightClick: secDisableRightClick(),
+          preventAppSwitch: secPreventAppSwitch(),
+          preventScreenCapture: secPreventScreenCapture(),
+          requireCamera: secRequireCamera(),
+        },
+      };
+
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/settings`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan pengaturan batasan proctor.');
+
+      setShowSecurityModal(false);
+      await fetchRoomData();
+      alert('Pengaturan batasan proctor & browser berhasil diperbarui dan diterapkan ke seluruh peserta!');
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+    } finally {
+      setIsSavingSecurity(false);
+    }
+  };
+
   // Real-time countdown clock
   const [nowTime, setNowTime] = createSignal(Date.now());
 
@@ -152,6 +270,14 @@ export default function CbtLiveProctor() {
         fetchRoomData();
       }
     }, 6000);
+
+    const handleOutsideClick = () => {
+      setIsActionsDropdownOpen(false);
+    };
+    window.addEventListener('click', handleOutsideClick);
+    onCleanup(() => {
+      window.removeEventListener('click', handleOutsideClick);
+    });
   });
 
   onCleanup(() => {
@@ -646,12 +772,48 @@ export default function CbtLiveProctor() {
               Paket Soal: <span class="font-medium text-slate-700">{data()?.schedule.examJudul}</span> (
               {data()?.schedule.examKode})
             </p>
+
+            {/* Badges Kebijakan Keamanan Proctoring */}
+            <div class="flex items-center gap-2 flex-wrap text-xs mt-2">
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                <span>🛡️</span> Max Curang:{' '}
+                <strong>
+                  {data()?.schedule.proctorSettings?.maxCheatViolations ?? data()?.schedule.maxCheatViolations ?? 3}x
+                </strong>
+              </span>
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
+                <span>🌐</span> Browser:{' '}
+                <strong>
+                  {data()?.schedule.proctorSettings?.allowedBrowsers?.join(', ') || 'Chrome, Edge, Firefox, Safari'}
+                </strong>
+              </span>
+              <Show when={data()?.schedule.proctorSettings?.requireFullscreen !== false}>
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80">
+                  <span>🖥️</span> Fullscreen Aktif
+                </span>
+              </Show>
+              <Show when={data()?.schedule.proctorSettings?.requireCamera}>
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
+                  <span>📷</span> Kamera Monitor
+                </span>
+              </Show>
+            </div>
           </div>
 
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={handleOpenSecurityModal}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 shadow-sm transition-all active:scale-95"
+              title="Atur Batasan Proctoring & Browser yang Diperkenankan"
+            >
+              <span>🛡️</span>
+              <span>Batasan Proctor</span>
+            </button>
+
             <A
               href={`/cbt/grading/${scheduleId}`}
-              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all"
+              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all"
             >
               <span>📊</span>
               <span>Rekap Nilai & Koreksi</span>
@@ -846,80 +1008,181 @@ export default function CbtLiveProctor() {
                 </button>
               </div>
 
-              {/* Kontrol Tambah & Serentak */}
-              <div class="flex items-center gap-2 flex-wrap">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setShowAddParticipantModal(true)}
-                  class="rounded-full text-xs font-semibold flex items-center gap-1 border-blue-200 text-blue-700 bg-blue-50/60 hover:bg-blue-100"
-                >
-                  <span>+</span>
-                  <span>Tambah Peserta</span>
-                </Button>
+              {/* Toolbar Kanan: Pencarian & Dropdown Komando Pengawas */}
+              <div class="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end">
+                {/* Pencarian Peserta */}
+                <div class="relative w-full md:w-60">
+                  <input
+                    type="text"
+                    placeholder="Cari nama / NIM peserta..."
+                    value={searchQuery()}
+                    onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                    class="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-900 dark:text-slate-100"
+                  />
+                  <span class="absolute left-3 top-2.5 text-slate-400 text-xs">🔍</span>
+                </div>
 
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setExtraTimeAttemptId(null);
-                    setExtraMinutes(10);
-                    setShowExtraTimeModal(true);
-                  }}
-                  class="rounded-full text-xs font-semibold flex items-center gap-1 border-indigo-200 text-indigo-700 bg-indigo-50/60 hover:bg-indigo-100"
-                  title="Tambah waktu ujian serentak seluruh peserta"
-                >
-                  <span>⏱️</span>
-                  <span>+ Waktu Massal</span>
-                </Button>
+                {/* Komponen Dropdown Button: Aksi Pengawas */}
+                <div class="relative inline-block text-left shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsActionsDropdownOpen(!isActionsDropdownOpen());
+                    }}
+                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    title="Menu Aksi Komando Pengawas & Pengaturan Keamanan"
+                  >
+                    <span>⚡</span>
+                    <span>Aksi Pengawas</span>
+                    <svg
+                      class={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        isActionsDropdownOpen() ? 'transform rotate-180' : ''
+                      }`}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </button>
 
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => handlePauseExam()}
-                  disabled={isSubmittingAction()}
-                  class="rounded-full text-xs font-semibold flex items-center gap-1 text-amber-700 border-amber-200 bg-amber-50/50 hover:bg-amber-100"
-                  title="Jeda pengerjaan seluruh peserta aktif serentak"
-                >
-                  <span>⏸️</span>
-                  <span>Jeda Serentak</span>
-                </Button>
+                  <Show when={isActionsDropdownOpen()}>
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      class="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 py-1.5 text-xs divide-y divide-slate-100 dark:divide-slate-800"
+                    >
+                      {/* Group 1: Peserta & Waktu */}
+                      <div class="px-1 py-1 space-y-0.5">
+                        <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Manajemen Peserta & Waktu
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            setShowAddParticipantModal(true);
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 dark:hover:text-blue-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 flex items-center justify-center text-xs font-bold">
+                            +
+                          </span>
+                          <div>
+                            <div class="font-semibold">Tambah Peserta</div>
+                            <div class="text-[11px] text-slate-400">Input manual, paste NIM, atau KRS</div>
+                          </div>
+                        </button>
 
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => handleResumeExam()}
-                  disabled={isSubmittingAction()}
-                  class="rounded-full text-xs font-semibold flex items-center gap-1 text-emerald-700 border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100"
-                  title="Lanjutkan pengerjaan seluruh peserta yang terkunci/terjeda"
-                >
-                  <span>▶️</span>
-                  <span>Lanjutkan Semua</span>
-                </Button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            setExtraTimeAttemptId(null);
+                            setExtraMinutes(10);
+                            setShowExtraTimeModal(true);
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-600 dark:hover:text-indigo-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 flex items-center justify-center text-xs font-bold">
+                            ⏱️
+                          </span>
+                          <div>
+                            <div class="font-semibold">+ Waktu Massal</div>
+                            <div class="text-[11px] text-slate-400">Kompensasi waktu serentak</div>
+                          </div>
+                        </button>
+                      </div>
 
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => handleForceSubmitAll()}
-                  disabled={isSubmittingAction()}
-                  class="rounded-full text-xs font-semibold flex items-center gap-1 text-rose-700 border-rose-200 bg-rose-50/50 hover:bg-rose-100"
-                  title="Kumpulkan & selesaikan ujian serentak untuk seluruh peserta aktif"
-                >
-                  <span>🛑</span>
-                  <span>Kumpulkan Semua</span>
-                </Button>
-              </div>
+                      {/* Group 2: Kontrol Sesi Serentak */}
+                      <div class="px-1 py-1 space-y-0.5">
+                        <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Kontrol Ruang Serentak
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isSubmittingAction()}
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handlePauseExam();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-600 dark:hover:text-amber-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 flex items-center justify-center text-xs font-bold">
+                            ⏸️
+                          </span>
+                          <div>
+                            <div class="font-semibold">Jeda Serentak</div>
+                            <div class="text-[11px] text-slate-400">Bekukan pengerjaan seluruh peserta</div>
+                          </div>
+                        </button>
 
-              {/* Pencarian Peserta */}
-              <div class="relative w-full md:w-64">
-                <input
-                  type="text"
-                  placeholder="Cari nama / NIM peserta..."
-                  value={searchQuery()}
-                  onInput={(e) => setSearchQuery(e.currentTarget.value)}
-                  class="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-                />
-                <span class="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+                        <button
+                          type="button"
+                          disabled={isSubmittingAction()}
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleResumeExam();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 dark:hover:text-emerald-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center justify-center text-xs font-bold">
+                            ▶️
+                          </span>
+                          <div>
+                            <div class="font-semibold">Lanjutkan Semua</div>
+                            <div class="text-[11px] text-slate-400">Buka jeda peserta aktif</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isSubmittingAction()}
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleForceSubmitAll();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 flex items-center justify-center text-xs font-bold">
+                            🛑
+                          </span>
+                          <div>
+                            <div class="font-semibold">Kumpulkan Semua</div>
+                            <div class="text-[11px] text-slate-400">Kumpulkan paksa & selesaikan</div>
+                          </div>
+                        </button>
+                      </div>
+
+                      {/* Group 3: Batasan Proctor & Keamanan */}
+                      <div class="px-1 py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleOpenSecurityModal();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-white transition font-medium"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 flex items-center justify-center text-xs font-bold">
+                            🛡️
+                          </span>
+                          <div class="flex-1 min-w-0">
+                            <div class="font-semibold flex items-center justify-between">
+                              <span>Batasan Proctor</span>
+                              <span class="text-[10px] text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/50 px-1.5 py-0.5 rounded">
+                                Setup
+                              </span>
+                            </div>
+                            <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              Browser, kamera, anti-curang
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </Show>
+                </div>
               </div>
             </div>
 
@@ -1583,6 +1846,375 @@ export default function CbtLiveProctor() {
                 <Button variant="secondary" onClick={() => setActiveCheatAttemptId(null)} class="rounded-full text-xs">
                   Tutup
                 </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* Modal Pengaturan Batasan Proctor & Browser */}
+        <Show when={showSecurityModal()}>
+          <div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in">
+            <div class="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[90vh]">
+              {/* Modal Header */}
+              <div class="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <div class="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center text-lg font-bold">
+                    🛡️
+                  </div>
+                  <div>
+                    <h3 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                      Pengaturan Batasan Proctor & Browser
+                    </h3>
+                    <p class="text-xs text-slate-500">
+                      Konfigurasi kebijakan keamanan ruang ujian dan deteksi kecurangan real-time.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSecurityModal(false)}
+                  class="p-1.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div class="p-5 sm:p-6 overflow-y-auto space-y-6 text-xs sm:text-sm">
+                {/* BAGIAN 1: BROWSER YANG DIPERKENANKAN */}
+                <div class="space-y-3">
+                  <div class="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <h4 class="font-bold text-slate-900 dark:text-white flex items-center gap-2 text-xs sm:text-sm">
+                        <span>🌐</span> Jenis Browser yang Diperkenankan
+                      </h4>
+                      <p class="text-xs text-slate-500">
+                        Peserta yang membuka ujian selain dari browser yang dicentang akan ditolak masuk.
+                      </p>
+                    </div>
+                    {/* Quick presets */}
+                    <div class="flex items-center gap-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => handleSetBrowserPreset('all')}
+                        class="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 text-[11px]"
+                      >
+                        Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetBrowserPreset('standard')}
+                        class="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 font-semibold text-[11px]"
+                      >
+                        Standar Desktop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetBrowserPreset('seb_only')}
+                        class="px-2.5 py-1 rounded-full bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 font-semibold text-[11px]"
+                      >
+                        Hanya SEB
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Browser Grid */}
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {/* Chrome */}
+                    <label class="flex items-center justify-between p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="flex items-center gap-2.5">
+                        <span class="text-lg">🟡</span>
+                        <div>
+                          <div class="font-semibold text-slate-900 dark:text-white text-xs">Google Chrome</div>
+                          <div class="text-[11px] text-slate-400">Desktop v90+</div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secAllowedBrowsers().includes('CHROME')}
+                        onChange={() => handleToggleBrowser('CHROME')}
+                        class="w-4 h-4 rounded text-blue-600"
+                      />
+                    </label>
+
+                    {/* Edge */}
+                    <label class="flex items-center justify-between p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="flex items-center gap-2.5">
+                        <span class="text-lg">🔵</span>
+                        <div>
+                          <div class="font-semibold text-slate-900 dark:text-white text-xs">Microsoft Edge</div>
+                          <div class="text-[11px] text-slate-400">Chromium v90+</div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secAllowedBrowsers().includes('EDGE')}
+                        onChange={() => handleToggleBrowser('EDGE')}
+                        class="w-4 h-4 rounded text-blue-600"
+                      />
+                    </label>
+
+                    {/* Firefox */}
+                    <label class="flex items-center justify-between p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="flex items-center gap-2.5">
+                        <span class="text-lg">🦊</span>
+                        <div>
+                          <div class="font-semibold text-slate-900 dark:text-white text-xs">Mozilla Firefox</div>
+                          <div class="text-[11px] text-slate-400">Quantum v90+</div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secAllowedBrowsers().includes('FIREFOX')}
+                        onChange={() => handleToggleBrowser('FIREFOX')}
+                        class="w-4 h-4 rounded text-blue-600"
+                      />
+                    </label>
+
+                    {/* Safari */}
+                    <label class="flex items-center justify-between p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="flex items-center gap-2.5">
+                        <span class="text-lg">🧭</span>
+                        <div>
+                          <div class="font-semibold text-slate-900 dark:text-white text-xs">Apple Safari</div>
+                          <div class="text-[11px] text-slate-400">macOS Safari 14+</div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secAllowedBrowsers().includes('SAFARI')}
+                        onChange={() => handleToggleBrowser('SAFARI')}
+                        class="w-4 h-4 rounded text-blue-600"
+                      />
+                    </label>
+
+                    {/* SEB */}
+                    <label class="col-span-1 sm:col-span-2 flex items-center justify-between p-3 rounded-2xl border border-purple-200 dark:border-purple-800 bg-purple-50/40 dark:bg-purple-950/20 cursor-pointer transition">
+                      <div class="flex items-center gap-2.5">
+                        <span class="text-lg">🔒</span>
+                        <div>
+                          <div class="font-semibold text-purple-900 dark:text-purple-200 text-xs flex items-center gap-2">
+                            <span>Safe Exam Browser (SEB)</span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] bg-purple-200 text-purple-800 font-bold">
+                              Kiosk Mode
+                            </span>
+                          </div>
+                          <div class="text-[11px] text-purple-700/80 dark:text-purple-300/70">
+                            Wajib menggunakan aplikasi SEB resmi terinstal pada laptop peserta (kiosk terkunci tanpa
+                            taskbar).
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secAllowedBrowsers().includes('SEB')}
+                        onChange={() => handleToggleBrowser('SEB')}
+                        class="w-4 h-4 rounded text-purple-600"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Blokir Mobile */}
+                  <label class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/80 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={secBlockMobile()}
+                      onChange={(e) => setSecBlockMobile(e.currentTarget.checked)}
+                      class="w-4 h-4 rounded text-blue-600"
+                    />
+                    <div class="text-xs">
+                      <span class="font-semibold text-slate-900 dark:text-white">
+                        Tolak Perangkat Seluler (Smartphone / Tablet)
+                      </span>
+                      <p class="text-slate-500 text-[11px]">
+                        Hanya perkenankan laptop/PC desktop dengan keyboard fisik dan layar standar.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+
+                <hr class="border-slate-100 dark:border-slate-800" />
+
+                {/* BAGIAN 2: BATASAN PELANGGARAN */}
+                <div class="space-y-3">
+                  <div>
+                    <h4 class="font-bold text-slate-900 dark:text-white flex items-center gap-2 text-xs sm:text-sm">
+                      <span>⚖️</span> Batasan Pelanggaran & Toleransi
+                    </h4>
+                    <p class="text-xs text-slate-500">
+                      Tentukan berapa kali peserta diizinkan berpindah tab/jendela sebelum layar ujian otomatis
+                      terkunci.
+                    </p>
+                  </div>
+
+                  <div class="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Batas Maksimum Pelanggaran (Alt-Tab / Blur):
+                      </span>
+                      <span class="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-lg border border-blue-200 dark:border-blue-800">
+                        {secMaxCheatViolations() === 0
+                          ? '0x (Tanpa Toleransi / Langsung Kunci)'
+                          : `${secMaxCheatViolations()} Kali`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="10"
+                      step="1"
+                      value={secMaxCheatViolations()}
+                      onInput={(e) => setSecMaxCheatViolations(Number(e.currentTarget.value))}
+                      class="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                    <div class="flex justify-between text-[10px] text-slate-400 font-medium">
+                      <span>0 (Langsung Kunci)</span>
+                      <span>3x (Rekomendasi)</span>
+                      <span>5x</span>
+                      <span>10x (Fleksibel)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <hr class="border-slate-100 dark:border-slate-800" />
+
+                {/* BAGIAN 3: FITUR KEAMANAN & PENGAWASAN AKTIF */}
+                <div class="space-y-3">
+                  <div>
+                    <h4 class="font-bold text-slate-900 dark:text-white flex items-center gap-2 text-xs sm:text-sm">
+                      <span>🔒</span> Fitur Keamanan & Pengawasan Aktif
+                    </h4>
+                    <p class="text-xs text-slate-500">
+                      Enforcement keamanan yang berjalan otomatis pada browser peserta selama ujian berlangsung.
+                    </p>
+                  </div>
+
+                  <div class="space-y-2.5">
+                    {/* Fullscreen */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
+                          <span>🖥️</span>
+                          <span>Wajibkan Mode Layar Penuh (Fullscreen Lock)</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">
+                          Ujian wajib dibuka dalam fullscreen API. Menekan tombol Escape atau keluar fullscreen dicatat
+                          sebagai pelanggaran.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secRequireFullscreen()}
+                        onChange={(e) => setSecRequireFullscreen(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-blue-600 mt-1"
+                      />
+                    </label>
+
+                    {/* Disable Right Click & Copy */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
+                          <span>🚫</span>
+                          <span>Blokir Klik Kanan, Salin Teks, & Inspect Element</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">
+                          Mencegah menu context (klik kanan), kombinasi Ctrl+C / Ctrl+V, serta tombol Developer Tools
+                          (F12, Ctrl+Shift+I).
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secDisableRightClick()}
+                        onChange={(e) => setSecDisableRightClick(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-blue-600 mt-1"
+                      />
+                    </label>
+
+                    {/* Prevent App Switch / Blur */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
+                          <span>🪟</span>
+                          <span>Pencegahan Berbagi Layar & Pindah Aplikasi (Blur Detection)</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">
+                          Mendeteksi saat jendela browser kehilangan fokus ke aplikasi lain atau software
+                          screen-sharing.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secPreventAppSwitch()}
+                        onChange={(e) => setSecPreventAppSwitch(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-blue-600 mt-1"
+                      />
+                    </label>
+
+                    {/* Screen Capture Prevention */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
+                          <span>📸</span>
+                          <span>Pencegahan Tangkapan / Rekam Layar (Capture Prevention)</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">
+                          Mendeteksi tombol PrintScreen / Win+Shift+S dan mengosongkan clipboard otomatis jika terjadi
+                          tangkapan layar.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secPreventScreenCapture()}
+                        onChange={(e) => setSecPreventScreenCapture(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-blue-600 mt-1"
+                      />
+                    </label>
+
+                    {/* Camera Monitoring */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/30 dark:bg-amber-950/20 hover:bg-amber-50/50 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-amber-900 dark:text-amber-200 text-xs flex items-center gap-1.5">
+                          <span>📷</span>
+                          <span>Aktifkan Pengawasan Kamera (Webcam Monitoring)</span>
+                        </div>
+                        <p class="text-[11px] text-amber-700/80 dark:text-amber-300/70">
+                          Peserta wajib memberikan izin kamera depan saat masuk ujian untuk memvalidasi keberadaan
+                          peserta dan mencegah joki ujian.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secRequireCamera()}
+                        onChange={(e) => setSecRequireCamera(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-amber-600 mt-1"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-850 flex items-center justify-between gap-3">
+                <div class="text-[11px] text-slate-500">
+                  Perubahan langsung berlaku untuk seluruh peserta sesi ini secara real-time.
+                </div>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSecurityModal(false)}
+                    class="px-4 py-2 rounded-full text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition"
+                  >
+                    Batal
+                  </button>
+                  <Button
+                    type="button"
+                    onClick={handleSaveSecuritySettings}
+                    disabled={isSavingSecurity()}
+                    class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  >
+                    {isSavingSecurity() ? 'Menyimpan Pengaturan...' : 'Simpan Pengaturan Proctor'}
+                  </Button>
+                </div>
               </div>
             </div>
           </div>

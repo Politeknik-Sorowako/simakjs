@@ -91,6 +91,19 @@ export const cbtSyncScoreSchema = t.Object({
   newSubComponentName: t.Optional(t.String()),
 });
 
+export const cbtProctorSettingsSchema = t.Optional(
+  t.Object({
+    allowedBrowsers: t.Optional(t.Array(t.String())),
+    blockMobile: t.Optional(t.Boolean()),
+    maxCheatViolations: t.Optional(t.Numeric({ minimum: 0, maximum: 20 })),
+    requireFullscreen: t.Optional(t.Boolean()),
+    disableRightClick: t.Optional(t.Boolean()),
+    preventAppSwitch: t.Optional(t.Boolean()),
+    preventScreenCapture: t.Optional(t.Boolean()),
+    requireCamera: t.Optional(t.Boolean()),
+  }),
+);
+
 export const cbtUpdateScheduleSettingsSchema = t.Object({
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
@@ -98,6 +111,7 @@ export const cbtUpdateScheduleSettingsSchema = t.Object({
   waktuSelesai: t.Optional(t.String()),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
   batasGabungMenit: t.Optional(t.Numeric({ minimum: 0, maximum: 180 })),
+  proctorSettings: cbtProctorSettingsSchema,
 });
 
 export const cbtCreateExamSchema = t.Object({
@@ -177,6 +191,7 @@ export const cbtCreateScheduleSchema = t.Object({
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+  proctorSettings: cbtProctorSettingsSchema,
 });
 
 export const cbtUpdateScheduleSchema = t.Object({
@@ -196,4 +211,5 @@ export const cbtUpdateScheduleSchema = t.Object({
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
+  proctorSettings: cbtProctorSettingsSchema,
 });
