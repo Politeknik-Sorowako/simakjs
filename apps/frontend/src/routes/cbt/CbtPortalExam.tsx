@@ -121,6 +121,24 @@ export default function CbtPortalExam() {
   const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
   const [proctorSettings, setProctorSettings] = createSignal<CbtSessionData['proctorSettings']>(undefined);
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
+  let webcamVideoRef: HTMLVideoElement | undefined;
+
+  const captureWebcamSnapshot = (): string | null => {
+    const stream = cameraStream();
+    if (!stream || !webcamVideoRef) return null;
+    if (webcamVideoRef.readyState < 2) return null;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(webcamVideoRef, 0, 0, 320, 240);
+      return canvas.toDataURL('image/jpeg', 0.6);
+    } catch {
+      return null;
+    }
+  };
 
   const stopCamera = () => {
     const stream = cameraStream();
@@ -129,6 +147,24 @@ export default function CbtPortalExam() {
       setCameraStream(null);
     }
   };
+
+  const clearClipboardAndBlock = () => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText('⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.')
+        .catch(() => {});
+    }
+  };
+
+  const obfuscateScreen = () => {
+    document.body.classList.add('cbt-screen-blur');
+    window.setTimeout(() => {
+      document.body.classList.remove('cbt-screen-blur');
+    }, 1200);
+  };
+
+  const isPrintScreenKey = (e: KeyboardEvent) =>
+    e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44 || e.which === 44;
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -170,13 +206,15 @@ export default function CbtPortalExam() {
       }
     };
     const handleCopy = (e: ClipboardEvent) => {
-      if (proctorSettings()?.disableRightClick !== false) {
+      if (proctorSettings()?.disableRightClick !== false || proctorSettings()?.preventScreenCapture !== false) {
         e.preventDefault();
+        clearClipboardAndBlock();
       }
     };
     const handleCut = (e: ClipboardEvent) => {
-      if (proctorSettings()?.disableRightClick !== false) {
+      if (proctorSettings()?.disableRightClick !== false || proctorSettings()?.preventScreenCapture !== false) {
         e.preventDefault();
+        clearClipboardAndBlock();
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -185,12 +223,16 @@ export default function CbtPortalExam() {
       // Screen capture prevention
       if (ps?.preventScreenCapture !== false) {
         if (
-          e.key === 'PrintScreen' ||
-          (e.ctrlKey && e.key === 'p') ||
-          (e.metaKey && e.shiftKey && (e.key === '3' || e.key === '4' || e.key === 's'))
+          isPrintScreenKey(e) ||
+          (e.ctrlKey && (e.key === 'p' || e.key === 'P')) ||
+          (e.metaKey && e.shiftKey && (e.key === '3' || e.key === '4' || e.key === 's' || e.key === 'S')) ||
+          (e.shiftKey && isPrintScreenKey(e)) ||
+          (e.altKey && isPrintScreenKey(e)) ||
+          (e.ctrlKey && isPrintScreenKey(e))
         ) {
           e.preventDefault();
-          navigator.clipboard?.writeText('').catch(() => {});
+          clearClipboardAndBlock();
+          obfuscateScreen();
           sendHeartbeat({
             eventType: 'DEVTOOLS',
             keterangan: 'Peserta mencoba mengambil tangkapan layar (PrintScreen / Shortcut Screenshot).',
@@ -217,16 +259,33 @@ export default function CbtPortalExam() {
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const ps = proctorSettings();
+      if (ps?.preventScreenCapture !== false) {
+        if (isPrintScreenKey(e)) {
+          e.preventDefault();
+          clearClipboardAndBlock();
+          obfuscateScreen();
+          sendHeartbeat({
+            eventType: 'DEVTOOLS',
+            keterangan: 'Peserta mencoba mengambil tangkapan layar (Tombol PrintScreen / PrtScn).',
+          });
+        }
+      }
+    };
+
     window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('copy', handleCopy);
     window.addEventListener('cut', handleCut);
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
 
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('copy', handleCopy);
       window.removeEventListener('cut', handleCut);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
       stopCamera();
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
@@ -329,8 +388,11 @@ export default function CbtPortalExam() {
         });
       }, 1000);
 
-      // Jalankan Heartbeat 20 Detik
-      heartbeatInterval = window.setInterval(sendHeartbeat, 20000);
+      // Jalankan Heartbeat 12 Detik & Snapshot Kamera
+      heartbeatInterval = window.setInterval(sendHeartbeat, 12000);
+      window.setTimeout(() => {
+        sendHeartbeat();
+      }, 2500);
 
       // Pasang Event Proctoring (Pindah Tab / Keluar Fullscreen)
       setupProctoringListeners();
@@ -389,6 +451,9 @@ export default function CbtPortalExam() {
     const handleWindowFocus = () => {
       if (isFilePickerActive()) {
         handleFilePickerEnd();
+      }
+      if (proctorSettings()?.preventScreenCapture !== false) {
+        clearClipboardAndBlock();
       }
     };
 
@@ -449,6 +514,8 @@ export default function CbtPortalExam() {
     const attId = attemptId();
     if (!attId || isFinished()) return;
 
+    const webcamSnapshot = captureWebcamSnapshot();
+
     try {
       const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
         method: 'POST',
@@ -456,6 +523,7 @@ export default function CbtPortalExam() {
         body: JSON.stringify({
           attemptId: attId,
           cheatEvent,
+          webcamSnapshot: webcamSnapshot || undefined,
         }),
       });
 
@@ -691,6 +759,20 @@ export default function CbtPortalExam() {
 
   return (
     <div class="min-h-screen bg-parchment dark:bg-secondary-950 text-secondary-900 dark:text-secondary-100 flex flex-col select-none">
+      <style>{`
+        @media print {
+          body, html {
+            display: none !important;
+            visibility: hidden !important;
+          }
+        }
+        .cbt-screen-blur {
+          filter: blur(40px) brightness(0.2) !important;
+          pointer-events: none !important;
+          user-select: none !important;
+        }
+      `}</style>
+
       {/* 1. Layar Konfirmasi Awal (Sebelum Mulai) */}
       <Show when={!isExamStarted() && !isFinished()}>
         <div class="flex-1 flex items-center justify-center p-6">
@@ -1209,6 +1291,7 @@ export default function CbtPortalExam() {
             <div class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800">
               <video
                 ref={(el) => {
+                  webcamVideoRef = el;
                   if (el && cameraStream()) {
                     el.srcObject = cameraStream();
                     el.play().catch(() => {});

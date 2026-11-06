@@ -62,6 +62,8 @@ interface ProctorData {
       isPassed: boolean | null;
       ipAddress: string | null;
       deviceFingerprint: string | null;
+      lastWebcamSnapshot?: string | null;
+      lastWebcamCapturedAt?: string | null;
     } | null;
   }>;
 }
@@ -1550,50 +1552,75 @@ export default function CbtLiveProctor() {
                         >
                           {/* Webcam Frame Box */}
                           <div class="relative aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
-                            <div class="w-full h-full bg-gradient-to-tr from-slate-900 to-slate-800 flex items-center justify-center relative">
-                              <span class="text-4xl select-none">
-                                {isSubmitted ? '✅' : isLocked ? '🔒' : isInProgress ? '👨‍🎓' : '⏳'}
-                              </span>
-
-                              {/* Status Badge Over Webcam */}
-                              <div class="absolute top-2 left-2 flex items-center gap-1">
-                                <Show when={isInProgress}>
-                                  <span class="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-mono text-[10px] font-bold flex items-center gap-1 shadow-sm">
-                                    <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                                    LIVE
+                            <Show
+                              when={att?.lastWebcamSnapshot}
+                              fallback={
+                                <div class="w-full h-full bg-gradient-to-tr from-slate-900 to-slate-800 flex items-center justify-center relative">
+                                  <span class="text-4xl select-none">
+                                    {isSubmitted ? '✅' : isLocked ? '🔒' : isInProgress ? '👨‍🎓' : '⏳'}
                                   </span>
-                                </Show>
-                                <Show when={isLocked}>
-                                  <span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-bold text-[10px] shadow-sm">
-                                    TERKUNCI
-                                  </span>
-                                </Show>
-                                <Show when={isSubmitted}>
-                                  <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] shadow-sm">
-                                    TERKUMPUL
-                                  </span>
-                                </Show>
-                                <Show when={!att}>
-                                  <span class="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 font-bold text-[10px] shadow-sm">
-                                    BELUM MULAI
-                                  </span>
-                                </Show>
-                              </div>
-
-                              {/* Violations Warning Pill */}
-                              <Show when={hasViolations}>
-                                <div class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold text-[10px] shadow-sm animate-pulse">
-                                  ⚠️ {att?.cheatViolationCount}x Curang
                                 </div>
+                              }
+                            >
+                              <img
+                                src={att?.lastWebcamSnapshot || ''}
+                                alt={p.namaLengkap}
+                                class="w-full h-full object-cover -scale-x-100"
+                              />
+                            </Show>
+
+                            {/* Status Badge Over Webcam */}
+                            <div class="absolute top-2 left-2 flex items-center gap-1">
+                              <Show when={isInProgress}>
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-mono text-[10px] font-bold flex items-center gap-1 shadow-sm">
+                                  <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                  LIVE
+                                </span>
                               </Show>
-
-                              {/* Sisa Waktu di Pojok Bawah */}
-                              <Show when={isInProgress && att}>
-                                <div class="absolute bottom-2 right-2 text-[10px] font-mono bg-black/70 px-2 py-0.5 rounded text-slate-200">
-                                  ⏱️ {formatTimer(getRemainingSeconds(att))}
-                                </div>
+                              <Show when={isLocked}>
+                                <span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-bold text-[10px] shadow-sm">
+                                  TERKUNCI
+                                </span>
+                              </Show>
+                              <Show when={isSubmitted}>
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] shadow-sm">
+                                  TERKUMPUL
+                                </span>
+                              </Show>
+                              <Show when={!att}>
+                                <span class="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 font-bold text-[10px] shadow-sm">
+                                  BELUM MULAI
+                                </span>
                               </Show>
                             </div>
+
+                            {/* Violations Warning Pill */}
+                            <Show when={hasViolations}>
+                              <div class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold text-[10px] shadow-sm animate-pulse">
+                                ⚠️ {att?.cheatViolationCount}x Curang
+                              </div>
+                            </Show>
+
+                            {/* Info Waktu Snapshot Terakhir di Kiri Bawah */}
+                            <Show when={att?.lastWebcamCapturedAt}>
+                              <div class="absolute bottom-2 left-2 text-[9px] font-mono bg-black/75 px-1.5 py-0.5 rounded text-slate-300 backdrop-blur-xs flex items-center gap-1">
+                                <span>📷</span>
+                                <span>
+                                  {new Date(att?.lastWebcamCapturedAt || '').toLocaleTimeString('id-ID', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    second: '2-digit',
+                                  })}
+                                </span>
+                              </div>
+                            </Show>
+
+                            {/* Sisa Waktu di Pojok Kanan Bawah */}
+                            <Show when={isInProgress && att}>
+                              <div class="absolute bottom-2 right-2 text-[10px] font-mono bg-black/70 px-2 py-0.5 rounded text-slate-200">
+                                ⏱️ {formatTimer(getRemainingSeconds(att))}
+                              </div>
+                            </Show>
                           </div>
 
                           {/* Info & Aksi Kartu */}
@@ -2493,22 +2520,33 @@ export default function CbtLiveProctor() {
 
                   {/* Body Content */}
                   <div class="p-5 space-y-4 overflow-y-auto">
-                    {/* Simulated Camera Feed */}
+                    {/* Simulated / Live Camera Feed */}
                     <div class="relative aspect-video rounded-2xl bg-slate-950 flex flex-col items-center justify-center overflow-hidden border border-slate-800">
-                      <div class="text-center space-y-2 select-none">
-                        <span class="text-6xl">
-                          {isSubmitted ? '✅' : isLocked ? '🔒' : isInProgress ? '👨‍🎓' : '⏳'}
-                        </span>
-                        <div class="text-xs font-mono text-slate-400">
-                          {isInProgress
-                            ? 'Feed Kamera Peserta Aktif'
-                            : isLocked
-                              ? 'Layar Terkunci'
-                              : isSubmitted
-                                ? 'Ujian Selesai'
-                                : 'Belum Memulai Ujian'}
-                        </div>
-                      </div>
+                      <Show
+                        when={att?.lastWebcamSnapshot}
+                        fallback={
+                          <div class="text-center space-y-2 select-none">
+                            <span class="text-6xl">
+                              {isSubmitted ? '✅' : isLocked ? '🔒' : isInProgress ? '👨‍🎓' : '⏳'}
+                            </span>
+                            <div class="text-xs font-mono text-slate-400">
+                              {isInProgress
+                                ? 'Menunggu Snapshot Kamera Peserta...'
+                                : isLocked
+                                  ? 'Layar Terkunci'
+                                  : isSubmitted
+                                    ? 'Ujian Selesai'
+                                    : 'Belum Memulai Ujian'}
+                            </div>
+                          </div>
+                        }
+                      >
+                        <img
+                          src={att?.lastWebcamSnapshot || ''}
+                          alt={p().namaLengkap}
+                          class="w-full h-full object-cover -scale-x-100"
+                        />
+                      </Show>
 
                       {/* Status Badges Overlay */}
                       <div class="absolute top-3 left-3 flex items-center gap-2">
@@ -2542,8 +2580,18 @@ export default function CbtLiveProctor() {
                         </Show>
                       </div>
 
-                      <div class="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-slate-400 bg-black/60 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
+                      <div class="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-slate-300 bg-black/75 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-white/10">
                         <span>IP: {att?.ipAddress || '127.0.0.1 (Local)'}</span>
+                        <Show when={att?.lastWebcamCapturedAt}>
+                          <span>
+                            Foto:{' '}
+                            {new Date(att?.lastWebcamCapturedAt || '').toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              second: '2-digit',
+                            })}
+                          </span>
+                        </Show>
                         <span>Sisa Waktu: {att ? formatTimer(getRemainingSeconds(att)) : '-'}</span>
                       </div>
                     </div>

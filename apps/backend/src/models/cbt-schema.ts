@@ -405,6 +405,8 @@ export const cbtAttempts = pgTable(
     questionOrderJson: jsonb('question_order_json').notNull(),
     cheatViolationCount: integer('cheat_violation_count').default(0).notNull(),
     lockReason: text('lock_reason'),
+    lastWebcamSnapshot: text('last_webcam_snapshot'),
+    lastWebcamCapturedAt: timestamp('last_webcam_captured_at'),
     objectiveScore: numeric('objective_score', { precision: 6, scale: 2 }).default('0.00').notNull(),
     essayScore: numeric('essay_score', { precision: 6, scale: 2 }).default('0.00').notNull(),
     finalScore: numeric('final_score', { precision: 6, scale: 2 }).default('0.00').notNull(),

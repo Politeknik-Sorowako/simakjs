@@ -148,6 +148,7 @@ export class CbtExamPortalController {
         keterangan: string;
         metadata?: Record<string, unknown>;
       };
+      webcamSnapshot?: string;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
@@ -157,6 +158,7 @@ export class CbtExamPortalController {
       const result = await CbtExamPortalService.heartbeat({
         attemptId: Number(body.attemptId),
         cheatEvent: body.cheatEvent,
+        webcamSnapshot: body.webcamSnapshot,
       });
 
       return result;
