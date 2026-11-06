@@ -33,6 +33,24 @@ export const getBimbinganSchema = {
       id: t.Optional(t.Integer({ default: 1 })),
       mahasiswaId: t.Optional(t.Integer({ default: 1 })),
       dosenId: t.Optional(t.Union([t.Integer(), t.Null()], { default: 1 })),
+      dosenNama: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenPaNama: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenNip: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenGelarDepan: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenGelarBelakang: t.Optional(t.Union([t.String(), t.Null()])),
+      dosen: t.Optional(
+        t.Union([
+          t.Object({
+            id: t.Optional(t.Integer()),
+            nama: t.Optional(t.String()),
+            nip: t.Optional(t.Union([t.String(), t.Null()])),
+            gelarDepan: t.Optional(t.Union([t.String(), t.Null()])),
+            gelarBelakang: t.Optional(t.Union([t.String(), t.Null()])),
+            namaGelar: t.Optional(t.Union([t.String(), t.Null()])),
+          }),
+          t.Null(),
+        ]),
+      ),
       periodeId: t.Optional(t.Union([t.String(), t.Null()], { default: '20261' })),
       ringkasan: t.Optional(
         t.Union([t.String(), t.Null()], {
@@ -50,6 +68,8 @@ export const getBimbinganSchema = {
             permasalahan: t.Optional(t.String()),
             solusi: t.Optional(t.String()),
             statusBkd: t.Optional(t.Boolean()),
+            dosenNama: t.Optional(t.Union([t.String(), t.Null()])),
+            dosenPaNama: t.Optional(t.Union([t.String(), t.Null()])),
             responsMahasiswa: t.Optional(t.Union([t.String(), t.Null()])),
             isReadByMahasiswa: t.Optional(t.Boolean()),
             readAtMahasiswa: t.Optional(t.Union([t.Date(), t.Null()])),
@@ -127,6 +147,24 @@ export const updateBimbinganSchema = {
       id: t.Optional(t.Integer({ default: 1 })),
       mahasiswaId: t.Optional(t.Integer({ default: 1 })),
       dosenId: t.Optional(t.Union([t.Integer(), t.Null()], { default: 1 })),
+      dosenNama: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenPaNama: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenNip: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenGelarDepan: t.Optional(t.Union([t.String(), t.Null()])),
+      dosenGelarBelakang: t.Optional(t.Union([t.String(), t.Null()])),
+      dosen: t.Optional(
+        t.Union([
+          t.Object({
+            id: t.Optional(t.Integer()),
+            nama: t.Optional(t.String()),
+            nip: t.Optional(t.Union([t.String(), t.Null()])),
+            gelarDepan: t.Optional(t.Union([t.String(), t.Null()])),
+            gelarBelakang: t.Optional(t.Union([t.String(), t.Null()])),
+            namaGelar: t.Optional(t.Union([t.String(), t.Null()])),
+          }),
+          t.Null(),
+        ]),
+      ),
       periodeId: t.Optional(t.Union([t.String(), t.Null()], { default: '20261' })),
       ringkasan: t.Optional(
         t.Union([t.String(), t.Null()], { default: 'Mahasiswa sudah melengkapi revisi draft TA.' }),
