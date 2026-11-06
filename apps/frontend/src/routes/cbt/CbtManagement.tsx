@@ -79,26 +79,14 @@ export default function CbtManagement() {
   const [resetReason, setResetReason] = createSignal('');
   const [isResetting, setIsResetting] = createSignal(false);
 
-  // Settings Modal (Opsi Nilai, Batas Gabung, Durasi)
-  const [showSettingsModal, setShowSettingsModal] = createSignal(false);
-  const [selectedSchedule, setSelectedSchedule] = createSignal<CbtScheduleItem | null>(null);
-  const [settingsVisibility, setSettingsVisibility] = createSignal<'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN'>(
-    'AFTER_SESSION_END',
-  );
-  const [settingsPassingGrade, setSettingsPassingGrade] = createSignal<number>(60);
-  const [settingsWaktuMulai, setSettingsWaktuMulai] = createSignal<string>('');
-  const [settingsWaktuSelesai, setSettingsWaktuSelesai] = createSignal<string>('');
-  const [settingsDurasiMenit, setSettingsDurasiMenit] = createSignal<number>(90);
-  const [settingsBatasGabungMenit, setSettingsBatasGabungMenit] = createSignal<number>(15);
-  const [isSavingSettings, setIsSavingSettings] = createSignal(false);
-
-  // Create / Edit Schedule Modal
+  // Create / Edit Schedule Modal (dengan Tabs Informasi Sesi vs Opsi Penilaian)
   const [searchParams] = useSearchParams();
   const [bapContextInfo, setBapContextInfo] = createSignal<{
     kelasKuliahId: number;
     materi: string;
     pertemuanKe: string;
   } | null>(null);
+  const [scheduleModalTab, setScheduleModalTab] = createSignal<'general' | 'scoring'>('general');
   const [formModePelaksanaan, setFormModePelaksanaan] = createSignal<'SERENTAK' | 'MANDIRI'>('SERENTAK');
   const [showScheduleModal, setShowScheduleModal] = createSignal(false);
   const [isEditingSchedule, setIsEditingSchedule] = createSignal(false);
@@ -110,6 +98,9 @@ export default function CbtManagement() {
   const [formWaktuSelesai, setFormWaktuSelesai] = createSignal('');
   const [formDurasiMenit, setFormDurasiMenit] = createSignal(90);
   const [formPassingGrade, setFormPassingGrade] = createSignal(60);
+  const [formResultVisibility, setFormResultVisibility] = createSignal<'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN'>(
+    'AFTER_SESSION_END',
+  );
   const [formTokenRuang, setFormTokenRuang] = createSignal('');
   const [formKelasKuliahId, setFormKelasKuliahId] = createSignal<number | null>(null);
   const [formAutoEnrollClass, setFormAutoEnrollClass] = createSignal(true);
@@ -267,6 +258,7 @@ export default function CbtManagement() {
   const handleOpenCreateScheduleModal = () => {
     setIsEditingSchedule(false);
     setEditingScheduleId(null);
+    setScheduleModalTab('general');
     setFormModePelaksanaan('SERENTAK');
     setFormExamId(exams() && exams()!.length > 0 ? exams()![0].id : null);
     setFormNamaSesi('Sesi Ujian Semester');
@@ -277,6 +269,7 @@ export default function CbtManagement() {
     setFormWaktuSelesai(''); // Opsional pada mode Serentak
     setFormDurasiMenit(90);
     setFormPassingGrade(60);
+    setFormResultVisibility('AFTER_SESSION_END');
     setFormTokenRuang('');
     setFormKelasKuliahId(null);
     setFormAutoEnrollClass(true);
@@ -284,9 +277,10 @@ export default function CbtManagement() {
     setShowScheduleModal(true);
   };
 
-  const handleOpenEditScheduleModal = (item: CbtScheduleItem) => {
+  const handleOpenEditScheduleModal = (item: CbtScheduleItem, initialTab: 'general' | 'scoring' = 'general') => {
     setIsEditingSchedule(true);
     setEditingScheduleId(item.id);
+    setScheduleModalTab(initialTab);
     setFormExamId(item.examId);
     setFormNamaSesi(item.namaSesi);
     setFormRuangan(item.ruangan || 'Online / Lab CBT');
@@ -295,6 +289,7 @@ export default function CbtManagement() {
     setFormModePelaksanaan('SERENTAK');
     setFormDurasiMenit(item.durasiMenit || 90);
     setFormPassingGrade(item.passingGrade ?? 60);
+    setFormResultVisibility(item.resultVisibility || 'AFTER_SESSION_END');
     setFormTokenRuang(item.tokenRuang);
     setFormKelasKuliahId(item.kelasKuliahId);
     setFormAutoEnrollClass(false);
@@ -325,6 +320,7 @@ export default function CbtManagement() {
         modePelaksanaan: formModePelaksanaan(),
         durasiMenit: Number(formDurasiMenit()) || 90,
         passingGrade: Number(formPassingGrade()) || 60,
+        resultVisibility: formResultVisibility(),
         tokenRuang: formTokenRuang().trim() || undefined,
         kelasKuliahId: formKelasKuliahId() || undefined,
       };
@@ -437,55 +433,6 @@ export default function CbtManagement() {
       alert(err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.');
     } finally {
       setIsResetting(false);
-    }
-  };
-
-  // Pengaturan Nilai & Passing Grade Sesi
-  const handleOpenSettingsModal = (item: CbtScheduleItem) => {
-    setSelectedSchedule(item);
-    setSettingsVisibility(item.resultVisibility || 'AFTER_SESSION_END');
-    setSettingsPassingGrade(item.passingGrade ?? 60);
-    setSettingsWaktuMulai(toLocalDatetime(item.waktuMulai));
-    setSettingsWaktuSelesai(toLocalDatetime(item.waktuSelesai));
-    setSettingsDurasiMenit(item.durasiMenit || 90);
-    setSettingsBatasGabungMenit(15);
-    setShowSettingsModal(true);
-  };
-
-  const handleSaveSettings = async (e: Event) => {
-    e.preventDefault();
-    const item = selectedSchedule();
-    if (!item) return;
-
-    setIsSavingSettings(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/settings`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          resultVisibility: settingsVisibility(),
-          passingGrade: settingsPassingGrade(),
-          waktuMulai: settingsWaktuMulai() ? new Date(settingsWaktuMulai()).toISOString() : undefined,
-          waktuSelesai: settingsWaktuSelesai() ? new Date(settingsWaktuSelesai()).toISOString() : undefined,
-          durasiMenit: Number(settingsDurasiMenit()),
-          batasGabungMenit: Number(settingsBatasGabungMenit()),
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menyimpan pengaturan sesi.');
-      alert(json.message || 'Pengaturan jadwal sesi berhasil diperbarui!');
-      setShowSettingsModal(false);
-      refetchSchedules();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan sesi.');
-    } finally {
-      setIsSavingSettings(false);
     }
   };
 
@@ -917,7 +864,12 @@ export default function CbtManagement() {
                   <For each={schedules()}>
                     {(item) => (
                       <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-                        <div class="space-y-1.5 flex-1 min-w-0">
+                        {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
+                        <A
+                          href={`/cbt/proctor/${item.id}`}
+                          class="space-y-1.5 flex-1 min-w-0 group cursor-pointer block"
+                          title="Klik untuk membuka Ruang Pengawas Ujian CBT"
+                        >
                           <div class="flex items-center gap-2.5 flex-wrap">
                             <span
                               class={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border uppercase tracking-wider ${getStatusBadge(
@@ -929,14 +881,17 @@ export default function CbtManagement() {
                             <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
                               {item.contextType}
                             </span>
-                            <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 truncate">
-                              {item.examJudul}
+                            <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 group-hover:text-action dark:group-hover:text-action-light transition-colors truncate flex items-center gap-2">
+                              <span>{item.namaSesi}</span>
+                              <span class="text-[11px] font-semibold text-action opacity-0 group-hover:opacity-100 transition-opacity">
+                                📡 Masuk Pengawasan →
+                              </span>
                             </h4>
                           </div>
 
                           <p class="text-caption text-secondary-600 dark:text-secondary-400">
                             <span class="font-semibold text-secondary-800 dark:text-secondary-200">
-                              {item.namaSesi}
+                              Paket Soal: [{item.examKode}] {item.examJudul}
                             </span>{' '}
                             • Ruangan: {item.ruangan || 'Online / Lab CBT'} • Durasi: {item.durasiMenit} Menit •
                             Terdaftar:{' '}
@@ -953,7 +908,7 @@ export default function CbtManagement() {
                                   : 'Selesai Sesi'}
                             </span>
                           </p>
-                        </div>
+                        </A>
 
                         {/* Token Ruang & Action Buttons */}
                         <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap">
@@ -978,18 +933,9 @@ export default function CbtManagement() {
 
                           <button
                             type="button"
-                            onClick={() => handleOpenSettingsModal(item)}
-                            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
-                            title="Atur Opsi Tampilan Nilai dan Ambang Batas Kelulusan"
-                          >
-                            ⚙️ Opsi Nilai
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditScheduleModal(item)}
-                            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
-                            title="Edit Data Sesi Ujian"
+                            onClick={() => handleOpenEditScheduleModal(item, 'general')}
+                            class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
+                            title="Edit Data & Pengaturan Sesi Ujian"
                           >
                             ✏️ Edit
                           </button>
@@ -1005,14 +951,14 @@ export default function CbtManagement() {
 
                           <A
                             href={`/cbt/proctor/${item.id}`}
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
                           >
                             📡 Pengawas
                           </A>
 
                           <A
                             href={`/cbt/grading/${item.id}`}
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
                           >
                             📝 KHS
                           </A>
@@ -1474,7 +1420,7 @@ export default function CbtManagement() {
         {/* ======================================================== */}
         <Show when={showScheduleModal()}>
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-lg w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+            <div class="max-w-xl w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
               <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
                 <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
                   <span>📅</span> {isEditingSchedule() ? 'Edit Sesi Ujian' : 'Buat Sesi Ujian Baru'}
@@ -1488,263 +1434,420 @@ export default function CbtManagement() {
                 </button>
               </div>
 
+              {/* Tabs Switcher: Informasi Sesi vs Opsi Penilaian */}
+              <div class="flex items-center gap-1.5 p-1 bg-secondary-100 dark:bg-secondary-800 rounded-2xl shrink-0 my-3">
+                <button
+                  type="button"
+                  onClick={() => setScheduleModalTab('general')}
+                  class={`flex-1 py-2 px-3 rounded-xl text-caption font-semibold transition-all ${
+                    scheduleModalTab() === 'general'
+                      ? 'bg-white dark:bg-secondary-900 text-secondary-900 dark:text-white shadow-sm'
+                      : 'text-secondary-500 hover:text-secondary-800 dark:hover:text-secondary-200'
+                  }`}
+                >
+                  ℹ️ Informasi & Jadwal Sesi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleModalTab('scoring')}
+                  class={`flex-1 py-2 px-3 rounded-xl text-caption font-semibold transition-all ${
+                    scheduleModalTab() === 'scoring'
+                      ? 'bg-white dark:bg-secondary-900 text-secondary-900 dark:text-white shadow-sm'
+                      : 'text-secondary-500 hover:text-secondary-800 dark:hover:text-secondary-200'
+                  }`}
+                >
+                  ⚙️ Opsi Penilaian & Hasil
+                </button>
+              </div>
+
               <form
                 onSubmit={handleSaveSchedule}
-                class="flex-1 overflow-y-auto space-y-3.5 py-3 pr-1 pb-24 text-caption"
+                class="flex-1 overflow-y-auto space-y-3.5 py-1 pr-1 pb-24 text-caption"
               >
-                {/* Banner BAP jika dibuka dari halaman BAP */}
-                <Show when={bapContextInfo()}>
-                  <div class="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                      <span class="text-base">📋</span>
-                      <span>
-                        Terhubung dari BAP: <strong>Pertemuan {bapContextInfo()?.pertemuanKe}</strong> (
-                        {bapContextInfo()?.materi})
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setBapContextInfo(null)}
-                      class="text-blue-600 dark:text-blue-400 font-bold hover:underline"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </Show>
-
-                {/* 1. Searchable Textbox: Paket Soal */}
-                <Show when={!isEditingSchedule()}>
-                  <div>
-                    <SearchableSelect
-                      label="Pilih Paket Soal Ujian (Ketik Kode atau Judul)"
-                      options={(exams() || []).map((ex) => ({
-                        value: ex.id,
-                        label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul} (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
-                      }))}
-                      value={formExamId() ?? ''}
-                      onChange={(val) => setFormExamId(val ? Number(val) : null)}
-                      placeholder="Cari kode atau judul paket soal..."
-                      required
-                    />
-                  </div>
-                </Show>
-
-                <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Nama Sesi Ujian:
-                  </label>
-                  <input
-                    type="text"
-                    value={formNamaSesi()}
-                    onInput={(e) => setFormNamaSesi(e.currentTarget.value)}
-                    placeholder="Contoh: UTS Semester Gasal Kelas 1A"
-                    class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                    required
-                  />
-                </div>
-
-                {/* 2. Pilihan Mode Pelaksanaan: SERENTAK vs MANDIRI */}
-                <div class="p-3 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-2">
-                  <label class="block font-semibold text-secondary-800 dark:text-secondary-200 text-xs">
-                    Mode Pelaksanaan Ujian:
-                  </label>
-                  <div class="grid grid-cols-2 gap-2">
-                    <label
-                      class={`flex flex-col p-2.5 rounded-xl border-2 cursor-pointer transition ${
-                        formModePelaksanaan() === 'SERENTAK'
-                          ? 'border-action bg-action/5 dark:bg-action/10'
-                          : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800'
-                      }`}
-                    >
+                {/* TAB 1: INFORMASI & JADWAL SESI */}
+                <Show when={scheduleModalTab() === 'general'}>
+                  {/* Banner BAP jika dibuka dari halaman BAP */}
+                  <Show when={bapContextInfo()}>
+                    <div class="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2">
                       <div class="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="modePelaksanaan"
-                          checked={formModePelaksanaan() === 'SERENTAK'}
-                          onChange={() => setFormModePelaksanaan('SERENTAK')}
-                          class="text-action"
-                        />
-                        <span class="font-bold text-xs text-secondary-900 dark:text-secondary-100">Serentak</span>
-                      </div>
-                      <span class="text-[11px] text-secondary-500 mt-1 pl-5">
-                        Pengawasan langsung. Waktu selesai opsional.
-                      </span>
-                    </label>
-
-                    <label
-                      class={`flex flex-col p-2.5 rounded-xl border-2 cursor-pointer transition ${
-                        formModePelaksanaan() === 'MANDIRI'
-                          ? 'border-action bg-action/5 dark:bg-action/10'
-                          : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800'
-                      }`}
-                    >
-                      <div class="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="modePelaksanaan"
-                          checked={formModePelaksanaan() === 'MANDIRI'}
-                          onChange={() => setFormModePelaksanaan('MANDIRI')}
-                          class="text-action"
-                        />
-                        <span class="font-bold text-xs text-secondary-900 dark:text-secondary-100">
-                          Mandiri (Fleksibel)
+                        <span class="text-base">📋</span>
+                        <span>
+                          Terhubung dari BAP: <strong>Pertemuan {bapContextInfo()?.pertemuanKe}</strong> (
+                          {bapContextInfo()?.materi})
                         </span>
                       </div>
-                      <span class="text-[11px] text-secondary-500 mt-1 pl-5">
-                        Bebas dikerjakan dalam rentang jendela waktu. Waktu selesai wajib.
-                      </span>
-                    </label>
-                  </div>
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => setBapContextInfo(null)}
+                        class="text-blue-600 dark:text-blue-400 font-bold hover:underline"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </Show>
 
-                <div class="grid grid-cols-2 gap-3">
+                  {/* 1. Searchable Textbox: Paket Soal */}
+                  <Show when={!isEditingSchedule()}>
+                    <div>
+                      <SearchableSelect
+                        label="Pilih Paket Soal Ujian (Ketik Kode atau Judul)"
+                        options={(exams() || []).map((ex) => ({
+                          value: ex.id,
+                          label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul} (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
+                        }))}
+                        value={formExamId() ?? ''}
+                        onChange={(val) => setFormExamId(val ? Number(val) : null)}
+                        placeholder="Cari kode atau judul paket soal..."
+                        required
+                      />
+                    </div>
+                  </Show>
+
                   <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">Ruangan:</label>
+                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                      Nama Sesi Ujian:
+                    </label>
                     <input
                       type="text"
-                      value={formRuangan()}
-                      onInput={(e) => setFormRuangan(e.currentTarget.value)}
-                      placeholder="Online / Lab Komputer"
+                      value={formNamaSesi()}
+                      onInput={(e) => setFormNamaSesi(e.currentTarget.value)}
+                      placeholder="Contoh: UTS Semester Gasal Kelas 1A"
                       class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                    />
-                  </div>
-
-                  <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Durasi Pengerjaan (Menit):
-                    </label>
-                    <input
-                      type="number"
-                      min="5"
-                      value={formDurasiMenit()}
-                      onInput={(e) => setFormDurasiMenit(Number(e.currentTarget.value) || 90)}
-                      class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-semibold"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Waktu Mulai: <span class="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={formWaktuMulai()}
-                      onInput={(e) => setFormWaktuMulai(e.currentTarget.value)}
-                      class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
                       required
                     />
                   </div>
 
-                  <div>
-                    <div class="flex items-center justify-between mb-1">
-                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                        Waktu Selesai:
-                      </label>
-                      <span
-                        class={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                  {/* 2. Pilihan Mode Pelaksanaan: SERENTAK vs MANDIRI */}
+                  <div class="p-3 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-2">
+                    <label class="block font-semibold text-secondary-800 dark:text-secondary-200 text-xs">
+                      Mode Pelaksanaan Ujian:
+                    </label>
+                    <div class="grid grid-cols-2 gap-2">
+                      <label
+                        class={`flex flex-col p-2.5 rounded-xl border-2 cursor-pointer transition ${
                           formModePelaksanaan() === 'SERENTAK'
-                            ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40'
-                            : 'text-rose-700 bg-rose-50 dark:bg-rose-950/40'
+                            ? 'border-action bg-action/5 dark:bg-action/10'
+                            : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800'
                         }`}
                       >
-                        {formModePelaksanaan() === 'SERENTAK' ? 'Opsional' : 'Wajib Diisi'}
+                        <div class="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="modePelaksanaan"
+                            checked={formModePelaksanaan() === 'SERENTAK'}
+                            onChange={() => setFormModePelaksanaan('SERENTAK')}
+                            class="text-action"
+                          />
+                          <span class="font-bold text-xs text-secondary-900 dark:text-secondary-100">Serentak</span>
+                        </div>
+                        <span class="text-[11px] text-secondary-500 mt-1 pl-5">
+                          Pengawasan langsung. Waktu selesai opsional.
+                        </span>
+                      </label>
+
+                      <label
+                        class={`flex flex-col p-2.5 rounded-xl border-2 cursor-pointer transition ${
+                          formModePelaksanaan() === 'MANDIRI'
+                            ? 'border-action bg-action/5 dark:bg-action/10'
+                            : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800'
+                        }`}
+                      >
+                        <div class="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="modePelaksanaan"
+                            checked={formModePelaksanaan() === 'MANDIRI'}
+                            onChange={() => setFormModePelaksanaan('MANDIRI')}
+                            class="text-action"
+                          />
+                          <span class="font-bold text-xs text-secondary-900 dark:text-secondary-100">
+                            Mandiri (Fleksibel)
+                          </span>
+                        </div>
+                        <span class="text-[11px] text-secondary-500 mt-1 pl-5">
+                          Bebas dikerjakan dalam rentang jendela waktu. Waktu selesai wajib.
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-3">
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Ruangan:
+                      </label>
+                      <input
+                        type="text"
+                        value={formRuangan()}
+                        onInput={(e) => setFormRuangan(e.currentTarget.value)}
+                        placeholder="Online / Lab Komputer"
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                      />
+                    </div>
+
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Durasi Pengerjaan (Menit):
+                      </label>
+                      <input
+                        type="number"
+                        min="5"
+                        value={formDurasiMenit()}
+                        onInput={(e) => setFormDurasiMenit(Number(e.currentTarget.value) || 90)}
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-semibold"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Waktu Mulai: <span class="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={formWaktuMulai()}
+                        onInput={(e) => setFormWaktuMulai(e.currentTarget.value)}
+                        class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <div class="flex items-center justify-between mb-1">
+                        <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                          Waktu Selesai:
+                        </label>
+                        <span
+                          class={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            formModePelaksanaan() === 'SERENTAK'
+                              ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40'
+                              : 'text-rose-700 bg-rose-50 dark:bg-rose-950/40'
+                          }`}
+                        >
+                          {formModePelaksanaan() === 'SERENTAK' ? 'Opsional' : 'Wajib Diisi'}
+                        </span>
+                      </div>
+                      <input
+                        type="datetime-local"
+                        value={formWaktuSelesai()}
+                        onInput={(e) => setFormWaktuSelesai(e.currentTarget.value)}
+                        class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                        required={formModePelaksanaan() === 'MANDIRI'}
+                      />
+                      <span class="text-[11px] text-secondary-400 mt-0.5 block">
+                        {formModePelaksanaan() === 'SERENTAK'
+                          ? 'Dapat dikosongkan. Sesi serentak diakhiri langsung oleh Pengawas.'
+                          : 'Batas akhir waktu pengerjaan mandiri.'}
                       </span>
                     </div>
-                    <input
-                      type="datetime-local"
-                      value={formWaktuSelesai()}
-                      onInput={(e) => setFormWaktuSelesai(e.currentTarget.value)}
-                      class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                      required={formModePelaksanaan() === 'MANDIRI'}
-                    />
-                    <span class="text-[11px] text-secondary-400 mt-0.5 block">
-                      {formModePelaksanaan() === 'SERENTAK'
-                        ? 'Dapat dikosongkan. Sesi serentak diakhiri langsung oleh Pengawas.'
-                        : 'Batas akhir waktu pengerjaan mandiri.'}
-                    </span>
                   </div>
-                </div>
 
-                <div class="grid grid-cols-2 gap-3">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Token Masuk Ujian:
+                      </label>
+                      <input
+                        type="text"
+                        value={formTokenRuang()}
+                        onInput={(e) => setFormTokenRuang(e.currentTarget.value.toUpperCase())}
+                        placeholder="Otomatis (6 Karakter)"
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-mono font-bold tracking-wider focus:ring-2 focus:ring-action uppercase"
+                      />
+                    </div>
+
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Passing Grade (Ambang Batas):
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={formPassingGrade()}
+                        onInput={(e) => setFormPassingGrade(Number(e.currentTarget.value) || 60)}
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. Searchable Textbox: Tautan Kelas Kuliah */}
                   <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Token Masuk Ujian:
-                    </label>
-                    <input
-                      type="text"
-                      value={formTokenRuang()}
-                      onInput={(e) => setFormTokenRuang(e.currentTarget.value.toUpperCase())}
-                      placeholder="Otomatis (6 Karakter)"
-                      class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-mono font-bold tracking-wider focus:ring-2 focus:ring-action uppercase"
+                    <SearchableSelect
+                      label="Tautkan ke Kelas Perkuliahan (SIMAK)"
+                      options={[
+                        { value: '', label: '-- Tanpa Kelas Khusus / Ujian Terbuka --' },
+                        ...(academicTargets() || []).map((target) => ({
+                          value: target.id ?? target.kelasId ?? '',
+                          label: `[${target.kodeMk}] ${target.namaMk} - ${target.nama || target.namaKelas || ''} (${target.prodiNama})`,
+                        })),
+                      ]}
+                      value={formKelasKuliahId() ?? ''}
+                      onChange={(val) => setFormKelasKuliahId(val ? Number(val) : null)}
+                      placeholder="Ketik kode MK, nama mata kuliah, atau kelas..."
                     />
                   </div>
 
-                  <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Passing Grade:
+                  <Show when={!isEditingSchedule() && formKelasKuliahId()}>
+                    <label class="flex items-center gap-2 p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formAutoEnrollClass()}
+                        onChange={(e) => setFormAutoEnrollClass(e.currentTarget.checked)}
+                        class="rounded text-action"
+                      />
+                      <span>
+                        Daftarkan otomatis seluruh mahasiswa di kelas ini (via KRS Aktif) ke peserta ujian sesi ini.
+                      </span>
                     </label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={formPassingGrade()}
-                      onInput={(e) => setFormPassingGrade(Number(e.currentTarget.value) || 60)}
-                      class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
-                    />
-                  </div>
-                </div>
+                  </Show>
 
-                {/* 3. Searchable Textbox: Tautan Kelas Kuliah */}
-                <div>
-                  <SearchableSelect
-                    label="Tautkan ke Kelas Perkuliahan (SIMAK)"
-                    options={[
-                      { value: '', label: '-- Tanpa Kelas Khusus / Ujian Terbuka --' },
-                      ...(academicTargets() || []).map((target) => ({
-                        value: target.id ?? target.kelasId ?? '',
-                        label: `[${target.kodeMk}] ${target.namaMk} - ${target.nama || target.namaKelas || ''} (${target.prodiNama})`,
-                      })),
-                    ]}
-                    value={formKelasKuliahId() ?? ''}
-                    onChange={(val) => setFormKelasKuliahId(val ? Number(val) : null)}
-                    placeholder="Ketik kode MK, nama mata kuliah, atau kelas..."
-                  />
-                </div>
-
-                <Show when={!isEditingSchedule() && formKelasKuliahId()}>
-                  <label class="flex items-center gap-2 p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formAutoEnrollClass()}
-                      onChange={(e) => setFormAutoEnrollClass(e.currentTarget.checked)}
-                      class="rounded text-action"
-                    />
-                    <span>
-                      Daftarkan otomatis seluruh mahasiswa di kelas ini (via KRS Aktif) ke peserta ujian sesi ini.
-                    </span>
-                  </label>
+                  <Show when={isEditingSchedule()}>
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Status Sesi Ujian:
+                      </label>
+                      <select
+                        value={formStatusSesi()}
+                        onChange={(e) =>
+                          setFormStatusSesi(
+                            e.currentTarget.value as 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP',
+                          )
+                        }
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
+                      >
+                        <option value="TERJADWAL">TERJADWAL</option>
+                        <option value="BERLANGSUNG">BERLANGSUNG</option>
+                        <option value="SELESAI">SELESAI</option>
+                        <option value="DITUTUP">DITUTUP</option>
+                      </select>
+                    </div>
+                  </Show>
                 </Show>
 
-                <Show when={isEditingSchedule()}>
-                  <div>
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                      Status Sesi Ujian:
-                    </label>
-                    <select
-                      value={formStatusSesi()}
-                      onChange={(e) =>
-                        setFormStatusSesi(e.currentTarget.value as 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP')
-                      }
-                      class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                    >
-                      <option value="TERJADWAL">TERJADWAL</option>
-                      <option value="BERLANGSUNG">BERLANGSUNG</option>
-                      <option value="SELESAI">SELESAI</option>
-                      <option value="DITUTUP">DITUTUP</option>
-                    </select>
+                {/* TAB 2: OPSI PENILAIAN & HASIL (HANYA DISPLAY NILAI & PASSING GRADE) */}
+                <Show when={scheduleModalTab() === 'scoring'}>
+                  <div class="space-y-4">
+                    {/* Tampilan Nilai ke Peserta */}
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1.5">
+                        Tampilan Nilai ke Peserta:
+                      </label>
+                      <div class="space-y-2">
+                        <label
+                          class={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition ${
+                            formResultVisibility() === 'IMMEDIATE'
+                              ? 'border-action bg-action/5 dark:bg-action/10'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="formResultVisibility"
+                            value="IMMEDIATE"
+                            checked={formResultVisibility() === 'IMMEDIATE'}
+                            onChange={() => setFormResultVisibility('IMMEDIATE')}
+                            class="mt-1 text-action"
+                          />
+                          <div>
+                            <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
+                              Langsung Ditampilkan
+                            </span>
+                            <span class="text-[11px] text-secondary-500 block">
+                              Peserta dapat melihat perolehan skor objektif sementara & status ambang batas begitu ujian
+                              diserahkan.
+                            </span>
+                          </div>
+                        </label>
+
+                        <label
+                          class={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition ${
+                            formResultVisibility() === 'AFTER_SESSION_END'
+                              ? 'border-action bg-action/5 dark:bg-action/10'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="formResultVisibility"
+                            value="AFTER_SESSION_END"
+                            checked={formResultVisibility() === 'AFTER_SESSION_END'}
+                            onChange={() => setFormResultVisibility('AFTER_SESSION_END')}
+                            class="mt-1 text-action"
+                          />
+                          <div>
+                            <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
+                              Setelah Sesi Berakhir
+                            </span>
+                            <span class="text-[11px] text-secondary-500 block">
+                              Nilai baru dapat dilihat peserta setelah waktu sesi ujian selesai secara menyeluruh.
+                            </span>
+                          </div>
+                        </label>
+
+                        <label
+                          class={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition ${
+                            formResultVisibility() === 'HIDDEN'
+                              ? 'border-action bg-action/5 dark:bg-action/10'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="formResultVisibility"
+                            value="HIDDEN"
+                            checked={formResultVisibility() === 'HIDDEN'}
+                            onChange={() => setFormResultVisibility('HIDDEN')}
+                            class="mt-1 text-action"
+                          />
+                          <div>
+                            <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
+                              Disembunyikan (Rahasia)
+                            </span>
+                            <span class="text-[11px] text-secondary-500 block">
+                              Nilai tidak diperlihatkan ke peserta. Hasil resmi diumumkan tersendiri oleh Dosen/Panitia
+                              Ujian.
+                            </span>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Passing Grade */}
+                    <div class="p-3.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-2">
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300">
+                        Nilai Ambang Batas Kelulusan (Passing Grade):
+                      </label>
+                      <div class="flex items-center gap-3">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.5"
+                          value={formPassingGrade()}
+                          onInput={(e) => setFormPassingGrade(Number(e.currentTarget.value) || 0)}
+                          class="w-32 px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-bold text-base"
+                          required
+                        />
+                        <span class="text-caption text-secondary-500 font-semibold">Poin (Skala 0 - 100)</span>
+                      </div>
+                      <span class="text-[11px] text-secondary-500 block">
+                        Peserta dengan skor akhir di bawah nilai ini akan berstatus "BELUM MEMENUHI AMBANG BATAS".
+                      </span>
+                    </div>
+
+                    {/* Catatan Profesional Koreksi Esai */}
+                    <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                      <div class="font-bold text-amber-900 dark:text-amber-200 mb-1 flex items-center gap-1.5">
+                        <span>ℹ️</span> Catatan Profesional Koreksi Esai:
+                      </div>
+                      Sistem SIMAK secara otomatis mencantumkan pernyataan resmi pada layar peserta bahwa nilai yang
+                      ditampilkan bersifat sementara, khususnya bila naskah ujian memuat butir soal esai yang masih
+                      membutuhkan penilaian manual oleh pengampu.
+                    </div>
                   </div>
                 </Show>
 
@@ -2009,228 +2112,6 @@ export default function CbtManagement() {
                   </Button>
                 </div>
               </form>
-            </div>
-          </div>
-        </Show>
-
-        {/* Modal Pengaturan Hasil & Passing Grade */}
-        <Show when={showSettingsModal() && selectedSchedule()}>
-          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-lg w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
-              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
-                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
-                  <span>⚙️</span> Opsi Tampilan Nilai & Passing Grade
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowSettingsModal(false)}
-                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div class="p-3.5 my-3 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 text-caption text-secondary-700 dark:text-secondary-300 shrink-0">
-                <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
-                  {selectedSchedule()?.examJudul}
-                </span>
-                <span class="text-[11px] text-secondary-500 block">
-                  Sesi: {selectedSchedule()?.namaSesi} • Token: {selectedSchedule()?.tokenRuang}
-                </span>
-              </div>
-
-              <form
-                id="cbt-session-settings-form"
-                onSubmit={handleSaveSettings}
-                class="flex-1 overflow-y-auto space-y-4 pr-1 text-caption"
-              >
-                {/* Waktu Mulai & Waktu Selesai */}
-                <div class="p-3 rounded-2xl border border-secondary-200 dark:border-secondary-800 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-3">
-                  <span class="block font-bold text-secondary-800 dark:text-secondary-200 text-xs">
-                    Jadwal & Waktu Akses Sesi Ujian:
-                  </span>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label class="block text-[11px] font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
-                        Waktu Mulai Sesi:
-                      </label>
-                      <input
-                        type="datetime-local"
-                        value={settingsWaktuMulai()}
-                        onInput={(e) => setSettingsWaktuMulai(e.currentTarget.value)}
-                        class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                      />
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
-                        Waktu Selesai Sesi:
-                      </label>
-                      <input
-                        type="datetime-local"
-                        value={settingsWaktuSelesai()}
-                        onInput={(e) => setSettingsWaktuSelesai(e.currentTarget.value)}
-                        class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                      />
-                    </div>
-                  </div>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <label class="block text-[11px] font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
-                        Durasi Ujian:
-                      </label>
-                      <div class="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min="5"
-                          max="480"
-                          value={settingsDurasiMenit()}
-                          onInput={(e) => setSettingsDurasiMenit(Number(e.currentTarget.value) || 90)}
-                          class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
-                        />
-                        <span class="text-caption text-secondary-500">Menit</span>
-                      </div>
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
-                        Toleransi Gabung:
-                      </label>
-                      <div class="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min="0"
-                          max="120"
-                          value={settingsBatasGabungMenit()}
-                          onInput={(e) => setSettingsBatasGabungMenit(Number(e.currentTarget.value) || 0)}
-                          class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
-                        />
-                        <span class="text-caption text-secondary-500">Menit</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 1. Visibilitas Nilai */}
-                <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Tampilan Nilai ke Peserta:
-                  </label>
-                  <div class="space-y-2">
-                    <label class="flex items-start gap-3 p-3 rounded-2xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 cursor-pointer transition">
-                      <input
-                        type="radio"
-                        name="visibility"
-                        value="IMMEDIATE"
-                        checked={settingsVisibility() === 'IMMEDIATE'}
-                        onChange={() => setSettingsVisibility('IMMEDIATE')}
-                        class="mt-1 text-action"
-                      />
-                      <div>
-                        <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
-                          Langsung Ditampilkan
-                        </span>
-                        <span class="text-[11px] text-secondary-500 block">
-                          Peserta dapat melihat perolehan skor objektif sementara & status ambang batas begitu ujian
-                          diserahkan.
-                        </span>
-                      </div>
-                    </label>
-
-                    <label class="flex items-start gap-3 p-3 rounded-2xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 cursor-pointer transition">
-                      <input
-                        type="radio"
-                        name="visibility"
-                        value="AFTER_SESSION_END"
-                        checked={settingsVisibility() === 'AFTER_SESSION_END'}
-                        onChange={() => setSettingsVisibility('AFTER_SESSION_END')}
-                        class="mt-1 text-action"
-                      />
-                      <div>
-                        <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
-                          Setelah Sesi Berakhir
-                        </span>
-                        <span class="text-[11px] text-secondary-500 block">
-                          Nilai baru dapat dilihat peserta setelah waktu sesi ujian selesai secara menyeluruh.
-                        </span>
-                      </div>
-                    </label>
-
-                    <label class="flex items-start gap-3 p-3 rounded-2xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 cursor-pointer transition">
-                      <input
-                        type="radio"
-                        name="visibility"
-                        value="HIDDEN"
-                        checked={settingsVisibility() === 'HIDDEN'}
-                        onChange={() => setSettingsVisibility('HIDDEN')}
-                        class="mt-1 text-action"
-                      />
-                      <div>
-                        <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
-                          Disembunyikan (Rahasia)
-                        </span>
-                        <span class="text-[11px] text-secondary-500 block">
-                          Nilai tidak diperlihatkan ke peserta. Hasil resmi diumumkan tersendiri oleh Dosen/Panitia
-                          Ujian.
-                        </span>
-                      </div>
-                    </label>
-                  </div>
-                </div>
-
-                {/* 2. Passing Grade */}
-                <div>
-                  <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
-                    Nilai Ambang Batas Kelulusan (Passing Grade):
-                  </label>
-                  <div class="flex items-center gap-3">
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.5"
-                      value={settingsPassingGrade()}
-                      onInput={(e) => setSettingsPassingGrade(Number(e.currentTarget.value) || 0)}
-                      class="w-32 px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-bold text-base"
-                      required
-                    />
-                    <span class="text-caption text-secondary-500">Poin (Skala 0 - 100)</span>
-                  </div>
-                  <span class="text-[11px] text-secondary-400 mt-1 block">
-                    Peserta dengan skor di bawah nilai ini akan berstatus "BELUM MEMENUHI AMBANG BATAS".
-                  </span>
-                </div>
-
-                {/* 3. Catatan Profesional */}
-                <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-                  <div class="font-bold text-amber-900 dark:text-amber-200 mb-1 flex items-center gap-1.5">
-                    <span>ℹ️</span> Catatan Profesional Koreksi Esai:
-                  </div>
-                  Sistem SIMAK secara otomatis mencantumkan pernyataan resmi pada layar peserta bahwa nilai yang
-                  ditampilkan bersifat sementara, khususnya bila naskah ujian memuat butir soal esai yang masih
-                  membutuhkan penilaian manual oleh pengampu.
-                </div>
-              </form>
-
-              <div class="flex items-center justify-end gap-2.5 pt-3.5 mt-2 border-t border-secondary-100 dark:border-secondary-800 shrink-0 bg-pearl dark:bg-secondary-900">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  class="rounded-full text-caption"
-                  onClick={() => setShowSettingsModal(false)}
-                  disabled={isSavingSettings()}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="submit"
-                  form="cbt-session-settings-form"
-                  variant="primary"
-                  class="rounded-full text-caption font-semibold"
-                  disabled={isSavingSettings()}
-                >
-                  {isSavingSettings() ? 'Menyimpan...' : 'Simpan Pengaturan'}
-                </Button>
-              </div>
             </div>
           </div>
         </Show>

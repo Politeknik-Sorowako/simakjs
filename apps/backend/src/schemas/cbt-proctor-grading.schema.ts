@@ -174,6 +174,9 @@ export const cbtCreateScheduleSchema = t.Object({
   komponenNilaiId: t.Optional(t.Numeric()),
   subKomponenNilaiId: t.Optional(t.Numeric()),
   autoEnrollClass: t.Optional(t.Boolean()),
+  durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
 });
 
 export const cbtUpdateScheduleSchema = t.Object({

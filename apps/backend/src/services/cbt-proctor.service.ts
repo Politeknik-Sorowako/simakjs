@@ -1433,6 +1433,9 @@ export class CbtProctorService {
       komponenNilaiId?: number;
       subKomponenNilaiId?: number;
       autoEnrollClass?: boolean;
+      durasiMenit?: number;
+      passingGrade?: number;
+      resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
     },
     userId: number,
   ) {
@@ -1506,6 +1509,16 @@ export class CbtProctorService {
         });
         enrolledCount++;
       }
+    }
+
+    // Update konfigurasi paket exam jika ada
+    const updateExam: Record<string, unknown> = {};
+    if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
+    if (params.passingGrade !== undefined) updateExam.passingGrade = Number(params.passingGrade).toFixed(2);
+    if (params.resultVisibility !== undefined) updateExam.resultVisibility = params.resultVisibility;
+
+    if (Object.keys(updateExam).length > 0) {
+      await cbtDb.update(cbtExams).set(updateExam).where(eq(cbtExams.id, exam.id));
     }
 
     return {
