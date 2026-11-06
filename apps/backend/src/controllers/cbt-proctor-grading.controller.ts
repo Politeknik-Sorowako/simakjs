@@ -514,6 +514,7 @@ export class CbtProctorGradingController {
         waktuSelesai: body?.waktuSelesai,
         durasiMenit: body?.durasiMenit !== undefined ? Number(body.durasiMenit) : undefined,
         batasGabungMenit: body?.batasGabungMenit !== undefined ? Number(body.batasGabungMenit) : undefined,
+        proctorSettings: body?.proctorSettings,
       });
 
       return result;

@@ -353,6 +353,7 @@ async function ensureEnums() {
     } else {
       console.log('[ENSURE ENUMS] Checked cbt tables.');
     }
+    await pool.query('ALTER TABLE "cbt_schedules" ADD COLUMN IF NOT EXISTS "proctor_settings" jsonb;').catch(() => {});
   } catch (cbtErr: unknown) {
     console.log(`[ENSURE ENUMS] CBT table check skipped: ${(cbtErr as Error).message || String(cbtErr)}`);
   }

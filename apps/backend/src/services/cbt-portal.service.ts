@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
+  type CbtProctorSettings,
   cbtAttemptAnswers,
   cbtAttempts,
   cbtCheatLogs,
@@ -54,6 +55,7 @@ export interface CbtAttemptDetail {
   }>;
   cheatViolationCount: number;
   lockReason: string | null;
+  proctorSettings?: CbtProctorSettings;
 }
 
 export class CbtExamPortalService {
@@ -351,6 +353,56 @@ export class CbtExamPortalService {
       }
     }
 
+    // Resolusi Kebijakan Proctoring & Browser
+    const activeProctorSettings: CbtProctorSettings = s.proctorSettings || {
+      allowedBrowsers: e.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+      blockMobile: true,
+      maxCheatViolations: e.maxCheatViolations ?? 3,
+      requireFullscreen: e.requireFullscreen ?? true,
+      disableRightClick: true,
+      preventAppSwitch: true,
+      preventScreenCapture: true,
+      requireCamera: false,
+    };
+
+    // Validasi Perangkat Seluler (Mobile Device Detection)
+    if (userAgent && activeProctorSettings.blockMobile !== false) {
+      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+      if (isMobile) {
+        throw new Error(
+          'Ujian ini tidak dapat diakses melalui perangkat smartphone atau tablet. Harap gunakan komputer/laptop desktop.',
+        );
+      }
+    }
+
+    // Validasi Browser yang Diperkenankan (Allowed Browsers Detection)
+    if (userAgent && activeProctorSettings.allowedBrowsers && activeProctorSettings.allowedBrowsers.length > 0) {
+      const allowedList = activeProctorSettings.allowedBrowsers.map((b) => b.toUpperCase());
+      if (!allowedList.includes('ALL')) {
+        let detectedBrowser = 'OTHER';
+        if (/SEB|SafeExamBrowser/i.test(userAgent)) {
+          detectedBrowser = 'SEB';
+        } else if (/Edg/i.test(userAgent)) {
+          detectedBrowser = 'EDGE';
+        } else if (/Chrome/i.test(userAgent)) {
+          detectedBrowser = 'CHROME';
+        } else if (/Firefox/i.test(userAgent)) {
+          detectedBrowser = 'FIREFOX';
+        } else if (/Safari/i.test(userAgent)) {
+          detectedBrowser = 'SAFARI';
+        }
+
+        if (!allowedList.includes(detectedBrowser)) {
+          const readableAllowed = allowedList
+            .map((b) => (b === 'SEB' ? 'Safe Exam Browser (SEB)' : b.charAt(0) + b.slice(1).toLowerCase()))
+            .join(', ');
+          throw new Error(
+            `Browser yang Anda gunakan (${detectedBrowser}) tidak diperkenankan untuk ujian ini. Browser yang diizinkan: ${readableAllowed}.`,
+          );
+        }
+      }
+    }
+
     // Buat Token Sesi Unik Peserta CBT
     const sessionToken = `cbt_sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -380,6 +432,7 @@ export class CbtExamPortalService {
         navigationMode: e.navigationMode,
         passingGrade: Number.parseFloat(e.passingGrade),
       },
+      proctorSettings: activeProctorSettings,
     };
   }
 
@@ -592,6 +645,16 @@ export class CbtExamPortalService {
       })),
       cheatViolationCount: attempt.cheatViolationCount,
       lockReason: attempt.lockReason,
+      proctorSettings: scheduleRow.schedule.proctorSettings || {
+        allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+        blockMobile: true,
+        maxCheatViolations: exam.maxCheatViolations ?? 3,
+        requireFullscreen: exam.requireFullscreen ?? true,
+        disableRightClick: true,
+        preventAppSwitch: true,
+        preventScreenCapture: true,
+        requireCamera: false,
+      },
     };
   }
 

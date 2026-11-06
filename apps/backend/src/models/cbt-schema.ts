@@ -66,6 +66,17 @@ export const cbtCheatEventTypeEnum = pgEnum('cbt_cheat_event_type', [
   'PROCTOR_FORCE_SUBMIT',
 ]);
 
+export interface CbtProctorSettings {
+  allowedBrowsers?: string[]; // e.g. ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI', 'SEB'] or ['ALL']
+  blockMobile?: boolean; // default true
+  maxCheatViolations?: number; // default 3
+  requireFullscreen?: boolean; // default true
+  disableRightClick?: boolean; // default true
+  preventAppSwitch?: boolean; // default true
+  preventScreenCapture?: boolean; // default true
+  requireCamera?: boolean; // default false
+}
+
 // 1. Bank Soal
 export const cbtQuestionBanks = pgTable(
   'cbt_question_banks',
@@ -303,6 +314,7 @@ export const cbtSchedules = pgTable(
     catatanPengawas: text('catatan_pengawas'),
     bapSignatureUuid: uuid('bap_signature_uuid'),
     statusSesi: cbtScheduleStatusEnum('status_sesi').default('TERJADWAL').notNull(),
+    proctorSettings: jsonb('proctor_settings').$type<CbtProctorSettings>(),
     createdBy: integer('created_by'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
