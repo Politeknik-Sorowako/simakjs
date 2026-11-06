@@ -44,6 +44,8 @@ export interface ProctorParticipantItem {
     isPassed: boolean | null;
     ipAddress: string | null;
     deviceFingerprint: string | null;
+    lastWebcamSnapshot?: string | null;
+    lastWebcamCapturedAt?: string | null;
   } | null;
 }
 
@@ -171,6 +173,8 @@ export class CbtProctorService {
           isPassed: att.isPassed,
           ipAddress: att.ipAddress,
           deviceFingerprint: att.deviceFingerprint,
+          lastWebcamSnapshot: att.lastWebcamSnapshot,
+          lastWebcamCapturedAt: att.lastWebcamCapturedAt?.toISOString() || null,
         },
       };
     });

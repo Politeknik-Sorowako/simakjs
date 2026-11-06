@@ -730,8 +730,9 @@ export class CbtExamPortalService {
       keterangan: string;
       metadata?: Record<string, unknown>;
     };
+    webcamSnapshot?: string;
   }) {
-    const { attemptId, cheatEvent } = params;
+    const { attemptId, cheatEvent, webcamSnapshot } = params;
 
     const [row] = await cbtDb
       .select({
@@ -772,15 +773,26 @@ export class CbtExamPortalService {
       }
     }
 
-    await cbtDb
-      .update(cbtAttempts)
-      .set({
-        lastHeartbeatAt: now,
-        cheatViolationCount: violationCount,
-        status: newStatus,
-        lockReason,
-      })
-      .where(eq(cbtAttempts.id, attemptId));
+    const updatePayload: {
+      lastHeartbeatAt: Date;
+      cheatViolationCount: number;
+      status: typeof newStatus;
+      lockReason: string | null;
+      lastWebcamSnapshot?: string;
+      lastWebcamCapturedAt?: Date;
+    } = {
+      lastHeartbeatAt: now,
+      cheatViolationCount: violationCount,
+      status: newStatus,
+      lockReason,
+    };
+
+    if (webcamSnapshot && typeof webcamSnapshot === 'string' && webcamSnapshot.startsWith('data:image/')) {
+      updatePayload.lastWebcamSnapshot = webcamSnapshot;
+      updatePayload.lastWebcamCapturedAt = now;
+    }
+
+    await cbtDb.update(cbtAttempts).set(updatePayload).where(eq(cbtAttempts.id, attemptId));
 
     const remainingSeconds = Math.max(0, Math.floor((attempt.expiresAt.getTime() - now.getTime()) / 1000));
 

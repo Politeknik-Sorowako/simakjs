@@ -39,6 +39,7 @@ export const cbtPortalHeartbeatSchema = {
         metadata: t.Optional(t.Record(t.String(), t.Any())),
       }),
     ),
+    webcamSnapshot: t.Optional(t.String()),
   }),
 };
 
