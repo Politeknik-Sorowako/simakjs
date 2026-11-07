@@ -81,6 +81,7 @@ export const cbtBatchGradeEssaySchema = t.Object({
 
 export const cbtSyncScoreSchema = t.Object({
   targetType: t.Optional(t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('AUTO')])),
+  targetScale: t.Optional(t.Union([t.Literal('AUTO'), t.Literal('0-10'), t.Literal('0-100')])),
   kelasKuliahId: t.Optional(t.Numeric()),
   komponenNilaiId: t.Optional(t.Numeric()),
   subKomponenNilaiId: t.Optional(t.Numeric()),

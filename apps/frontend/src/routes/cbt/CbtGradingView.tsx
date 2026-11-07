@@ -13,6 +13,8 @@ interface GradingOverviewData {
     passingGrade: number;
     contextType: string;
     kelasKuliahId?: number | null;
+    maxScore?: number;
+    simakScaleMax?: number;
   };
   statistics: {
     totalParticipants: number;
@@ -35,6 +37,9 @@ interface GradingOverviewData {
     objectiveScore: number | null;
     essayScore: number | null;
     finalScore: number | null;
+    rawScore?: number | null;
+    maxScore?: number;
+    scaledScore?: number | null;
     isPassed: boolean | null;
     pendingEssayCount: number;
     submittedAt: string | null;
@@ -140,6 +145,7 @@ export default function CbtGradingView() {
   const [newComponentName, setNewComponentName] = createSignal('');
   const [createNewSubComponent, setCreateNewSubComponent] = createSignal(false);
   const [newSubComponentName, setNewSubComponentName] = createSignal('');
+  const [syncScaleMode, setSyncScaleMode] = createSignal<'AUTO' | '0-10' | '0-100'>('AUTO');
 
   const fetchAcademicTargets = async () => {
     setLoadingTargets(true);
@@ -353,6 +359,7 @@ export default function CbtGradingView() {
       const token = localStorage.getItem('token');
       const payload: Record<string, unknown> = {
         targetType: syncTargetType(),
+        targetScale: syncScaleMode(),
       };
 
       if (syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO') {
@@ -442,7 +449,13 @@ export default function CbtGradingView() {
             <h1 class="text-2xl font-bold tracking-tight text-slate-900">Rekapitulasi Nilai & Penilaian Ujian</h1>
             <p class="text-sm text-slate-500 mt-0.5">
               {data()?.schedule.examJudul} • Passing Grade:{' '}
-              <span class="font-bold text-slate-700">{data()?.schedule.passingGrade}</span>
+              <span class="font-bold text-slate-700">{data()?.schedule.passingGrade}</span>{' '}
+              <span class="text-xs text-slate-400">(Skala 0 - 100)</span>
+              <Show when={data()?.schedule.maxScore}>
+                <span class="ml-2 text-xs text-slate-400">
+                  • Total Bobot Soal: <span class="font-bold text-slate-700">{data()?.schedule.maxScore}</span> Poin
+                </span>
+              </Show>
             </p>
           </div>
 
@@ -580,7 +593,8 @@ export default function CbtGradingView() {
                       <th class="py-3 px-4">Status Pengerjaan</th>
                       <th class="py-3 px-4 text-center">Skor Objektif</th>
                       <th class="py-3 px-4 text-center">Skor Esai</th>
-                      <th class="py-3 px-4 text-center">Nilai Akhir</th>
+                      <th class="py-3 px-4 text-center">Total Skor</th>
+                      <th class="py-3 px-4 text-center">Nilai Skala (0 - 100)</th>
                       <th class="py-3 px-4 text-center">Kelulusan</th>
                       <th class="py-3 px-4 text-right">Esai Pending</th>
                     </tr>
@@ -617,9 +631,27 @@ export default function CbtGradingView() {
                           </td>
 
                           <td class="py-3.5 px-4 text-center">
-                            <span class="text-base font-bold font-mono text-blue-600">
-                              {r.finalScore !== null ? r.finalScore.toFixed(2) : '-'}
-                            </span>
+                            <Show
+                              when={r.finalScore !== null}
+                              fallback={<span class="font-mono text-slate-400">-</span>}
+                            >
+                              <span class="font-bold font-mono text-slate-900">{r.finalScore?.toFixed(2)}</span>
+                              <span class="text-xs text-slate-400 font-mono">
+                                {' '}
+                                / {r.maxScore ?? data()?.schedule.maxScore ?? 100}
+                              </span>
+                            </Show>
+                          </td>
+
+                          <td class="py-3.5 px-4 text-center">
+                            <Show
+                              when={r.scaledScore !== null && r.scaledScore !== undefined}
+                              fallback={<span class="font-mono text-slate-400">-</span>}
+                            >
+                              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200">
+                                {r.scaledScore?.toFixed(2)}
+                              </span>
+                            </Show>
                           </td>
 
                           <td class="py-3.5 px-4 text-center">
@@ -1079,6 +1111,61 @@ export default function CbtGradingView() {
                   </Show>
                 </div>
               </Show>
+
+              {/* Pilihan Skala Konversi Nilai ke SIMAK */}
+              <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <label class="block text-xs font-semibold text-slate-800">Skala Target Konversi Nilai:</label>
+                  <span class="text-[11px] text-slate-500">
+                    Skala Sistem SIMAK:{' '}
+                    <strong class="text-slate-700">0 - {data()?.schedule.simakScaleMax ?? 100}</strong>
+                  </span>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSyncScaleMode('AUTO')}
+                    class={`py-2 px-2 text-xs font-semibold rounded-xl border transition-all text-center ${
+                      syncScaleMode() === 'AUTO'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>Otomatis</div>
+                    <div class="text-[10px] opacity-80 font-normal">
+                      Ikuti SIMAK (0 - {data()?.schedule.simakScaleMax ?? 100})
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncScaleMode('0-100')}
+                    class={`py-2 px-2 text-xs font-semibold rounded-xl border transition-all text-center ${
+                      syncScaleMode() === '0-100'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>Skala 0 - 100</div>
+                    <div class="text-[10px] opacity-80 font-normal">Contoh: 85.50</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncScaleMode('0-10')}
+                    class={`py-2 px-2 text-xs font-semibold rounded-xl border transition-all text-center ${
+                      syncScaleMode() === '0-10'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>Skala 0 - 10</div>
+                    <div class="text-[10px] opacity-80 font-normal">Contoh: 8.55</div>
+                  </button>
+                </div>
+                <p class="text-[11px] text-slate-500">
+                  Nilai akhir peserta ujian CBT (skor skala 0-100) akan otomatis dikonversi sesuai skala di atas saat
+                  disimpan ke KHS mahasiswa.
+                </p>
+              </div>
 
               {/* Tampilan Hasil Sinkronisasi */}
               <Show when={syncResult()}>

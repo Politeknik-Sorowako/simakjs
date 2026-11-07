@@ -2451,6 +2451,22 @@ export class CbtProctorService {
 
     const now = new Date();
 
+    const examIds = Array.from(new Set(relevantSchedules.map((s) => s.examId)));
+    const examQuestionsMap = new Map<number, number>();
+    if (examIds.length > 0) {
+      const eqRows = await cbtDb
+        .select({
+          examId: cbtExamQuestions.examId,
+          totalBobot: sql<number>`coalesce(sum(${cbtExamQuestions.bobot}::numeric), 0)::float`,
+        })
+        .from(cbtExamQuestions)
+        .where(inArray(cbtExamQuestions.examId, examIds))
+        .groupBy(cbtExamQuestions.examId);
+      for (const eqRow of eqRows) {
+        examQuestionsMap.set(eqRow.examId, eqRow.totalBobot > 0 ? eqRow.totalBobot : 100);
+      }
+    }
+
     for (const s of relevantSchedules) {
       const pData = participantBySchedule.get(s.scheduleId);
       const attempt = pData?.attempt;
@@ -2471,6 +2487,13 @@ export class CbtProctorService {
       }
 
       const isAssignment = Boolean(s.proctorSettings?.isAssignmentMode || s.proctorSettings?.deadlineOnly);
+      const maxScore = examQuestionsMap.get(s.examId) || 100;
+      const rawFinal = attempt?.finalScore ? Number.parseFloat(attempt.finalScore) : null;
+      const scaledScore =
+        isScoreVisible && rawFinal !== null && maxScore > 0
+          ? Number(Math.min(100, (rawFinal / maxScore) * 100).toFixed(2))
+          : null;
+
       const item = {
         scheduleId: s.scheduleId,
         namaSesi: s.namaSesi,
@@ -2493,6 +2516,9 @@ export class CbtProctorService {
         objectiveScore: isScoreVisible ? attempt?.objectiveScore || null : null,
         essayScore: isScoreVisible ? attempt?.essayScore || null : null,
         finalScore: isScoreVisible ? attempt?.finalScore || null : null,
+        rawScore: isScoreVisible ? attempt?.finalScore || null : null,
+        maxScore: isScoreVisible ? maxScore : null,
+        scaledScore,
         isPassed: isScoreVisible ? attempt?.isPassed : null,
         isScoreVisible,
       };

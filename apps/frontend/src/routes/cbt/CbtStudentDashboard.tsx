@@ -23,6 +23,9 @@ interface StudentSessionItem {
   objectiveScore: number | null;
   essayScore: number | null;
   finalScore: number | null;
+  rawScore?: number | null;
+  maxScore?: number;
+  scaledScore?: number | null;
   isPassed: boolean | null;
   isScoreVisible: boolean;
   isAssignmentMode?: boolean;
@@ -397,10 +400,19 @@ export default function CbtStudentDashboard() {
                           }
                         >
                           <div class="text-right">
-                            <span class="text-caption text-secondary-500 block text-[11px]">Nilai Akhir:</span>
-                            <div class="text-title-2 font-bold text-action">{item.finalScore}</div>
+                            <span class="text-caption text-secondary-500 block text-[11px]">Nilai (Skala 0-100):</span>
+                            <div class="text-title-2 font-bold text-action">
+                              {item.scaledScore !== null && item.scaledScore !== undefined
+                                ? item.scaledScore.toFixed(2)
+                                : item.finalScore}
+                            </div>
+                            <Show when={item.maxScore}>
+                              <div class="text-[11px] text-secondary-400 font-mono">
+                                Total Skor: {item.finalScore} / {item.maxScore} Poin
+                              </div>
+                            </Show>
                             <span
-                              class={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              class={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold mt-1 ${
                                 item.isPassed
                                   ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
                                   : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'

@@ -449,6 +449,7 @@ export class CbtProctorGradingController {
       const scheduleId = Number(params?.scheduleId);
       await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const targetType = body?.targetType;
+      const targetScale = body?.targetScale;
       const kelasKuliahId = body?.kelasKuliahId ? Number(body.kelasKuliahId) : undefined;
       const komponenNilaiId = body?.komponenNilaiId ? Number(body.komponenNilaiId) : undefined;
       const subKomponenNilaiId = body?.subKomponenNilaiId ? Number(body.subKomponenNilaiId) : undefined;
@@ -462,6 +463,7 @@ export class CbtProctorGradingController {
         scheduleId,
         currentUserId: user.id,
         targetType,
+        targetScale,
         kelasKuliahId,
         komponenNilaiId,
         subKomponenNilaiId,

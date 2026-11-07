@@ -48,6 +48,14 @@ Nilai versi dibaca otomatis dari `package.json`.
     - **Perbaikan Kamera Pemantauan Mahasiswa & Proteksi PrintScreen/Snipping Tool**:
       - Pengambilan snapshot webcam peserta diperbarui menggunakan `ImageCapture API` langsung dari `MediaStreamTrack` perangkat keras (*fallback* ke elemen `<video>`), menyelesaikan kendala layar hitam/avatar pada galeri pemantauan pengawas.
       - Proteksi menyeluruh terhadap tombol *PrintScreen* dan *Snipping Tool* (Win+Shift+S): integrasi *capture-phase keyboard listeners*, pembersihan ganda clipboard (`writeText` + `execCommand('copy')`), *instant full-page blur shield* saat jendela kehilangan fokus (`blur` / `visibilitychange`), serta lapisan *security watermark* dinamis berulang (NIM + Nama Mahasiswa + CBT SIMAK) di seluruh layar ujian.
+    - **Penskalaan Nilai Ujian (Skala 0–100) & Fleksibilitas Konversi Skala SIMAK (0–10 vs 0–100)**:
+      - **Pemisahan Total Skor Mentah vs Nilai Skala (0–100)**: Nilai akumulasi jawaban ujian (`finalScore` = objektif + esai) dipisahkan dari perbandingan ambang batas kelulusan (*passing grade*). Total skor mentah ditampilkan berdampingan dengan bobot maksimal ujian (`rawScore / maxScore`), dan nilai skala 0–100 (`scaledScore = (raw / max) * 100`) digunakan sebagai dasar penentuan status kelulusan (`isPassed = scaledScore >= passingGrade`) serta ringkasan statistik (rata-rata, tertinggi, terendah).
+      - **Dukungan Skala Konversi SIMAK (0–10 vs 0–100)**: Sinkronisasi nilai CBT ke KHS Core SIMAK secara cerdas mendeteksi skala sistem aktif (`konversi_nilai` via `resolveNilaiEnvelope`). Disediakan opsi pemilihan skala target (`AUTO`, `0-10`, `0-100`) pada modal sinkronisasi nilai di frontend dan kalkulasi otomatis nilai akhir mata kuliah mahasiswa via `YudisiumService.recalcFinalGrades`.
+      - **Pembaruan Antarmuka Pengawas, Portal Ujian, dan Riwayat Mahasiswa**:
+        - Halaman Rekapitulasi Nilai (`CbtGradingView`): Kolom *Total Skor* (`raw / max`) dan *Nilai Skala (0–100)* terpisah rapi dengan badge visual Apple HIG.
+        - Portal Selesai Ujian Mahasiswa (`CbtPortalExam`): Penayangan Nilai Akhir Sementara yang transparan dalam skala 0–100 disertai rincian total skor perolehan per bobot maksimal soal.
+        - Dashboard Mahasiswa (`CbtStudentDashboard`): Riwayat pengerjaan menampilkan nilai skala 0–100 yang konsisten dengan passing grade.
+        - Ekspor CSV Rekapitulasi: Penambahan kolom *Total Skor*, *Bobot Maksimal*, dan *Nilai Skala (0–100)*.
 - **Keterangan Pelanggaran Panjang & Rich Markdown Editor**:
   - Perluasan batas karakter `keterangan` pelanggaran hingga 50.000 karakter pada `pelanggaran.schema.ts`.
   - Integrasi komponen `RichMarkdownEditor` pada formulir pencatatan/pengeditan pelanggaran (`/pelanggaran`) dengan dukungan pemformatan Markdown dan unggah lampiran bukti hingga 25 MB.

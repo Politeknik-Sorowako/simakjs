@@ -847,18 +847,24 @@ export class CbtExamPortalService {
       const questions =
         questionIds.length > 0
           ? await cbtDb
-              .select({ id: cbtQuestions.id, tipeSoal: cbtQuestions.tipeSoal })
+              .select({ id: cbtQuestions.id, tipeSoal: cbtQuestions.tipeSoal, bobotDefault: cbtQuestions.bobotDefault })
               .from(cbtQuestions)
               .where(inArray(cbtQuestions.id, questionIds))
           : [];
       const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
       const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
       const finalScore = Number.parseFloat(attempt.finalScore);
+      let attMaxScore = questions.reduce((acc, q) => acc + (Number.parseFloat(q.bobotDefault || '1') || 1), 0);
+      if (attMaxScore <= 0) attMaxScore = 100.0;
+      const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
 
       return {
         success: true,
         alreadySubmitted: true,
         finalScore,
+        rawScore: finalScore,
+        maxScore: attMaxScore,
+        scaledScore,
         passingGrade,
         isPassed: attempt.isPassed,
         hasEssayQuestions,
@@ -924,6 +930,17 @@ export class CbtExamPortalService {
           scoreEarned = Number.parseFloat(chosen.scoreWeight) || 0;
           isCorrect = scoreEarned > 0;
         }
+      } else if (q.tipeSoal === 'MULTIPLE_CHOICE') {
+        const selectedIds = ((ans.selectedOptionIds as number[]) || []).sort();
+        const correctIds = (correctOptionsMap.get(q.id) || []).map((o) => o.id).sort();
+        if (
+          selectedIds.length > 0 &&
+          selectedIds.length === correctIds.length &&
+          selectedIds.every((v, i) => v === correctIds[i])
+        ) {
+          isCorrect = true;
+          scoreEarned = bobot;
+        }
       } else if (q.tipeSoal === 'SHORT_ANSWER') {
         const studentAns = (ans.answerText || '').trim().toLowerCase();
         const validKeys = ((q.kunciIsianSingkat as string[]) || []).map((k) => k.trim().toLowerCase());
@@ -947,8 +964,11 @@ export class CbtExamPortalService {
     }
 
     const finalScore = objectiveScore;
+    let attMaxScore = questions.reduce((acc, q) => acc + (Number.parseFloat(q.bobotDefault || '1') || 1), 0);
+    if (attMaxScore <= 0) attMaxScore = 100.0;
+    const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
-    const isPassed = finalScore >= passingGrade;
+    const isPassed = scaledScore >= passingGrade;
     const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
 
     // Kunci attempt menjadi SUBMITTED
@@ -969,13 +989,16 @@ export class CbtExamPortalService {
       submittedAt: now.toISOString(),
       objectiveScore,
       finalScore,
+      rawScore: finalScore,
+      maxScore: attMaxScore,
+      scaledScore,
       passingGrade,
       isPassed,
       hasEssayQuestions,
       resultVisibility: exam.resultVisibility,
       showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
       disclaimer: hasEssayQuestions
-        ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+        ? 'Nilai yang terkandung merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
         : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
     };
   }

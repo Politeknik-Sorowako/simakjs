@@ -1,16 +1,57 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
   cbtAttempts,
+  cbtExamQuestions,
   cbtExams,
   cbtParticipants,
   cbtQuestionOptions,
   cbtQuestions,
   cbtSchedules,
 } from '../models/cbt-schema';
+import { konversiNilai } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { db } from '../utils/db';
+import { type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
 
 export class CbtGradingService {
+  /**
+   * Menghitung total bobot maksimum suatu paket ujian atau urutan butir soal tertentu
+   */
+  static async getExamMaxScore(examId: number, questionIds?: number[]): Promise<number> {
+    if (questionIds && questionIds.length > 0) {
+      const eqRows = await cbtDb
+        .select({ bobot: cbtExamQuestions.bobot })
+        .from(cbtExamQuestions)
+        .where(and(eq(cbtExamQuestions.examId, examId), inArray(cbtExamQuestions.questionId, questionIds)));
+
+      if (eqRows.length > 0) {
+        const sum = eqRows.reduce((acc, r) => acc + (Number.parseFloat(r.bobot) || 1.0), 0);
+        if (sum > 0) return sum;
+      }
+
+      const qRows = await cbtDb
+        .select({ bobot: cbtQuestions.bobotDefault })
+        .from(cbtQuestions)
+        .where(inArray(cbtQuestions.id, questionIds));
+      if (qRows.length > 0) {
+        const sum = qRows.reduce((acc, r) => acc + (Number.parseFloat(r.bobot) || 1.0), 0);
+        if (sum > 0) return sum;
+      }
+    }
+
+    const [sumRow] = await cbtDb
+      .select({ total: sql<number>`coalesce(sum(${cbtExamQuestions.bobot}::numeric), 0)::float` })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId));
+
+    if (sumRow && sumRow.total > 0) {
+      return sumRow.total;
+    }
+
+    return 100.0;
+  }
+
   /**
    * Mengambil rekapitulasi penilaian ujian untuk suatu sesi/jadwal
    */
@@ -65,7 +106,35 @@ export class CbtGradingService {
       }
     }
 
-    let totalScore = 0;
+    // Hitung bobot maksimal seluruh soal pada paket ujian ini
+    const examQuestions = await cbtDb
+      .select({ questionId: cbtExamQuestions.questionId, bobot: cbtExamQuestions.bobot })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+
+    const questionWeightMap = new Map<number, number>();
+    let totalExamWeight = 0;
+    for (const eqRow of examQuestions) {
+      const w = Number.parseFloat(eqRow.bobot) || 1.0;
+      questionWeightMap.set(eqRow.questionId, w);
+      totalExamWeight += w;
+    }
+    const defaultMaxScore = totalExamWeight > 0 ? totalExamWeight : 100.0;
+
+    // Dapatkan skala aktif SIMAK (0-10 vs 0-100)
+    let simakScaleMax = 100;
+    try {
+      const simakRules = (await db
+        .select()
+        .from(konversiNilai)
+        .where(isNull(konversiNilai.programStudiId))) as KonversiRule[];
+      const envelope = resolveNilaiEnvelope(simakRules);
+      simakScaleMax = envelope.max;
+    } catch {
+      simakScaleMax = 100;
+    }
+
+    let totalScaledScore = 0;
     let gradedCount = 0;
     let passCount = 0;
     let failCount = 0;
@@ -88,23 +157,43 @@ export class CbtGradingService {
           objectiveScore: null,
           essayScore: null,
           finalScore: null,
+          rawScore: null,
+          maxScore: defaultMaxScore,
+          scaledScore: null,
           isPassed: null,
           pendingEssayCount: 0,
           submittedAt: null,
         };
       }
 
-      const final = att.finalScore ? Number.parseFloat(att.finalScore) : null;
+      const rawFinal = att.finalScore ? Number.parseFloat(att.finalScore) : null;
       const obj = att.objectiveScore ? Number.parseFloat(att.objectiveScore) : null;
       const essay = att.essayScore ? Number.parseFloat(att.essayScore) : null;
       const pendingEssays = pendingEssayMap.get(att.id) || 0;
 
-      if (final !== null && (att.status === 'SUBMITTED' || att.status === 'GRADED')) {
-        totalScore += final;
+      const qOrders = (att.questionOrderJson as number[]) || [];
+      let participantMaxScore = defaultMaxScore;
+      if (qOrders.length > 0 && questionWeightMap.size > 0) {
+        let sumQ = 0;
+        for (const qId of qOrders) {
+          sumQ += questionWeightMap.get(qId) || 1.0;
+        }
+        if (sumQ > 0) participantMaxScore = sumQ;
+      }
+
+      const scaled =
+        rawFinal !== null && participantMaxScore > 0
+          ? Number(Math.min(100, (rawFinal / participantMaxScore) * 100).toFixed(2))
+          : null;
+
+      const isPassed = scaled !== null ? scaled >= passingGrade : att.isPassed;
+
+      if (scaled !== null && (att.status === 'SUBMITTED' || att.status === 'GRADED')) {
+        totalScaledScore += scaled;
         gradedCount++;
-        if (final > highestScore) highestScore = final;
-        if (final < lowestScore) lowestScore = final;
-        if (att.isPassed) passCount++;
+        if (scaled > highestScore) highestScore = scaled;
+        if (scaled < lowestScore) lowestScore = scaled;
+        if (isPassed) passCount++;
         else failCount++;
       }
 
@@ -118,14 +207,17 @@ export class CbtGradingService {
         attemptId: att.id,
         objectiveScore: obj,
         essayScore: essay,
-        finalScore: final,
-        isPassed: att.isPassed,
+        finalScore: rawFinal,
+        rawScore: rawFinal,
+        maxScore: participantMaxScore,
+        scaledScore: scaled,
+        isPassed,
         pendingEssayCount: pendingEssays,
         submittedAt: att.submittedAt?.toISOString() || null,
       };
     });
 
-    const averageScore = gradedCount > 0 ? Number((totalScore / gradedCount).toFixed(2)) : 0;
+    const averageScore = gradedCount > 0 ? Number((totalScaledScore / gradedCount).toFixed(2)) : 0;
     const passRate = gradedCount > 0 ? Number(((passCount / gradedCount) * 100).toFixed(1)) : 0;
 
     return {
@@ -136,6 +228,8 @@ export class CbtGradingService {
         examJudul: exam.judul,
         passingGrade,
         contextType: exam.contextType,
+        maxScore: defaultMaxScore,
+        simakScaleMax,
       },
       statistics: {
         totalParticipants: participants.length,
@@ -285,7 +379,13 @@ export class CbtGradingService {
     const objectiveScore = Number.parseFloat(attempt.objectiveScore) || 0;
     const finalScore = objectiveScore + totalEssayScore;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
-    const isPassed = finalScore >= passingGrade;
+
+    const examMaxScore = await CbtGradingService.getExamMaxScore(
+      exam.id,
+      (attempt.questionOrderJson as number[]) || undefined,
+    );
+    const scaledScore = examMaxScore > 0 ? Number(Math.min(100, (finalScore / examMaxScore) * 100).toFixed(2)) : 0;
+    const isPassed = scaledScore >= passingGrade;
 
     const newStatus = allEssaysGraded ? 'GRADED' : attempt.status;
 
@@ -307,6 +407,9 @@ export class CbtGradingService {
       feedback: feedback || null,
       essayScore: totalEssayScore,
       finalScore,
+      rawScore: finalScore,
+      maxScore: examMaxScore,
+      scaledScore,
       isPassed,
       status: newStatus,
     };
@@ -472,7 +575,19 @@ export class CbtGradingService {
       }
 
       const finalScore = objectiveScore + totalEssayScore;
-      const isPassed = finalScore >= passingGrade;
+      const qOrders = (att.questionOrderJson as number[]) || [];
+      let attMaxScore = 0;
+      for (const qId of qOrders) {
+        const q = questionMap.get(qId);
+        if (q) {
+          attMaxScore += Number.parseFloat(q.bobotDefault) || 1.0;
+        }
+      }
+      if (attMaxScore <= 0) {
+        attMaxScore = 100.0;
+      }
+      const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
+      const isPassed = scaledScore >= passingGrade;
       const prevFinal = Number.parseFloat(att.finalScore) || 0;
 
       if (Math.abs(prevFinal - finalScore) > 0.001 || att.isPassed !== isPassed) {
