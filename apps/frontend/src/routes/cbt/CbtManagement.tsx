@@ -5,6 +5,7 @@ import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
+import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, type SafeAny } from '../../utils/api';
 
 interface CbtScheduleItem {
@@ -21,6 +22,9 @@ interface CbtScheduleItem {
   examId: number;
   examJudul: string;
   examKode: string;
+  createdBy?: number | null;
+  examOwnerUserId?: number;
+  examOwnerNamaSnapshot?: string | null;
   durasiMenit: number;
   passingGrade?: number;
   resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
@@ -50,6 +54,8 @@ interface CbtExamItem {
   passingGrade: number;
   status?: string;
   bankId: number | null;
+  ownerUserId?: number;
+  ownerNamaSnapshot?: string | null;
   shuffleQuestions?: boolean;
   shuffleOptions?: boolean;
   totalQuestions?: number;
@@ -102,6 +108,9 @@ interface AcademicTargetItem {
 }
 
 export default function CbtManagement() {
+  const auth = useAuth();
+  const isAdmin = () => auth.hasRole(['admin', 'super_admin']);
+
   const [activeTab, setActiveTab] = createSignal<'schedules' | 'exams'>('schedules');
   const [copiedToken, setCopiedToken] = createSignal<string | null>(null);
   const [showGuideModal, setShowGuideModal] = createSignal(false);
@@ -1106,6 +1115,20 @@ export default function CbtManagement() {
             <p class="text-caption text-secondary-500 dark:text-secondary-400 mt-0.5">
               Kelola sesi ujian daring, buat paket soal, koreksi lembar esai, dan sinkronkan nilai ke kelas SIMAK.
             </p>
+            <div class="flex items-center gap-2 mt-2">
+              <Show
+                when={isAdmin()}
+                fallback={
+                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    <span>👨‍🏫</span> Mode Dosen: Menampilkan paket soal & sesi ujian mandiri Anda
+                  </span>
+                }
+              >
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  <span>🛡️</span> Mode Administrator: Akses penuh seluruh paket soal & jadwal ujian dari seluruh pengampu
+                </span>
+              </Show>
+            </div>
           </div>
 
           <div class="flex items-center gap-2.5 flex-wrap">
@@ -1345,6 +1368,13 @@ export default function CbtManagement() {
                                     ? 'Disembunyikan'
                                     : 'Selesai Sesi'}
                               </span>
+                              <Show when={item.examOwnerNamaSnapshot}>
+                                {' '}
+                                • Dosen:{' '}
+                                <span class="font-semibold text-secondary-800 dark:text-secondary-200">
+                                  {item.examOwnerNamaSnapshot}
+                                </span>
+                              </Show>
                             </p>
                           </A>
 
@@ -1497,6 +1527,11 @@ export default function CbtManagement() {
                             <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-action/10 text-action">
                               {exam.kategori || exam.contextType || 'AKADEMIK'}
                             </span>
+                            <Show when={exam.ownerNamaSnapshot}>
+                              <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300">
+                                👤 {exam.ownerNamaSnapshot}
+                              </span>
+                            </Show>
                             <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 truncate">
                               {exam.judul}
                             </h4>
@@ -1513,6 +1548,13 @@ export default function CbtManagement() {
                               {exam.shuffleQuestions ? '🔀 Acak Soal' : 'Urutan Tetap'} •{' '}
                               {exam.shuffleOptions ? '🔀 Acak Opsi' : 'Opsi Tetap'}
                             </span>
+                            <Show when={exam.ownerNamaSnapshot}>
+                              {' '}
+                              • Dosen:{' '}
+                              <span class="font-semibold text-secondary-800 dark:text-secondary-200">
+                                {exam.ownerNamaSnapshot}
+                              </span>
+                            </Show>
                           </p>
                         </div>
 
@@ -2455,7 +2497,9 @@ export default function CbtManagement() {
                         label="Pilih Paket Soal Ujian (Ketik Kode atau Judul)"
                         options={(exams() || []).map((ex) => ({
                           value: ex.id,
-                          label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul} (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
+                          label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul}${
+                            isAdmin() && ex.ownerNamaSnapshot ? ` (Oleh: ${ex.ownerNamaSnapshot})` : ''
+                          } (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
                         }))}
                         value={formExamId() ?? ''}
                         onChange={(val) => setFormExamId(val ? Number(val) : null)}

@@ -18,6 +18,8 @@ import {
 import { kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { db } from '../utils/db';
+import { isSuperAdminOrAdmin } from '../utils/role';
+import type { UserPayload } from '../utils/types';
 import { CbtExamPortalService } from './cbt-portal.service';
 
 export interface ProctorParticipantItem {
@@ -51,10 +53,33 @@ export interface ProctorParticipantItem {
 
 export class CbtProctorService {
   /**
-   * Mengambil ikhtisar ruang pengawasan ujian (Proctor Dashboard)
+   * Memvalidasi hak akses paket soal CBT
+   * Admin / Super Admin: Bebas mengelola semua paket soal
+   * Dosen: Hanya boleh mengelola paket soal miliknya sendiri
    */
-  static async getProctorRoomOverview(scheduleId: number) {
-    const [scheduleRow] = await cbtDb
+  static async verifyExamAccess(examId: number, user?: UserPayload): Promise<typeof cbtExams.$inferSelect> {
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    if (user && !isSuperAdminOrAdmin(user) && exam.ownerUserId !== user.id) {
+      throw new Error('Akses ditolak: Dosen hanya dapat mengelola paket soal yang dibuat sendiri.');
+    }
+
+    return exam;
+  }
+
+  /**
+   * Memvalidasi hak akses sesi jadwal ujian CBT
+   * Admin / Super Admin: Bebas mengelola semua sesi ujian
+   * Dosen: Hanya boleh mengelola sesi ujian yang dibuat sendiri
+   */
+  static async verifyScheduleAccess(
+    scheduleId: number,
+    user?: UserPayload,
+  ): Promise<{ schedule: typeof cbtSchedules.$inferSelect; exam: typeof cbtExams.$inferSelect }> {
+    const [row] = await cbtDb
       .select({
         schedule: cbtSchedules,
         exam: cbtExams,
@@ -64,11 +89,35 @@ export class CbtProctorService {
       .where(eq(cbtSchedules.id, scheduleId))
       .limit(1);
 
-    if (!scheduleRow) {
+    if (!row) {
       throw new Error('Jadwal sesi ujian tidak ditemukan.');
     }
 
-    const { schedule, exam } = scheduleRow;
+    if (user && !isSuperAdminOrAdmin(user)) {
+      const isCreator = row.schedule.createdBy === user.id;
+      const isExamOwner = row.exam.ownerUserId === user.id;
+      if (!isCreator && !isExamOwner) {
+        // Also check if assigned as proctor
+        const [proctor] = await cbtDb
+          .select()
+          .from(cbtScheduleProctors)
+          .where(and(eq(cbtScheduleProctors.scheduleId, scheduleId), eq(cbtScheduleProctors.userId, user.id)))
+          .limit(1);
+
+        if (!proctor) {
+          throw new Error('Akses ditolak: Dosen hanya dapat mengelola sesi ujian yang dibuat sendiri.');
+        }
+      }
+    }
+
+    return row;
+  }
+
+  /**
+   * Mengambil ikhtisar ruang pengawasan ujian (Proctor Dashboard)
+   */
+  static async getProctorRoomOverview(scheduleId: number, user?: UserPayload) {
+    const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
 
     // Ambil daftar pengawas terdaftar
     const proctors = await cbtDb
@@ -945,8 +994,8 @@ export class CbtProctorService {
   /**
    * Mengambil daftar seluruh jadwal sesi ujian CBT untuk Manajemen
    */
-  static async getAllSchedules() {
-    const schedules = await cbtDb
+  static async getAllSchedules(user?: UserPayload) {
+    let query = cbtDb
       .select({
         id: cbtSchedules.id,
         namaSesi: cbtSchedules.namaSesi,
@@ -958,9 +1007,12 @@ export class CbtProctorService {
         statusSesi: cbtSchedules.statusSesi,
         kelasKuliahId: cbtSchedules.kelasKuliahId,
         komponenNilaiId: cbtSchedules.komponenNilaiId,
+        createdBy: cbtSchedules.createdBy,
         examId: cbtExams.id,
         examJudul: cbtExams.judul,
         examKode: cbtExams.kodeUjian,
+        examOwnerUserId: cbtExams.ownerUserId,
+        examOwnerNamaSnapshot: cbtExams.ownerNamaSnapshot,
         durasiMenit: cbtExams.durasiMenit,
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
         resultVisibility: cbtExams.resultVisibility,
@@ -970,9 +1022,13 @@ export class CbtProctorService {
       })
       .from(cbtSchedules)
       .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-      .leftJoin(cbtParticipants, eq(cbtSchedules.id, cbtParticipants.scheduleId))
-      .groupBy(cbtSchedules.id, cbtExams.id)
-      .orderBy(desc(cbtSchedules.id));
+      .leftJoin(cbtParticipants, eq(cbtSchedules.id, cbtParticipants.scheduleId));
+
+    if (user && !isSuperAdminOrAdmin(user)) {
+      query = query.where(or(eq(cbtSchedules.createdBy, user.id), eq(cbtExams.ownerUserId, user.id))) as typeof query;
+    }
+
+    const schedules = await query.groupBy(cbtSchedules.id, cbtExams.id).orderBy(desc(cbtSchedules.id));
 
     return schedules;
   }
@@ -991,7 +1047,9 @@ export class CbtProctorService {
       batasGabungMenit?: number;
       proctorSettings?: CbtProctorSettings;
     },
+    user?: UserPayload,
   ) {
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
     const [schedule] = await cbtDb
       .select({
         examId: cbtSchedules.examId,
@@ -1083,8 +1141,8 @@ export class CbtProctorService {
   /**
    * Mengambil daftar seluruh paket soal CBT
    */
-  static async getAllExams() {
-    const exams = await cbtDb
+  static async getAllExams(user?: UserPayload) {
+    let query = cbtDb
       .select({
         id: cbtExams.id,
         kode: cbtExams.kodeUjian,
@@ -1110,9 +1168,13 @@ export class CbtProctorService {
         createdAt: cbtExams.createdAt,
         updatedAt: cbtExams.updatedAt,
       })
-      .from(cbtExams)
-      .orderBy(desc(cbtExams.id));
+      .from(cbtExams);
 
+    if (user && !isSuperAdminOrAdmin(user)) {
+      query = query.where(eq(cbtExams.ownerUserId, user.id)) as typeof query;
+    }
+
+    const exams = await query.orderBy(desc(cbtExams.id));
     return exams;
   }
 
@@ -1206,11 +1268,9 @@ export class CbtProctorService {
       mataKuliahId?: number;
       programStudiId?: number;
     },
+    user?: UserPayload,
   ) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
-    if (!exam) {
-      throw new Error('Paket soal tidak ditemukan.');
-    }
+    await CbtProctorService.verifyExamAccess(examId, user);
 
     const updateValues: Record<string, unknown> = {};
     if (params.judul !== undefined) updateValues.judul = params.judul.trim();
@@ -1238,11 +1298,8 @@ export class CbtProctorService {
   /**
    * Menghapus paket soal CBT
    */
-  static async deleteExam(examId: number) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
-    if (!exam) {
-      throw new Error('Paket soal tidak ditemukan.');
-    }
+  static async deleteExam(examId: number, user?: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
 
     // Cek apakah paket sedang dipakai di sesi jadwal
     const [sched] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.examId, examId)).limit(1);
@@ -1263,11 +1320,8 @@ export class CbtProctorService {
   /**
    * Mengambil seluruh butir soal yang ada di paket ujian
    */
-  static async getExamQuestions(examId: number) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
-    if (!exam) {
-      throw new Error('Paket soal tidak ditemukan.');
-    }
+  static async getExamQuestions(examId: number, user?: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
 
     // Ambil butir soal dari cbtExamQuestions join cbtQuestions join topics & passages
     const questions = await cbtDb
@@ -1338,8 +1392,8 @@ export class CbtProctorService {
   /**
    * Mengambil topik soal untuk sebuah ujian/bank soal
    */
-  static async getExamTopics(examId: number) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+  static async getExamTopics(examId: number, user?: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
     if (!exam || !exam.bankId) return [];
     return cbtDb
       .select()
@@ -1351,8 +1405,8 @@ export class CbtProctorService {
   /**
    * Menambahkan topik soal baru
    */
-  static async createExamTopic(examId: number, params: { namaTopik: string; deskripsi?: string }) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+  static async createExamTopic(examId: number, params: { namaTopik: string; deskripsi?: string }, user?: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
     if (!exam || !exam.bankId) throw new Error('Paket soal tidak ditemukan.');
 
     const [lastTopic] = await cbtDb
@@ -1376,8 +1430,8 @@ export class CbtProctorService {
   /**
    * Mengambil wacana stimulus bersama untuk sebuah ujian/bank soal
    */
-  static async getExamPassages(examId: number) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+  static async getExamPassages(examId: number, user?: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
     if (!exam || !exam.bankId) return [];
     return cbtDb
       .select()
@@ -1389,8 +1443,12 @@ export class CbtProctorService {
   /**
    * Menambahkan wacana stimulus bersama baru
    */
-  static async createExamPassage(examId: number, params: { judul: string; kontenMarkdown: string; audioUrl?: string }) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+  static async createExamPassage(
+    examId: number,
+    params: { judul: string; kontenMarkdown: string; audioUrl?: string },
+    user?: UserPayload,
+  ) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
     if (!exam || !exam.bankId) throw new Error('Paket soal tidak ditemukan.');
 
     const [newPassage] = await cbtDb
@@ -1424,11 +1482,9 @@ export class CbtProctorService {
     },
     userId: number,
     questionId?: number,
+    user?: UserPayload,
   ) {
-    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
-    if (!exam) {
-      throw new Error('Paket soal tidak ditemukan.');
-    }
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
 
     const targetBankId = exam.bankId;
     if (!targetBankId) {
@@ -1527,7 +1583,9 @@ export class CbtProctorService {
   /**
    * Menghapus butir soal dari paket ujian
    */
-  static async deleteExamQuestion(examId: number, questionId: number) {
+  static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
+    await CbtProctorService.verifyExamAccess(examId, user);
+
     await cbtDb
       .delete(cbtExamQuestions)
       .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
@@ -1561,15 +1619,9 @@ export class CbtProctorService {
       proctorSettings?: CbtProctorSettings;
     },
     userId: number,
+    user?: UserPayload,
   ) {
-    const [exam] = await cbtDb
-      .select()
-      .from(cbtExams)
-      .where(eq(cbtExams.id, Number(params.examId)))
-      .limit(1);
-    if (!exam) {
-      throw new Error('Paket soal tidak ditemukan.');
-    }
+    const exam = await CbtProctorService.verifyExamAccess(Number(params.examId), user);
 
     if (params.modePelaksanaan === 'MANDIRI' && !params.waktuSelesai) {
       throw new Error('Waktu selesai wajib diisi untuk mode pengerjaan mandiri.');
@@ -1684,7 +1736,13 @@ export class CbtProctorService {
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
     },
+    user?: UserPayload,
   ) {
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+    if (params.examId !== undefined) {
+      await CbtProctorService.verifyExamAccess(Number(params.examId), user);
+    }
+
     const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
     if (!schedule) {
       throw new Error('Jadwal sesi ujian tidak ditemukan.');
@@ -1729,7 +1787,9 @@ export class CbtProctorService {
   /**
    * Menghapus sesi ujian CBT beserta peserta & catatan pengerjaan
    */
-  static async deleteSchedule(scheduleId: number) {
+  static async deleteSchedule(scheduleId: number, user?: UserPayload) {
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
     const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
     if (!schedule) {
       throw new Error('Jadwal sesi ujian tidak ditemukan.');

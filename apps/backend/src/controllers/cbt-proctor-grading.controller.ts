@@ -16,7 +16,7 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
 
-      const data = await CbtProctorService.getAllSchedules();
+      const data = await CbtProctorService.getAllSchedules(user);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;
@@ -42,7 +42,7 @@ export class CbtProctorGradingController {
         return { error: 'ID jadwal sesi ujian tidak valid.' };
       }
 
-      const data = await CbtProctorService.getProctorRoomOverview(scheduleId);
+      const data = await CbtProctorService.getProctorRoomOverview(scheduleId, user);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;
@@ -63,6 +63,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = Number(body?.attemptId);
       const reason = body?.reason;
 
@@ -94,6 +95,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = body?.attemptId ? Number(body.attemptId) : undefined;
       const extraMinutes = Number(body?.extraMinutes) || 5;
       const reason = body?.reason;
@@ -127,6 +129,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = body?.attemptId !== undefined ? Number(body.attemptId) : undefined;
       const reason = body?.reason;
 
@@ -158,6 +161,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = body?.attemptId !== undefined ? Number(body.attemptId) : undefined;
       const reason = body?.reason;
 
@@ -190,6 +194,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = body?.attemptId !== undefined ? Number(body.attemptId) : undefined;
       const reason = body?.reason;
 
@@ -221,6 +226,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = Number(body?.attemptId);
       const reason = body?.reason;
 
@@ -252,6 +258,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const attemptId = Number(params?.attemptId);
 
       const data = await CbtProctorService.getCheatLogs(scheduleId, attemptId);
@@ -275,6 +282,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const result = await CbtProctorService.regenerateRoomToken(scheduleId, body?.customToken);
       return result;
     } catch (e: unknown) {
@@ -296,6 +304,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const result = await CbtProctorService.addParticipant(scheduleId, body);
       return result;
     } catch (e: unknown) {
@@ -317,6 +326,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const result = await CbtProctorService.addParticipantsBulk(scheduleId, body);
       return result;
     } catch (e: unknown) {
@@ -338,6 +348,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const participantId = Number(params?.participantId);
       const result = await CbtProctorService.removeParticipant(scheduleId, participantId);
       return result;
@@ -360,6 +371,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const data = await CbtGradingService.getScheduleGradingOverview(scheduleId);
       return { success: true, data };
     } catch (e: unknown) {
@@ -381,6 +393,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const questionId = query?.questionId ? Number(query.questionId) : undefined;
 
       const data = await CbtGradingService.getPendingEssaysForGrading(scheduleId, questionId);
@@ -434,6 +447,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const targetType = body?.targetType;
       const kelasKuliahId = body?.kelasKuliahId ? Number(body.kelasKuliahId) : undefined;
       const komponenNilaiId = body?.komponenNilaiId ? Number(body.komponenNilaiId) : undefined;
@@ -478,6 +492,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const csvStr = await CbtSyncService.exportScoresCsv(scheduleId);
 
       set.headers['Content-Type'] = 'text/csv; charset=utf-8';
@@ -507,15 +522,19 @@ export class CbtProctorGradingController {
         return { error: 'ID jadwal sesi tidak valid.' };
       }
 
-      const result = await CbtProctorService.updateScheduleSettings(scheduleId, {
-        resultVisibility: body?.resultVisibility,
-        passingGrade: body?.passingGrade !== undefined ? Number(body.passingGrade) : undefined,
-        waktuMulai: body?.waktuMulai,
-        waktuSelesai: body?.waktuSelesai,
-        durasiMenit: body?.durasiMenit !== undefined ? Number(body.durasiMenit) : undefined,
-        batasGabungMenit: body?.batasGabungMenit !== undefined ? Number(body.batasGabungMenit) : undefined,
-        proctorSettings: body?.proctorSettings,
-      });
+      const result = await CbtProctorService.updateScheduleSettings(
+        scheduleId,
+        {
+          resultVisibility: body?.resultVisibility,
+          passingGrade: body?.passingGrade !== undefined ? Number(body.passingGrade) : undefined,
+          waktuMulai: body?.waktuMulai,
+          waktuSelesai: body?.waktuSelesai,
+          durasiMenit: body?.durasiMenit !== undefined ? Number(body.durasiMenit) : undefined,
+          batasGabungMenit: body?.batasGabungMenit !== undefined ? Number(body.batasGabungMenit) : undefined,
+          proctorSettings: body?.proctorSettings,
+        },
+        user,
+      );
 
       return result;
     } catch (e: unknown) {
@@ -556,7 +575,7 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
 
-      const data = await CbtProctorService.getAllExams();
+      const data = await CbtProctorService.getAllExams(user);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;
@@ -616,11 +635,15 @@ export class CbtProctorGradingController {
       const contextType =
         body.contextType || (body.kategori ? (body.kategori === 'PMB' ? 'PMB' : 'AKADEMIK') : undefined);
 
-      const result = await CbtProctorService.updateExam(examId, {
-        ...body,
-        deskripsi: body.deskripsi || undefined,
-        contextType,
-      });
+      const result = await CbtProctorService.updateExam(
+        examId,
+        {
+          ...body,
+          deskripsi: body.deskripsi || undefined,
+          contextType,
+        },
+        user,
+      );
       return result;
     } catch (e: unknown) {
       set.status = 400;
@@ -641,7 +664,7 @@ export class CbtProctorGradingController {
       }
 
       const examId = Number(params?.examId);
-      const result = await CbtProctorService.deleteExam(examId);
+      const result = await CbtProctorService.deleteExam(examId, user);
       return result;
     } catch (e: unknown) {
       set.status = 400;
@@ -662,7 +685,7 @@ export class CbtProctorGradingController {
       }
 
       const examId = Number(params?.examId);
-      const data = await CbtProctorService.getExamQuestions(examId);
+      const data = await CbtProctorService.getExamQuestions(examId, user);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 400;
@@ -749,6 +772,7 @@ export class CbtProctorGradingController {
         },
         user.id,
         questionId,
+        user,
       );
       return result;
     } catch (e: unknown) {
@@ -772,7 +796,7 @@ export class CbtProctorGradingController {
       const examId = Number(params?.examId);
       const questionId = Number(params?.questionId);
 
-      const result = await CbtProctorService.deleteExamQuestion(examId, questionId);
+      const result = await CbtProctorService.deleteExamQuestion(examId, questionId, user);
       return result;
     } catch (e: unknown) {
       set.status = 400;
@@ -792,7 +816,7 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
       const examId = Number(params?.examId);
-      const data = await CbtProctorService.getExamTopics(examId);
+      const data = await CbtProctorService.getExamTopics(examId, user);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 400;
@@ -812,10 +836,14 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
       const examId = Number(params?.examId);
-      const data = await CbtProctorService.createExamTopic(examId, {
-        namaTopik: body.namaTopik,
-        deskripsi: body.deskripsi,
-      });
+      const data = await CbtProctorService.createExamTopic(
+        examId,
+        {
+          namaTopik: body.namaTopik,
+          deskripsi: body.deskripsi,
+        },
+        user,
+      );
       return { success: true, message: 'Topik soal berhasil ditambahkan.', data };
     } catch (e: unknown) {
       set.status = 400;
@@ -835,7 +863,7 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
       const examId = Number(params?.examId);
-      const data = await CbtProctorService.getExamPassages(examId);
+      const data = await CbtProctorService.getExamPassages(examId, user);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 400;
@@ -855,11 +883,15 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
       const examId = Number(params?.examId);
-      const data = await CbtProctorService.createExamPassage(examId, {
-        judul: body.judul,
-        kontenMarkdown: body.kontenMarkdown,
-        audioUrl: body.audioUrl,
-      });
+      const data = await CbtProctorService.createExamPassage(
+        examId,
+        {
+          judul: body.judul,
+          kontenMarkdown: body.kontenMarkdown,
+          audioUrl: body.audioUrl,
+        },
+        user,
+      );
       return { success: true, message: 'Wacana stimulus berhasil ditambahkan.', data };
     } catch (e: unknown) {
       set.status = 400;
@@ -879,7 +911,7 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
 
-      const result = await CbtProctorService.createSchedule(body, user.id);
+      const result = await CbtProctorService.createSchedule(body, user.id, user);
       return result;
     } catch (e: unknown) {
       set.status = 400;
@@ -900,7 +932,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      const result = await CbtProctorService.updateSchedule(scheduleId, body);
+      const result = await CbtProctorService.updateSchedule(scheduleId, body, user);
       return result;
     } catch (e: unknown) {
       set.status = 400;
@@ -921,7 +953,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      const result = await CbtProctorService.deleteSchedule(scheduleId);
+      const result = await CbtProctorService.deleteSchedule(scheduleId, user);
       return result;
     } catch (e: unknown) {
       set.status = 400;
