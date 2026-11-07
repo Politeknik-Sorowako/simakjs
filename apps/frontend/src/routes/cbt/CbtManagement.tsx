@@ -1,6 +1,7 @@
 import { A, useSearchParams } from '@solidjs/router';
 import { createMemo, createResource, createSignal, For, Index, onMount, Show } from 'solid-js';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
+import { CbtParticipantCardsModal } from '../../components/cbt/CbtParticipantCardsModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
@@ -200,6 +201,10 @@ export default function CbtManagement() {
   const [showPasscodeModal, setShowPasscodeModal] = createSignal(false);
   const [passcodeJoinInput, setPasscodeJoinInput] = createSignal('');
   const [isJoiningPasscode, setIsJoiningPasscode] = createSignal(false);
+
+  // Kartu Peserta & PIN Modal
+  const [cardsModalScheduleId, setCardsModalScheduleId] = createSignal<number | null>(null);
+  const [showCardsModal, setShowCardsModal] = createSignal(false);
 
   // Proctor Management Modal
   const [proctorModalSchedule, setProctorModalSchedule] = createSignal<CbtScheduleItem | null>(null);
@@ -540,6 +545,64 @@ export default function CbtManagement() {
       document.body.removeChild(a);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+    }
+  };
+
+  // Unduh CSV Daftar PIN Peserta
+  const handleDownloadPinsCsv = async (scheduleId: number) => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/export-pins`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh CSV PIN.');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `daftar-pin-cbt-sesi-${scheduleId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN.');
+    }
+  };
+
+  // Buka Modal Cetak Kartu Peserta
+  const handleOpenCardsModal = (scheduleId: number) => {
+    setCardsModalScheduleId(scheduleId);
+    setShowCardsModal(true);
+  };
+
+  // Generate PIN acak untuk peserta non-SIMAK
+  const handleGeneratePinsForSchedule = async (scheduleId: number, namaSesi: string) => {
+    if (
+      !confirm(
+        `Generate PIN acak otomatis untuk semua peserta Non-SIMAK pada sesi "${namaSesi}" yang belum memiliki PIN?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN');
+      alert(resJson.message || 'PIN berhasil digenerate.');
+      refetchSchedules();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
     }
   };
 
@@ -2033,6 +2096,36 @@ export default function CbtManagement() {
                                         >
                                           <span>✏️</span>
                                           <span>Edit Pengaturan Sesi</span>
+                                        </button>
+                                      </div>
+
+                                      <div class="py-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleGeneratePinsForSchedule(item.id, item.namaSesi)}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-purple-700 dark:text-purple-300 flex items-center gap-2 font-medium"
+                                          title="Generate PIN acak otomatis untuk peserta non-SIMAK yang belum punya PIN"
+                                        >
+                                          <span>🔑</span>
+                                          <span>Generate PIN Non-SIMAK</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenCardsModal(item.id)}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                          title="Lihat & cetak kartu peserta ujian berisi nomor peserta, nama, dan PIN"
+                                        >
+                                          <span>🖨️</span>
+                                          <span>Cetak Kartu Peserta</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDownloadPinsCsv(item.id)}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                          title="Unduh daftar nomor peserta, nama, dan PIN akses (CSV)"
+                                        >
+                                          <span>📋</span>
+                                          <span>Unduh Daftar PIN (CSV)</span>
                                         </button>
                                       </div>
 
@@ -4788,6 +4881,14 @@ export default function CbtManagement() {
             </div>
           </form>
         </Modal>
+
+        {/* Modal Cetak Kartu Peserta Ujian & PIN */}
+        <CbtParticipantCardsModal
+          show={showCardsModal()}
+          scheduleId={cardsModalScheduleId()}
+          onClose={() => setShowCardsModal(false)}
+          onPinsUpdated={() => refetchSchedules()}
+        />
       </div>
     </MainLayout>
   );

@@ -57,6 +57,12 @@ export const cbtBulkAddParticipantsSchema = t.Object({
   ),
 });
 
+export const cbtGeneratePinsSchema = t.Object({
+  target: t.Optional(t.Union([t.Literal('NON_SIMAK'), t.Literal('ALL'), t.Literal('UNASSIGNED_ONLY')])),
+  overwriteExisting: t.Optional(t.Boolean()),
+  pinLength: t.Optional(t.Numeric()),
+});
+
 export const cbtResetAttemptSchema = t.Object({
   attemptId: t.Numeric(),
   reason: t.String({ minLength: 3 }),

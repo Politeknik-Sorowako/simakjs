@@ -30,6 +30,7 @@ export interface ProctorParticipantItem {
   tipePeserta: string;
   email: string | null;
   instansiAtauProdi: string | null;
+  accessPin?: string | null;
   attempt: {
     id: number;
     status: string;
@@ -220,6 +221,7 @@ export class CbtProctorService {
           tipePeserta: p.participantType,
           email: p.email,
           instansiAtauProdi: p.instansiAtauProdi,
+          accessPin: p.accessPinEncrypted || null,
           attempt: null,
         };
       }
@@ -244,6 +246,7 @@ export class CbtProctorService {
         tipePeserta: p.participantType,
         email: p.email,
         instansiAtauProdi: p.instansiAtauProdi,
+        accessPin: p.accessPinEncrypted || null,
         attempt: {
           id: att.id,
           status: att.status,
@@ -804,6 +807,15 @@ export class CbtProctorService {
       throw new Error(`Peserta dengan nomor "${nomor}" sudah terdaftar pada sesi ujian ini.`);
     }
 
+    const pType = data.participantType || 'MAHASISWA';
+    const isNonSimak = pType === 'PMB' || pType === 'EXTERNAL';
+    let pinPlain: string | null = null;
+    let pinHash: string | null = null;
+    if (isNonSimak) {
+      pinPlain = CbtProctorService.generateRandomPin(6);
+      pinHash = await Bun.password.hash(pinPlain);
+    }
+
     const now = new Date();
     const [inserted] = await cbtDb
       .insert(cbtParticipants)
@@ -811,10 +823,12 @@ export class CbtProctorService {
         scheduleId,
         nomorPeserta: nomor,
         namaLengkap: nama,
-        participantType: data.participantType || 'MAHASISWA',
+        participantType: pType,
         email: data.email?.trim() || null,
         instansiAtauProdi: data.instansiAtauProdi?.trim() || null,
         mahasiswaId: data.mahasiswaId ? Number(data.mahasiswaId) : null,
+        accessPinEncrypted: pinPlain,
+        accessPinHash: pinHash,
         createdAt: now,
       })
       .returning();
@@ -970,6 +984,14 @@ export class CbtProctorService {
         continue;
       }
 
+      const isNonSimak = c.participantType === 'PMB' || c.participantType === 'EXTERNAL';
+      let pinPlain: string | null = null;
+      let pinHash: string | null = null;
+      if (isNonSimak) {
+        pinPlain = CbtProctorService.generateRandomPin(6);
+        pinHash = await Bun.password.hash(pinPlain);
+      }
+
       await cbtDb.insert(cbtParticipants).values({
         scheduleId,
         nomorPeserta: c.nomorPeserta,
@@ -978,6 +1000,8 @@ export class CbtProctorService {
         email: c.email || null,
         instansiAtauProdi: c.instansiAtauProdi || null,
         mahasiswaId: c.mahasiswaId || null,
+        accessPinEncrypted: pinPlain,
+        accessPinHash: pinHash,
         createdAt: now,
       });
 
@@ -1029,6 +1053,199 @@ export class CbtProctorService {
     return {
       success: true,
       message: `Peserta ${participant.namaLengkap} (${participant.nomorPeserta}) berhasil dikeluarkan dari sesi ujian.`,
+    };
+  }
+
+  /**
+   * Helper untuk membuat PIN acak yang mudah dibaca (uppercase alphanumeric, tanpa karakter ambigu)
+   */
+  static generateRandomPin(length = 6): string {
+    const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const bytes = crypto.getRandomValues(new Uint8Array(length));
+    let pin = '';
+    for (let i = 0; i < length; i++) {
+      pin += chars[bytes[i] % chars.length];
+    }
+    return pin;
+  }
+
+  /**
+   * Men-generate PIN acak untuk peserta ujian (terutama peserta Non-SIMAK)
+   */
+  static async generateParticipantPins(
+    scheduleId: number,
+    params: {
+      target?: 'NON_SIMAK' | 'ALL' | 'UNASSIGNED_ONLY';
+      overwriteExisting?: boolean;
+      pinLength?: number;
+    } = {},
+    user?: UserPayload,
+  ) {
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+    const pinLen = params.pinLength || 6;
+    const target = params.target || 'NON_SIMAK';
+    const overwrite = params.overwriteExisting ?? false;
+
+    const allParticipants = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId));
+
+    const eligible = allParticipants.filter((p) => {
+      if (target === 'NON_SIMAK') {
+        const isNonSimak =
+          p.participantType === 'PMB' || p.participantType === 'EXTERNAL' || (!p.userId && !p.mahasiswaId);
+        if (!isNonSimak) return false;
+      }
+      if (!overwrite && p.accessPinEncrypted && p.accessPinEncrypted.trim().length > 0) {
+        return false;
+      }
+      return true;
+    });
+
+    if (eligible.length === 0) {
+      return {
+        success: true,
+        count: 0,
+        message:
+          'Tidak ada peserta yang memenuhi kriteria untuk digenerate PIN (semua sudah memiliki PIN atau bukan non-SIMAK).',
+        data: { generatedCount: 0 },
+      };
+    }
+
+    const generated: Array<{ id: number; nomorPeserta: string; pin: string }> = [];
+    for (const p of eligible) {
+      const pin = CbtProctorService.generateRandomPin(pinLen);
+      const hash = await Bun.password.hash(pin);
+
+      await cbtDb
+        .update(cbtParticipants)
+        .set({
+          accessPinHash: hash,
+          accessPinEncrypted: pin,
+        })
+        .where(eq(cbtParticipants.id, p.id));
+
+      generated.push({ id: p.id, nomorPeserta: p.nomorPeserta, pin });
+    }
+
+    return {
+      success: true,
+      count: generated.length,
+      message: `Berhasil meng-generate ${generated.length} PIN acak untuk peserta ujian.`,
+      data: {
+        generatedCount: generated.length,
+        items: generated,
+      },
+    };
+  }
+
+  /**
+   * Mengunduh file CSV daftar PIN peserta untuk sesi ujian
+   */
+  static async exportParticipantPinsCsv(scheduleId: number, user?: UserPayload): Promise<string> {
+    const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+    const participants = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId))
+      .orderBy(cbtParticipants.nomorPeserta);
+
+    const escapeCsv = (str: string | number | null | undefined) => {
+      if (str === null || str === undefined) return '""';
+      const clean = String(str).replace(/"/g, '""');
+      return `"${clean}"`;
+    };
+
+    const lines: string[] = [];
+    lines.push(
+      [
+        escapeCsv('No.'),
+        escapeCsv('Nomor Peserta (NIM/ID)'),
+        escapeCsv('Nama Lengkap'),
+        escapeCsv('Tipe Peserta'),
+        escapeCsv('Instansi / Prodi'),
+        escapeCsv('PIN Akses'),
+        escapeCsv('Paket Soal'),
+        escapeCsv('Sesi Ujian'),
+        escapeCsv('Ruangan'),
+        escapeCsv('Token Ruangan (Dibagikan di Ruangan)'),
+        escapeCsv('Catatan Akses'),
+      ].join(','),
+    );
+
+    let no = 1;
+    for (const p of participants) {
+      const isSimak = p.participantType === 'MAHASISWA' && (Boolean(p.userId) || Boolean(p.mahasiswaId));
+      const pin = p.accessPinEncrypted || (isSimak ? 'Gunakan Akun SIMAK' : 'Belum di-generate');
+      const catatan = isSimak
+        ? 'Login via Akun SIMAK (SSO Google / Username & Password SIMAK)'
+        : 'Masukkan Nomor Peserta & PIN Akses ini saat masuk ke Portal CBT';
+
+      lines.push(
+        [
+          escapeCsv(no++),
+          escapeCsv(p.nomorPeserta),
+          escapeCsv(p.namaLengkap),
+          escapeCsv(p.participantType),
+          escapeCsv(p.instansiAtauProdi || '-'),
+          escapeCsv(pin),
+          escapeCsv(`[${exam.kodeUjian}] ${exam.judul}`),
+          escapeCsv(schedule.namaSesi),
+          escapeCsv(schedule.ruangan || 'Online / Lab CBT'),
+          escapeCsv(schedule.tokenRuang),
+          escapeCsv(catatan),
+        ].join(','),
+      );
+    }
+
+    return `\uFEFF${lines.join('\r\n')}`;
+  }
+
+  /**
+   * Mengambil data untuk cetak kartu peserta ujian CBT
+   */
+  static async getParticipantCards(scheduleId: number, user?: UserPayload) {
+    const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+    const participants = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId))
+      .orderBy(cbtParticipants.nomorPeserta);
+
+    return {
+      schedule: {
+        id: schedule.id,
+        namaSesi: schedule.namaSesi,
+        ruangan: schedule.ruangan,
+        waktuMulai: schedule.waktuMulai.toISOString(),
+        waktuSelesai: schedule.waktuSelesai.toISOString(),
+        tokenRuang: schedule.tokenRuang,
+        durasiMenit: exam.durasiMenit,
+        contextType: exam.contextType,
+      },
+      exam: {
+        id: exam.id,
+        kode: exam.kodeUjian,
+        judul: exam.judul,
+        passingGrade: exam.passingGrade,
+      },
+      participants: participants.map((p) => {
+        const isSimak = p.participantType === 'MAHASISWA' && (Boolean(p.userId) || Boolean(p.mahasiswaId));
+        return {
+          id: p.id,
+          nomorPeserta: p.nomorPeserta,
+          namaLengkap: p.namaLengkap,
+          participantType: p.participantType,
+          instansiAtauProdi: p.instansiAtauProdi,
+          email: p.email,
+          accessPin: p.accessPinEncrypted || null,
+          isSimak,
+        };
+      }),
     };
   }
 

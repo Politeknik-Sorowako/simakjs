@@ -1,5 +1,6 @@
 import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CbtParticipantCardsModal } from '../../components/cbt/CbtParticipantCardsModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { API_URL } from '../../utils/api';
@@ -53,6 +54,7 @@ interface ProctorData {
     tipePeserta: string;
     email: string | null;
     instansiAtauProdi: string | null;
+    accessPin?: string | null;
     attempt: {
       id: number;
       status: string;
@@ -126,6 +128,9 @@ export default function CbtLiveProctor() {
 
   // Dropdown Komando Pengawas
   const [isActionsDropdownOpen, setIsActionsDropdownOpen] = createSignal(false);
+
+  // Modal Cetak Kartu Peserta
+  const [showCardsModal, setShowCardsModal] = createSignal(false);
 
   // Modal Batasan Proctor & Keamanan
   const [showSecurityModal, setShowSecurityModal] = createSignal(false);
@@ -802,6 +807,61 @@ export default function CbtLiveProctor() {
     }
   };
 
+  const handleGeneratePins = async () => {
+    if (
+      !confirm(
+        'Generate PIN acak otomatis untuk semua peserta Non-SIMAK yang belum memiliki PIN? PIN akan dibuat dengan format acak 6 karakter.',
+      )
+    ) {
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN.');
+
+      alert(resJson.message || 'PIN berhasil digenerate.');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  const handleDownloadPinsCsv = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/export-pins`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh CSV PIN.');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `daftar-pin-cbt-sesi-${scheduleId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN');
+    }
+  };
+
   // Filter Peserta
   const filteredParticipants = () => {
     const d = data();
@@ -1295,7 +1355,64 @@ export default function CbtLiveProctor() {
                         </button>
                       </div>
 
-                      {/* Group 2: Kontrol Sesi Serentak */}
+                      {/* Group 2: Kartu Peserta & PIN Akses */}
+                      <div class="px-1 py-1 space-y-0.5">
+                        <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Kartu Peserta & Kredensial PIN
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            setShowCardsModal(true);
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 dark:hover:text-blue-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 flex items-center justify-center text-xs font-bold">
+                            🖨️
+                          </span>
+                          <div>
+                            <div class="font-semibold">Cetak Kartu Peserta</div>
+                            <div class="text-[11px] text-slate-400">Cetak kartu ujian berisi nomor & PIN</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleGeneratePins();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40 hover:text-purple-600 dark:hover:text-purple-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 flex items-center justify-center text-xs font-bold">
+                            🔑
+                          </span>
+                          <div>
+                            <div class="font-semibold">Generate PIN Non-SIMAK</div>
+                            <div class="text-[11px] text-slate-400">Buat PIN acak peserta non-SIMAK</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleDownloadPinsCsv();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 dark:hover:text-emerald-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center justify-center text-xs font-bold">
+                            📥
+                          </span>
+                          <div>
+                            <div class="font-semibold">Unduh CSV PIN</div>
+                            <div class="text-[11px] text-slate-400">Daftar nomor, nama & PIN akses</div>
+                          </div>
+                        </button>
+                      </div>
+
+                      {/* Group 3: Kontrol Sesi Serentak */}
                       <div class="px-1 py-1 space-y-0.5">
                         <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                           Kontrol Ruang Serentak
@@ -1419,10 +1536,19 @@ export default function CbtLiveProctor() {
                           >
                             <td class="py-3.5 px-4">
                               <div class="font-semibold text-slate-900">{p.namaLengkap}</div>
-                              <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                              <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 <span class="font-mono text-slate-700">{p.nomorPeserta}</span>
                                 <span>•</span>
                                 <span>{p.tipePeserta}</span>
+                                <Show when={p.accessPin}>
+                                  <span>•</span>
+                                  <span
+                                    class="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 font-mono text-[11px] font-bold border border-purple-200 dark:border-purple-800"
+                                    title="PIN Akses Masuk Portal CBT"
+                                  >
+                                    PIN: {p.accessPin}
+                                  </span>
+                                </Show>
                               </div>
                             </td>
 
@@ -1738,6 +1864,16 @@ export default function CbtLiveProctor() {
                                 </h4>
                                 <span class="text-[10px] font-mono text-slate-500 shrink-0">{p.nomorPeserta}</span>
                               </div>
+                              <Show when={p.accessPin}>
+                                <div class="mt-0.5">
+                                  <span
+                                    class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 font-mono text-[10px] font-bold border border-purple-200"
+                                    title="PIN Akses Masuk Portal CBT"
+                                  >
+                                    PIN: {p.accessPin}
+                                  </span>
+                                </div>
+                              </Show>
                               <p class="text-[11px] text-slate-500 truncate mt-0.5">
                                 Progres: {att?.answeredCount || 0}/{att?.totalQuestions || '-'} Soal
                               </p>
@@ -2812,6 +2948,14 @@ export default function CbtLiveProctor() {
             );
           }}
         </Show>
+
+        {/* Modal Cetak Kartu Peserta Ujian & PIN */}
+        <CbtParticipantCardsModal
+          show={showCardsModal()}
+          scheduleId={Number(scheduleId)}
+          onClose={() => setShowCardsModal(false)}
+          onPinsUpdated={fetchRoomData}
+        />
       </div>
     </MainLayout>
   );
