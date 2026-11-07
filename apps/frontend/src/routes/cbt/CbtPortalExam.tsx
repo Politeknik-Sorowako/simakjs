@@ -4,7 +4,9 @@ import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
+import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
+import { initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
   id: number;
@@ -92,6 +94,7 @@ interface CbtFinishResult {
 
 export default function CbtPortalExam() {
   const navigate = useNavigate();
+  const { effectiveTheme, toggleTheme } = useTheme();
 
   // State Utama
   const [sessionData, setSessionData] = createSignal<CbtSessionData | null>(null);
@@ -241,6 +244,7 @@ export default function CbtPortalExam() {
   let heartbeatInterval: number | undefined;
 
   onMount(() => {
+    initMathScale();
     const rawData = sessionStorage.getItem('cbt_session_data');
     if (!rawData) {
       navigate('/cbt/login');
@@ -864,7 +868,20 @@ export default function CbtPortalExam() {
 
       {/* 1. Layar Konfirmasi Awal (Sebelum Mulai) */}
       <Show when={!isExamStarted() && !isFinished()}>
-        <div class="flex-1 flex items-center justify-center p-6">
+        <div class="flex-1 flex flex-col items-center justify-center p-6 relative">
+          {/* Tombol Tema Mode Gelap/Terang */}
+          <div class="absolute top-4 right-4">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              class="px-3.5 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            >
+              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+              <span>{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+          </div>
+
           <div class="max-w-xl w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-xl">
             <div class="text-center mb-6">
               <span class="inline-block px-3 py-1 rounded-full bg-action/10 text-action text-caption font-semibold uppercase tracking-wider mb-2">
@@ -1169,7 +1186,42 @@ export default function CbtPortalExam() {
             </p>
           </div>
 
-          <div class="flex items-center gap-4">
+          <div class="flex items-center gap-3">
+            {/* KaTeX Math Scale Controls */}
+            <div class="hidden sm:flex items-center gap-1 bg-secondary-100 dark:bg-secondary-800 px-2.5 py-1 rounded-full border border-secondary-200 dark:border-secondary-700 text-xs text-secondary-700 dark:text-secondary-300">
+              <span class="font-mono font-bold text-action text-[11px] pl-0.5">∑</span>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.15) * 100) / 100))}
+                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                title="Perkecil Notasi Rumus KaTeX"
+              >
+                -
+              </button>
+              <span class="font-mono font-bold text-[11px] min-w-[34px] text-center">
+                {Math.round(mathScale() * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.15) * 100) / 100))}
+                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                title="Perbesar Notasi Rumus KaTeX"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Theme Toggle Button (Terang / Gelap) */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            >
+              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+              <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+
             {/* Timer Badge */}
             <div
               class={`px-4 py-2 rounded-2xl font-mono text-subheadline font-bold flex items-center gap-2 ${

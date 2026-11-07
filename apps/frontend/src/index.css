@@ -467,10 +467,14 @@
   border-top-color: #38383a;
 }
 
-/* KaTeX Math Equations Styling */
+/* KaTeX Math Equations Styling with User-Controlled Zoom */
+:root {
+  --cbt-math-scale: 1.25;
+}
+
 .markdown-viewer .katex,
 .markdown-content .katex {
-  font-size: 1.05em;
+  font-size: calc(1.05em * var(--cbt-math-scale, 1.25));
   text-rendering: auto;
   line-height: 1.2;
 }
@@ -486,7 +490,7 @@
 
 .markdown-viewer .katex-display > .katex,
 .markdown-content .katex-display > .katex {
-  font-size: 1.15em;
+  font-size: calc(1.18em * var(--cbt-math-scale, 1.25));
   text-align: center;
   display: inline-block;
 }

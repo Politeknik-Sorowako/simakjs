@@ -9,6 +9,7 @@ import { Pagination } from '../../components/ui/Pagination';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, type SafeAny } from '../../utils/api';
+import { initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtScheduleItem {
   id: number;
@@ -732,6 +733,7 @@ export default function CbtManagement() {
 
   // Tangkap query param dari halaman BAP Perkuliahan
   onMount(() => {
+    initMathScale();
     if (searchParams.fromBap || searchParams.kelasKuliahId) {
       const kId = Number(searchParams.kelasKuliahId) || null;
       const pKe = (searchParams.pertemuanKe as string) || '';
@@ -3180,9 +3182,33 @@ export default function CbtManagement() {
 
                     <Show when={qEditorTab() !== 'edit'}>
                       <div class="p-3.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800/80 overflow-y-auto max-h-56 min-h-[140px]">
-                        <span class="text-[10px] font-bold text-secondary-400 uppercase tracking-wider block mb-1.5 border-b border-secondary-100 dark:border-secondary-700/60 pb-1">
-                          Pratinjau Rendisi Layar Peserta:
-                        </span>
+                        <div class="flex items-center justify-between mb-1.5 border-b border-secondary-100 dark:border-secondary-700/60 pb-1">
+                          <span class="text-[10px] font-bold text-secondary-400 uppercase tracking-wider">
+                            Pratinjau Rendisi Layar Peserta:
+                          </span>
+                          <div class="flex items-center gap-1 bg-secondary-100 dark:bg-secondary-700 px-2 py-0.5 rounded-full text-[10px]">
+                            <span class="font-bold text-action font-mono">∑</span>
+                            <button
+                              type="button"
+                              onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.15) * 100) / 100))}
+                              class="w-4 h-4 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-600 transition"
+                              title="Perkecil Notasi Rumus"
+                            >
+                              -
+                            </button>
+                            <span class="font-mono font-semibold text-secondary-700 dark:text-secondary-200">
+                              {Math.round(mathScale() * 100)}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.15) * 100) / 100))}
+                              class="w-4 h-4 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-600 transition"
+                              title="Perbesar Notasi Rumus"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
                         <Show
                           when={qPertanyaan().trim()}
                           fallback={<p class="text-xs text-secondary-400 italic">Belum ada isi pertanyaan...</p>}
