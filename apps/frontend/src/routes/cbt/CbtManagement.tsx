@@ -1,5 +1,5 @@
 import { A, useSearchParams } from '@solidjs/router';
-import { createResource, createSignal, For, onMount, Show } from 'solid-js';
+import { createResource, createSignal, For, Index, onMount, Show } from 'solid-js';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
@@ -2785,39 +2785,40 @@ export default function CbtManagement() {
                       </div>
                     </div>
 
-                    <For each={qOpsi()}>
+                    <Index each={qOpsi()}>
                       {(op, idx) => (
                         <div class="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setQKunci(op.label)}
+                            onClick={() => setQKunci(op().label)}
                             class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
-                              qKunci() === op.label
+                              qKunci() === op().label
                                 ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400'
                                 : 'bg-secondary-200 text-secondary-700 hover:bg-secondary-300'
                             }`}
-                            title={`Jadikan ${op.label} sebagai kunci`}
+                            title={`Jadikan ${op().label} sebagai kunci`}
                           >
-                            {op.label}
+                            {op().label}
                           </button>
                           <input
                             type="text"
-                            placeholder={`Pilihan ${op.label}...`}
-                            value={op.text}
+                            placeholder={`Pilihan ${op().label}...`}
+                            value={op().text}
                             onInput={(e) => {
+                              const val = e.currentTarget.value;
                               const updated = [...qOpsi()];
-                              updated[idx()] = { label: op.label, text: e.currentTarget.value };
+                              updated[idx] = { label: op().label, text: val };
                               setQOpsi(updated);
                             }}
                             class={`flex-1 px-3 py-1.5 rounded-xl border text-xs focus:ring-2 focus:ring-action transition ${
-                              qKunci() === op.label
+                              qKunci() === op().label
                                 ? 'border-emerald-300 bg-emerald-50/20 dark:border-emerald-700/60'
                                 : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100'
                             }`}
                           />
                         </div>
                       )}
-                    </For>
+                    </Index>
                   </div>
                 </Show>
 
