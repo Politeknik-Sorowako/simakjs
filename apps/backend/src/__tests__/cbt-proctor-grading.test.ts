@@ -738,4 +738,259 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     await CbtProctorService.deleteSchedule(schedId, ownerUser);
     await CbtProctorService.deleteExam(examId, ownerUser);
   });
+
+  it('harus menskalakan nilai ujian ke skala 0-100 dan mendukung sinkronisasi skala 0-10 vs 0-100 ke SIMAK', async () => {
+    const timestamp = Date.now();
+    const user = { id: 1, nama: 'Dosen CBT', email: 'dosen@simak.id' };
+
+    // 1. Setup Data Akademik di Core DB
+    let [existingPeriode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.aktif, true)).limit(1);
+    if (!existingPeriode) {
+      [existingPeriode] = await db
+        .insert(periodeAkademik)
+        .values({
+          id: `2026S_${timestamp}`.slice(0, 10),
+          nama: '2026/2027 Ganjil Skala',
+          aktif: true,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!existingPeriode) {
+        [existingPeriode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.id, '20231')).limit(1);
+      }
+    }
+    const activePeriodeId = existingPeriode.id;
+
+    const [prodi] = await db
+      .insert(programStudi)
+      .values({
+        kode: `PR_SCL_${timestamp}`,
+        nama: 'Teknik Skala CBT',
+        jenjang: 'D3',
+      })
+      .returning();
+
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({
+        kode: `MK_SCL_${timestamp}`,
+        nama: 'Kalkulasi Skor CBT',
+        sksTotal: 3,
+        sksTatapMuka: 2,
+        sksPraktek: 1,
+        programStudiId: prodi.id,
+      })
+      .returning();
+
+    const [dosenRow] = await db
+      .insert(dosen)
+      .values({
+        nip: `NIP_SCL_${timestamp}`,
+        nama: 'Dosen Evaluator',
+        email: `dosen_scale_${timestamp}@politekniksorowako.ac.id`,
+        programStudiId: prodi.id,
+      })
+      .returning();
+
+    const [kelas] = await db
+      .insert(kelasKuliah)
+      .values({
+        kodeKelas: `KL_SCL_${timestamp}`,
+        namaKelas: 'Kelas A Skala',
+        mataKuliahId: mk.id,
+        periodeId: activePeriodeId,
+        dosenId: dosenRow.id,
+        kapasitas: 40,
+      })
+      .returning();
+
+    const [komp] = await db
+      .insert(komponenNilai)
+      .values({
+        kelasKuliahId: kelas.id,
+        nama: 'Kuis Skala CBT',
+        bobot: 20,
+      })
+      .returning();
+
+    const nimMhs = `260199_${timestamp}`;
+    const [mhs] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: nimMhs,
+        nama: 'Mahasiswa Uji Skala',
+        programStudiId: prodi.id,
+        jenisKelamin: 'L',
+        status: 'aktif',
+        email: `scale_${timestamp}@politekniksorowako.ac.id`,
+      })
+      .returning();
+
+    const [krsRow] = await db
+      .insert(krs)
+      .values({
+        mahasiswaId: mhs.id,
+        kelasKuliahId: kelas.id,
+        periodeId: activePeriodeId,
+        status: 'DISETUJUI',
+      })
+      .returning();
+
+    // 2. Setup Exam CBT dengan Passing Grade 60.00 dan Total Bobot Soal = 20.00
+    // Butir 1 (bobot 10), Butir 2 (bobot 10) -> total bobot maksimal = 20 poin
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_SCALE_${timestamp}`,
+        judul: 'Bank Soal Skala CBT',
+        ownerUserId: user.id,
+      })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal Skala 1',
+        bobotDefault: '10.00',
+      })
+      .returning();
+
+    const [q2] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal Skala 2',
+        bobotDefault: '10.00',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_SCALE_${timestamp}`,
+        judul: 'Ujian Skala Nilai CBT',
+        ownerUserId: user.id,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '60.00', // Passing grade selalu pada skala 0-100
+        contextType: 'AKADEMIK',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values([
+      { examId: exam.id, questionId: q1.id, urutan: 1, bobot: '10.00' },
+      { examId: exam.id, questionId: q2.id, urutan: 2, bobot: '10.00' },
+    ]);
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Skala CBT ${timestamp}`,
+        ruangan: 'Lab Online',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'SCALE1',
+        kelasKuliahId: kelas.id,
+        komponenNilaiId: komp.id,
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: nimMhs,
+        namaLengkap: 'Mahasiswa Uji Skala',
+        participantType: 'MAHASISWA',
+        email: mhs.email,
+      })
+      .returning();
+
+    // Peserta memperoleh skor total 14.00 dari total bobot 20.00.
+    // Jika tidak diskalakan: 14.00 < 60.00 (TIDAK LULUS, keliru).
+    // Setelah diskalakan: (14.00 / 20.00) * 100 = 70.00 >= 60.00 (LULUS).
+    await cbtDb.insert(cbtAttempts).values({
+      scheduleId: schedule.id,
+      participantId: participant.id,
+      status: 'GRADED',
+      activeSessionToken: `SESS_SCALE_${timestamp}`,
+      objectiveScore: '14.00',
+      essayScore: '0.00',
+      finalScore: '14.00',
+      isPassed: true,
+      questionOrderJson: [q1.id, q2.id],
+      startedAt: now,
+      expiresAt: new Date(now.getTime() + 3600000),
+      submittedAt: now,
+    });
+
+    // 3. Verifikasi Overview Penilaian (getScheduleGradingOverview)
+    const overview = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(overview.schedule.maxScore).toBe(20);
+    expect(overview.schedule.passingGrade).toBe(60);
+
+    const mhsResult = overview.results.find((r) => r.nomorPeserta === nimMhs);
+    expect(mhsResult).toBeDefined();
+    expect(mhsResult?.rawScore).toBe(14);
+    expect(mhsResult?.maxScore).toBe(20);
+    expect(mhsResult?.scaledScore).toBe(70);
+    expect(mhsResult?.isPassed).toBe(true);
+
+    expect(overview.statistics.averageScore).toBe(70);
+    expect(overview.statistics.passRate).toBe(100);
+    expect(overview.statistics.highestScore).toBe(70);
+    expect(overview.statistics.lowestScore).toBe(70);
+
+    // 4. Verifikasi Unduh CSV menyertakan kolom Total Skor, Bobot Maks, dan Nilai Skala (0-100)
+    const csvContent = await CbtSyncService.exportScoresCsv(schedule.id, 'summary');
+    expect(csvContent).toContain('Total Skor');
+    expect(csvContent).toContain('Bobot Maksimal');
+    expect(csvContent).toContain('Nilai Skala (0-100)');
+    expect(csvContent).toContain('14.00'); // Total skor mentah
+    expect(csvContent).toContain('70.00'); // Nilai skala 0-100
+    expect(csvContent).toContain('LULUS');
+
+    // 5. Uji Sinkronisasi ke SIMAK dengan targetScale '0-10' (skala 0.00 - 10.00)
+    const syncResScale10 = await CbtSyncService.syncScoresToCore({
+      scheduleId: schedule.id,
+      currentUserId: user.id,
+      targetType: 'AKADEMIK',
+      komponenNilaiId: komp.id,
+      targetScale: '0-10',
+    });
+    expect(syncResScale10.syncedCount).toBe(1);
+
+    const [nilaiSaved10] = await db
+      .select()
+      .from(nilaiKomponenMahasiswa)
+      .where(eq(nilaiKomponenMahasiswa.krsId, krsRow.id));
+    // 70.00 diskalakan ke rentang 0-10 menjadi 7.00
+    expect(nilaiSaved10).toBeDefined();
+    expect(nilaiSaved10.nilai).toBe('7.00');
+
+    // 6. Uji Sinkronisasi ke SIMAK dengan targetScale '0-100' (skala 0.00 - 100.00)
+    const syncResScale100 = await CbtSyncService.syncScoresToCore({
+      scheduleId: schedule.id,
+      currentUserId: user.id,
+      targetType: 'AKADEMIK',
+      komponenNilaiId: komp.id,
+      targetScale: '0-100',
+    });
+    expect(syncResScale100.syncedCount).toBe(1);
+
+    const [nilaiSaved100] = await db
+      .select()
+      .from(nilaiKomponenMahasiswa)
+      .where(eq(nilaiKomponenMahasiswa.krsId, krsRow.id));
+    expect(nilaiSaved100.nilai).toBe('70.00');
+
+    // Cleanup
+    await CbtProctorService.deleteSchedule(schedule.id, user);
+    await CbtProctorService.deleteExam(exam.id, user);
+  });
 });

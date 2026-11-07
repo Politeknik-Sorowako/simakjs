@@ -497,7 +497,7 @@ export class YudisiumService {
     }));
   }
 
-  private static buildSubDefsMap(
+  static buildSubDefsMap(
     rows: Array<{ id: number; komponenNilaiId: number; bobot: number }>,
   ): Map<number, SubKomponenDef[]> {
     const map = new Map<number, SubKomponenDef[]>();
@@ -513,7 +513,7 @@ export class YudisiumService {
    * Menghitung ulang nilai akhir (L0) sekumpulan KRS dari nilai L1/L2 yang ada.
    * Tidak pernah menghapus/menulis nilai level bawah; hanya meng-update `krs` bila bobot lengkap.
    */
-  private static async recalcFinalGrades(
+  static async recalcFinalGrades(
     tx: DbTx,
     krsIds: number[],
     componentDefs: KomponenDef[],

@@ -79,6 +79,9 @@ interface CbtFinishResult {
   submittedAt: string;
   objectiveScore: number;
   finalScore: number;
+  rawScore?: number;
+  maxScore?: number;
+  scaledScore?: number;
   passingGrade?: number;
   isPassed: boolean;
   resultVisibility: string;
@@ -984,7 +987,17 @@ export default function CbtPortalExam() {
                 <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">
                   Nilai Akhir Sementara:
                 </p>
-                <p class="text-title-1 font-bold text-action">{finishResult()?.finalScore}</p>
+                <div class="flex items-baseline justify-center gap-1.5">
+                  <p class="text-title-1 font-bold text-action">
+                    {finishResult()?.scaledScore ?? finishResult()?.finalScore}
+                  </p>
+                  <span class="text-xs text-secondary-500 font-medium">(Skala 0 - 100)</span>
+                </div>
+                <Show when={finishResult()?.maxScore}>
+                  <p class="text-xs text-secondary-500 font-mono">
+                    Total Skor: {finishResult()?.finalScore?.toFixed(2)} / {finishResult()?.maxScore} Poin
+                  </p>
+                </Show>
                 <span
                   class={`inline-block px-3 py-1 rounded-full text-caption font-semibold ${
                     finishResult()?.isPassed
@@ -997,7 +1010,7 @@ export default function CbtPortalExam() {
                 <p class="text-[11px] text-secondary-400">
                   Ambang Batas (Passing Grade):{' '}
                   <span class="font-semibold text-secondary-700 dark:text-secondary-300">
-                    {finishResult()?.passingGrade ?? 60} Poin
+                    {finishResult()?.passingGrade ?? 60} Poin (Skala 0 - 100)
                   </span>
                 </p>
               </div>
