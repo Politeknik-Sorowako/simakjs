@@ -170,6 +170,7 @@ export const cbtQuestions = pgTable(
     multipleChoiceScoring: cbtMcScoringEnum('multiple_choice_scoring').default('ALL_OR_NOTHING').notNull(),
     kunciIsianSingkat: jsonb('kunci_isian_singkat'),
     pedomanPenskoranMarkdown: text('pedoman_penskoran_markdown'),
+    scoringMode: text('scoring_mode').default('NORMAL').notNull(),
     isActive: boolean('is_active').default(true).notNull(),
     createdBy: integer('created_by'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -280,6 +281,7 @@ export const cbtExamQuestions = pgTable(
       .references(() => cbtQuestions.id, { onDelete: 'cascade' }),
     urutan: integer('urutan').default(1).notNull(),
     bobot: numeric('bobot', { precision: 5, scale: 2 }).default('1.00').notNull(),
+    scoringMode: text('scoring_mode').default('NORMAL').notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => ({

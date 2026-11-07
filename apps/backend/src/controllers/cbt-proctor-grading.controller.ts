@@ -623,6 +623,27 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Menduplikasi paket soal CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async duplicateExam({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      const result = await CbtProctorService.duplicateExam(examId, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menduplikasi paket soal.' };
+    }
+  }
+
+  /**
    * Memperbarui paket soal CBT
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
@@ -769,6 +790,7 @@ export class CbtProctorGradingController {
           pertanyaanMarkdown,
           pedomanPenskoranMarkdown,
           kunciIsianSingkat,
+          scoringMode: body.scoringMode || undefined,
           opsi,
           topicId,
           passageId,

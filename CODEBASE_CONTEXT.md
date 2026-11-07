@@ -365,6 +365,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Generator sesi ujian susulan/remedial otomatis dari sesi induk berdasarkan kriteria pengerjaan/kelulusan peserta.
   - Pemeliharaan ID opsi jawaban in-place saat revisi soal serta layanan hitung ulang nilai (*re-grading*) otomatis.
   - Ekspor hasil ujian dalam format CSV UTF-8 BOM untuk Rekapitulasi Ringkas maupun Matriks Rincian Butir Soal Lengkap.
+  - Pengelompokan baris sesi menjadi menu dropdown terpadu `⚙️ Opsi Sesi ▾`.
+  - Dukungan duplikasi paket soal (`POST /cbt/exams/:examId/duplicate`), rincian komposisi butir soal (PG, Esai, Isian, Bobot Poin), dan penguncian tambah/impor butir jika paket soal telah terpakai di sesi ujian (`isUsed = true`).
+  - Mekanisme koreksi kunci dan status penskoran bonus: `NORMAL`, `ALL_CORRECT` (bonus penuh), dan `VOID` (diabaikan dengan mengecualikan bobot soal dari pembagi `maxScore`).
+  - Skoring otomatis soal isian singkat (`SHORT_ANSWER`) dengan kemiripan string (*Levenshtein distance similarity*) mengabaikan spasi dan huruf kapital, multi alternatif kunci, serta panel koreksi manual terkelompok per mahasiswa dengan filtering pencarian dan paginasi rekapitulasi nilai.
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.

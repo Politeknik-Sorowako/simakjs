@@ -73,6 +73,11 @@ interface CbtExamItem {
   totalQuestions?: number;
   totalSoal?: number;
   totalBobot?: number;
+  totalPg?: number;
+  totalEssay?: number;
+  totalShortAnswer?: number;
+  totalSesi?: number;
+  isUsed?: boolean;
 }
 
 interface CbtQuestionItem {
@@ -83,6 +88,8 @@ interface CbtQuestionItem {
   kunciJawaban: string | null;
   opsi: Array<{ label: string; text: string }>;
   rubrikPenskoran: string | null;
+  scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
+  kunciIsianSingkat?: string[] | string | null;
   nomorUrut?: number;
   topicId?: number | null;
   topicNama?: string | null;
@@ -254,6 +261,10 @@ export default function CbtManagement() {
   const [newPassageKonten, setNewPassageKonten] = createSignal('');
   const [isSavingPassage, setIsSavingPassage] = createSignal(false);
 
+  // State Action Dropdown per Sesi & Duplikasi Paket
+  const [openSessionDropdownId, setOpenSessionDropdownId] = createSignal<number | null>(null);
+  const [isDuplicatingExamId, setIsDuplicatingExamId] = createSignal<number | null>(null);
+
   const [showUpsertQuestionModal, setShowUpsertQuestionModal] = createSignal(false);
   const [editingQuestionId, setEditingQuestionId] = createSignal<number | null>(null);
   const [qTipe, setQTipe] = createSignal<'PILIHAN_GANDA' | 'ESAI' | 'ISIAN_SINGKAT'>('PILIHAN_GANDA');
@@ -261,6 +272,8 @@ export default function CbtManagement() {
   const [qBobot, setQBobot] = createSignal<number>(2.5);
   const [qKunci, setQKunci] = createSignal('A');
   const [qRubrik, setQRubrik] = createSignal('');
+  const [qScoringMode, setQScoringMode] = createSignal<'NORMAL' | 'ALL_CORRECT' | 'VOID'>('NORMAL');
+  const [qKunciIsianSingkat, setQKunciIsianSingkat] = createSignal('');
   const [qOpsi, setQOpsi] = createSignal([
     { label: 'A', text: '' },
     { label: 'B', text: '' },
@@ -1011,6 +1024,8 @@ export default function CbtManagement() {
     setQBobot(2.5);
     setQKunci('A');
     setQRubrik('');
+    setQScoringMode('NORMAL');
+    setQKunciIsianSingkat('');
     setQTopicId(null);
     setQPassageId(null);
     setQEditorTab('edit');
@@ -1037,6 +1052,18 @@ export default function CbtManagement() {
     setQBobot(q.bobot);
     setQKunci(q.kunciJawaban || 'A');
     setQRubrik(q.rubrikPenskoran || '');
+    setQScoringMode(q.scoringMode || 'NORMAL');
+
+    let isianText = '';
+    if (Array.isArray(q.kunciIsianSingkat)) {
+      isianText = q.kunciIsianSingkat.join('\n');
+    } else if (typeof q.kunciIsianSingkat === 'string') {
+      isianText = q.kunciIsianSingkat;
+    } else {
+      isianText = q.kunciJawaban || '';
+    }
+    setQKunciIsianSingkat(isianText);
+
     setQTopicId(q.topicId ?? null);
     setQPassageId(q.passageId ?? null);
     setQEditorTab('edit');
@@ -1178,17 +1205,27 @@ export default function CbtManagement() {
     setIsSavingQuestion(true);
     try {
       const token = localStorage.getItem('token');
+      const shortAnswerKeys =
+        qTipe() === 'ISIAN_SINGKAT'
+          ? qKunciIsianSingkat()
+              .split(/[\n,;]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined;
+
       const payload: Record<string, unknown> = {
         tipeSoal: qTipe(),
         pertanyaan: qPertanyaan().trim(),
         pertanyaanMarkdown: qPertanyaan().trim(),
         bobot: Number(qBobot()) || 1,
+        scoringMode: qScoringMode(),
         rubrikPenskoran: qRubrik().trim() || undefined,
         pedomanPenskoranMarkdown: qRubrik().trim() || undefined,
         topicId: qTopicId() || null,
         passageId: qPassageId() || null,
-        kunciJawaban: qTipe() === 'ESAI' ? undefined : qKunci().trim(),
-        kunciIsianSingkat: qTipe() === 'ISIAN_SINGKAT' ? [qKunci().trim()] : undefined,
+        kunciJawaban:
+          qTipe() === 'ESAI' ? undefined : qTipe() === 'ISIAN_SINGKAT' ? shortAnswerKeys?.[0] || '' : qKunci().trim(),
+        kunciIsianSingkat: shortAnswerKeys,
         opsi:
           qTipe() === 'PILIHAN_GANDA'
             ? qOpsi()
@@ -1228,6 +1265,36 @@ export default function CbtManagement() {
       alert(err instanceof Error ? err.message : 'Gagal menyimpan butir soal.');
     } finally {
       setIsSavingQuestion(false);
+    }
+  };
+
+  const handleDuplicateExam = async (exam: CbtExamItem) => {
+    if (
+      !confirm(
+        `Duplikasi paket soal "${exam.judul}"?\n\nPaket baru akan dibuat berisi butir-butir soal yang sama dan belum terikat ke sesi ujian manapun.`,
+      )
+    ) {
+      return;
+    }
+    setIsDuplicatingExamId(exam.id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/duplicate`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal menduplikasi paket soal.');
+      alert(json.message || 'Paket soal berhasil diduplikasi.');
+      refetchExams();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menduplikasi paket soal.');
+    } finally {
+      setIsDuplicatingExamId(null);
     }
   };
 
@@ -1644,17 +1711,25 @@ export default function CbtManagement() {
                               </button>
                             </div>
 
-                            {/* Tombol Masuk Pengawas untuk yang ditugaskan */}
+                            {/* Tombol Utama (Quick Action) */}
                             <A
                               href={`/cbt/proctor/${item.id}`}
-                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
+                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                              title="Buka Ruang Pengawas & Pemantauan Real-time"
                             >
                               📡 Pengawas
                             </A>
 
-                            {/* Tombol Khusus Pemilik Sesi / Admin */}
+                            <A
+                              href={`/cbt/grading/${item.id}`}
+                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                              title="Buka Rekapitulasi Nilai & Penilaian KHS"
+                            >
+                              📝 Nilai & KHS
+                            </A>
+
+                            {/* Tombol Aksi Cepat Buka / Selesaikan Sesi */}
                             <Show when={item.accessRole !== 'PROCTOR'}>
-                              {/* Tombol Aksi Cepat Buka / Selesaikan Sesi */}
                               <Show when={item.statusSesi === 'TERJADWAL'}>
                                 <button
                                   type="button"
@@ -1680,66 +1755,93 @@ export default function CbtManagement() {
                                 </button>
                               </Show>
 
-                              <button
-                                type="button"
-                                onClick={() => handleOpenProctorModal(item)}
-                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200/80 text-caption font-semibold transition active:scale-95"
-                                title="Atur Pengawas Ruang & Passcode Akses"
-                              >
-                                👮 Pengawas ({(item.proctors || []).length})
-                              </button>
+                              {/* Dropdown Menu Button: Opsi Sesi */}
+                              <div class="relative">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenSessionDropdownId(openSessionDropdownId() === item.id ? null : item.id)
+                                  }
+                                  class={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
+                                    openSessionDropdownId() === item.id
+                                      ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
+                                      : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
+                                  }`}
+                                  title="Opsi Pengelolaan Sesi Ujian"
+                                >
+                                  <span>⚙️ Opsi Sesi</span>
+                                  <span class="text-[10px] opacity-70">▼</span>
+                                </button>
 
-                              <button
-                                type="button"
-                                onClick={() => handleOpenFollowUpModal(item)}
-                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/80 text-caption font-semibold transition active:scale-95"
-                                title="Buat Sesi Ujian Susulan / Remedial"
-                              >
-                                🔄 Susulan
-                              </button>
+                                <Show when={openSessionDropdownId() === item.id}>
+                                  <div
+                                    class="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 shadow-xl py-1.5 z-30 animate-fade-in text-caption divide-y divide-secondary-100 dark:divide-secondary-800"
+                                    onClick={() => setOpenSessionDropdownId(null)}
+                                  >
+                                    <div class="py-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenProctorModal(item)}
+                                        class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center justify-between font-medium"
+                                      >
+                                        <span class="flex items-center gap-2">
+                                          <span>👮</span>
+                                          <span>Kelola Pengawas</span>
+                                        </span>
+                                        <span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 font-bold">
+                                          {(item.proctors || []).length}
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenFollowUpModal(item)}
+                                        class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                      >
+                                        <span>🔄</span>
+                                        <span>Buat Sesi Susulan</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenEditScheduleModal(item, 'general')}
+                                        class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                      >
+                                        <span>✏️</span>
+                                        <span>Edit Pengaturan Sesi</span>
+                                      </button>
+                                    </div>
 
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditScheduleModal(item, 'general')}
-                                class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
-                                title="Edit Data & Pengaturan Sesi Ujian"
-                              >
-                                ✏️ Edit
-                              </button>
+                                    <div class="py-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadScheduleCsv(item.id, 'summary')}
+                                        class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                      >
+                                        <span>📥</span>
+                                        <span>Unduh Rekap Ringkas (CSV)</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadScheduleCsv(item.id, 'detailed')}
+                                        class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                      >
+                                        <span>📊</span>
+                                        <span>Unduh Matriks Soal (CSV)</span>
+                                      </button>
+                                    </div>
 
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadScheduleCsv(item.id, 'summary')}
-                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-caption font-semibold transition active:scale-95"
-                                title="Unduh Rekap Nilai Peserta Ringkas (CSV)"
-                              >
-                                📥 CSV
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadScheduleCsv(item.id, 'detailed')}
-                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80 text-caption font-semibold transition active:scale-95"
-                                title="Unduh Matriks Jawaban Butir Soal Lengkap (CSV)"
-                              >
-                                📊 Detail
-                              </button>
-
-                              <A
-                                href={`/cbt/grading/${item.id}`}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
-                              >
-                                📝 KHS
-                              </A>
-
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
-                                class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95"
-                                title="Hapus Sesi Ujian"
-                              >
-                                🗑️
-                              </button>
+                                    <div class="py-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
+                                        class="w-full text-left px-3.5 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center gap-2 font-semibold"
+                                      >
+                                        <span>🗑️</span>
+                                        <span>Hapus Sesi Ujian</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </Show>
+                              </div>
                             </Show>
                           </div>
                         </div>
@@ -1807,6 +1909,11 @@ export default function CbtManagement() {
                             <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-action/10 text-action">
                               {exam.kategori || exam.contextType || 'AKADEMIK'}
                             </span>
+                            <Show when={exam.isUsed}>
+                              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                                🔒 Terpakai di Sesi
+                              </span>
+                            </Show>
                             <Show when={exam.ownerNamaSnapshot}>
                               <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300">
                                 👤 {exam.ownerNamaSnapshot}
@@ -1823,7 +1930,8 @@ export default function CbtManagement() {
                             <span class="font-bold text-secondary-900 dark:text-secondary-100">
                               {exam.totalQuestions ?? exam.totalSoal ?? 0} Soal
                             </span>{' '}
-                            (Bobot: {exam.totalBobot ?? 100} Poin) •{' '}
+                            (PG: {exam.totalPg ?? 0} • Esai: {exam.totalEssay ?? 0} • Isian:{' '}
+                            {exam.totalShortAnswer ?? 0} • Total Skor: {exam.totalBobot ?? 100} Poin) •{' '}
                             <span class="text-secondary-500 font-medium text-[11px]">
                               {exam.shuffleQuestions ? '🔀 Acak Soal' : 'Urutan Tetap'} •{' '}
                               {exam.shuffleOptions ? '🔀 Acak Opsi' : 'Opsi Tetap'}
@@ -1850,11 +1958,26 @@ export default function CbtManagement() {
 
                           <button
                             type="button"
+                            disabled={exam.isUsed}
                             onClick={() => handleOpenImportModalForExam(exam.bankId)}
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
-                            title="Impor butir soal dari Word / Markdown ZIP / CSV"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                            title={
+                              exam.isUsed
+                                ? 'Paket soal sudah digunakan di sesi ujian, impor butir soal baru dikunci.'
+                                : 'Impor butir soal dari Word / Markdown ZIP / CSV'
+                            }
                           >
                             <span>📥</span> Impor File
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isDuplicatingExamId() === exam.id}
+                            onClick={() => handleDuplicateExam(exam)}
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800 text-caption font-semibold transition active:scale-95 disabled:opacity-50"
+                            title="Duplikasi paket soal & seluruh butir soalnya menjadi naskah baru"
+                          >
+                            <span>📋</span> {isDuplicatingExamId() === exam.id ? 'Menduplikasi...' : 'Duplikat'}
                           </button>
 
                           <button
@@ -1867,9 +1990,10 @@ export default function CbtManagement() {
 
                           <button
                             type="button"
+                            disabled={exam.isUsed}
                             onClick={() => handleDeleteExam(exam.id, exam.judul)}
-                            class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95"
-                            title="Hapus Paket Soal"
+                            class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={exam.isUsed ? 'Paket soal terpakai di sesi tidak dapat dihapus' : 'Hapus Paket Soal'}
                           >
                             🗑️
                           </button>
@@ -1908,27 +2032,52 @@ export default function CbtManagement() {
                 </button>
               </div>
 
+              {/* Banner Peringatan Paket Terpakai */}
+              <Show when={selectedExamForQuestions()?.isUsed}>
+                <div class="mt-3 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-center gap-2.5">
+                  <span class="text-base">🔒</span>
+                  <span>
+                    <strong>Paket soal ini sedang/sudah digunakan pada sesi ujian.</strong> Penambahan atau penghapusan
+                    butir soal dikunci demi integritas nilai peserta. Anda tetap dapat mengoreksi kunci jawaban atau
+                    mengubah status penskoran/bonus via tombol ✏️ Edit.
+                  </span>
+                </div>
+              </Show>
+
               {/* Bar Tombol Aksi Tambah Soal & Impor */}
               <div class="flex items-center justify-between gap-2 py-3 shrink-0 border-b border-secondary-100 dark:border-secondary-800">
                 <div class="flex items-center gap-2">
                   <Button
+                    disabled={selectedExamForQuestions()?.isUsed}
                     onClick={handleOpenCreateQuestionModal}
-                    class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-3.5"
+                    class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-3.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={
+                      selectedExamForQuestions()?.isUsed
+                        ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                        : undefined
+                    }
                   >
                     + Tambah Soal Manual
                   </Button>
                   <Button
                     variant="secondary"
+                    disabled={selectedExamForQuestions()?.isUsed}
                     onClick={() => handleOpenImportModalForExam(selectedExamForQuestions()?.bankId)}
-                    class="rounded-full text-xs font-semibold flex items-center gap-1.5"
+                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={
+                      selectedExamForQuestions()?.isUsed
+                        ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                        : undefined
+                    }
                   >
                     <span>📥</span> Impor dari Word / ZIP / CSV
                   </Button>
                 </div>
-                <span class="text-xs text-secondary-400">
+                <span class="text-xs text-secondary-400 font-semibold">
                   Total Bobot:{' '}
                   {Array.isArray(examQuestions())
                     ? examQuestions()
+                        .filter((q) => q.scoringMode !== 'VOID')
                         .reduce((sum, q) => sum + (Number(q.bobot) || 0), 0)
                         .toFixed(1)
                     : '0.0'}{' '}
@@ -1965,6 +2114,19 @@ export default function CbtManagement() {
                                 {q.tipeSoal}
                               </span>
                               <span class="text-xs text-secondary-500 font-semibold">Bobot: {q.bobot} Poin</span>
+
+                              {/* Status Scoring Mode Badge */}
+                              <Show when={q.scoringMode === 'ALL_CORRECT'}>
+                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                  🎁 Semua Benar
+                                </span>
+                              </Show>
+                              <Show when={q.scoringMode === 'VOID'}>
+                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
+                                  🚫 Diabaikan (Max=0)
+                                </span>
+                              </Show>
+
                               <Show when={q.topicNama}>
                                 <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
                                   📂 {q.topicNama}
@@ -1984,15 +2146,20 @@ export default function CbtManagement() {
                                 type="button"
                                 onClick={() => handleOpenEditQuestionModal(q)}
                                 class="p-1 text-secondary-500 hover:text-action text-xs"
-                                title="Edit Soal"
+                                title="Edit & Koreksi Kunci/Bonus Soal"
                               >
                                 ✏️
                               </button>
                               <button
                                 type="button"
+                                disabled={selectedExamForQuestions()?.isUsed}
                                 onClick={() => handleDeleteQuestion(q.id)}
-                                class="p-1 text-red-500 hover:text-red-700 text-xs"
-                                title="Hapus Soal"
+                                class="p-1 text-red-500 hover:text-red-700 text-xs disabled:opacity-30 disabled:cursor-not-allowed"
+                                title={
+                                  selectedExamForQuestions()?.isUsed
+                                    ? 'Tidak dapat menghapus soal karena paket sudah terpakai di sesi ujian'
+                                    : 'Hapus Soal'
+                                }
                               >
                                 🗑️
                               </button>
@@ -2643,6 +2810,77 @@ export default function CbtManagement() {
                   </div>
                 </Show>
 
+                {/* Status Penskoran & Jawaban Bonus */}
+                <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/60 space-y-2">
+                  <label class="block font-semibold text-secondary-800 dark:text-secondary-200 text-xs">
+                    Mekanisme Penskoran & Jawaban Bonus:
+                  </label>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label
+                      class={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
+                        qScoringMode() === 'NORMAL'
+                          ? 'bg-white dark:bg-secondary-800 border-blue-500 ring-2 ring-blue-500/20 shadow-xs'
+                          : 'bg-white/60 dark:bg-secondary-900/40 border-secondary-200 dark:border-secondary-700'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="scoringMode"
+                        value="NORMAL"
+                        checked={qScoringMode() === 'NORMAL'}
+                        onChange={() => setQScoringMode('NORMAL')}
+                        class="mt-0.5 text-action focus:ring-action"
+                      />
+                      <div>
+                        <div class="text-xs font-bold text-secondary-900 dark:text-secondary-100">🟢 Normal</div>
+                        <div class="text-[10px] text-secondary-500">Penilaian standar berdasarkan kunci.</div>
+                      </div>
+                    </label>
+
+                    <label
+                      class={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
+                        qScoringMode() === 'ALL_CORRECT'
+                          ? 'bg-white dark:bg-secondary-800 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xs'
+                          : 'bg-white/60 dark:bg-secondary-900/40 border-secondary-200 dark:border-secondary-700'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="scoringMode"
+                        value="ALL_CORRECT"
+                        checked={qScoringMode() === 'ALL_CORRECT'}
+                        onChange={() => setQScoringMode('ALL_CORRECT')}
+                        class="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <div>
+                        <div class="text-xs font-bold text-emerald-700 dark:text-emerald-400">🎁 Semua Benar</div>
+                        <div class="text-[10px] text-secondary-500">Bonus poin penuh untuk seluruh peserta.</div>
+                      </div>
+                    </label>
+
+                    <label
+                      class={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
+                        qScoringMode() === 'VOID'
+                          ? 'bg-white dark:bg-secondary-800 border-rose-500 ring-2 ring-rose-500/20 shadow-xs'
+                          : 'bg-white/60 dark:bg-secondary-900/40 border-secondary-200 dark:border-secondary-700'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="scoringMode"
+                        value="VOID"
+                        checked={qScoringMode() === 'VOID'}
+                        onChange={() => setQScoringMode('VOID')}
+                        class="mt-0.5 text-rose-600 focus:ring-rose-500"
+                      />
+                      <div>
+                        <div class="text-xs font-bold text-rose-700 dark:text-rose-400">🚫 Diabaikan (Max=0)</div>
+                        <div class="text-[10px] text-secondary-500">Dibatalkan & bobot dikeluarkan dari max skor.</div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
                 {/* Bagian Esai */}
                 <Show when={qTipe() === 'ESAI'}>
                   <div class="space-y-1.5 pt-1 border-t border-secondary-100 dark:border-secondary-800">
@@ -2661,18 +2899,31 @@ export default function CbtManagement() {
 
                 {/* Bagian Isian Singkat */}
                 <Show when={qTipe() === 'ISIAN_SINGKAT'}>
-                  <div class="space-y-1.5 pt-1 border-t border-secondary-100 dark:border-secondary-800">
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                      Kunci Jawaban Singkat (Case-Insensitive):
-                    </label>
-                    <input
-                      type="text"
-                      value={qKunci()}
-                      onInput={(e) => setQKunci(e.currentTarget.value)}
-                      placeholder="Contoh: 100 atau Jakarta"
+                  <div class="space-y-2 pt-1 border-t border-secondary-100 dark:border-secondary-800">
+                    <div class="flex items-center justify-between">
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                        Alternatif Kunci Jawaban Singkat (Abaikan spasi & case-insensitive):
+                      </label>
+                      <span class="text-[10px] text-secondary-400">Pisahkan dengan koma atau baris baru</span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={qKunciIsianSingkat()}
+                      onInput={(e) => setQKunciIsianSingkat(e.currentTarget.value)}
+                      placeholder="Contoh:&#10;100&#10;seratus&#10;100 persen"
                       class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono"
                       required
                     />
+                    <div class="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 text-[11px] text-blue-800 dark:text-blue-300 space-y-1">
+                      <p>
+                        💡 <strong>Skoring Otomatis Kemiripan Teks:</strong> Jawaban mahasiswa akan dinilai otomatis
+                        berdasarkan persentase kemiripan kata terhadap alternatif kunci di atas dengan mengabaikan
+                        seluruh spasi dan perbedaan huruf kapital/kecil.
+                      </p>
+                      <p class="text-blue-600 dark:text-blue-400">
+                        Dosen/Korektor tetap dapat meninjau dan merevisi skor secara manual pada panel Koreksi Manual.
+                      </p>
+                    </div>
                   </div>
                 </Show>
 

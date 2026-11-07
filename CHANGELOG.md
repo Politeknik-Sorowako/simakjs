@@ -9,6 +9,25 @@ Nilai versi dibaca otomatis dari `package.json`.
 ## [Unreleased]
 
 ### Added
+- **Penyempurnaan Pengelolaan Sesi CBT, Koreksi Jawaban, & Bonus Scoring**:
+  - **Dropdown Action Button Sesi Ujian**: Mengelompokkan deretan tombol aksi horizontal menjadi menu dropdown ringkas `⚙️ Opsi Sesi ▾` (Kelola Pengawas, Sesi Susulan, Edit Sesi, Unduh Rekap CSV Ringkas, Unduh Matriks Butir Soal CSV, Hapus Sesi) berdampingan dengan tombol aksi cepat `📡 Pengawas`, `📝 Nilai & KHS`, dan status toggle sesi (`🚀 Buka Sesi` / `🏁 Selesai Sesi`).
+  - **Rincian Komposisi & Proteksi Paket Soal**:
+    - Ringkasan kartu paket soal mencantumkan rincian jumlah butir soal Pilihan Ganda (PG), Esai, Isian Singkat, dan total skor/bobot poin.
+    - Menampilkan status badge `🔒 Terpakai di Sesi` jika paket soal sudah digunakan pada sesi ujian.
+    - Memblokir penambahan atau impor butir soal baru pada paket soal yang sedang/sudah diujikan untuk menjaga integritas pengerjaan peserta.
+    - Fitur **Duplikasi Paket Soal (`POST /cbt/exams/:examId/duplicate`)**: Menggandakan naskah ujian beserta butir-butir soalnya menjadi paket baru yang belum terikat sesi.
+  - **Mekanisme Koreksi Kunci & Status Penskoran Bonus Soal**:
+    - Dukungan status penskoran per butir soal: `NORMAL` (penilaian standar), `ALL_CORRECT` (bonus penuh untuk seluruh peserta), dan `VOID` (diabaikan/dibatalkan, di mana bobot soal otomatis dikeluarkan dari pembagi nilai maksimal ujian `maxScore`).
+    - Fitur hitung ulang nilai (*re-grading*) otomatis dan aman pasca-koreksi kunci jawaban tanpa menimpa nilai yang telah dikoreksi manual oleh dosen.
+  - **Skoring Kemiripan Teks Otomatis untuk Soal Isian Singkat (`SHORT_ANSWER`)**:
+    - Skoring cerdas berbasis *Levenshtein distance similarity* yang mengabaikan spasi (*strip whitespaces*) dan perbedaan huruf besar/kecil (*case-insensitive*).
+    - Dukungan multi alternatif kunci jawaban resmi yang dapat dipisahkan tanda koma atau baris baru.
+  - **Panel Koreksi Manual Terkelompok per Peserta & Filtering**:
+    - Menyajikan lembar jawaban esai dan isian singkat terkelompok per mahasiswa dalam satu kartu terpadu.
+    - Filter pencarian nama/NIM peserta, filter status koreksi (Semua / Belum Dinilai / Sudah Dinilai), dan filter tipe soal (Semua / Esai / Isian Singkat).
+    - Kartu butir isian singkat menampilkan persentase kemiripan teks otomatis, kunci terdekat, alternatif kunci resmi, dan formulir revisi nilai/umpan balik dosen.
+  - **Paginasi Rekapitulasi Nilai Peserta**:
+    - Kontrol halaman dinamis (10, 25, 50, 100 baris per halaman) dengan ringkasan rentang data peserta dan navigasi halaman lengkap pada tab Rekap Nilai Peserta.
 - **Modul Ujian Online CBT (Computer-Based Test) & Proctoring Terpadu**:
   - **Arsitektur & Skema Database Terpisah**:
     - Skema database terisolasi (`apps/backend/src/models/cbt-schema.ts`) dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
