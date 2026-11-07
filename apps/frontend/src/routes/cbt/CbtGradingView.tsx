@@ -288,11 +288,13 @@ export default function CbtGradingView() {
     }
   };
 
+  const [isRegrading, setIsRegrading] = createSignal(false);
+
   // Unduh CSV
-  const handleDownloadCsv = async () => {
+  const handleDownloadCsv = async (mode: 'summary' | 'detailed' = 'summary') => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
         credentials: 'include',
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
@@ -301,13 +303,44 @@ export default function CbtGradingView() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rekap-nilai-cbt-sesi-${scheduleId}.csv`;
+      a.download = `rekap-nilai-cbt-sesi-${scheduleId}-${mode}.csv`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+    }
+  };
+
+  // Hitung Ulang Nilai Objektif (Re-grading)
+  const handleRegrade = async () => {
+    if (
+      !confirm(
+        'Apakah Anda yakin ingin menghitung ulang seluruh skor objektif peserta? Gunakan ini jika terdapat revisi kunci jawaban atau opsi soal.',
+      )
+    )
+      return;
+    setIsRegrading(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/regrade`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menghitung ulang nilai.');
+      alert(resJson.message || 'Perhitungan ulang nilai objektif berhasil!');
+      await fetchOverview();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Terjadi kesalahan saat menghitung ulang.');
+    } finally {
+      setIsRegrading(false);
     }
   };
 
@@ -413,19 +446,41 @@ export default function CbtGradingView() {
             </p>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={handleDownloadCsv}
-              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all"
+              onClick={handleRegrade}
+              disabled={isRegrading()}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 shadow-sm transition-all active:scale-95 disabled:opacity-50"
+              title="Hitung ulang otomatis seluruh skor objektif (misal setelah revisi kunci jawaban)"
+            >
+              <span>🔄</span>
+              <span>{isRegrading() ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai (Re-Grade)'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('summary')}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all active:scale-95"
+              title="Unduh Rekapitulasi Nilai Ringkas CSV"
             >
               <span>📥</span>
-              <span>Unduh CSV</span>
+              <span>Rekap Ringkas (CSV)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('detailed')}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 hover:bg-indigo-100 shadow-sm transition-all active:scale-95"
+              title="Unduh Matriks Rincian Jawaban Per Butir Soal Lengkap CSV"
+            >
+              <span>📊</span>
+              <span>Matriks Butir Soal (CSV)</span>
             </button>
 
             <Button
               onClick={openSyncModal}
-              class="rounded-full text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
+              class="rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
             >
               <span>⚡</span>
               <span>Sinkronkan ke SIMAK</span>

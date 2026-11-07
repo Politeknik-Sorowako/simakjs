@@ -573,4 +573,169 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const delExamRes = await CbtProctorService.deleteExam(examId);
     expect(delExamRes.success).toBe(true);
   });
+
+  it('harus mendukung penugasan pengawas, join via password darurat, sesi susulan, unduh CSV detail, dan re-grading in-place', async () => {
+    const timestamp = Date.now();
+    const ownerUser = { id: 9991, nama: 'Dosen Pemilik', email: 'owner@simak.id', role: 'dosen' };
+    const proctorUser = { id: 9992, nama: 'Dosen Pengawas', email: 'proctor@simak.id', role: 'dosen' };
+    const emergencyUser = { id: 9993, nama: 'Dosen Pengganti', email: 'emergency@simak.id', role: 'dosen' };
+
+    // 1. Owner buat exam & soal
+    const examRes = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EXAM_ADV_${timestamp}`,
+        judul: `Ujian Lanjutan ${timestamp}`,
+        durasiMenit: 60,
+        passingGrade: 70,
+      },
+      ownerUser,
+    );
+    const examId = examRes.data.id;
+
+    // Soal dengan 2 opsi
+    const qRes = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Pusat tata surya adalah?',
+        bobot: 100,
+        opsi: [
+          { label: 'A', teksMarkdown: 'Bumi', isCorrect: false },
+          { label: 'B', teksMarkdown: 'Matahari', isCorrect: true },
+        ],
+      },
+      ownerUser.id,
+      undefined,
+      ownerUser,
+    );
+    expect(qRes.success).toBe(true);
+
+    const qList = await CbtProctorService.getExamQuestions(examId, ownerUser);
+    const qId = qList.questions[0].id;
+    const initialOptAId = qList.questions[0].opsi[0].id;
+    const initialOptBId = qList.questions[0].opsi[1].id;
+
+    // 2. Buat sesi dengan pengawas ditugaskan dan proctorPasscode
+    const now = new Date();
+    const schedRes = await CbtProctorService.createSchedule(
+      {
+        examId,
+        namaSesi: `Sesi Utama ${timestamp}`,
+        waktuMulai: now.toISOString(),
+        waktuSelesai: new Date(now.getTime() + 7200000).toISOString(),
+        proctorUserIds: [proctorUser.id],
+        proctorPasscode: 'DARURAT99',
+      },
+      ownerUser.id,
+      ownerUser,
+    );
+    expect(schedRes.success).toBe(true);
+    const schedId = schedRes.data.id;
+
+    // 3. Verifikasi pengawas yang ditugaskan dapat melihat sesi di getAllSchedules
+    const proctorSchedules = await CbtProctorService.getAllSchedules(proctorUser);
+    const foundSched = proctorSchedules.find((s) => s.id === schedId);
+    expect(foundSched).toBeDefined();
+    expect(foundSched?.accessRole).toBe('PROCTOR');
+
+    // 4. Verifikasi dosen pengganti (emergencyUser) bergabung via joinScheduleAsProctorByPasscode
+    const joinRes = await CbtProctorService.joinScheduleAsProctorByPasscode('DARURAT99', emergencyUser, schedId);
+    expect(joinRes.success).toBe(true);
+    expect(joinRes.scheduleId).toBe(schedId);
+
+    const proctorsList = await CbtProctorService.getScheduleProctors(schedId, ownerUser);
+    expect(proctorsList.some((p) => p.userId === emergencyUser.id)).toBe(true);
+
+    // 5. Tambah peserta & attempt ujian untuk uji unduh CSV & Re-Grade
+    const addPartRes = await CbtProctorService.addParticipant(schedId, {
+      nomorPeserta: `NIM_${timestamp}`,
+      namaLengkap: 'Mahasiswa Uji Re-Grade',
+    });
+    const partId = addPartRes.participant.id;
+
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedId,
+        participantId: partId,
+        status: 'SUBMITTED',
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+        submittedAt: new Date(now.getTime() + 1800000),
+        activeSessionToken: `tok_${timestamp}`,
+        questionOrderJson: [qId],
+        objectiveScore: '0.00',
+        finalScore: '0.00',
+        isPassed: false,
+      })
+      .returning();
+
+    // Peserta memilih opsi A (awalnya salah)
+    await cbtDb.insert(cbtAttemptAnswers).values({
+      attemptId: attempt.id,
+      questionId: qId,
+      selectedOptionIds: [initialOptAId],
+      isCorrect: false,
+      scoreEarned: '0.00',
+    });
+
+    // 6. Uji Unduh Hasil CSV (Summary & Detailed)
+    const csvSummary = await CbtSyncService.exportScoresCsv(schedId, 'summary');
+    expect(csvSummary.startsWith('\uFEFF')).toBe(true);
+    expect(csvSummary.includes('Mahasiswa Uji Re-Grade')).toBe(true);
+
+    const csvDetailed = await CbtSyncService.exportScoresCsv(schedId, 'detailed');
+    expect(csvDetailed.includes('Q1 (SINGLE_CHOICE) - Jawaban')).toBe(true);
+
+    // 7. Uji Preservasi Opsi & Re-Grade:
+    // Dosen mengoreksi kunci jawaban bahwa A juga benar (mis. ralat soal)
+    const editQRes = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Pusat tata surya adalah? [Revisi Kunci]',
+        bobot: 100,
+        opsi: [
+          { label: 'A', teksMarkdown: 'Bumi', isCorrect: true },
+          { label: 'B', teksMarkdown: 'Matahari', isCorrect: true },
+        ],
+      },
+      ownerUser.id,
+      qId,
+      ownerUser,
+    );
+    expect(editQRes.success).toBe(true);
+
+    // Pastikan option ID tetap dipertahankan
+    const qListUpdated = await CbtProctorService.getExamQuestions(examId, ownerUser);
+    expect(qListUpdated.questions[0].opsi[0].id).toBe(initialOptAId);
+    expect(qListUpdated.questions[0].opsi[1].id).toBe(initialOptBId);
+
+    // Pastikan nilai attempt otomatis dihitung ulang (Re-Graded) menjadi 100 dan LULUS
+    const [updatedAttempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    expect(Number.parseFloat(updatedAttempt.finalScore)).toBe(100);
+    expect(updatedAttempt.isPassed).toBe(true);
+
+    // 8. Uji Pembuatan Sesi Susulan
+    const followUpRes = await CbtProctorService.createFollowUpSchedule(
+      schedId,
+      {
+        namaSesi: `Sesi Susulan Uji ${timestamp}`,
+        waktuMulai: now.toISOString(),
+        waktuSelesai: new Date(now.getTime() + 3600000).toISOString(),
+        modePelaksanaan: 'PENUGASAN',
+        participantFilter: 'CUSTOM',
+        customParticipantIds: [partId],
+      },
+      ownerUser,
+    );
+    expect(followUpRes.success).toBe(true);
+    expect(followUpRes.data.namaSesi).toBe(`Sesi Susulan Uji ${timestamp}`);
+    expect(followUpRes.data.proctorSettings?.isAssignmentMode).toBe(true);
+
+    // Cleanup
+    await CbtProctorService.deleteSchedule(followUpRes.data.id, ownerUser);
+    await CbtProctorService.deleteSchedule(schedId, ownerUser);
+    await CbtProctorService.deleteExam(examId, ownerUser);
+  });
 });

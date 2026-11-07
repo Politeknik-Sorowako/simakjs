@@ -4,6 +4,7 @@ import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
+import { Modal } from '../../components/ui/Modal';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, type SafeAny } from '../../utils/api';
@@ -30,6 +31,14 @@ interface CbtScheduleItem {
   resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
   contextType: string;
   totalPeserta: number;
+  accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR';
+  proctorPasscode?: string | null;
+  proctors?: Array<{
+    id: number;
+    userId: number;
+    namaPengawas: string;
+    isKoordinator: boolean;
+  }>;
   proctorSettings?: {
     allowedBrowsers?: string[];
     blockMobile?: boolean;
@@ -39,6 +48,9 @@ interface CbtScheduleItem {
     preventAppSwitch?: boolean;
     preventScreenCapture?: boolean;
     requireCamera?: boolean;
+    isAssignmentMode?: boolean;
+    deadlineOnly?: boolean;
+    proctorPasscode?: string;
   };
 }
 
@@ -130,7 +142,9 @@ export default function CbtManagement() {
     pertemuanKe: string;
   } | null>(null);
   const [scheduleModalTab, setScheduleModalTab] = createSignal<'general' | 'scoring'>('general');
-  const [formModePelaksanaan, setFormModePelaksanaan] = createSignal<'SERENTAK' | 'MANDIRI'>('SERENTAK');
+  const [formModePelaksanaan, setFormModePelaksanaan] = createSignal<'SERENTAK' | 'MANDIRI' | 'PENUGASAN'>('SERENTAK');
+  const [formProctorPasscode, setFormProctorPasscode] = createSignal('');
+  const [formProctorUserIds, setFormProctorUserIds] = createSignal<number[]>([]);
   const [showScheduleModal, setShowScheduleModal] = createSignal(false);
   const [isEditingSchedule, setIsEditingSchedule] = createSignal(false);
   const [editingScheduleId, setEditingScheduleId] = createSignal<number | null>(null);
@@ -159,6 +173,31 @@ export default function CbtManagement() {
   const [formPreventScreenCapture, setFormPreventScreenCapture] = createSignal(true);
   const [formRequireCamera, setFormRequireCamera] = createSignal(false);
   const [isSavingSchedule, setIsSavingSchedule] = createSignal(false);
+
+  // Akses Pengawas, Filter & Sesi Susulan State
+  const [scheduleFilter, setScheduleFilter] = createSignal<'ALL' | 'MINE' | 'PROCTOR'>('ALL');
+  const [showPasscodeModal, setShowPasscodeModal] = createSignal(false);
+  const [passcodeJoinInput, setPasscodeJoinInput] = createSignal('');
+  const [isJoiningPasscode, setIsJoiningPasscode] = createSignal(false);
+
+  // Proctor Management Modal
+  const [proctorModalSchedule, setProctorModalSchedule] = createSignal<CbtScheduleItem | null>(null);
+  const [proctorCandidates, setProctorCandidates] = createSignal<
+    Array<{ id: number; namaLengkap: string; role: string; email?: string }>
+  >([]);
+  const [selectedProctorUserIds, setSelectedProctorUserIds] = createSignal<number[]>([]);
+  const [proctorPasscodeValue, setProctorPasscodeValue] = createSignal('');
+  const [isSavingProctors, setIsSavingProctors] = createSignal(false);
+
+  // Follow-Up Make-Up Schedule Modal
+  const [followUpSchedule, setFollowUpSchedule] = createSignal<CbtScheduleItem | null>(null);
+  const [followUpNamaSesi, setFollowUpNamaSesi] = createSignal('');
+  const [followUpWaktuMulai, setFollowUpWaktuMulai] = createSignal('');
+  const [followUpWaktuSelesai, setFollowUpWaktuSelesai] = createSignal('');
+  const [followUpTargetFilter, setFollowUpTargetFilter] = createSignal<
+    'UNATTEMPTED_ONLY' | 'FAILED_ONLY' | 'ALL_PARTICIPANTS'
+  >('UNATTEMPTED_ONLY');
+  const [isCreatingFollowUp, setIsCreatingFollowUp] = createSignal(false);
 
   const handleToggleFormBrowser = (code: string) => {
     const list = [...formAllowedBrowsers()];
@@ -342,11 +381,11 @@ export default function CbtManagement() {
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
-  // Unduh CSV Skor Sesi
-  const handleDownloadScheduleCsv = async (scheduleId: number) => {
+  // Unduh CSV Skor Sesi (Ringkas atau Matriks Butir Soal)
+  const handleDownloadScheduleCsv = async (scheduleId: number, mode: 'summary' | 'detailed' = 'summary') => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
         credentials: 'include',
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
@@ -355,13 +394,143 @@ export default function CbtManagement() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rekap-nilai-cbt-sesi-${scheduleId}.csv`;
+      a.download = `rekap-nilai-cbt-sesi-${scheduleId}-${mode}.csv`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+    }
+  };
+
+  // 1. Join Ruang Pengawas via Passcode
+  const handleJoinByPasscode = async (e: Event) => {
+    e.preventDefault();
+    if (!passcodeJoinInput().trim()) return;
+    setIsJoiningPasscode(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/join-proctor`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          passcode: passcodeJoinInput().trim().toUpperCase(),
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Passcode tidak valid.');
+      setShowPasscodeModal(false);
+      setPasscodeJoinInput('');
+      window.location.href = `/cbt/proctor/${resJson.data.scheduleId}`;
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.');
+    } finally {
+      setIsJoiningPasscode(false);
+    }
+  };
+
+  // 2. Fetch Proctor Candidates & Buka Modal Kelola Pengawas
+  const handleOpenProctorModal = async (item: CbtScheduleItem) => {
+    setProctorModalSchedule(item);
+    setProctorPasscodeValue(item.proctorPasscode || item.proctorSettings?.proctorPasscode || '');
+    setSelectedProctorUserIds((item.proctors || []).map((p) => p.userId));
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/proctor-candidates`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      const resJson = await res.json();
+      if (res.ok && resJson.data) {
+        setProctorCandidates(resJson.data);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // 3. Simpan Daftar Pengawas Terpilih & Passcode
+  const handleSaveProctors = async () => {
+    const item = proctorModalSchedule();
+    if (!item) return;
+    setIsSavingProctors(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/proctors`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          proctorUserIds: selectedProctorUserIds(),
+          proctorPasscode: proctorPasscodeValue().trim() || undefined,
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan data pengawas.');
+      alert('Daftar pengawas dan passcode sesi berhasil disimpan!');
+      setProctorModalSchedule(null);
+      refetchSchedules();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menyimpan penugasan pengawas.');
+    } finally {
+      setIsSavingProctors(false);
+    }
+  };
+
+  // 4. Buka Modal Sesi Susulan
+  const handleOpenFollowUpModal = (item: CbtScheduleItem) => {
+    setFollowUpSchedule(item);
+    setFollowUpNamaSesi(`${item.namaSesi} (Susulan)`);
+    const now = new Date();
+    setFollowUpWaktuMulai(toLocalDatetime(now.toISOString()));
+    const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
+    setFollowUpWaktuSelesai(toLocalDatetime(tomorrow.toISOString()));
+    setFollowUpTargetFilter('UNATTEMPTED_ONLY');
+  };
+
+  // 5. Buat Sesi Susulan
+  const handleCreateFollowUp = async (e: Event) => {
+    e.preventDefault();
+    const item = followUpSchedule();
+    if (!item) return;
+    if (!followUpNamaSesi().trim() || !followUpWaktuMulai()) {
+      alert('Nama sesi dan waktu mulai susulan wajib diisi.');
+      return;
+    }
+    setIsCreatingFollowUp(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/followup`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          namaSesi: followUpNamaSesi().trim(),
+          waktuMulai: new Date(followUpWaktuMulai()).toISOString(),
+          waktuSelesai: followUpWaktuSelesai() ? new Date(followUpWaktuSelesai()).toISOString() : undefined,
+          targetFilter: followUpTargetFilter(),
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal membuat sesi susulan.');
+      alert(`Sesi susulan berhasil dibuat dengan ${resJson.data.enrolledCount} peserta terpilih!`);
+      setFollowUpSchedule(null);
+      refetchSchedules();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+    } finally {
+      setIsCreatingFollowUp(false);
     }
   };
 
@@ -485,6 +654,8 @@ export default function CbtManagement() {
         resultVisibility: formResultVisibility(),
         tokenRuang: formTokenRuang().trim() || undefined,
         kelasKuliahId: formKelasKuliahId() || undefined,
+        proctorUserIds: formProctorUserIds().length > 0 ? formProctorUserIds() : undefined,
+        proctorPasscode: formProctorPasscode().trim() || undefined,
         proctorSettings: {
           allowedBrowsers: formAllowedBrowsers(),
           blockMobile: formBlockMobile(),
@@ -494,6 +665,9 @@ export default function CbtManagement() {
           preventAppSwitch: formPreventAppSwitch(),
           preventScreenCapture: formPreventScreenCapture(),
           requireCamera: formRequireCamera(),
+          isAssignmentMode: formModePelaksanaan() === 'PENUGASAN',
+          deadlineOnly: formModePelaksanaan() === 'PENUGASAN',
+          proctorPasscode: formProctorPasscode().trim() || undefined,
         },
       };
 
@@ -1266,6 +1440,16 @@ export default function CbtManagement() {
                   🔄 Segarkan
                 </Button>
                 <Button
+                  variant="secondary"
+                  size="sm"
+                  class="rounded-full text-caption font-semibold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
+                  onClick={() => setShowPasscodeModal(true)}
+                  title="Gunakan passcode untuk mengakses portal pengawas sesi ujian"
+                >
+                  <span>🔑</span>
+                  <span>Akses Pengawas</span>
+                </Button>
+                <Button
                   onClick={handleOpenCreateScheduleModal}
                   class="rounded-full text-caption font-semibold bg-action text-white hover:bg-action-focus flex items-center gap-1.5 px-4 shadow-sm"
                 >
@@ -1273,6 +1457,44 @@ export default function CbtManagement() {
                   <span>Buat Sesi Ujian Baru</span>
                 </Button>
               </div>
+            </div>
+
+            {/* Filter Pills: Semua Sesi, Sesi Saya, Ditugaskan Mengawas */}
+            <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800 flex items-center gap-2 flex-wrap bg-secondary-50/50 dark:bg-secondary-800/20">
+              <span class="text-xs font-semibold text-secondary-500 mr-1">Filter:</span>
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('ALL')}
+                class={`px-3 py-1 rounded-full text-xs font-semibold transition ${
+                  scheduleFilter() === 'ALL'
+                    ? 'bg-action text-white shadow-xs'
+                    : 'bg-white dark:bg-secondary-800 text-secondary-600 border border-secondary-200 dark:border-secondary-700'
+                }`}
+              >
+                Semua Sesi ({schedules()?.length || 0})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('MINE')}
+                class={`px-3 py-1 rounded-full text-xs font-semibold transition ${
+                  scheduleFilter() === 'MINE'
+                    ? 'bg-action text-white shadow-xs'
+                    : 'bg-white dark:bg-secondary-800 text-secondary-600 border border-secondary-200 dark:border-secondary-700'
+                }`}
+              >
+                Sesi Milik Saya ({schedules()?.filter((s) => s.accessRole === 'OWNER').length || 0})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduleFilter('PROCTOR')}
+                class={`px-3 py-1 rounded-full text-xs font-semibold transition ${
+                  scheduleFilter() === 'PROCTOR'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-secondary-800 text-secondary-600 border border-secondary-200 dark:border-secondary-700'
+                }`}
+              >
+                👮 Ditugaskan Mengawas ({schedules()?.filter((s) => s.accessRole === 'PROCTOR').length || 0})
+              </button>
             </div>
 
             <Show
@@ -1293,7 +1515,13 @@ export default function CbtManagement() {
                 }
               >
                 <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
-                  <For each={schedules()}>
+                  <For
+                    each={(schedules() || []).filter((s) => {
+                      if (scheduleFilter() === 'MINE') return s.accessRole === 'OWNER';
+                      if (scheduleFilter() === 'PROCTOR') return s.accessRole === 'PROCTOR';
+                      return true;
+                    })}
+                  >
                     {(item) => {
                       const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai);
                       return (
@@ -1315,6 +1543,16 @@ export default function CbtManagement() {
                               <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
                                 {item.contextType}
                               </span>
+                              <Show when={item.proctorSettings?.isAssignmentMode}>
+                                <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-[11px] font-semibold border border-amber-200">
+                                  📋 Penugasan
+                                </span>
+                              </Show>
+                              <Show when={item.accessRole === 'PROCTOR'}>
+                                <span class="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 text-[11px] font-bold border border-purple-200">
+                                  👮 Ditugaskan Mengawas
+                                </span>
+                              </Show>
                               {/* Tanggal & Waktu Pelaksanaan */}
                               <span class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-200 text-[11px] font-semibold border border-secondary-200 dark:border-secondary-700">
                                 <span>📅</span>
@@ -1375,6 +1613,13 @@ export default function CbtManagement() {
                                   {item.examOwnerNamaSnapshot}
                                 </span>
                               </Show>
+                              <Show when={(item.proctors || []).length > 0}>
+                                {' '}
+                                • Pengawas:{' '}
+                                <span class="font-semibold text-purple-700 dark:text-purple-300">
+                                  {item.proctors?.map((p) => p.namaPengawas).join(', ')}
+                                </span>
+                              </Show>
                             </p>
                           </A>
 
@@ -1399,46 +1644,7 @@ export default function CbtManagement() {
                               </button>
                             </div>
 
-                            {/* Tombol Aksi Cepat Buka / Selesaikan Sesi */}
-                            <Show when={item.statusSesi === 'TERJADWAL'}>
-                              <button
-                                type="button"
-                                onClick={() => handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-caption font-bold transition active:scale-95 shadow-xs"
-                                title="Buka akses ujian langsung untuk peserta sekarang juga"
-                              >
-                                <span>🚀 Buka Sesi</span>
-                              </button>
-                            </Show>
-                            <Show when={item.statusSesi === 'BERLANGSUNG'}>
-                              <button
-                                type="button"
-                                onClick={() => handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-caption font-bold transition active:scale-95 shadow-xs"
-                                title="Selesaikan & tutup sesi ujian ini"
-                              >
-                                <span>🏁 Selesai Sesi</span>
-                              </button>
-                            </Show>
-
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditScheduleModal(item, 'general')}
-                              class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
-                              title="Edit Data & Pengaturan Sesi Ujian"
-                            >
-                              ✏️ Edit
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadScheduleCsv(item.id)}
-                              class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-caption font-semibold transition active:scale-95"
-                              title="Unduh Rekap Nilai Peserta (CSV)"
-                            >
-                              📥 CSV
-                            </button>
-
+                            {/* Tombol Masuk Pengawas untuk yang ditugaskan */}
                             <A
                               href={`/cbt/proctor/${item.id}`}
                               class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95"
@@ -1446,21 +1652,95 @@ export default function CbtManagement() {
                               📡 Pengawas
                             </A>
 
-                            <A
-                              href={`/cbt/grading/${item.id}`}
-                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
-                            >
-                              📝 KHS
-                            </A>
+                            {/* Tombol Khusus Pemilik Sesi / Admin */}
+                            <Show when={item.accessRole !== 'PROCTOR'}>
+                              {/* Tombol Aksi Cepat Buka / Selesaikan Sesi */}
+                              <Show when={item.statusSesi === 'TERJADWAL'}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)
+                                  }
+                                  class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-caption font-bold transition active:scale-95 shadow-xs"
+                                  title="Buka akses ujian langsung untuk peserta sekarang juga"
+                                >
+                                  <span>🚀 Buka Sesi</span>
+                                </button>
+                              </Show>
+                              <Show when={item.statusSesi === 'BERLANGSUNG'}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)
+                                  }
+                                  class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-caption font-bold transition active:scale-95 shadow-xs"
+                                  title="Selesaikan & tutup sesi ujian ini"
+                                >
+                                  <span>🏁 Selesai Sesi</span>
+                                </button>
+                              </Show>
 
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
-                              class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95"
-                              title="Hapus Sesi Ujian"
-                            >
-                              🗑️
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenProctorModal(item)}
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200/80 text-caption font-semibold transition active:scale-95"
+                                title="Atur Pengawas Ruang & Passcode Akses"
+                              >
+                                👮 Pengawas ({(item.proctors || []).length})
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleOpenFollowUpModal(item)}
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/80 text-caption font-semibold transition active:scale-95"
+                                title="Buat Sesi Ujian Susulan / Remedial"
+                              >
+                                🔄 Susulan
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditScheduleModal(item, 'general')}
+                                class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 text-caption font-semibold transition active:scale-95"
+                                title="Edit Data & Pengaturan Sesi Ujian"
+                              >
+                                ✏️ Edit
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadScheduleCsv(item.id, 'summary')}
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-caption font-semibold transition active:scale-95"
+                                title="Unduh Rekap Nilai Peserta Ringkas (CSV)"
+                              >
+                                📥 CSV
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadScheduleCsv(item.id, 'detailed')}
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80 text-caption font-semibold transition active:scale-95"
+                                title="Unduh Matriks Jawaban Butir Soal Lengkap (CSV)"
+                              >
+                                📊 Detail
+                              </button>
+
+                              <A
+                                href={`/cbt/grading/${item.id}`}
+                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95"
+                              >
+                                📝 KHS
+                              </A>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
+                                class="inline-flex items-center justify-center p-2 rounded-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition active:scale-95"
+                                title="Hapus Sesi Ujian"
+                              >
+                                🗑️
+                              </button>
+                            </Show>
                           </div>
                         </div>
                       );
@@ -3497,6 +3777,269 @@ export default function CbtManagement() {
             </div>
           </div>
         </Show>
+
+        {/* Modal Akses Darurat Pengawas via Passcode */}
+        <Modal
+          show={showPasscodeModal()}
+          onClose={() => setShowPasscodeModal(false)}
+          title="🔑 Akses Darurat Pengawas Ruang CBT"
+        >
+          <form onSubmit={handleJoinByPasscode} class="space-y-4">
+            <p class="text-caption text-secondary-600 dark:text-secondary-300">
+              Gunakan fitur ini jika Anda ditugaskan mengawas secara mendadak atau menggantikan pengawas lain. Masukkan
+              kode passcode yang diberikan oleh pembuat sesi ujian.
+            </p>
+            <div>
+              <label class="block text-caption font-semibold mb-1">Passcode Akses Pengawas:</label>
+              <input
+                type="text"
+                value={passcodeJoinInput()}
+                onInput={(e) => setPasscodeJoinInput(e.currentTarget.value.toUpperCase())}
+                placeholder="Contoh: A9B2C1"
+                maxLength={10}
+                class="w-full px-4 py-2.5 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 font-mono font-bold uppercase text-body focus:ring-2 focus:ring-purple-500/20"
+                required
+              />
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
+              <Button
+                type="button"
+                variant="secondary"
+                class="rounded-full text-caption"
+                onClick={() => setShowPasscodeModal(false)}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                class="rounded-full text-caption bg-purple-600 hover:bg-purple-700 text-white font-bold"
+                disabled={isJoiningPasscode()}
+              >
+                {isJoiningPasscode() ? 'Memvalidasi...' : 'Masuk ke Ruangan Pengawas'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Modal Kelola Pengawas Ruang & Passcode */}
+        <Modal
+          show={Boolean(proctorModalSchedule())}
+          onClose={() => setProctorModalSchedule(null)}
+          title="👮 Kelola Pengawas Ruang CBT"
+        >
+          <div class="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+            <div class="p-3.5 bg-blue-50 dark:bg-blue-950/30 rounded-2xl border border-blue-200 dark:border-blue-900 text-caption text-blue-900 dark:text-blue-200 space-y-1">
+              <p class="font-bold">Sesi: {proctorModalSchedule()?.namaSesi}</p>
+              <p class="text-xs">
+                Dosen/Admin/PLP yang ditugaskan akan dapat memantau ruang ujian, melihat kamera mahasiswa, dan membuka
+                kunci peserta.
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-caption font-semibold mb-1">Passcode Darurat Pengawas:</label>
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={proctorPasscodeValue()}
+                  onInput={(e) => setProctorPasscodeValue(e.currentTarget.value.toUpperCase())}
+                  placeholder="Passcode 6 Karakter (Opsional)"
+                  maxLength={10}
+                  class="flex-1 px-3.5 py-2 rounded-xl border border-secondary-300 dark:border-secondary-700 font-mono font-bold uppercase text-caption bg-white dark:bg-secondary-800"
+                />
+                <button
+                  type="button"
+                  onClick={() => setProctorPasscodeValue(Math.random().toString(36).substring(2, 8).toUpperCase())}
+                  class="px-3 py-2 rounded-xl bg-secondary-100 hover:bg-secondary-200 text-xs font-semibold"
+                >
+                  Acak
+                </button>
+              </div>
+              <span class="text-[11px] text-secondary-500 mt-1 block">
+                Bagikan passcode ini kepada dosen/pengawas pengganti jika terjadi pergantian mendadak.
+              </span>
+            </div>
+
+            <div>
+              <label class="block text-caption font-semibold mb-2">Pilih Dosen / Pengawas yang Ditugaskan:</label>
+              <div class="space-y-1.5 max-h-48 overflow-y-auto border border-secondary-200 dark:border-secondary-700 rounded-2xl p-2 bg-secondary-50/50 dark:bg-secondary-800/30">
+                <For each={proctorCandidates()}>
+                  {(cand) => {
+                    const isSelected = () => selectedProctorUserIds().includes(cand.id);
+                    const toggle = () => {
+                      if (isSelected()) {
+                        setSelectedProctorUserIds(selectedProctorUserIds().filter((id) => id !== cand.id));
+                      } else {
+                        setSelectedProctorUserIds([...selectedProctorUserIds(), cand.id]);
+                      }
+                    };
+                    return (
+                      <div
+                        onClick={toggle}
+                        class={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer transition ${
+                          isSelected()
+                            ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-300 dark:border-purple-800 text-purple-900 dark:text-purple-200'
+                            : 'bg-white dark:bg-secondary-800 border-secondary-200 dark:border-secondary-700 hover:bg-secondary-100'
+                        }`}
+                      >
+                        <div class="text-caption">
+                          <p class="font-bold">{cand.namaLengkap}</p>
+                          <p class="text-[11px] text-secondary-500">
+                            {cand.role} {cand.email ? `• ${cand.email}` : ''}
+                          </p>
+                        </div>
+                        <input type="checkbox" checked={isSelected()} class="rounded text-purple-600" />
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+              <Button
+                type="button"
+                variant="secondary"
+                class="rounded-full text-caption"
+                onClick={() => setProctorModalSchedule(null)}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                class="rounded-full text-caption bg-purple-600 hover:bg-purple-700 text-white font-bold"
+                disabled={isSavingProctors()}
+                onClick={handleSaveProctors}
+              >
+                {isSavingProctors() ? 'Menyimpan...' : 'Simpan Penugasan Pengawas'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+
+        {/* Modal Buat Sesi Susulan */}
+        <Modal
+          show={Boolean(followUpSchedule())}
+          onClose={() => setFollowUpSchedule(null)}
+          title="🔄 Buat Sesi Susulan CBT"
+        >
+          <form onSubmit={handleCreateFollowUp} class="space-y-4">
+            <div class="p-3.5 bg-amber-50 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900 text-caption text-amber-900 dark:text-amber-200 space-y-1">
+              <p class="font-bold">Sesi Induk: {followUpSchedule()?.namaSesi}</p>
+              <p class="text-xs">
+                Sistem akan otomatis mendaftarkan peserta yang berhak mengikuti susulan sesuai filter yang Anda
+                tentukan.
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-caption font-semibold mb-1">Nama Sesi Susulan:</label>
+              <input
+                type="text"
+                value={followUpNamaSesi()}
+                onInput={(e) => setFollowUpNamaSesi(e.currentTarget.value)}
+                class="w-full px-3.5 py-2 text-caption rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800"
+                required
+              />
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-caption font-semibold mb-1">Waktu Mulai:</label>
+                <input
+                  type="datetime-local"
+                  value={followUpWaktuMulai()}
+                  onInput={(e) => setFollowUpWaktuMulai(e.currentTarget.value)}
+                  class="w-full px-3.5 py-2 text-caption rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800"
+                  required
+                />
+              </div>
+              <div>
+                <label class="block text-caption font-semibold mb-1">Waktu Selesai (Batas Akhir):</label>
+                <input
+                  type="datetime-local"
+                  value={followUpWaktuSelesai()}
+                  onInput={(e) => setFollowUpWaktuSelesai(e.currentTarget.value)}
+                  class="w-full px-3.5 py-2 text-caption rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-caption font-semibold mb-2">Pilih Kriteria Peserta Susulan:</label>
+              <div class="space-y-2">
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="targetFilter"
+                    checked={followUpTargetFilter() === 'UNATTEMPTED_ONLY'}
+                    onChange={() => setFollowUpTargetFilter('UNATTEMPTED_ONLY')}
+                    class="mt-0.5 text-action"
+                  />
+                  <div>
+                    <span class="text-caption font-bold block">Belum Mengerjakan (Absen / Terlewat)</span>
+                    <span class="text-[11px] text-secondary-500">
+                      Hanya peserta yang belum pernah memulai ujian sama sekali pada sesi induk.
+                    </span>
+                  </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="targetFilter"
+                    checked={followUpTargetFilter() === 'FAILED_ONLY'}
+                    onChange={() => setFollowUpTargetFilter('FAILED_ONLY')}
+                    class="mt-0.5 text-action"
+                  />
+                  <div>
+                    <span class="text-caption font-bold block">
+                      Nilai Belum Lulus (Remedial / Di Bawah Passing Grade)
+                    </span>
+                    <span class="text-[11px] text-secondary-500">
+                      Hanya peserta yang sudah mengumpulkan namun nilainya belum mencapai passing grade.
+                    </span>
+                  </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="targetFilter"
+                    checked={followUpTargetFilter() === 'ALL_PARTICIPANTS'}
+                    onChange={() => setFollowUpTargetFilter('ALL_PARTICIPANTS')}
+                    class="mt-0.5 text-action"
+                  />
+                  <div>
+                    <span class="text-caption font-bold block">Seluruh Peserta Sesi Induk</span>
+                    <span class="text-[11px] text-secondary-500">
+                      Salin seluruh peserta sesi induk ke dalam sesi susulan baru ini.
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+              <Button
+                type="button"
+                variant="secondary"
+                class="rounded-full text-caption"
+                onClick={() => setFollowUpSchedule(null)}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                class="rounded-full text-caption bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                disabled={isCreatingFollowUp()}
+              >
+                {isCreatingFollowUp() ? 'Memproses...' : 'Buat Sesi Susulan'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
       </div>
     </MainLayout>
   );

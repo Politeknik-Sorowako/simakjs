@@ -1,5 +1,14 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { cbtAttempts, cbtExams, cbtParticipants, cbtSchedules } from '../models/cbt-schema';
+import {
+  cbtAttemptAnswers,
+  cbtAttempts,
+  cbtExamQuestions,
+  cbtExams,
+  cbtParticipants,
+  cbtQuestionOptions,
+  cbtQuestions,
+  cbtSchedules,
+} from '../models/cbt-schema';
 import {
   applications,
   kelasKuliah,
@@ -541,9 +550,9 @@ export class CbtSyncService {
   }
 
   /**
-   * Menghasilkan file CSV rekapitulasi nilai ujian untuk diunduh
+   * Menghasilkan file CSV rekapitulasi nilai ujian untuk diunduh (dengan UTF-8 BOM untuk Excel)
    */
-  static async exportScoresCsv(scheduleId: number): Promise<string> {
+  static async exportScoresCsv(scheduleId: number, mode: 'summary' | 'detailed' = 'summary'): Promise<string> {
     const [scheduleRow] = await cbtDb
       .select({
         schedule: cbtSchedules,
@@ -570,26 +579,108 @@ export class CbtSyncService {
       .where(eq(cbtParticipants.scheduleId, scheduleId))
       .orderBy(cbtParticipants.nomorPeserta);
 
-    const headers = [
-      'No',
-      'Nomor Peserta',
-      'Nama Lengkap',
-      'Tipe Peserta',
-      'Email',
-      'Status Pengerjaan',
-      'Skor Objektif',
-      'Skor Esai',
-      'Nilai Akhir',
-      'Status Kelulusan',
-      'Waktu Mulai',
-      'Waktu Kumpul',
-    ];
-
     const escapeCsv = (str: string | number | null | undefined) => {
       if (str === null || str === undefined) return '""';
       const clean = String(str).replace(/"/g, '""');
       return `"${clean}"`;
     };
+
+    const formatDateWita = (d: Date | null | undefined) => {
+      if (!d) return '-';
+      return d.toLocaleString('id-ID', { timeZone: 'Asia/Makassar' });
+    };
+
+    // Jika mode detailed, ambil seluruh butir soal ujian
+    let examQuestionsList: Array<{
+      id: number;
+      urutan: number;
+      tipeSoal: string;
+      pertanyaan: string;
+      bobot: string;
+    }> = [];
+    const optionsMap = new Map<number, { label: string; teks: string }>();
+    const answersMap = new Map<string, { answerText: string | null; selectedIds: number[]; score: string }>();
+
+    if (mode === 'detailed') {
+      const qRows = await cbtDb
+        .select({
+          id: cbtQuestions.id,
+          urutan: cbtExamQuestions.urutan,
+          tipeSoal: cbtQuestions.tipeSoal,
+          pertanyaan: cbtQuestions.pertanyaanMarkdown,
+          bobot: cbtExamQuestions.bobot,
+        })
+        .from(cbtExamQuestions)
+        .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+        .where(eq(cbtExamQuestions.examId, exam.id))
+        .orderBy(cbtExamQuestions.urutan);
+
+      examQuestionsList = qRows;
+      const qIds = qRows.map((q) => q.id);
+
+      if (qIds.length > 0) {
+        const opts = await cbtDb
+          .select({
+            id: cbtQuestionOptions.id,
+            label: cbtQuestionOptions.label,
+            teks: cbtQuestionOptions.teksMarkdown,
+          })
+          .from(cbtQuestionOptions)
+          .where(inArray(cbtQuestionOptions.questionId, qIds));
+
+        for (const opt of opts) {
+          optionsMap.set(opt.id, { label: opt.label, teks: opt.teks });
+        }
+      }
+
+      const attemptIds = participants.map((p) => p.attempt?.id).filter((id): id is number => typeof id === 'number');
+      if (attemptIds.length > 0) {
+        const ansRows = await cbtDb
+          .select({
+            attemptId: cbtAttemptAnswers.attemptId,
+            questionId: cbtAttemptAnswers.questionId,
+            answerText: cbtAttemptAnswers.answerText,
+            selectedOptionIds: cbtAttemptAnswers.selectedOptionIds,
+            scoreEarned: cbtAttemptAnswers.scoreEarned,
+          })
+          .from(cbtAttemptAnswers)
+          .where(inArray(cbtAttemptAnswers.attemptId, attemptIds));
+
+        for (const a of ansRows) {
+          answersMap.set(`${a.attemptId}_${a.questionId}`, {
+            answerText: a.answerText,
+            selectedIds: (a.selectedOptionIds as number[]) || [],
+            score: a.scoreEarned,
+          });
+        }
+      }
+    }
+
+    const headers = [
+      'No',
+      'Nomor Peserta / NIM',
+      'Nama Lengkap',
+      'Tipe Peserta',
+      'Email',
+      'Instansi / Prodi',
+      'Status Pengerjaan',
+      'Pelanggaran Integritas',
+      'Skor Objektif',
+      'Skor Esai',
+      'Nilai Akhir',
+      'Passing Grade',
+      'Status Kelulusan',
+      'Waktu Mulai (WITA)',
+      'Waktu Kumpul (WITA)',
+      'Durasi Kerja (Menit)',
+    ];
+
+    if (mode === 'detailed') {
+      examQuestionsList.forEach((q, idx) => {
+        headers.push(`Q${idx + 1} (${q.tipeSoal}) - Jawaban`);
+        headers.push(`Q${idx + 1} - Skor [Max ${q.bobot}]`);
+      });
+    }
 
     const rows: string[] = [headers.join(',')];
 
@@ -597,24 +688,61 @@ export class CbtSyncService {
       const p = row.participant;
       const a = row.attempt;
 
-      rows.push(
-        [
-          idx + 1,
-          escapeCsv(p.nomorPeserta),
-          escapeCsv(p.namaLengkap),
-          escapeCsv(p.participantType),
-          escapeCsv(p.email),
-          escapeCsv(a ? a.status : 'BELUM_MULAI'),
-          escapeCsv(a?.objectiveScore ?? '-'),
-          escapeCsv(a?.essayScore ?? '-'),
-          escapeCsv(a?.finalScore ?? '-'),
-          escapeCsv(a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-'),
-          escapeCsv(a?.startedAt ? a.startedAt.toISOString() : '-'),
-          escapeCsv(a?.submittedAt ? a.submittedAt.toISOString() : '-'),
-        ].join(','),
-      );
+      let durasiMenitStr = '-';
+      if (a?.startedAt && a?.submittedAt) {
+        const diffMs = a.submittedAt.getTime() - a.startedAt.getTime();
+        durasiMenitStr = (Math.max(0, diffMs) / (60 * 1000)).toFixed(1);
+      }
+
+      const baseRow = [
+        idx + 1,
+        escapeCsv(p.nomorPeserta),
+        escapeCsv(p.namaLengkap),
+        escapeCsv(p.participantType),
+        escapeCsv(p.email),
+        escapeCsv(p.instansiAtauProdi || '-'),
+        escapeCsv(a ? a.status : 'BELUM_MULAI'),
+        escapeCsv(a?.cheatViolationCount ?? 0),
+        escapeCsv(a?.objectiveScore ?? '-'),
+        escapeCsv(a?.essayScore ?? '-'),
+        escapeCsv(a?.finalScore ?? '-'),
+        escapeCsv(exam.passingGrade),
+        escapeCsv(a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-'),
+        escapeCsv(formatDateWita(a?.startedAt)),
+        escapeCsv(formatDateWita(a?.submittedAt)),
+        escapeCsv(durasiMenitStr),
+      ];
+
+      if (mode === 'detailed') {
+        examQuestionsList.forEach((q) => {
+          if (!a) {
+            baseRow.push(escapeCsv('-'));
+            baseRow.push(escapeCsv('-'));
+            return;
+          }
+
+          const ans = answersMap.get(`${a.id}_${q.id}`);
+          if (!ans) {
+            baseRow.push(escapeCsv('[Tidak Dijawab]'));
+            baseRow.push(escapeCsv('0.00'));
+            return;
+          }
+
+          let responseText = ans.answerText || '';
+          if (ans.selectedIds.length > 0) {
+            const chosenLabels = ans.selectedIds.map((id) => optionsMap.get(id)?.label || `ID:${id}`);
+            responseText = chosenLabels.join(', ');
+          }
+
+          baseRow.push(escapeCsv(responseText || '-'));
+          baseRow.push(escapeCsv(ans.score));
+        });
+      }
+
+      rows.push(baseRow.join(','));
     });
 
-    return rows.join('\r\n');
+    // Awalan UTF-8 BOM agar rapi langsung dibuka di Excel
+    return `\uFEFF${rows.join('\r\n')}`;
   }
 }

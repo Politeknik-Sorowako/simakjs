@@ -480,10 +480,10 @@ export class CbtProctorGradingController {
   }
 
   /**
-   * Mengunduh file CSV rekapitulasi nilai
+   * Mengunduh file CSV rekapitulasi nilai (Summary atau Detailed)
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
-  static async exportScoresCsv({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+  static async exportScoresCsv({ params, query, set, getCurrentUser }: AuthContext<any>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -492,11 +492,12 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
-      const csvStr = await CbtSyncService.exportScoresCsv(scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user, { requireOwnerOrAdmin: true });
+      const mode = query?.mode === 'detailed' ? 'detailed' : 'summary';
+      const csvStr = await CbtSyncService.exportScoresCsv(scheduleId, mode);
 
       set.headers['Content-Type'] = 'text/csv; charset=utf-8';
-      set.headers['Content-Disposition'] = `attachment; filename="rekap-nilai-cbt-sesi-${scheduleId}.csv"`;
+      set.headers['Content-Disposition'] = `attachment; filename="rekap-nilai-cbt-sesi-${scheduleId}-${mode}.csv"`;
       return csvStr;
     } catch (e: unknown) {
       set.status = 500;
@@ -978,6 +979,159 @@ export class CbtProctorGradingController {
     } catch (e: unknown) {
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Gagal memuat jadwal ujian mahasiswa.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar kandidat pengawas ujian (Dosen, PLP, Instruktur, Admin)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getProctorCandidates({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const data = await CbtProctorService.getProctorCandidates();
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat daftar kandidat pengawas.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar pengawas ruang yang ditugaskan pada sesi
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getScheduleProctors({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const data = await CbtProctorService.getScheduleProctors(scheduleId, user);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat pengawas sesi.' };
+    }
+  }
+
+  /**
+   * Menyinkronkan daftar pengawas ruang pada sesi ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async syncScheduleProctors({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.syncScheduleProctors(
+        scheduleId,
+        body?.proctorUserIds || [],
+        user,
+        body?.proctorPasscode,
+      );
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui pengawas sesi.' };
+    }
+  }
+
+  /**
+   * Bergabung sebagai pengawas ruang menggunakan password akses
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async joinScheduleAsProctor({ body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = body?.scheduleId ? Number(body.scheduleId) : undefined;
+      const result = await CbtProctorService.joinScheduleAsProctorByPasscode(body?.passcode, user, scheduleId);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal bergabung sebagai pengawas.' };
+    }
+  }
+
+  /**
+   * Membuat sesi susulan (make-up session) dari sesi induk
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async createFollowUpSchedule({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.createFollowUpSchedule(scheduleId, body, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuat sesi susulan.' };
+    }
+  }
+
+  /**
+   * Menghitung ulang nilai ujian untuk sebuah jadwal sesi (Re-Grade)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async regradeSchedule({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user, { requireOwnerOrAdmin: true });
+      const result = await CbtGradingService.regradeScheduleAttempts(scheduleId, body);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menghitung ulang nilai sesi.' };
+    }
+  }
+
+  /**
+   * Menghitung ulang seluruh sesi pada paket soal (Re-Grade Paket Exam)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async regradeExam({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      await CbtProctorService.verifyExamAccess(examId, user);
+      const result = await CbtGradingService.regradeExamAttempts(examId, body);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menghitung ulang nilai paket soal.' };
     }
   }
 }

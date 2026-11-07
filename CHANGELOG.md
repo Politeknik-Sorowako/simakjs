@@ -39,6 +39,15 @@ Nilai versi dibaca otomatis dari `package.json`.
     - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
     - Admin dan Super Admin memiliki kontrol global untuk mengelola dan memantau seluruh paket soal dan jadwal ujian dari semua pengampu.
     - Validasi hak akses ketat pada pembuatan sesi, pengeditan butir soal, impor naskah soal, dan aksi pengawas ruang.
+  - **Akses Pengawas Ruang (Proctor), Passcode Darurat, Sesi Susulan & Re-Grading CBT**:
+    - **Akses Pengawas Terpisah & Passcode Darurat**: Pemilik sesi dan Admin dapat menugaskan dosen/instruktur/PLP lain sebagai Pengawas Ruang (`cbt_schedule_proctors`) dengan hak memantau ruangan tanpa wewenang mengubah naskah/jadwal/nilai. Disediakan juga fitur *Passcode Darurat* (`proctorPasscode`) untuk pengambilalihan ruang pengawas secara mendadak tanpa penugasan awal.
+    - **CBT Mode Penugasan Tanpa Pengawasan (`PENUGASAN`)**: Sesi tugas mandiri berbasis batas waktu pengumpulan saja (*deadline-only*) yang bebas dari *lockout*, tanpa wajib token ruangan, dan tidak memicu penalti anti-curang ketat.
+    - **Sesi Ujian Susulan / Remedial Otomatis**: Generator sesi susulan instan dari sesi induk dengan filter kriteria peserta: belum mengerjakan (*unattempted only*), belum mencapai passing grade (*failed/remedial only*), atau seluruh peserta.
+    - **Solusi Perubahan Kunci/Konten Soal & Auto Re-Grading**: Pemeliharaan ID opsi jawaban secara in-place saat update butir soal (mencegah *orphaned answers*) serta layanan hitung ulang otomatis (*re-grading*) untuk seluruh attempt yang telah diserahkan jika kunci jawaban diperbarui.
+    - **Unduh Hasil Ujian & Matriks Butir Soal Lengkap**: Pilihan ekspor CSV berstandar UTF-8 BOM untuk Rekapitulasi Nilai Ringkas (*Summary*) maupun Matriks Rincian Jawaban Per Butir Soal Lengkap (*Detailed Response Matrix*).
+    - **Perbaikan Kamera Pemantauan Mahasiswa & Proteksi PrintScreen/Snipping Tool**:
+      - Pengambilan snapshot webcam peserta diperbarui menggunakan `ImageCapture API` langsung dari `MediaStreamTrack` perangkat keras (*fallback* ke elemen `<video>`), menyelesaikan kendala layar hitam/avatar pada galeri pemantauan pengawas.
+      - Proteksi menyeluruh terhadap tombol *PrintScreen* dan *Snipping Tool* (Win+Shift+S): integrasi *capture-phase keyboard listeners*, pembersihan ganda clipboard (`writeText` + `execCommand('copy')`), *instant full-page blur shield* saat jendela kehilangan fokus (`blur` / `visibilitychange`), serta lapisan *security watermark* dinamis berulang (NIM + Nama Mahasiswa + CBT SIMAK) di seluruh layar ujian.
 - **Keterangan Pelanggaran Panjang & Rich Markdown Editor**:
   - Perluasan batas karakter `keterangan` pelanggaran hingga 50.000 karakter pada `pelanggaran.schema.ts`.
   - Integrasi komponen `RichMarkdownEditor` pada formulir pencatatan/pengeditan pelanggaran (`/pelanggaran`) dengan dukungan pemformatan Markdown dan unggah lampiran bukti hingga 25 MB.
