@@ -23,7 +23,9 @@ export function stripMarkdown(markdown?: string | null): string {
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/\$\$[\s\S]*?\$\$/g, '[Persamaan]')
+    .replace(/\\\[[\s\S]*?\\\]/g, '[Persamaan]')
     .replace(/\$([^\$\n]+)\$/g, '$1')
+    .replace(/\\\(([^\n]+)\\\)/g, '$1')
     .replace(/\n+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -44,7 +46,7 @@ export function renderMarkdown(markdown: string): string {
       return codeKey;
     });
 
-    // 2. Ekstrak display math ($$ ... $$)
+    // 2. Ekstrak display math ($$ ... $$ atau \[ ... \])
     processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
       const key = `%%%KATEX_BLOCK_${idx++}%%%`;
       try {
@@ -54,14 +56,32 @@ export function renderMarkdown(markdown: string): string {
       }
       return key;
     });
+    processed = processed.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => {
+      const key = `%%%KATEX_BLOCK_${idx++}%%%`;
+      try {
+        mathPlaceholders[key] = katex.renderToString(math.trim(), { displayMode: true, throwOnError: false });
+      } catch {
+        mathPlaceholders[key] = `\\[${math}\\]`;
+      }
+      return key;
+    });
 
-    // 3. Ekstrak inline math ($ ... $)
+    // 3. Ekstrak inline math ($ ... $ atau \( ... \))
     processed = processed.replace(/(?<!\\)\$([^\$\n]+?)\$/g, (_, math) => {
       const key = `%%%KATEX_INLINE_${idx++}%%%`;
       try {
         mathPlaceholders[key] = katex.renderToString(math.trim(), { displayMode: false, throwOnError: false });
       } catch {
         mathPlaceholders[key] = `$${math}$`;
+      }
+      return key;
+    });
+    processed = processed.replace(/\\\(([^\n]+?)\\\)/g, (_, math) => {
+      const key = `%%%KATEX_INLINE_${idx++}%%%`;
+      try {
+        mathPlaceholders[key] = katex.renderToString(math.trim(), { displayMode: false, throwOnError: false });
+      } catch {
+        mathPlaceholders[key] = `\\(${math}\\)`;
       }
       return key;
     });

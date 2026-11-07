@@ -467,6 +467,30 @@
   border-top-color: #38383a;
 }
 
+/* KaTeX Math Equations Styling */
+.markdown-viewer .katex,
+.markdown-content .katex {
+  font-size: 1.05em;
+  text-rendering: auto;
+  line-height: 1.2;
+}
+
+.markdown-viewer .katex-display,
+.markdown-content .katex-display {
+  margin: 0.75rem 0;
+  padding: 0.5rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
+.markdown-viewer .katex-display > .katex,
+.markdown-content .katex-display > .katex {
+  font-size: 1.15em;
+  text-align: center;
+  display: inline-block;
+}
+
 @media print {
   html, body, #root, #root > div, main, .min-h-screen, .flex, .flex-col {    display: block !important;
     position: static !important;

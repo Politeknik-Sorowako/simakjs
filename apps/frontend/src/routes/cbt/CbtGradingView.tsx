@@ -2,6 +2,7 @@ import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { API_URL } from '../../utils/api';
 
 interface GradingOverviewData {
@@ -183,6 +184,14 @@ export default function CbtGradingView() {
   const [essayScores, setEssayScores] = createSignal<Record<number, number>>({});
   const [essayFeedbacks, setEssayFeedbacks] = createSignal<Record<number, string>>({});
   const [savingEssayId, setSavingEssayId] = createSignal<number | null>(null);
+
+  // View Mode Koreksi Esai (Preview KaTeX vs Teks Mentah)
+  const [essayViewModes, setEssayViewModes] = createSignal<Record<number, 'preview' | 'raw'>>({});
+
+  const hasEquation = (text?: string | null): boolean => {
+    if (!text) return false;
+    return /(\$\$[\s\S]+?\$\$|(?<!\\)\$[^\$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\))/.test(text);
+  };
 
   const fetchOverview = async () => {
     try {
@@ -1000,12 +1009,18 @@ export default function CbtGradingView() {
                                 <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                                   Pertanyaan Ujian:
                                 </div>
-                                <div class="text-sm text-slate-900 whitespace-pre-wrap leading-relaxed">
-                                  {item.pertanyaanMarkdown}
+                                <div class="text-sm text-slate-900 leading-relaxed">
+                                  <MarkdownViewer content={item.pertanyaanMarkdown} class="text-sm leading-relaxed" />
                                 </div>
                                 <Show when={item.rubrikPenskoran}>
-                                  <div class="pt-2 mt-2 border-t border-slate-200/60 text-xs text-slate-600">
-                                    <span class="font-bold">Pedoman Penskoran:</span> {item.rubrikPenskoran}
+                                  <div class="pt-2 mt-2 border-t border-slate-200/60 text-xs text-slate-600 flex items-start gap-1.5 flex-wrap">
+                                    <span class="font-bold">Pedoman Penskoran:</span>
+                                    <div class="flex-1 min-w-[200px]">
+                                      <MarkdownViewer
+                                        content={item.rubrikPenskoran}
+                                        class="text-xs inline leading-normal"
+                                      />
+                                    </div>
                                   </div>
                                 </Show>
                               </div>
@@ -1046,13 +1061,78 @@ export default function CbtGradingView() {
                               </Show>
 
                               {/* Jawaban Peserta */}
-                              <div class="p-4 rounded-2xl bg-blue-50/30 border border-blue-200/60 space-y-2">
-                                <div class="text-[11px] font-bold text-blue-900 uppercase tracking-wider">
-                                  Jawaban Peserta:
+                              <div class="p-4 rounded-2xl bg-blue-50/30 border border-blue-200/60 space-y-2.5">
+                                <div class="flex items-center justify-between flex-wrap gap-2">
+                                  <div class="text-[11px] font-bold text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
+                                    <span>Jawaban Peserta:</span>
+                                    <Show when={hasEquation(item.answerText)}>
+                                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 flex items-center gap-1">
+                                        <span>∑</span>
+                                        <span>Rumus KaTeX</span>
+                                      </span>
+                                    </Show>
+                                  </div>
+
+                                  {/* Toggle View: Pratinjau Terformat vs Teks Mentah (Raw) */}
+                                  <div class="flex items-center bg-white rounded-full p-0.5 border border-blue-200/80 text-[11px] shadow-2xs">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEssayViewModes({
+                                          ...essayViewModes(),
+                                          [item.answerId]: 'preview',
+                                        })
+                                      }
+                                      class={`px-2.5 py-0.5 rounded-full font-medium transition active:scale-95 ${
+                                        (essayViewModes()[item.answerId] ?? 'preview') === 'preview'
+                                          ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                      title="Tampilkan rumus matematika & format teks ter-render rapi"
+                                    >
+                                      📐 Pratinjau
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEssayViewModes({
+                                          ...essayViewModes(),
+                                          [item.answerId]: 'raw',
+                                        })
+                                      }
+                                      class={`px-2.5 py-0.5 rounded-full font-medium transition active:scale-95 ${
+                                        essayViewModes()[item.answerId] === 'raw'
+                                          ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                      title="Tampilkan teks sintaks mentah apa adanya"
+                                    >
+                                      📝 Teks Mentah
+                                    </button>
+                                  </div>
                                 </div>
-                                <div class="text-sm text-slate-900 whitespace-pre-wrap bg-white p-3.5 rounded-xl border border-blue-100 font-mono leading-relaxed">
-                                  {item.answerText || '(Peserta tidak mengisi jawaban teks)'}
-                                </div>
+
+                                <Show
+                                  when={essayViewModes()[item.answerId] === 'raw'}
+                                  fallback={
+                                    <div class="text-sm text-slate-900 bg-white p-4 rounded-xl border border-blue-100 leading-relaxed min-h-[56px]">
+                                      <Show
+                                        when={item.answerText && item.answerText.trim().length > 0}
+                                        fallback={
+                                          <span class="italic text-slate-400 text-xs">
+                                            (Peserta tidak mengisi jawaban teks)
+                                          </span>
+                                        }
+                                      >
+                                        <MarkdownViewer content={item.answerText} class="text-sm leading-relaxed" />
+                                      </Show>
+                                    </div>
+                                  }
+                                >
+                                  <div class="text-xs text-slate-900 whitespace-pre-wrap bg-white p-4 rounded-xl border border-blue-100 font-mono leading-relaxed min-h-[56px] selection:bg-blue-100">
+                                    {item.answerText || '(Peserta tidak mengisi jawaban teks)'}
+                                  </div>
+                                </Show>
 
                                 <Show when={item.attachmentUrl}>
                                   <div class="pt-1">
