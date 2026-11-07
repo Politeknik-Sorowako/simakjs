@@ -363,10 +363,15 @@ export default function CbtManagement() {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
-      if (!res.ok) throw new Error('Gagal memuat paket soal CBT');
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        console.error('Gagal memuat paket soal CBT:', errJson || res.statusText);
+        throw new Error(errJson?.error || 'Gagal memuat paket soal CBT');
+      }
       const json = await res.json();
       return json.data || [];
-    } catch {
+    } catch (e) {
+      console.error('Error fetching exams:', e);
       return [];
     }
   });

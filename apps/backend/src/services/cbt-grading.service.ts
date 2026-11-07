@@ -418,6 +418,7 @@ export class CbtGradingService {
     let totalObjectiveScore = 0;
     let totalEssayScore = 0;
     let allEssaysGraded = true;
+    let hasObjectiveAnswers = false;
 
     for (const ans of allAnswers) {
       const earned = Number.parseFloat(ans.scoreEarned) || 0;
@@ -428,7 +429,12 @@ export class CbtGradingService {
         }
       } else {
         totalObjectiveScore += earned;
+        hasObjectiveAnswers = true;
       }
+    }
+
+    if (!hasObjectiveAnswers && attempt.objectiveScore) {
+      totalObjectiveScore = Number.parseFloat(attempt.objectiveScore) || 0;
     }
 
     const finalScore = totalObjectiveScore + totalEssayScore;
