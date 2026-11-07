@@ -272,6 +272,7 @@ export default function CbtManagement() {
   const [qBobot, setQBobot] = createSignal<number>(2.5);
   const [qKunci, setQKunci] = createSignal('A');
   const [qRubrik, setQRubrik] = createSignal('');
+  const [qRubrikEditorTab, setQRubrikEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
   const [qScoringMode, setQScoringMode] = createSignal<'NORMAL' | 'ALL_CORRECT' | 'VOID'>('NORMAL');
   const [qKunciIsianSingkat, setQKunciIsianSingkat] = createSignal('');
   const [qOpsi, setQOpsi] = createSignal([
@@ -1034,6 +1035,7 @@ export default function CbtManagement() {
     setQTopicId(null);
     setQPassageId(null);
     setQEditorTab('edit');
+    setQRubrikEditorTab('edit');
     setIsAddingTopic(false);
     setNewTopicName('');
     setIsAddingPassage(false);
@@ -1057,6 +1059,7 @@ export default function CbtManagement() {
     setQBobot(q.bobot);
     setQKunci(q.kunciJawaban || 'A');
     setQRubrik(q.rubrikPenskoran || '');
+    setQRubrikEditorTab('edit');
     setQScoringMode(q.scoringMode || 'NORMAL');
 
     let isianText = '';
@@ -1106,6 +1109,27 @@ export default function CbtManagement() {
       if (qTextareaRef) {
         qTextareaRef.focus();
         qTextareaRef.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
+      }
+    }, 10);
+  };
+
+  let qRubrikTextareaRef: HTMLTextAreaElement | undefined;
+  const insertRubrikFormatting = (prefix: string, suffix = '', placeholder = '') => {
+    if (!qRubrikTextareaRef) {
+      setQRubrik((prev) => `${prev}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = qRubrikTextareaRef.selectionStart;
+    const end = qRubrikTextareaRef.selectionEnd;
+    const text = qRubrik();
+    const selectedText = text.substring(start, end) || placeholder;
+    const replacement = `${prefix}${selectedText}${suffix}`;
+    const newText = text.substring(0, start) + replacement + text.substring(end);
+    setQRubrik(newText);
+    setTimeout(() => {
+      if (qRubrikTextareaRef) {
+        qRubrikTextareaRef.focus();
+        qRubrikTextareaRef.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
       }
     }, 10);
   };
@@ -2206,8 +2230,11 @@ export default function CbtManagement() {
 
                           {/* Rubrik Penskoran Esai */}
                           <Show when={q.tipeSoal === 'ESAI' && q.rubrikPenskoran}>
-                            <div class="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px] border border-amber-200 dark:border-amber-900/50">
-                              <span class="font-bold">Pedoman Penskoran:</span> {q.rubrikPenskoran}
+                            <div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px] border border-amber-200 dark:border-amber-900/50 space-y-1">
+                              <span class="font-bold">Pedoman Penskoran:</span>
+                              <div class="prose prose-xs dark:prose-invert max-w-none text-amber-900 dark:text-amber-200 leading-relaxed">
+                                <MarkdownViewer content={q.rubrikPenskoran!} />
+                              </div>
                             </div>
                           </Show>
                         </div>
@@ -2895,17 +2922,157 @@ export default function CbtManagement() {
 
                 {/* Bagian Esai */}
                 <Show when={qTipe() === 'ESAI'}>
-                  <div class="space-y-1.5 pt-1 border-t border-secondary-100 dark:border-secondary-800">
-                    <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                      Rubrik / Pedoman Penskoran Esai:
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={qRubrik()}
-                      onInput={(e) => setQRubrik(e.currentTarget.value)}
-                      placeholder="Tuliskan kata kunci atau kriteria jawaban benar untuk panduan dosen penilai..."
-                      class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                    />
+                  <div class="space-y-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
+                    <div class="flex items-center justify-between">
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                        Rubrik / Pedoman Penskoran Esai:
+                      </label>
+                      {/* Tab Tulis / Berdampingan / Pratinjau */}
+                      <div class="flex items-center gap-1 bg-secondary-100 dark:bg-secondary-800 p-0.5 rounded-lg text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setQRubrikEditorTab('edit')}
+                          class={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                            qRubrikEditorTab() === 'edit'
+                              ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                              : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                          }`}
+                        >
+                          Tulis
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQRubrikEditorTab('split')}
+                          class={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                            qRubrikEditorTab() === 'split'
+                              ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                              : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                          }`}
+                        >
+                          Berdampingan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQRubrikEditorTab('preview')}
+                          class={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                            qRubrikEditorTab() === 'preview'
+                              ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                              : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                          }`}
+                        >
+                          Pratinjau
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Toolbar Markdown Formatting Rubrik */}
+                    <Show when={qRubrikEditorTab() !== 'preview'}>
+                      <div class="flex items-center gap-1 p-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800/60 flex-wrap text-xs">
+                        <button
+                          type="button"
+                          onClick={() => insertRubrikFormatting('**', '**', 'kriteria tebal')}
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-bold"
+                          title="Tebal (Bold)"
+                        >
+                          B
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertRubrikFormatting('*', '*', 'kriteria miring')}
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 italic font-serif"
+                          title="Miring (Italic)"
+                        >
+                          I
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertRubrikFormatting('### ', '\n', 'Kriteria Penilaian')}
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-bold text-[11px]"
+                          title="Heading 3"
+                        >
+                          H3
+                        </button>
+                        <span class="w-px h-4 bg-secondary-300 dark:bg-secondary-600 mx-1" />
+                        <button
+                          type="button"
+                          onClick={() => insertRubrikFormatting('`', '`', 'kata-kunci')}
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-mono text-[11px]"
+                          title="Kode Inline"
+                        >
+                          &lt;/&gt;
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertRubrikFormatting('$', '$', 'x = \\frac{-b \\pm \\sqrt{D}}{2a}')}
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 font-mono text-[11px] text-action font-bold"
+                          title="Rumus KaTeX ($...$)"
+                        >
+                          fx
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => insertRubrikFormatting('- ', '\n', 'Poin 1: kriteria lengkap')}
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
+                          title="Daftar Poin"
+                        >
+                          ≡
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            insertRubrikFormatting(
+                              '\n| Kriteria | Skor | Keterangan |\n|---|:---:|---|\n| Sangat Lengkap | 2.5 | Menyebutkan seluruh rumus dan penurunan |\n| Cukup | 1.5 | Rumus benar tanpa penurunan |\n| Kurang | 0.5 | Hanya asumsi awal |\n',
+                            )
+                          }
+                          class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 flex items-center gap-1"
+                          title="Sisipkan Tabel Rubrik"
+                        >
+                          <span>▦</span>
+                          <span class="text-[10px] font-medium hidden sm:inline">Tabel Rubrik</span>
+                        </button>
+                      </div>
+                    </Show>
+
+                    {/* Panel Editor Textarea / Split / Preview */}
+                    <div
+                      class={`grid gap-3 ${qRubrikEditorTab() === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}
+                    >
+                      <Show when={qRubrikEditorTab() !== 'preview'}>
+                        <textarea
+                          ref={qRubrikTextareaRef}
+                          rows={qRubrikEditorTab() === 'split' ? 6 : 4}
+                          value={qRubrik()}
+                          onInput={(e) => setQRubrik(e.currentTarget.value)}
+                          placeholder="Tuliskan kata kunci, formula KaTeX, tabel rubrik, atau kriteria penskoran esai..."
+                          class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono leading-relaxed"
+                        />
+                      </Show>
+
+                      <Show when={qRubrikEditorTab() !== 'edit'}>
+                        <div
+                          class={`p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/70 dark:bg-secondary-800/40 overflow-y-auto ${
+                            qRubrikEditorTab() === 'split' ? 'max-h-48' : 'min-h-[100px] max-h-60'
+                          }`}
+                        >
+                          <div class="text-[10px] uppercase tracking-wider font-bold text-secondary-400 mb-1.5 flex items-center justify-between">
+                            <span>Pratinjau Format Pedoman & Rubrik:</span>
+                            <span class="text-[9px] text-action lowercase font-mono">markdown + katex</span>
+                          </div>
+                          <Show
+                            when={qRubrik().trim().length > 0}
+                            fallback={
+                              <div class="text-xs text-secondary-400 italic">
+                                Belum ada pedoman penskoran yang ditulis.
+                              </div>
+                            }
+                          >
+                            <div class="text-xs text-secondary-800 dark:text-secondary-200 prose prose-xs dark:prose-invert max-w-none">
+                              <MarkdownViewer content={qRubrik()} />
+                            </div>
+                          </Show>
+                        </div>
+                      </Show>
+                    </div>
                   </div>
                 </Show>
 
