@@ -9,6 +9,7 @@ import {
 } from '../models/cbt-schema';
 import { CbtTemplateImportService, type ParsedQuestionItem } from '../services/cbt-template-import.service';
 import { cbtDb } from '../utils/cbt-db';
+import { isSuperAdminOrAdmin } from '../utils/role';
 import type { AuthContext } from '../utils/types';
 
 export class CbtTemplateImportController {
@@ -109,6 +110,11 @@ export class CbtTemplateImportController {
       if (!bank) {
         set.status = 404;
         return { error: 'Bank soal tidak ditemukan' };
+      }
+
+      if (!isSuperAdminOrAdmin(user) && bank.ownerUserId !== user.id) {
+        set.status = 403;
+        return { error: 'Akses ditolak: Dosen hanya dapat mengimpor soal ke bank soal miliknya.' };
       }
 
       // Simpan dalam transaksi cbtDb
