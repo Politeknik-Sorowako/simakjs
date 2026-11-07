@@ -1489,8 +1489,8 @@ export default function CbtManagement() {
         {/* TAB 1: DAFTAR SESI UJIAN CBT                             */}
         {/* ======================================================== */}
         <Show when={activeTab() === 'schedules'}>
-          <div class="bg-pearl dark:bg-secondary-900 rounded-3xl border border-secondary-200/80 dark:border-secondary-800 shadow-sm overflow-hidden">
-            <div class="p-5 border-b border-secondary-100 dark:border-secondary-800 flex items-center justify-between flex-wrap gap-3">
+          <div class="bg-pearl dark:bg-secondary-900 rounded-3xl border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
+            <div class="p-5 border-b border-secondary-100 dark:border-secondary-800 flex items-center justify-between flex-wrap gap-3 rounded-t-3xl">
               <div>
                 <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100">
                   Daftar Sesi Ujian CBT
@@ -1567,13 +1567,15 @@ export default function CbtManagement() {
             <Show
               when={!schedules.loading}
               fallback={
-                <div class="p-12 text-center text-secondary-400 text-caption">Memuat jadwal sesi ujian CBT...</div>
+                <div class="p-12 text-center text-secondary-400 text-caption rounded-b-3xl">
+                  Memuat jadwal sesi ujian CBT...
+                </div>
               }
             >
               <Show
                 when={(schedules() || []).length > 0}
                 fallback={
-                  <div class="p-12 text-center text-secondary-400 text-caption space-y-2">
+                  <div class="p-12 text-center text-secondary-400 text-caption space-y-2 rounded-b-3xl">
                     <p>Belum ada sesi jadwal ujian CBT yang dibuat.</p>
                     <Button onClick={handleOpenCreateScheduleModal} class="rounded-full text-xs">
                       + Buat Sesi Pertama Sekarang
@@ -1592,7 +1594,7 @@ export default function CbtManagement() {
                     {(item) => {
                       const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai);
                       return (
-                        <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                        <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 last:rounded-b-3xl">
                           {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
                           <A
                             href={`/cbt/proctor/${item.id}`}
@@ -1774,8 +1776,10 @@ export default function CbtManagement() {
                                 </button>
 
                                 <Show when={openSessionDropdownId() === item.id}>
+                                  {/* Transparent Backdrop to close when clicking outside */}
+                                  <div class="fixed inset-0 z-40" onClick={() => setOpenSessionDropdownId(null)} />
                                   <div
-                                    class="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 shadow-xl py-1.5 z-30 animate-fade-in text-caption divide-y divide-secondary-100 dark:divide-secondary-800"
+                                    class="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 shadow-2xl py-1.5 z-50 animate-fade-in text-caption divide-y divide-secondary-100 dark:divide-secondary-800"
                                     onClick={() => setOpenSessionDropdownId(null)}
                                   >
                                     <div class="py-1">
@@ -1858,8 +1862,8 @@ export default function CbtManagement() {
         {/* TAB 2: DAFTAR PAKET & BANK SOAL                          */}
         {/* ======================================================== */}
         <Show when={activeTab() === 'exams'}>
-          <div class="bg-pearl dark:bg-secondary-900 rounded-3xl border border-secondary-200/80 dark:border-secondary-800 shadow-sm overflow-hidden">
-            <div class="p-5 border-b border-secondary-100 dark:border-secondary-800 flex items-center justify-between flex-wrap gap-3">
+          <div class="bg-pearl dark:bg-secondary-900 rounded-3xl border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
+            <div class="p-5 border-b border-secondary-100 dark:border-secondary-800 flex items-center justify-between flex-wrap gap-3 rounded-t-3xl">
               <div>
                 <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100">
                   Daftar Paket Soal CBT
@@ -1884,12 +1888,14 @@ export default function CbtManagement() {
 
             <Show
               when={!exams.loading}
-              fallback={<div class="p-12 text-center text-secondary-400 text-caption">Memuat paket soal...</div>}
+              fallback={
+                <div class="p-12 text-center text-secondary-400 text-caption rounded-b-3xl">Memuat paket soal...</div>
+              }
             >
               <Show
                 when={(exams() || []).length > 0}
                 fallback={
-                  <div class="p-12 text-center text-secondary-400 text-caption space-y-2">
+                  <div class="p-12 text-center text-secondary-400 text-caption space-y-2 rounded-b-3xl">
                     <p>Belum ada paket soal yang dibuat.</p>
                     <Button onClick={handleOpenCreateExamModal} class="rounded-full text-xs">
                       + Buat Paket Soal Pertama
@@ -1900,7 +1906,7 @@ export default function CbtManagement() {
                 <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
                   <For each={exams()}>
                     {(exam) => (
-                      <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                      <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col md:flex-row md:items-center md:justify-between gap-4 last:rounded-b-3xl">
                         <div class="space-y-1.5 flex-1 min-w-0">
                           <div class="flex items-center gap-2 flex-wrap">
                             <span class="px-2 py-0.5 rounded-md font-mono text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
