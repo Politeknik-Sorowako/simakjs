@@ -1,6 +1,5 @@
 import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { CbtParticipantCardsModal } from '../../components/cbt/CbtParticipantCardsModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { API_URL } from '../../utils/api';
@@ -128,9 +127,6 @@ export default function CbtLiveProctor() {
 
   // Dropdown Komando Pengawas
   const [isActionsDropdownOpen, setIsActionsDropdownOpen] = createSignal(false);
-
-  // Modal Cetak Kartu Peserta
-  const [showCardsModal, setShowCardsModal] = createSignal(false);
 
   // Modal Batasan Proctor & Keamanan
   const [showSecurityModal, setShowSecurityModal] = createSignal(false);
@@ -1364,7 +1360,7 @@ export default function CbtLiveProctor() {
                           type="button"
                           onClick={() => {
                             setIsActionsDropdownOpen(false);
-                            setShowCardsModal(true);
+                            window.open(`/cbt/cards/${scheduleId}`, '_blank');
                           }}
                           class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 dark:hover:text-blue-300 transition"
                         >
@@ -2948,14 +2944,6 @@ export default function CbtLiveProctor() {
             );
           }}
         </Show>
-
-        {/* Modal Cetak Kartu Peserta Ujian & PIN */}
-        <CbtParticipantCardsModal
-          show={showCardsModal()}
-          scheduleId={Number(scheduleId)}
-          onClose={() => setShowCardsModal(false)}
-          onPinsUpdated={fetchRoomData}
-        />
       </div>
     </MainLayout>
   );

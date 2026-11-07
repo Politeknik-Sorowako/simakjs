@@ -1,7 +1,6 @@
 import { A, useSearchParams } from '@solidjs/router';
 import { createMemo, createResource, createSignal, For, Index, onMount, Show } from 'solid-js';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
-import { CbtParticipantCardsModal } from '../../components/cbt/CbtParticipantCardsModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
@@ -201,10 +200,6 @@ export default function CbtManagement() {
   const [showPasscodeModal, setShowPasscodeModal] = createSignal(false);
   const [passcodeJoinInput, setPasscodeJoinInput] = createSignal('');
   const [isJoiningPasscode, setIsJoiningPasscode] = createSignal(false);
-
-  // Kartu Peserta & PIN Modal
-  const [cardsModalScheduleId, setCardsModalScheduleId] = createSignal<number | null>(null);
-  const [showCardsModal, setShowCardsModal] = createSignal(false);
 
   // Proctor Management Modal
   const [proctorModalSchedule, setProctorModalSchedule] = createSignal<CbtScheduleItem | null>(null);
@@ -571,10 +566,9 @@ export default function CbtManagement() {
     }
   };
 
-  // Buka Modal Cetak Kartu Peserta
+  // Buka Halaman Cetak Kartu Peserta
   const handleOpenCardsModal = (scheduleId: number) => {
-    setCardsModalScheduleId(scheduleId);
-    setShowCardsModal(true);
+    window.open(`/cbt/cards/${scheduleId}`, '_blank');
   };
 
   // Generate PIN acak untuk peserta non-SIMAK
@@ -4881,14 +4875,6 @@ export default function CbtManagement() {
             </div>
           </form>
         </Modal>
-
-        {/* Modal Cetak Kartu Peserta Ujian & PIN */}
-        <CbtParticipantCardsModal
-          show={showCardsModal()}
-          scheduleId={cardsModalScheduleId()}
-          onClose={() => setShowCardsModal(false)}
-          onPinsUpdated={() => refetchSchedules()}
-        />
       </div>
     </MainLayout>
   );
