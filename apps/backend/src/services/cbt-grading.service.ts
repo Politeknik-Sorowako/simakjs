@@ -119,15 +119,20 @@ export class CbtGradingService {
       }
     }
 
-    // Hitung bobot maksimal seluruh soal pada paket ujian ini
+    // Hitung bobot maksimal seluruh soal pada paket ujian ini (kecualikan butir VOID)
     const examQuestions = await cbtDb
-      .select({ questionId: cbtExamQuestions.questionId, bobot: cbtExamQuestions.bobot })
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
       .from(cbtExamQuestions)
       .where(eq(cbtExamQuestions.examId, exam.id));
 
     const questionWeightMap = new Map<number, number>();
     let totalExamWeight = 0;
     for (const eqRow of examQuestions) {
+      if (eqRow.scoringMode === 'VOID') continue;
       const w = Number.parseFloat(eqRow.bobot) || 1.0;
       questionWeightMap.set(eqRow.questionId, w);
       totalExamWeight += w;
@@ -189,7 +194,7 @@ export class CbtGradingService {
       if (qOrders.length > 0 && questionWeightMap.size > 0) {
         let sumQ = 0;
         for (const qId of qOrders) {
-          sumQ += questionWeightMap.get(qId) || 1.0;
+          sumQ += questionWeightMap.get(qId) || 0;
         }
         if (sumQ > 0) participantMaxScore = sumQ;
       }
@@ -371,7 +376,15 @@ export class CbtGradingService {
     }
 
     const { answer, question, attempt, exam } = row;
-    const maxBobot = Number.parseFloat(question.bobotDefault) || 10.0;
+
+    // Ambil bobot spesifik paket jika dikustomisasi pada relasi exam_questions
+    const [examQuestion] = await cbtDb
+      .select({ bobot: cbtExamQuestions.bobot })
+      .from(cbtExamQuestions)
+      .where(and(eq(cbtExamQuestions.examId, exam.id), eq(cbtExamQuestions.questionId, question.id)))
+      .limit(1);
+
+    const maxBobot = Number.parseFloat(examQuestion?.bobot || question.bobotDefault) || 10.0;
 
     if (score < 0 || score > maxBobot) {
       throw new Error(`Skor harus berada di rentang 0 sampai ${maxBobot}.`);
@@ -379,7 +392,7 @@ export class CbtGradingService {
 
     const now = new Date();
 
-    // Update nilai butir jawaban esai
+    // Update nilai butir jawaban
     await cbtDb
       .update(cbtAttemptAnswers)
       .set({
@@ -391,7 +404,7 @@ export class CbtGradingService {
       })
       .where(eq(cbtAttemptAnswers.id, attemptAnswerId));
 
-    // Hitung ulang total nilai esai dan final score pada attempt
+    // Hitung ulang total nilai objektif, esai dan final score pada attempt
     const allAnswers = await cbtDb
       .select({
         scoreEarned: cbtAttemptAnswers.scoreEarned,
@@ -402,20 +415,23 @@ export class CbtGradingService {
       .innerJoin(cbtQuestions, eq(cbtAttemptAnswers.questionId, cbtQuestions.id))
       .where(eq(cbtAttemptAnswers.attemptId, attempt.id));
 
+    let totalObjectiveScore = 0;
     let totalEssayScore = 0;
     let allEssaysGraded = true;
 
     for (const ans of allAnswers) {
+      const earned = Number.parseFloat(ans.scoreEarned) || 0;
       if (ans.tipeSoal === 'ESSAY') {
-        totalEssayScore += Number.parseFloat(ans.scoreEarned) || 0;
+        totalEssayScore += earned;
         if (!ans.graderUserId) {
           allEssaysGraded = false;
         }
+      } else {
+        totalObjectiveScore += earned;
       }
     }
 
-    const objectiveScore = Number.parseFloat(attempt.objectiveScore) || 0;
-    const finalScore = objectiveScore + totalEssayScore;
+    const finalScore = totalObjectiveScore + totalEssayScore;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
 
     const examMaxScore = await CbtGradingService.getExamMaxScore(
@@ -430,6 +446,7 @@ export class CbtGradingService {
     await cbtDb
       .update(cbtAttempts)
       .set({
+        objectiveScore: totalObjectiveScore.toFixed(2),
         essayScore: totalEssayScore.toFixed(2),
         finalScore: finalScore.toFixed(2),
         isPassed,

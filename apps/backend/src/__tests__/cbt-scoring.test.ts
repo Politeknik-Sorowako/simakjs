@@ -56,3 +56,4 @@ describe('CBT Scoring Utility - Short Answer Similarity & Whitespace Normalizati
     expect(res.similarity).toBe(0);
   });
 });
+
