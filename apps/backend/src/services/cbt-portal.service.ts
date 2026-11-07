@@ -14,6 +14,7 @@ import {
 } from '../models/cbt-schema';
 import { mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import { db } from '../utils/db';
 
 export interface CbtClientQuestion {
@@ -882,6 +883,17 @@ export class CbtExamPortalService {
     const questionIds = (attempt.questionOrderJson as number[]) || [];
     const questions = await cbtDb.select().from(cbtQuestions).where(inArray(cbtQuestions.id, questionIds));
 
+    // Ambil metadata relasi exam_questions untuk bobot & scoring_mode spesifik paket
+    const examQuestionRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+    const examQMap = new Map(examQuestionRows.map((eqRow) => [eqRow.questionId, eqRow]));
+
     const options = await cbtDb
       .select()
       .from(cbtQuestionOptions)
@@ -913,9 +925,18 @@ export class CbtExamPortalService {
 
       let isCorrect = false;
       let scoreEarned = 0;
-      const bobot = Number.parseFloat(q.bobotDefault) || 1.0;
+      const eqData = examQMap.get(q.id);
+      const bobot = Number.parseFloat(eqData?.bobot || q.bobotDefault) || 1.0;
+      const scoringMode = eqData?.scoringMode || q.scoringMode || 'NORMAL';
 
-      if (q.tipeSoal === 'SINGLE_CHOICE' || q.tipeSoal === 'TRUE_FALSE') {
+      // Evaluasi status bonus / pembatalan soal
+      if (scoringMode === 'ALL_CORRECT') {
+        isCorrect = true;
+        scoreEarned = bobot;
+      } else if (scoringMode === 'VOID') {
+        isCorrect = false;
+        scoreEarned = 0;
+      } else if (q.tipeSoal === 'SINGLE_CHOICE' || q.tipeSoal === 'TRUE_FALSE') {
         const selectedId = (ans.selectedOptionIds as number[])?.[0];
         const correctOpts = correctOptionsMap.get(q.id) || [];
         if (selectedId && correctOpts.some((o) => o.id === selectedId)) {
@@ -942,12 +963,14 @@ export class CbtExamPortalService {
           scoreEarned = bobot;
         }
       } else if (q.tipeSoal === 'SHORT_ANSWER') {
-        const studentAns = (ans.answerText || '').trim().toLowerCase();
-        const validKeys = ((q.kunciIsianSingkat as string[]) || []).map((k) => k.trim().toLowerCase());
-        if (studentAns && validKeys.includes(studentAns)) {
-          isCorrect = true;
-          scoreEarned = bobot;
-        }
+        // Skoring kemiripan string otomatis (abaikan spasi & huruf kapital)
+        const evalRes = evaluateShortAnswer(
+          ans.answerText,
+          q.kunciIsianSingkat as string[] | string | null | undefined,
+          bobot,
+        );
+        isCorrect = evalRes.isCorrect;
+        scoreEarned = evalRes.scoreEarned;
       }
 
       objectiveScore += scoreEarned;
@@ -964,12 +987,20 @@ export class CbtExamPortalService {
     }
 
     const finalScore = objectiveScore;
-    let attMaxScore = questions.reduce((acc, q) => acc + (Number.parseFloat(q.bobotDefault || '1') || 1), 0);
+    let attMaxScore = 0;
+    for (const qId of questionIds) {
+      const eqData = examQMap.get(qId);
+      const q = questionMap.get(qId);
+      const scMode = eqData?.scoringMode || q?.scoringMode || 'NORMAL';
+      if (scMode !== 'VOID') {
+        attMaxScore += Number.parseFloat(eqData?.bobot || q?.bobotDefault || '1') || 1;
+      }
+    }
     if (attMaxScore <= 0) attMaxScore = 100.0;
     const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
     const isPassed = scaledScore >= passingGrade;
-    const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
+    const hasManualQuestions = questions.some((q) => q.tipeSoal === 'ESSAY' || q.tipeSoal === 'SHORT_ANSWER');
 
     // Kunci attempt menjadi SUBMITTED
     await cbtDb
@@ -994,11 +1025,11 @@ export class CbtExamPortalService {
       scaledScore,
       passingGrade,
       isPassed,
-      hasEssayQuestions,
+      hasEssayQuestions: hasManualQuestions,
       resultVisibility: exam.resultVisibility,
       showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
-      disclaimer: hasEssayQuestions
-        ? 'Nilai yang terkandung merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+      disclaimer: hasManualQuestions
+        ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif & isian singkat. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan verifikasi manual.'
         : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
     };
   }

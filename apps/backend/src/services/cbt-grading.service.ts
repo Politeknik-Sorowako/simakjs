@@ -11,6 +11,7 @@ import {
 } from '../models/cbt-schema';
 import { konversiNilai } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import { db } from '../utils/db';
 import { type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
 
@@ -21,27 +22,39 @@ export class CbtGradingService {
   static async getExamMaxScore(examId: number, questionIds?: number[]): Promise<number> {
     if (questionIds && questionIds.length > 0) {
       const eqRows = await cbtDb
-        .select({ bobot: cbtExamQuestions.bobot })
+        .select({
+          bobot: cbtExamQuestions.bobot,
+          scoringMode: cbtExamQuestions.scoringMode,
+        })
         .from(cbtExamQuestions)
         .where(and(eq(cbtExamQuestions.examId, examId), inArray(cbtExamQuestions.questionId, questionIds)));
 
       if (eqRows.length > 0) {
-        const sum = eqRows.reduce((acc, r) => acc + (Number.parseFloat(r.bobot) || 1.0), 0);
+        const sum = eqRows
+          .filter((r) => r.scoringMode !== 'VOID')
+          .reduce((acc, r) => acc + (Number.parseFloat(r.bobot) || 1.0), 0);
         if (sum > 0) return sum;
       }
 
       const qRows = await cbtDb
-        .select({ bobot: cbtQuestions.bobotDefault })
+        .select({
+          bobot: cbtQuestions.bobotDefault,
+          scoringMode: cbtQuestions.scoringMode,
+        })
         .from(cbtQuestions)
         .where(inArray(cbtQuestions.id, questionIds));
       if (qRows.length > 0) {
-        const sum = qRows.reduce((acc, r) => acc + (Number.parseFloat(r.bobot) || 1.0), 0);
+        const sum = qRows
+          .filter((r) => r.scoringMode !== 'VOID')
+          .reduce((acc, r) => acc + (Number.parseFloat(r.bobot) || 1.0), 0);
         if (sum > 0) return sum;
       }
     }
 
     const [sumRow] = await cbtDb
-      .select({ total: sql<number>`coalesce(sum(${cbtExamQuestions.bobot}::numeric), 0)::float` })
+      .select({
+        total: sql<number>`coalesce(sum(case when ${cbtExamQuestions.scoringMode} != 'VOID' then ${cbtExamQuestions.bobot}::numeric else 0 end), 0)::float`,
+      })
       .from(cbtExamQuestions)
       .where(eq(cbtExamQuestions.examId, examId));
 
@@ -106,15 +119,20 @@ export class CbtGradingService {
       }
     }
 
-    // Hitung bobot maksimal seluruh soal pada paket ujian ini
+    // Hitung bobot maksimal seluruh soal pada paket ujian ini (kecualikan butir VOID)
     const examQuestions = await cbtDb
-      .select({ questionId: cbtExamQuestions.questionId, bobot: cbtExamQuestions.bobot })
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
       .from(cbtExamQuestions)
       .where(eq(cbtExamQuestions.examId, exam.id));
 
     const questionWeightMap = new Map<number, number>();
     let totalExamWeight = 0;
     for (const eqRow of examQuestions) {
+      if (eqRow.scoringMode === 'VOID') continue;
       const w = Number.parseFloat(eqRow.bobot) || 1.0;
       questionWeightMap.set(eqRow.questionId, w);
       totalExamWeight += w;
@@ -176,7 +194,7 @@ export class CbtGradingService {
       if (qOrders.length > 0 && questionWeightMap.size > 0) {
         let sumQ = 0;
         for (const qId of qOrders) {
-          sumQ += questionWeightMap.get(qId) || 1.0;
+          sumQ += questionWeightMap.get(qId) || 0;
         }
         if (sumQ > 0) participantMaxScore = sumQ;
       }
@@ -254,7 +272,10 @@ export class CbtGradingService {
     const attemptIds = attempts.map((a) => a.id);
     if (attemptIds.length === 0) return [];
 
-    const conditions = [inArray(cbtAttemptAnswers.attemptId, attemptIds), eq(cbtQuestions.tipeSoal, 'ESSAY')];
+    const conditions = [
+      inArray(cbtAttemptAnswers.attemptId, attemptIds),
+      inArray(cbtQuestions.tipeSoal, ['ESSAY', 'SHORT_ANSWER']),
+    ];
 
     if (questionId) {
       conditions.push(eq(cbtAttemptAnswers.questionId, questionId));
@@ -272,6 +293,8 @@ export class CbtGradingService {
         graderFeedback: cbtAttemptAnswers.graderFeedback,
         clientUpdatedAt: cbtAttemptAnswers.clientUpdatedAt,
         pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
+        tipeSoal: cbtQuestions.tipeSoal,
+        kunciIsianSingkat: cbtQuestions.kunciIsianSingkat,
         bobotDefault: cbtQuestions.bobotDefault,
         pedomanPenskoranMarkdown: cbtQuestions.pedomanPenskoranMarkdown,
         participantId: cbtAttempts.participantId,
@@ -283,23 +306,43 @@ export class CbtGradingService {
       .innerJoin(cbtAttempts, eq(cbtAttemptAnswers.attemptId, cbtAttempts.id))
       .innerJoin(cbtParticipants, eq(cbtAttempts.participantId, cbtParticipants.id))
       .where(and(...conditions))
-      .orderBy(cbtQuestions.id, cbtParticipants.nomorPeserta);
+      .orderBy(cbtParticipants.nomorPeserta, cbtQuestions.id);
 
-    return rows.map((r) => ({
-      answerId: r.answerId,
-      attemptId: r.attemptId,
-      participantName: r.participantName,
-      nomorPeserta: r.nomorPeserta,
-      questionId: r.questionId,
-      pertanyaanMarkdown: r.pertanyaanMarkdown,
-      rubrikPenskoran: r.pedomanPenskoranMarkdown,
-      maxBobot: Number.parseFloat(r.bobotDefault) || 10.0,
-      answerText: r.answerText || '',
-      attachmentUrl: r.attachmentUrl,
-      currentScore: r.scoreEarned ? Number.parseFloat(r.scoreEarned) : 0,
-      graderFeedback: r.graderFeedback,
-      isGraded: r.graderUserId !== null,
-    }));
+    return rows.map((r) => {
+      const maxBobot = Number.parseFloat(r.bobotDefault) || 10.0;
+      let similarity: number | null = null;
+      let bestKey: string | null = null;
+
+      if (r.tipeSoal === 'SHORT_ANSWER') {
+        const evalRes = evaluateShortAnswer(
+          r.answerText,
+          r.kunciIsianSingkat as string[] | string | null | undefined,
+          maxBobot,
+        );
+        similarity = Math.round(evalRes.similarity * 100);
+        bestKey = evalRes.bestMatchedKey;
+      }
+
+      return {
+        answerId: r.answerId,
+        attemptId: r.attemptId,
+        participantName: r.participantName,
+        nomorPeserta: r.nomorPeserta,
+        questionId: r.questionId,
+        tipeSoal: r.tipeSoal,
+        kunciIsianSingkat: r.kunciIsianSingkat,
+        similarityPercentage: similarity,
+        bestMatchedKey: bestKey,
+        pertanyaanMarkdown: r.pertanyaanMarkdown,
+        rubrikPenskoran: r.pedomanPenskoranMarkdown,
+        maxBobot,
+        answerText: r.answerText || '',
+        attachmentUrl: r.attachmentUrl,
+        currentScore: r.scoreEarned ? Number.parseFloat(r.scoreEarned) : 0,
+        graderFeedback: r.graderFeedback,
+        isGraded: r.graderUserId !== null,
+      };
+    });
   }
 
   /**
@@ -333,7 +376,15 @@ export class CbtGradingService {
     }
 
     const { answer, question, attempt, exam } = row;
-    const maxBobot = Number.parseFloat(question.bobotDefault) || 10.0;
+
+    // Ambil bobot spesifik paket jika dikustomisasi pada relasi exam_questions
+    const [examQuestion] = await cbtDb
+      .select({ bobot: cbtExamQuestions.bobot })
+      .from(cbtExamQuestions)
+      .where(and(eq(cbtExamQuestions.examId, exam.id), eq(cbtExamQuestions.questionId, question.id)))
+      .limit(1);
+
+    const maxBobot = Number.parseFloat(examQuestion?.bobot || question.bobotDefault) || 10.0;
 
     if (score < 0 || score > maxBobot) {
       throw new Error(`Skor harus berada di rentang 0 sampai ${maxBobot}.`);
@@ -341,7 +392,7 @@ export class CbtGradingService {
 
     const now = new Date();
 
-    // Update nilai butir jawaban esai
+    // Update nilai butir jawaban
     await cbtDb
       .update(cbtAttemptAnswers)
       .set({
@@ -353,7 +404,7 @@ export class CbtGradingService {
       })
       .where(eq(cbtAttemptAnswers.id, attemptAnswerId));
 
-    // Hitung ulang total nilai esai dan final score pada attempt
+    // Hitung ulang total nilai objektif, esai dan final score pada attempt
     const allAnswers = await cbtDb
       .select({
         scoreEarned: cbtAttemptAnswers.scoreEarned,
@@ -364,20 +415,23 @@ export class CbtGradingService {
       .innerJoin(cbtQuestions, eq(cbtAttemptAnswers.questionId, cbtQuestions.id))
       .where(eq(cbtAttemptAnswers.attemptId, attempt.id));
 
+    let totalObjectiveScore = 0;
     let totalEssayScore = 0;
     let allEssaysGraded = true;
 
     for (const ans of allAnswers) {
+      const earned = Number.parseFloat(ans.scoreEarned) || 0;
       if (ans.tipeSoal === 'ESSAY') {
-        totalEssayScore += Number.parseFloat(ans.scoreEarned) || 0;
+        totalEssayScore += earned;
         if (!ans.graderUserId) {
           allEssaysGraded = false;
         }
+      } else {
+        totalObjectiveScore += earned;
       }
     }
 
-    const objectiveScore = Number.parseFloat(attempt.objectiveScore) || 0;
-    const finalScore = objectiveScore + totalEssayScore;
+    const finalScore = totalObjectiveScore + totalEssayScore;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
 
     const examMaxScore = await CbtGradingService.getExamMaxScore(
@@ -392,6 +446,7 @@ export class CbtGradingService {
     await cbtDb
       .update(cbtAttempts)
       .set({
+        objectiveScore: totalObjectiveScore.toFixed(2),
         essayScore: totalEssayScore.toFixed(2),
         finalScore: finalScore.toFixed(2),
         isPassed,
@@ -456,6 +511,17 @@ export class CbtGradingService {
 
     const attemptIds = attempts.map((a) => a.id);
 
+    // Ambil metadata relasi exam_questions untuk bobot & scoring_mode paket
+    const examQuestionRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+    const examQMap = new Map(examQuestionRows.map((eqRow) => [eqRow.questionId, eqRow]));
+
     const answers = await cbtDb
       .select()
       .from(cbtAttemptAnswers)
@@ -509,21 +575,33 @@ export class CbtGradingService {
         const q = questionMap.get(ans.questionId);
         if (!q) continue;
 
+        const eqMeta = examQMap.get(q.id);
+        const scoringMode = eqMeta?.scoringMode || q.scoringMode || 'NORMAL';
+        const bobot = Number.parseFloat(eqMeta?.bobot || q.bobotDefault) || 1.0;
+
         if (q.tipeSoal === 'ESSAY') {
-          totalEssayScore += Number.parseFloat(ans.scoreEarned) || 0;
-          if (!ans.graderUserId) {
+          let scoreEarned = Number.parseFloat(ans.scoreEarned) || 0;
+          if (scoringMode === 'ALL_CORRECT' || bonusQIds.has(q.id)) {
+            scoreEarned = bobot;
+          } else if (scoringMode === 'VOID') {
+            scoreEarned = 0;
+          }
+          totalEssayScore += scoreEarned;
+          if (!ans.graderUserId && scoringMode === 'NORMAL' && !bonusQIds.has(q.id)) {
             allEssaysGraded = false;
           }
           continue;
         }
 
-        const bobot = Number.parseFloat(q.bobotDefault) || 1.0;
         let isCorrect = false;
         let scoreEarned = 0;
 
-        if (bonusQIds.has(q.id)) {
+        if (scoringMode === 'ALL_CORRECT' || bonusQIds.has(q.id)) {
           isCorrect = true;
           scoreEarned = bobot;
+        } else if (scoringMode === 'VOID') {
+          isCorrect = false;
+          scoreEarned = 0;
         } else if (q.tipeSoal === 'SINGLE_CHOICE' || q.tipeSoal === 'TRUE_FALSE') {
           const selectedId = (ans.selectedOptionIds as number[])?.[0];
           const correctOpts = correctOptionsMap.get(q.id) || [];
@@ -551,11 +629,19 @@ export class CbtGradingService {
             scoreEarned = bobot;
           }
         } else if (q.tipeSoal === 'SHORT_ANSWER') {
-          const studentAns = (ans.answerText || '').trim().toLowerCase();
-          const validKeys = ((q.kunciIsianSingkat as string[]) || []).map((k) => k.trim().toLowerCase());
-          if (studentAns && validKeys.includes(studentAns)) {
-            isCorrect = true;
-            scoreEarned = bobot;
+          // Jika dosen sudah mengoreksi secara manual, pertahankan skor manual dosen
+          if (ans.graderUserId) {
+            scoreEarned = Number.parseFloat(ans.scoreEarned) || 0;
+            isCorrect = scoreEarned > 0;
+          } else {
+            // Gunakan skoring kemiripan string otomatis terhadap kumpulan alternatif kunci
+            const result = evaluateShortAnswer(
+              ans.answerText,
+              q.kunciIsianSingkat as string[] | string | null | undefined,
+              bobot,
+            );
+            scoreEarned = result.scoreEarned;
+            isCorrect = result.isCorrect;
           }
         }
 
@@ -579,8 +665,10 @@ export class CbtGradingService {
       let attMaxScore = 0;
       for (const qId of qOrders) {
         const q = questionMap.get(qId);
-        if (q) {
-          attMaxScore += Number.parseFloat(q.bobotDefault) || 1.0;
+        const eqMeta = examQMap.get(qId);
+        const scMode = eqMeta?.scoringMode || q?.scoringMode || 'NORMAL';
+        if (scMode !== 'VOID') {
+          attMaxScore += Number.parseFloat(eqMeta?.bobot || q?.bobotDefault || '1.0');
         }
       }
       if (attMaxScore <= 0) {

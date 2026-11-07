@@ -67,6 +67,7 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtUpdateExamSchema,
   })
   .delete('/exams/:examId', CbtProctorGradingController.deleteExam)
+  .post('/exams/:examId/duplicate', CbtProctorGradingController.duplicateExam)
   .post('/exams/:examId/regrade', CbtProctorGradingController.regradeExam, {
     body: cbtRegradeSchema,
   })

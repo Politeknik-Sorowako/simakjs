@@ -1270,8 +1270,12 @@ export class CbtProctorService {
         bankId: cbtExams.bankId,
         totalQuestions: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
         totalSoal: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
-        totalBobot: sql<number>`coalesce((select sum(ceq.bobot)::int from ${cbtExamQuestions} ceq where ceq.exam_id = ${cbtExams.id}), 100)`,
+        totalPg: sql<number>`coalesce((select count(*)::int from ${cbtExamQuestions} ceq inner join ${cbtQuestions} cq on ceq.question_id = cq.id where ceq.exam_id = ${cbtExams.id} and cq.tipe_soal in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE', 'WEIGHTED_CHOICE')), 0)`,
+        totalEssay: sql<number>`coalesce((select count(*)::int from ${cbtExamQuestions} ceq inner join ${cbtQuestions} cq on ceq.question_id = cq.id where ceq.exam_id = ${cbtExams.id} and cq.tipe_soal = 'ESSAY'), 0)`,
+        totalShortAnswer: sql<number>`coalesce((select count(*)::int from ${cbtExamQuestions} ceq inner join ${cbtQuestions} cq on ceq.question_id = cq.id where ceq.exam_id = ${cbtExams.id} and cq.tipe_soal = 'SHORT_ANSWER'), 0)`,
+        totalBobot: sql<number>`coalesce((select sum(ceq.bobot)::float from ${cbtExamQuestions} ceq where ceq.exam_id = ${cbtExams.id} and ceq.scoring_mode != 'VOID'), 0)`,
         totalSesi: sql<number>`(select count(*)::int from ${cbtSchedules} where ${cbtSchedules.examId} = ${cbtExams.id})`,
+        isUsed: sql<boolean>`((select count(*) from ${cbtSchedules} where ${cbtSchedules.examId} = ${cbtExams.id}) > 0)`,
         createdAt: cbtExams.createdAt,
         updatedAt: cbtExams.updatedAt,
       })
@@ -1358,6 +1362,68 @@ export class CbtProctorService {
   }
 
   /**
+   * Menduplikasi paket soal CBT dan seluruh butir soalnya menjadi paket baru yang belum terikat sesi
+   */
+  static async duplicateExam(examId: number, user: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
+
+    // Generate kode unik baru
+    const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+    let newKode = `EXAM-${randomSuffix}`;
+    // Jika kode asli belum terlalu panjang, bisa tambahkan awalan
+    if (exam.kodeUjian && exam.kodeUjian.length <= 15) {
+      newKode = `${exam.kodeUjian}-CPY-${randomSuffix}`;
+    }
+
+    // 1. Buat record exam baru
+    const [duplicatedExam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: newKode,
+        judul: `${exam.judul} (Salinan)`,
+        deskripsi: exam.deskripsi,
+        contextType: exam.contextType,
+        ownerUserId: user.id,
+        ownerNamaSnapshot: user.nama || user.email || 'Pengampu CBT',
+        bankId: exam.bankId,
+        durasiMenit: exam.durasiMenit,
+        passingGrade: exam.passingGrade,
+        shuffleQuestions: exam.shuffleQuestions,
+        shuffleOptions: exam.shuffleOptions,
+        maxCheatViolations: exam.maxCheatViolations,
+        resultVisibility: exam.resultVisibility,
+        programStudiId: exam.programStudiId,
+        mataKuliahId: exam.mataKuliahId,
+      })
+      .returning();
+
+    // 2. Ambil seluruh butir soal yang ditautkan ke paket sumber
+    const sourceQuestions = await cbtDb
+      .select()
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId))
+      .orderBy(cbtExamQuestions.urutan);
+
+    if (sourceQuestions.length > 0) {
+      await cbtDb.insert(cbtExamQuestions).values(
+        sourceQuestions.map((q) => ({
+          examId: duplicatedExam.id,
+          questionId: q.questionId,
+          urutan: q.urutan,
+          bobot: q.bobot,
+          scoringMode: q.scoringMode || 'NORMAL',
+        })),
+      );
+    }
+
+    return {
+      success: true,
+      message: `Paket soal berhasil diduplikasi menjadi '${duplicatedExam.judul}' (${sourceQuestions.length} butir soal tersalin).`,
+      data: duplicatedExam,
+    };
+  }
+
+  /**
    * Memperbarui informasi paket soal CBT
    */
   static async updateExam(
@@ -1437,6 +1503,7 @@ export class CbtProctorService {
         examQuestionId: cbtExamQuestions.id,
         urutan: cbtExamQuestions.urutan,
         bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
         tipeSoal: cbtQuestions.tipeSoal,
         tingkatKesulitan: cbtQuestions.tingkatKesulitan,
         pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
@@ -1582,7 +1649,8 @@ export class CbtProctorService {
       pertanyaanMarkdown: string;
       bobot?: number;
       pedomanPenskoranMarkdown?: string;
-      kunciIsianSingkat?: string[];
+      kunciIsianSingkat?: string[] | string;
+      scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
       topicId?: number | null;
       passageId?: number | null;
       opsi?: Array<{ label: string; teksMarkdown: string; isCorrect: boolean; scoreWeight?: number }>;
@@ -1598,6 +1666,19 @@ export class CbtProctorService {
       throw new Error('Bank soal induk paket ujian tidak terkonfigurasi.');
     }
 
+    // Normalisasi kunciIsianSingkat menjadi array string
+    let parsedKunciIsian: string[] | null = null;
+    if (params.kunciIsianSingkat) {
+      if (Array.isArray(params.kunciIsianSingkat)) {
+        parsedKunciIsian = params.kunciIsianSingkat.flatMap((k) =>
+          typeof k === 'string' ? k.split(/[\n,;]+/).map((s) => s.trim()) : [],
+        );
+      } else if (typeof params.kunciIsianSingkat === 'string') {
+        parsedKunciIsian = params.kunciIsianSingkat.split(/[\n,;]+/).map((s) => s.trim());
+      }
+      parsedKunciIsian = (parsedKunciIsian || []).filter((s) => s.length > 0);
+    }
+
     if (questionId) {
       // Update existing question
       await cbtDb
@@ -1608,16 +1689,24 @@ export class CbtProctorService {
           pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
           bobotDefault: (params.bobot || 1).toFixed(2),
           pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
-          kunciIsianSingkat: params.kunciIsianSingkat,
+          kunciIsianSingkat: parsedKunciIsian,
+          scoringMode: params.scoringMode || 'NORMAL',
           topicId: params.topicId !== undefined ? params.topicId : undefined,
           passageId: params.passageId !== undefined ? params.passageId : undefined,
         })
         .where(eq(cbtQuestions.id, questionId));
 
+      const updateEqPayload: Record<string, unknown> = {};
       if (params.bobot !== undefined) {
+        updateEqPayload.bobot = params.bobot.toFixed(2);
+      }
+      if (params.scoringMode) {
+        updateEqPayload.scoringMode = params.scoringMode;
+      }
+      if (Object.keys(updateEqPayload).length > 0) {
         await cbtDb
           .update(cbtExamQuestions)
-          .set({ bobot: params.bobot.toFixed(2) })
+          .set(updateEqPayload)
           .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
       }
 
@@ -1693,6 +1782,19 @@ export class CbtProctorService {
       };
     }
 
+    // Cegah penambahan butir soal baru jika paket soal sudah digunakan pada jadwal sesi ujian
+    const [usedSchedule] = await cbtDb
+      .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.examId, examId))
+      .limit(1);
+
+    if (usedSchedule) {
+      throw new Error(
+        `Paket soal ini sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Penambahan butir soal baru dikunci untuk menjaga integritas ujian. Silakan duplikat paket soal ini jika ingin membuat versi baru.`,
+      );
+    }
+
     // Insert new question
     const [q] = await cbtDb
       .insert(cbtQuestions)
@@ -1705,7 +1807,8 @@ export class CbtProctorService {
         pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
         bobotDefault: (params.bobot || 1).toFixed(2),
         pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
-        kunciIsianSingkat: params.kunciIsianSingkat,
+        kunciIsianSingkat: parsedKunciIsian,
+        scoringMode: params.scoringMode || 'NORMAL',
         createdBy: userId,
       })
       .returning();
@@ -1734,6 +1837,7 @@ export class CbtProctorService {
       questionId: q.id,
       urutan: (lastQ?.maxUrutan || 0) + 1,
       bobot: (params.bobot || 1).toFixed(2),
+      scoringMode: params.scoringMode || 'NORMAL',
     });
 
     return { success: true, message: 'Butir soal baru berhasil ditambahkan ke paket ujian.' };
@@ -1744,6 +1848,19 @@ export class CbtProctorService {
    */
   static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
     await CbtProctorService.verifyExamAccess(examId, user);
+
+    const [existingAttempt] = await cbtDb
+      .select({ id: cbtAttempts.id })
+      .from(cbtAttempts)
+      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+      .where(eq(cbtSchedules.examId, examId))
+      .limit(1);
+
+    if (existingAttempt) {
+      throw new Error(
+        'Butir soal tidak dapat dihapus karena sudah ada peserta yang mengerjakan ujian pada sesi paket ini. Silakan ubah status butir soal menjadi "Diabaikan (VOID)" agar nilainya dinolkan, atau gunakan fitur "Duplikat Paket Soal".',
+      );
+    }
 
     await cbtDb
       .delete(cbtExamQuestions)

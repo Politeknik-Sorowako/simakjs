@@ -6,6 +6,7 @@ import {
   cbtQuestionOptions,
   cbtQuestions,
   cbtQuestionTopics,
+  cbtSchedules,
 } from '../models/cbt-schema';
 import { CbtTemplateImportService, type ParsedQuestionItem } from '../services/cbt-template-import.service';
 import { cbtDb } from '../utils/cbt-db';
@@ -115,6 +116,21 @@ export class CbtTemplateImportController {
       if (!isSuperAdminOrAdmin(user) && bank.ownerUserId !== user.id) {
         set.status = 403;
         return { error: 'Akses ditolak: Dosen hanya dapat mengimpor soal ke bank soal miliknya.' };
+      }
+
+      // Cek apakah paket ujian yang terkait dengan bank ini sudah digunakan pada sesi ujian
+      const [usedSchedule] = await cbtDb
+        .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+        .from(cbtSchedules)
+        .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+        .where(eq(cbtExams.bankId, bankId))
+        .limit(1);
+
+      if (usedSchedule) {
+        set.status = 400;
+        return {
+          error: `Paket soal terkait bank ini sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Penambahan butir soal baru via impor dikunci untuk menjaga integritas ujian. Silakan gunakan fitur 'Duplikat Paket Soal' jika ingin membuat versi baru.`,
+        };
       }
 
       // Simpan dalam transaksi cbtDb
