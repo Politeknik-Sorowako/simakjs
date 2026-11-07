@@ -9,6 +9,36 @@ Nilai versi dibaca otomatis dari `package.json`.
 ## [Unreleased]
 
 ### Added
+- **Modul Ujian Online CBT (Computer-Based Test) & Proctoring Terpadu**:
+  - **Arsitektur & Skema Database Terpisah**:
+    - Skema database terisolasi (`apps/backend/src/models/cbt-schema.ts`) dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
+    - Entitas lengkap: bank soal (`cbt_question_banks`), butir soal (`cbt_questions`), opsi jawaban (`cbt_question_options`), topik/kelompok (`cbt_question_topics`), wacana stimulus (`cbt_question_passages`), paket ujian (`cbt_exams`), relasi soal paket (`cbt_exam_questions`), jadwal sesi ujian (`cbt_schedules`), pengawas (`cbt_schedule_proctors`), peserta (`cbt_participants`), sesi pengerjaan (`cbt_attempts`), jawaban peserta (`cbt_attempt_answers`), dan catatan audit kecurangan (`cbt_cheat_logs`).
+  - **Generator Template Soal & Parser Naskah Fleksibel (Word, Markdown ZIP, CSV)**:
+    - Generator berkas template resmi (`.docx`, `.zip` markdown, `.csv`) via `CbtTemplateImportService`.
+    - Parser berkas naskah soal Word (`.docx`) dan Markdown dengan penomoran fleksibel, pengenalan opsi jawaban (A–E), kunci jawaban eksplisit (`KUNCI: A` atau inline `#kunci`), ekstraksi topik/kelompok, dan deteksi gambar tersemat (*embedded images* base64/data URI).
+  - **Dukungan Wacana Stimulus (Bahan Bacaan Bersama) & Topik/Kelompok Soal**:
+    - Pengelompokan butir soal berdasarkan Topik/Kelompok (`cbt_question_topics`) dan Wacana Stimulus Bersama (`cbt_question_passages`).
+    - Editor wacana stimulus in-situ dengan pratinjau Markdown richtext yang dapat ditautkan ke beberapa butir soal sekaligus.
+  - **Portal Ujian Peserta (`/cbt` & `/cbt/ujian/:scheduleId`)**:
+    - Login peserta via NIM/Nomor Peserta & Token Sesi, sinkronisasi waktu pengerjaan server-side (*drift mitigation*).
+    - Opsi acak urutan butir soal (*shuffle questions*) dan acak urutan teks pilihan jawaban (*shuffle options*) dengan label huruf opsi (A, B, C, D, E) yang tetap berurutan alfabetis.
+    - Pratinjau Markdown dan LaTeX/KaTeX formula pada teks pertanyaan maupun opsi jawaban.
+    - Navigasi butir soal interaktif dengan palet warna status (sudah dijawab, ragu-ragu, belum dijawab).
+    - Mode fullscreen otomatis, pencegahan alih jendela/aplikasi (*window blur / tab switch*), blok klik kanan, dan proteksi tangkapan layar (tombol PrintScreen & kombinasi tombol).
+    - Kunci layar ujian otomatis dengan dialog peringatan dan pembukaan kembali hanya melalui verifikasi/izin pengawas ruang tanpa mereset jawaban peserta.
+    - Snapshot pengawasan kamera webcam mahasiswa berkala yang ditransmisikan ke server untuk pemantauan integritas ujian.
+  - **Ruang Pengawasan Langsung (Live Proctoring Room `/cbt/proctor/:scheduleId`)**:
+    - Dashboard pemantauan peserta realtime (Sedang Mengerjakan, Layar Terkunci, Sudah Mengumpulkan, Belum Mulai).
+    - Tampilan galeri kamera grid (*live grid monitoring*) snapshot webcam peserta ujian.
+    - Kontrol aksi pengawas: buka kunci layar peserta, tambah kompensasi waktu, jeda/lanjutkan ujian, kumpulkan ujian paksa (*force submit*), ganti token ruangan, tambah peserta massal, dan log audit kecurangan (*cheat logs*).
+  - **Penilaian & Sinkronisasi Nilai ke SIMAK (`/cbt/grading/:scheduleId`)**:
+    - Lembar koreksi esai berbasis rubrik dengan masukan umpan balik dosen.
+    - Sinkronisasi nilai otomatis ke kelas perkuliahan SIMAK (komponen/sub-komponen nilai) atau seleksi PMB.
+    - Ekspor rekapitulasi nilai dalam format CSV.
+  - **Pembatasan Hak Akses Dosen vs Admin pada CBT**:
+    - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
+    - Admin dan Super Admin memiliki kontrol global untuk mengelola dan memantau seluruh paket soal dan jadwal ujian dari semua pengampu.
+    - Validasi hak akses ketat pada pembuatan sesi, pengeditan butir soal, impor naskah soal, dan aksi pengawas ruang.
 - **Keterangan Pelanggaran Panjang & Rich Markdown Editor**:
   - Perluasan batas karakter `keterangan` pelanggaran hingga 50.000 karakter pada `pelanggaran.schema.ts`.
   - Integrasi komponen `RichMarkdownEditor` pada formulir pencatatan/pengeditan pelanggaran (`/pelanggaran`) dengan dukungan pemformatan Markdown dan unggah lampiran bukti hingga 25 MB.

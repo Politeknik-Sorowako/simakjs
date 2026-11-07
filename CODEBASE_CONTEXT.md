@@ -28,6 +28,7 @@ Sistem ini mencakup siklus akademik end-to-end:
 - **Aktivitas MBKM** (magang/KKP dengan anggota, pembimbing, rekognisi SKS, auto-taut bimbingan PKL ke BKD, dan override status persetujuan yang tercatat)
 - **Tanda Tangan Elektronik (TTE) & Verifikasi Dokumen** (QR Signed-Hash internal Fase 1 untuk KHS + halaman publik verifikasi QR)
 - **Manajemen Pengguna, Impersonasi & Undangan Aktivasi Massal** (Mode impersonasi pengguna untuk Super Admin/Admin dengan jejak audit, pengiriman tautan aktivasi & penetapan kata sandi bertahap via Google Workspace Mail API / DWD, pelacakan antrean latar belakang, dan sinkronisasi status undangan akun)
+- **Modul Ujian Online CBT & Live Proctoring** (Bank soal mandiri & impor naskah Word .docx/Markdown ZIP/CSV, wacana stimulus bersama, acak soal & teks opsi berhuruf urut A-E, pencegahan kecurangan dengan mode fullscreen, deteksi blur, proteksi tangkapan layar tombol PrintScreen, streaming webcam snapshot mahasiswa berkala ke live proctor grid, kontrol pengawas serentak/individu, koreksi esai berbasis rubrik, ekspor nilai CSV & sinkronisasi nilai ke kelas SIMAK/PMB, serta pembatasan hak akses Dosen vs Admin)
 
 ---
 
@@ -63,11 +64,12 @@ simakjs/
 │   │   │   ├── services/            # Logika bisnis & query Drizzle (82 file service)
 │   │   │   ├── routes/              # Definisi endpoint Elysia (65 file route)
 │   │   │   ├── models/
-│   │   │   │   └── schema.ts        # Skema Drizzle ORM (tabel, enum, relasi DB)
+│   │   │   │   ├── schema.ts        # Skema Drizzle ORM utama (tabel, enum, relasi DB)
+│   │   │   │   └── cbt-schema.ts    # Skema Drizzle ORM modul Ujian Online CBT
 │   │   │   ├── middlewares/         # Auth & context middlewares
 │   │   │   ├── plugins/             # Plugin custom (Audit Log otomatis, JWT)
 │   │   │   ├── schemas/             # TypeBox schema validation
-│   │   │   ├── utils/               # Timezone, DB connection, role utils, dosen-scope, grade-calc, email helper
+│   │   │   ├── utils/               # Timezone, DB connection, cbtDb, role utils, dosen-scope, grade-calc, email helper
 │   │   │   ├── scripts/             # Script DB migration, seed, backup, & safe-migrate
 │   │   │   └── __tests__/           # Test suite backend
 │   │   ├── package.json
@@ -78,9 +80,9 @@ simakjs/
 │       │   ├── index.tsx            # Entry point mount SolidJS
 │       │   ├── App.tsx              # Router utama & provider wrapper
 │       │   ├── index.css            # Custom CSS tokens & utilities
-│       │   ├── components/          # Komponen UI (Layout, Sidebar, Modal, UI primitives, Pagination)
+│       │   ├── components/          # Komponen UI (Layout, Sidebar, Modal, UI primitives, Pagination, cbt/*)
 │       │   ├── controllers/         # Signal/resource wrappers memanggil Eden API (55 file)
-│       │   ├── routes/              # Halaman UI / Views per fitur
+│       │   ├── routes/              # Halaman UI / Views per fitur (termasuk cbt/*)
 │       │   ├── contexts/            # Reactivity contexts (Auth, Theme, Toast, Workspace)
 │       │   ├── hooks/               # Custom hooks SolidJS (e.g. usePagination)
 │       │   └── utils/               # Client Eden Treaty (`eden.ts`), export, format
@@ -343,6 +345,22 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 ### W. Keterangan Pelanggaran Rich Markdown & Lampiran Bukti
 - Kolom `keterangan` pada pencatatan pelanggaran (`/pelanggaran`) mendukung teks berformat Markdown panjang hingga **50.000 karakter** (`pelanggaran.schema.ts`) menggunakan komponen `RichMarkdownEditor` dengan dukungan unggah lampiran bukti hingga 25 MB.
 - Ditampilkan secara terformat menggunakan `MarkdownViewer` (dan `stripMarkdown` untuk tooltip ringkas) pada tabel daftar pelanggaran, modal pratinjau/cetak Surat Peringatan (SP), serta riwayat pelanggaran mahasiswa di halaman `/bimbingan`.
+
+### X. Modul Ujian Online CBT & Live Proctoring Engine
+- **Skema & Database**:
+  - Skema database CBT terisolasi di `apps/backend/src/models/cbt-schema.ts` dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
+  - Mengelola entitas bank soal, butir soal, opsi jawaban berbobot, wacana stimulus bersama, jadwal sesi, pengawas, peserta, pengerjaan (attempt), jawaban, dan cheat logs.
+- **Generator & Parser Naskah Soal**:
+  - `CbtTemplateImportService` mendukung pembuatan template naskah resmi (`.docx`, `.zip` markdown, `.csv`) dan penguraian naskah fleksibel bebas termasuk penomoran otomatis, deteksi gambar tersemat (*embedded images* base64), ekstraksi wacana stimulus bersama, topik/kelompok, dan parsing kunci jawaban.
+- **Keamanan Ujian & Integritas Peserta**:
+  - Antarmuka ujian mahasiswa (`/cbt/ujian/:scheduleId`) dilengkapi deteksi fullscreen, peringatan alih aplikasi (*blur/switch tab*), blok klik kanan, proteksi tombol PrintScreen, kunci otomatis jika pelanggaran melebihi batas (dibuka kembali via izin pengawas tanpa mereset jawaban), dan transmisi snapshot webcam berkala setiap 12 detik.
+  - Opsi acak urutan soal dan teks pilihan jawaban dengan penomoran abjad (A–E) yang tetap berurutan alfabetis.
+- **Live Proctoring & Penilaian**:
+  - Ruang pengawasan langsung (`/cbt/proctor/:scheduleId`) dengan grid kamera live monitoring snapshot mahasiswa, aksi pengawas serentak/individu (buka kunci, tambah waktu, pause/resume, kumpulkan paksa, ganti token, tambah peserta massal).
+  - Penilaian esai berbasis rubrik penskoran dan sinkronisasi nilai langsung ke komponen/sub-komponen kelas perkuliahan SIMAK.
+- **Scoping Hak Akses Dosen vs Admin**:
+  - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
+  - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.
 
 ---
 
