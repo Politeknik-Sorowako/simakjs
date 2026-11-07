@@ -500,9 +500,15 @@ export class CbtExamPortalService {
         questionOrder = [...questionOrder].sort(() => Math.random() - 0.5);
       }
 
+      const isDeadlineOnly = Boolean(
+        schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,
+      );
       const totalDurasi = exam.durasiMenit + (participant.extraTimeMinutes || 0);
       const startedAt = new Date();
-      const expiresAt = new Date(startedAt.getTime() + totalDurasi * 60 * 1000);
+      const expiresAt =
+        isDeadlineOnly && schedule.waktuSelesai && schedule.waktuSelesai.getTime() > startedAt.getTime()
+          ? schedule.waktuSelesai
+          : new Date(startedAt.getTime() + totalDurasi * 60 * 1000);
 
       const [newAttempt] = await cbtDb
         .insert(cbtAttempts)
@@ -738,6 +744,7 @@ export class CbtExamPortalService {
       .select({
         attempt: cbtAttempts,
         exam: cbtExams,
+        schedule: cbtSchedules,
       })
       .from(cbtAttempts)
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
@@ -749,13 +756,18 @@ export class CbtExamPortalService {
       throw new Error('Sesi pengerjaan tidak ditemukan.');
     }
 
-    const { attempt, exam } = row;
+    const { attempt, exam, schedule } = row;
     const now = new Date();
     let violationCount = attempt.cheatViolationCount;
     let newStatus = attempt.status;
     let lockReason = attempt.lockReason;
 
-    if (cheatEvent && attempt.status === 'IN_PROGRESS') {
+    const isAssignment = Boolean(
+      schedule?.proctorSettings?.isAssignmentMode || schedule?.proctorSettings?.deadlineOnly,
+    );
+    const maxViolations = isAssignment ? 0 : (exam.maxCheatViolations ?? 3);
+
+    if (cheatEvent && attempt.status === 'IN_PROGRESS' && !isAssignment) {
       // Catat log pelanggaran
       await cbtDb.insert(cbtCheatLogs).values({
         attemptId,
@@ -764,12 +776,14 @@ export class CbtExamPortalService {
         metadataJson: cheatEvent.metadata || null,
       });
 
-      violationCount += 1;
+      if (maxViolations > 0) {
+        violationCount += 1;
 
-      // Jika pelanggaran melebihi batas toleransi ujian -> Lock layar
-      if (violationCount >= exam.maxCheatViolations) {
-        newStatus = 'LOCKED';
-        lockReason = `Layar terkunci otomatis karena terdeteksi ${violationCount} kali pelanggaran integritas ujian (misal pindah tab / keluar fullscreen). Hubungi Pengawas Ruang untuk membuka kunci.`;
+        // Jika pelanggaran melebihi batas toleransi ujian -> Lock layar
+        if (violationCount >= maxViolations) {
+          newStatus = 'LOCKED';
+          lockReason = `Layar terkunci otomatis karena terdeteksi ${violationCount} kali pelanggaran integritas ujian (misal pindah tab / keluar fullscreen). Hubungi Pengawas Ruang untuk membuka kunci.`;
+        }
       }
     }
 

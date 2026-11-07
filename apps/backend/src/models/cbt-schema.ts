@@ -75,6 +75,9 @@ export interface CbtProctorSettings {
   preventAppSwitch?: boolean; // default true
   preventScreenCapture?: boolean; // default true
   requireCamera?: boolean; // default false
+  isAssignmentMode?: boolean; // mode penugasan tanpa pengawasan
+  deadlineOnly?: boolean; // durasi bebas sampai waktu pengumpulan
+  proctorPasscode?: string; // password akses pengawas darurat
 }
 
 // 1. Bank Soal

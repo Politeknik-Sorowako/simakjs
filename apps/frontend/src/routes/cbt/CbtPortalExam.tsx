@@ -123,21 +123,63 @@ export default function CbtPortalExam() {
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
   let webcamVideoRef: HTMLVideoElement | undefined;
 
-  const captureWebcamSnapshot = (): string | null => {
+  // Sinkronisasi cameraStream ke elemen video jika video sudah terpasang di DOM
+  createEffect(() => {
     const stream = cameraStream();
-    if (!stream || !webcamVideoRef) return null;
-    if (webcamVideoRef.readyState < 2) return null;
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 320;
-      canvas.height = 240;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(webcamVideoRef, 0, 0, 320, 240);
-      return canvas.toDataURL('image/jpeg', 0.6);
-    } catch {
-      return null;
+    if (webcamVideoRef && stream) {
+      if (webcamVideoRef.srcObject !== stream) {
+        webcamVideoRef.srcObject = stream;
+        webcamVideoRef.play().catch(() => {});
+      }
     }
+  });
+
+  const captureWebcamSnapshot = async (): Promise<string | null> => {
+    const stream = cameraStream();
+    if (!stream) return null;
+
+    // 1. Coba ImageCapture API (Chromium / Chrome / Edge) langsung dari MediaStreamTrack
+    try {
+      const tracks = stream.getVideoTracks();
+      if (tracks.length > 0 && tracks[0].readyState === 'live') {
+        // biome-ignore lint/suspicious/noExplicitAny: Standard ImageCapture API polyfill/check
+        const win = window as any;
+        if (typeof win !== 'undefined' && win.ImageCapture) {
+          const imageCapture = new win.ImageCapture(tracks[0]);
+          const bitmap = await imageCapture.grabFrame();
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 240;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(bitmap, 0, 0, 320, 240);
+            return canvas.toDataURL('image/jpeg', 0.6);
+          }
+        }
+      }
+    } catch {
+      // Fallback ke elemen video di bawah
+    }
+
+    // 2. Fallback via elemen video (Safari / Firefox / browser tanpa ImageCapture)
+    if (webcamVideoRef) {
+      try {
+        if (webcamVideoRef.videoWidth > 0 || webcamVideoRef.readyState >= 2) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 240;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(webcamVideoRef, 0, 0, 320, 240);
+            return canvas.toDataURL('image/jpeg', 0.6);
+          }
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    return null;
   };
 
   const stopCamera = () => {
@@ -149,22 +191,48 @@ export default function CbtPortalExam() {
   };
 
   const clearClipboardAndBlock = () => {
-    if (navigator.clipboard?.writeText) {
+    // 1. Modern Async Clipboard API
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText('⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.')
         .catch(() => {});
+    }
+
+    // 2. Synchronous execCommand copy fallback (efektif memotong clipboard OS saat keydown/blur)
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = '⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.';
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.top = '-9999px';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    } catch {
+      // abaikan jika tidak diizinkan browser
     }
   };
 
   const obfuscateScreen = () => {
     document.body.classList.add('cbt-screen-blur');
     window.setTimeout(() => {
-      document.body.classList.remove('cbt-screen-blur');
-    }, 1200);
+      if (document.hasFocus()) {
+        document.body.classList.remove('cbt-screen-blur');
+      }
+    }, 1500);
   };
 
   const isPrintScreenKey = (e: KeyboardEvent) =>
-    e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44 || e.which === 44;
+    e.key === 'PrintScreen' ||
+    e.key === 'Snapshot' ||
+    e.key === 'PrtScn' ||
+    e.key === 'Print' ||
+    e.code === 'PrintScreen' ||
+    e.keyCode === 44 ||
+    e.which === 44;
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
@@ -277,15 +345,15 @@ export default function CbtPortalExam() {
     window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('copy', handleCopy);
     window.addEventListener('cut', handleCut);
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
 
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('copy', handleCopy);
       window.removeEventListener('cut', handleCut);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
       stopCamera();
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
@@ -389,7 +457,9 @@ export default function CbtPortalExam() {
       }, 1000);
 
       // Jalankan Heartbeat 12 Detik & Snapshot Kamera
-      heartbeatInterval = window.setInterval(sendHeartbeat, 12000);
+      heartbeatInterval = window.setInterval(() => {
+        sendHeartbeat();
+      }, 12000);
       window.setTimeout(() => {
         sendHeartbeat();
       }, 2500);
@@ -452,18 +522,25 @@ export default function CbtPortalExam() {
       if (isFilePickerActive()) {
         handleFilePickerEnd();
       }
-      if (proctorSettings()?.preventScreenCapture !== false) {
+      if (isExamStarted() && !isFinished()) {
         clearClipboardAndBlock();
+        window.setTimeout(() => {
+          document.body.classList.remove('cbt-screen-blur');
+        }, 300);
       }
     };
 
     const handleWindowBlur = () => {
       if (isFilePickerActive()) return;
-      if (proctorSettings()?.preventAppSwitch !== false && isExamStarted() && !isFinished()) {
-        sendHeartbeat({
-          eventType: 'TAB_SWITCH',
-          keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
-        });
+      if (isExamStarted() && !isFinished()) {
+        clearClipboardAndBlock();
+        document.body.classList.add('cbt-screen-blur');
+        if (proctorSettings()?.preventAppSwitch !== false) {
+          sendHeartbeat({
+            eventType: 'WINDOW_BLUR',
+            keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
+          });
+        }
       }
     };
 
@@ -471,11 +548,20 @@ export default function CbtPortalExam() {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
       if (isFilePickerActive()) return;
 
-      if (document.hidden && isExamStarted() && !isFinished()) {
-        sendHeartbeat({
-          eventType: 'TAB_SWITCH',
-          keterangan: 'Peserta beralih tab atau meminimumkan jendela ujian.',
-        });
+      if (isExamStarted() && !isFinished()) {
+        if (document.hidden) {
+          clearClipboardAndBlock();
+          document.body.classList.add('cbt-screen-blur');
+          sendHeartbeat({
+            eventType: 'TAB_SWITCH',
+            keterangan: 'Peserta beralih tab atau meminimumkan jendela ujian.',
+          });
+        } else {
+          clearClipboardAndBlock();
+          window.setTimeout(() => {
+            document.body.classList.remove('cbt-screen-blur');
+          }, 300);
+        }
       }
     };
 
@@ -514,7 +600,7 @@ export default function CbtPortalExam() {
     const attId = attemptId();
     if (!attId || isFinished()) return;
 
-    const webcamSnapshot = captureWebcamSnapshot();
+    const webcamSnapshot = await captureWebcamSnapshot();
 
     try {
       const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
@@ -1035,6 +1121,30 @@ export default function CbtPortalExam() {
 
       {/* 4. Layar Pengerjaan Soal (Header + Main + Sidebar Grid) */}
       <Show when={isExamStarted() && !isFinished()}>
+        {/* Dynamic Security Anti-Screenshot Watermark */}
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(24).fill(0)}>
+            {() => (
+              <div class="whitespace-nowrap tracking-wider">
+                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              </div>
+            )}
+          </For>
+        </div>
+
+        {/* Dynamic Security Anti-Screenshot Watermark */}
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(24).fill(0)}>
+            {() => (
+              <div class="whitespace-nowrap tracking-wider">
+                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              </div>
+            )}
+          </For>
+        </div>
+
         {/* Header Frosted Bar */}
         <header class="sticky top-0 z-30 bg-pearl/80 dark:bg-secondary-900/80 backdrop-blur-md border-b border-secondary-200/80 dark:border-secondary-800 px-6 py-3 flex items-center justify-between">
           <div>

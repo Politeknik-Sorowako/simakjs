@@ -25,6 +25,9 @@ interface StudentSessionItem {
   finalScore: number | null;
   isPassed: boolean | null;
   isScoreVisible: boolean;
+  isAssignmentMode?: boolean;
+  deadlineOnly?: boolean;
+  tokenRuang?: string;
 }
 
 interface StudentSessionsData {
@@ -76,7 +79,7 @@ export default function CbtStudentDashboard() {
   });
 
   const handleEnterExam = async (schedule: StudentSessionItem) => {
-    const inputToken = (tokenInputs()[schedule.scheduleId] || '').trim().toUpperCase();
+    const inputToken = (schedule.tokenRuang || tokenInputs()[schedule.scheduleId] || '').trim().toUpperCase();
     if (!inputToken) {
       alert('Silakan masukkan Token Ruang Ujian yang diberikan oleh Pengawas di tempat ujian.');
       return;
@@ -278,39 +281,61 @@ export default function CbtStudentDashboard() {
                       {/* Kontrol Masuk Ujian */}
                       <div class="pt-3 border-t border-secondary-100 dark:border-secondary-800 flex flex-col gap-2.5">
                         <Show
-                          when={item.statusSesi === 'BERLANGSUNG'}
+                          when={item.isAssignmentMode}
                           fallback={
-                            <div class="text-center py-2 text-[11px] text-secondary-400 font-medium bg-secondary-100/50 dark:bg-secondary-800/40 rounded-xl">
-                              ⏳ Sesi belum dibuka oleh Pengawas / Jadwal Terjadwal
-                            </div>
+                            <Show
+                              when={item.statusSesi === 'BERLANGSUNG'}
+                              fallback={
+                                <div class="text-center py-2 text-[11px] text-secondary-400 font-medium bg-secondary-100/50 dark:bg-secondary-800/40 rounded-xl">
+                                  ⏳ Sesi belum dibuka oleh Pengawas / Jadwal Terjadwal
+                                </div>
+                              }
+                            >
+                              <div class="space-y-1.5">
+                                <div class="flex items-center gap-2">
+                                  <input
+                                    type="text"
+                                    placeholder="Minta Token pada Pengawas..."
+                                    value={tokenInputs()[item.scheduleId] || ''}
+                                    onInput={(e) => {
+                                      setTokenInputs({
+                                        ...tokenInputs(),
+                                        [item.scheduleId]: e.currentTarget.value.toUpperCase(),
+                                      });
+                                    }}
+                                    class="flex-1 px-3.5 py-2 text-caption font-mono font-bold uppercase tracking-wider rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:outline-none focus:ring-2 focus:ring-action"
+                                  />
+                                  <Button
+                                    variant="primary"
+                                    class="rounded-full text-caption font-semibold px-5"
+                                    disabled={enteringScheduleId() === item.scheduleId}
+                                    onClick={() => handleEnterExam(item)}
+                                  >
+                                    {enteringScheduleId() === item.scheduleId ? 'Memasuki...' : 'Mulai / Masuk Ujian'}
+                                  </Button>
+                                </div>
+                                <span class="text-[11px] text-secondary-500 dark:text-secondary-400 block">
+                                  🔒 Minta 6 digit token ruang ujian kepada Pengawas di ruangan Anda.
+                                </span>
+                              </div>
+                            </Show>
                           }
                         >
-                          <div class="space-y-1.5">
-                            <div class="flex items-center gap-2">
-                              <input
-                                type="text"
-                                placeholder="Minta Token pada Pengawas..."
-                                value={tokenInputs()[item.scheduleId] || ''}
-                                onInput={(e) => {
-                                  setTokenInputs({
-                                    ...tokenInputs(),
-                                    [item.scheduleId]: e.currentTarget.value.toUpperCase(),
-                                  });
-                                }}
-                                class="flex-1 px-3.5 py-2 text-caption font-mono font-bold uppercase tracking-wider rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:outline-none focus:ring-2 focus:ring-action"
-                              />
-                              <Button
-                                variant="primary"
-                                class="rounded-full text-caption font-semibold px-5"
-                                disabled={enteringScheduleId() === item.scheduleId}
-                                onClick={() => handleEnterExam(item)}
-                              >
-                                {enteringScheduleId() === item.scheduleId ? 'Memasuki...' : 'Mulai / Masuk Ujian'}
-                              </Button>
+                          <div class="space-y-2">
+                            <div class="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-200 dark:border-blue-800 flex items-center justify-between">
+                              <span>📋 Penugasan Mandiri (Batas Akhir: {formatDatetime(item.waktuSelesai)})</span>
+                              <span class="text-[11px] font-bold">Tanpa Pengawas</span>
                             </div>
-                            <span class="text-[11px] text-secondary-500 dark:text-secondary-400 block">
-                              🔒 Minta 6 digit token ruang ujian kepada Pengawas di ruangan Anda.
-                            </span>
+                            <Button
+                              variant="primary"
+                              class="w-full rounded-full text-caption font-semibold py-2.5 bg-action hover:bg-action-focus text-white"
+                              disabled={enteringScheduleId() === item.scheduleId}
+                              onClick={() => handleEnterExam(item)}
+                            >
+                              {enteringScheduleId() === item.scheduleId
+                                ? 'Memasuki Penugasan...'
+                                : '📝 Mulai / Lanjutkan Penugasan'}
+                            </Button>
                           </div>
                         </Show>
                       </div>

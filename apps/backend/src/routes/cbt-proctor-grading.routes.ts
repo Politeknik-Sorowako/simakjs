@@ -6,15 +6,19 @@ import {
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
   cbtCreateExamSchema,
+  cbtCreateFollowUpScheduleSchema,
   cbtCreatePassageSchema,
   cbtCreateScheduleSchema,
   cbtCreateTopicSchema,
   cbtForceSubmitSchema,
   cbtGradeEssaySchema,
+  cbtJoinProctorSchema,
   cbtPauseExamSchema,
   cbtRegenerateTokenSchema,
+  cbtRegradeSchema,
   cbtResetAttemptSchema,
   cbtResumeExamSchema,
+  cbtSyncScheduleProctorsSchema,
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
   cbtUpdateExamSchema,
@@ -37,6 +41,22 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .patch('/schedules/:scheduleId/settings', CbtProctorGradingController.updateScheduleSettings, {
     body: cbtUpdateScheduleSettingsSchema,
   })
+  .post('/schedules/:scheduleId/followup', CbtProctorGradingController.createFollowUpSchedule, {
+    body: cbtCreateFollowUpScheduleSchema,
+  })
+  .post('/schedules/:scheduleId/regrade', CbtProctorGradingController.regradeSchedule, {
+    body: cbtRegradeSchema,
+  })
+
+  // Manajemen & Akses Pengawas Ruang (Proctor)
+  .get('/proctor-candidates', CbtProctorGradingController.getProctorCandidates)
+  .get('/schedules/:scheduleId/proctors', CbtProctorGradingController.getScheduleProctors)
+  .put('/schedules/:scheduleId/proctors', CbtProctorGradingController.syncScheduleProctors, {
+    body: cbtSyncScheduleProctorsSchema,
+  })
+  .post('/schedules/join-proctor', CbtProctorGradingController.joinScheduleAsProctor, {
+    body: cbtJoinProctorSchema,
+  })
 
   // 1. Paket & Bank Soal CBT
   .get('/exams', CbtProctorGradingController.getAllExams)
@@ -47,6 +67,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtUpdateExamSchema,
   })
   .delete('/exams/:examId', CbtProctorGradingController.deleteExam)
+  .post('/exams/:examId/regrade', CbtProctorGradingController.regradeExam, {
+    body: cbtRegradeSchema,
+  })
   .get('/exams/:examId/questions', CbtProctorGradingController.getExamQuestions)
   .post('/exams/:examId/questions', CbtProctorGradingController.saveExamQuestion, {
     body: cbtUpsertQuestionSchema,

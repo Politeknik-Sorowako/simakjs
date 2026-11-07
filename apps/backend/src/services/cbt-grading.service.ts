@@ -4,6 +4,7 @@ import {
   cbtAttempts,
   cbtExams,
   cbtParticipants,
+  cbtQuestionOptions,
   cbtQuestions,
   cbtSchedules,
 } from '../models/cbt-schema';
@@ -308,6 +309,230 @@ export class CbtGradingService {
       finalScore,
       isPassed,
       status: newStatus,
+    };
+  }
+
+  /**
+   * Menghitung ulang nilai ujian untuk seluruh attempt yang sudah submit/graded pada sebuah jadwal
+   */
+  static async regradeScheduleAttempts(
+    scheduleId: number,
+    options?: { grantFullPointsToAllQuestionIds?: number[]; reason?: string },
+  ) {
+    const [scheduleRow] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!scheduleRow) {
+      throw new Error('Jadwal ujian tidak ditemukan.');
+    }
+
+    const { schedule, exam } = scheduleRow;
+    const bonusQIds = new Set(options?.grantFullPointsToAllQuestionIds || []);
+
+    const attempts = await cbtDb
+      .select()
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, scheduleId), inArray(cbtAttempts.status, ['SUBMITTED', 'GRADED'])));
+
+    if (attempts.length === 0) {
+      return {
+        success: true,
+        scheduleId,
+        regradedCount: 0,
+        scoreChangedCount: 0,
+        message: 'Tidak ada lembar jawaban peserta yang perlu dihitung ulang.',
+      };
+    }
+
+    const attemptIds = attempts.map((a) => a.id);
+
+    const answers = await cbtDb
+      .select()
+      .from(cbtAttemptAnswers)
+      .where(inArray(cbtAttemptAnswers.attemptId, attemptIds));
+
+    const questionIds = Array.from(new Set(answers.map((ans) => ans.questionId)));
+    const questions =
+      questionIds.length > 0
+        ? await cbtDb.select().from(cbtQuestions).where(inArray(cbtQuestions.id, questionIds))
+        : [];
+    const questionOptions =
+      questionIds.length > 0
+        ? await cbtDb.select().from(cbtQuestionOptions).where(inArray(cbtQuestionOptions.questionId, questionIds))
+        : [];
+
+    const questionMap = new Map(questions.map((q) => [q.id, q]));
+    const correctOptionsMap = new Map<number, typeof questionOptions>();
+    const allOptionsMap = new Map<number, typeof questionOptions>();
+
+    for (const opt of questionOptions) {
+      const allList = allOptionsMap.get(opt.questionId) || [];
+      allList.push(opt);
+      allOptionsMap.set(opt.questionId, allList);
+
+      if (opt.isCorrect) {
+        const correctList = correctOptionsMap.get(opt.questionId) || [];
+        correctList.push(opt);
+        correctOptionsMap.set(opt.questionId, correctList);
+      }
+    }
+
+    const answersByAttempt = new Map<number, typeof answers>();
+    for (const ans of answers) {
+      const list = answersByAttempt.get(ans.attemptId) || [];
+      list.push(ans);
+      answersByAttempt.set(ans.attemptId, list);
+    }
+
+    let regradedCount = 0;
+    let scoreChangedCount = 0;
+    const now = new Date();
+    const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
+
+    for (const att of attempts) {
+      const attAnswers = answersByAttempt.get(att.id) || [];
+      let objectiveScore = 0;
+      let totalEssayScore = 0;
+      let allEssaysGraded = true;
+
+      for (const ans of attAnswers) {
+        const q = questionMap.get(ans.questionId);
+        if (!q) continue;
+
+        if (q.tipeSoal === 'ESSAY') {
+          totalEssayScore += Number.parseFloat(ans.scoreEarned) || 0;
+          if (!ans.graderUserId) {
+            allEssaysGraded = false;
+          }
+          continue;
+        }
+
+        const bobot = Number.parseFloat(q.bobotDefault) || 1.0;
+        let isCorrect = false;
+        let scoreEarned = 0;
+
+        if (bonusQIds.has(q.id)) {
+          isCorrect = true;
+          scoreEarned = bobot;
+        } else if (q.tipeSoal === 'SINGLE_CHOICE' || q.tipeSoal === 'TRUE_FALSE') {
+          const selectedId = (ans.selectedOptionIds as number[])?.[0];
+          const correctOpts = correctOptionsMap.get(q.id) || [];
+          if (selectedId && correctOpts.some((o) => o.id === selectedId)) {
+            isCorrect = true;
+            scoreEarned = bobot;
+          }
+        } else if (q.tipeSoal === 'WEIGHTED_CHOICE') {
+          const selectedId = (ans.selectedOptionIds as number[])?.[0];
+          const allOpts = allOptionsMap.get(q.id) || [];
+          const chosen = allOpts.find((o) => o.id === selectedId);
+          if (chosen) {
+            scoreEarned = Number.parseFloat(chosen.scoreWeight) || 0;
+            isCorrect = scoreEarned > 0;
+          }
+        } else if (q.tipeSoal === 'MULTIPLE_CHOICE') {
+          const selectedIds = ((ans.selectedOptionIds as number[]) || []).sort();
+          const correctIds = (correctOptionsMap.get(q.id) || []).map((o) => o.id).sort();
+          if (
+            selectedIds.length > 0 &&
+            selectedIds.length === correctIds.length &&
+            selectedIds.every((v, i) => v === correctIds[i])
+          ) {
+            isCorrect = true;
+            scoreEarned = bobot;
+          }
+        } else if (q.tipeSoal === 'SHORT_ANSWER') {
+          const studentAns = (ans.answerText || '').trim().toLowerCase();
+          const validKeys = ((q.kunciIsianSingkat as string[]) || []).map((k) => k.trim().toLowerCase());
+          if (studentAns && validKeys.includes(studentAns)) {
+            isCorrect = true;
+            scoreEarned = bobot;
+          }
+        }
+
+        objectiveScore += scoreEarned;
+
+        const prevScore = Number.parseFloat(ans.scoreEarned) || 0;
+        if (Math.abs(prevScore - scoreEarned) > 0.001 || ans.isCorrect !== isCorrect) {
+          await cbtDb
+            .update(cbtAttemptAnswers)
+            .set({
+              isCorrect,
+              scoreEarned: scoreEarned.toFixed(2),
+              updatedAt: now,
+            })
+            .where(eq(cbtAttemptAnswers.id, ans.id));
+        }
+      }
+
+      const finalScore = objectiveScore + totalEssayScore;
+      const isPassed = finalScore >= passingGrade;
+      const prevFinal = Number.parseFloat(att.finalScore) || 0;
+
+      if (Math.abs(prevFinal - finalScore) > 0.001 || att.isPassed !== isPassed) {
+        scoreChangedCount++;
+      }
+
+      const newStatus = allEssaysGraded ? 'GRADED' : att.status;
+
+      await cbtDb
+        .update(cbtAttempts)
+        .set({
+          objectiveScore: objectiveScore.toFixed(2),
+          essayScore: totalEssayScore.toFixed(2),
+          finalScore: finalScore.toFixed(2),
+          isPassed,
+          status: newStatus,
+          updatedAt: now,
+        })
+        .where(eq(cbtAttempts.id, att.id));
+
+      regradedCount++;
+    }
+
+    return {
+      success: true,
+      scheduleId,
+      regradedCount,
+      scoreChangedCount,
+      message: `Perhitungan ulang selesai untuk ${regradedCount} peserta (${scoreChangedCount} peserta mengalami penyesuaian nilai).`,
+    };
+  }
+
+  /**
+   * Menghitung ulang seluruh sesi jadwal ujian yang menggunakan paket soal ini
+   */
+  static async regradeExamAttempts(
+    examId: number,
+    options?: { grantFullPointsToAllQuestionIds?: number[]; reason?: string },
+  ) {
+    const schedules = await cbtDb
+      .select({ id: cbtSchedules.id })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.examId, examId));
+
+    let totalRegraded = 0;
+    let totalScoreChanged = 0;
+
+    for (const sched of schedules) {
+      const res = await CbtGradingService.regradeScheduleAttempts(sched.id, options);
+      totalRegraded += res.regradedCount;
+      totalScoreChanged += res.scoreChangedCount;
+    }
+
+    return {
+      success: true,
+      examId,
+      totalSchedules: schedules.length,
+      totalRegraded,
+      totalScoreChanged,
+      message: `Berhasil menghitung ulang nilai pada ${schedules.length} sesi ujian (${totalRegraded} peserta dievaluasi, ${totalScoreChanged} peserta mengalami perubahan nilai).`,
     };
   }
 }

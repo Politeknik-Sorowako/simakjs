@@ -356,8 +356,15 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Antarmuka ujian mahasiswa (`/cbt/ujian/:scheduleId`) dilengkapi deteksi fullscreen, peringatan alih aplikasi (*blur/switch tab*), blok klik kanan, proteksi tombol PrintScreen, kunci otomatis jika pelanggaran melebihi batas (dibuka kembali via izin pengawas tanpa mereset jawaban), dan transmisi snapshot webcam berkala setiap 12 detik.
   - Opsi acak urutan soal dan teks pilihan jawaban dengan penomoran abjad (A–E) yang tetap berurutan alfabetis.
 - **Live Proctoring & Penilaian**:
-  - Ruang pengawasan langsung (`/cbt/proctor/:scheduleId`) dengan grid kamera live monitoring snapshot mahasiswa, aksi pengawas serentak/individu (buka kunci, tambah waktu, pause/resume, kumpulkan paksa, ganti token, tambah peserta massal).
+  - Ruang pengawasan langsung (`/cbt/proctor/:scheduleId`) dengan grid kamera live monitoring snapshot mahasiswa (berbasis `ImageCapture API` & fallback video), aksi pengawas serentak/individu (buka kunci, tambah waktu, pause/resume, kumpulkan paksa, ganti token, tambah peserta massal).
   - Penilaian esai berbasis rubrik penskoran dan sinkronisasi nilai langsung ke komponen/sub-komponen kelas perkuliahan SIMAK.
+- **Akses Pengawas Ruang, Passcode Darurat, Sesi Susulan & Re-Grading**:
+  - Penugasan pengawas ruang terpisah (`cbt_schedule_proctors`) untuk Dosen/PLP/Instruktur dengan hak pantau tanpa merusak kepemilikan sesi.
+  - Akses pengawas darurat berbasis passcode (`proctorPasscode`) untuk pengambilalihan instan tanpa penugasan awal.
+  - Mode pengerjaan tugas mandiri tanpa pengawasan (`PENUGASAN` / *deadline-only*).
+  - Generator sesi ujian susulan/remedial otomatis dari sesi induk berdasarkan kriteria pengerjaan/kelulusan peserta.
+  - Pemeliharaan ID opsi jawaban in-place saat revisi soal serta layanan hitung ulang nilai (*re-grading*) otomatis.
+  - Ekspor hasil ujian dalam format CSV UTF-8 BOM untuk Rekapitulasi Ringkas maupun Matriks Rincian Butir Soal Lengkap.
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.
