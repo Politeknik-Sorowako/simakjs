@@ -9,6 +9,40 @@ Nilai versi dibaca otomatis dari `package.json`.
 ## [Unreleased]
 
 ### Added
+- **Modul Ujian Online CBT (Computer-Based Test) & Proctoring Terpadu**:
+  - **Arsitektur & Skema Database Terpisah**:
+    - Skema database terisolasi (`apps/backend/src/models/cbt-schema.ts`) dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
+    - Entitas lengkap: bank soal (`cbt_question_banks`), butir soal (`cbt_questions`), opsi jawaban (`cbt_question_options`), topik/kelompok (`cbt_question_topics`), wacana stimulus (`cbt_question_passages`), paket ujian (`cbt_exams`), relasi soal paket (`cbt_exam_questions`), jadwal sesi ujian (`cbt_schedules`), pengawas (`cbt_schedule_proctors`), peserta (`cbt_participants`), sesi pengerjaan (`cbt_attempts`), jawaban peserta (`cbt_attempt_answers`), dan catatan audit kecurangan (`cbt_cheat_logs`).
+  - **Generator Template Soal & Parser Naskah Fleksibel (Word, Markdown ZIP, CSV)**:
+    - Generator berkas template resmi (`.docx`, `.zip` markdown, `.csv`) via `CbtTemplateImportService`.
+    - Parser berkas naskah soal Word (`.docx`) dan Markdown dengan penomoran fleksibel, pengenalan opsi jawaban (A–E), kunci jawaban eksplisit (`KUNCI: A` atau inline `#kunci`), ekstraksi topik/kelompok, dan deteksi gambar tersemat (*embedded images* base64/data URI).
+  - **Dukungan Wacana Stimulus (Bahan Bacaan Bersama) & Topik/Kelompok Soal**:
+    - Pengelompokan butir soal berdasarkan Topik/Kelompok (`cbt_question_topics`) dan Wacana Stimulus Bersama (`cbt_question_passages`).
+    - Editor wacana stimulus in-situ dengan pratinjau Markdown richtext yang dapat ditautkan ke beberapa butir soal sekaligus.
+  - **Portal Ujian Peserta (`/cbt` & `/cbt/ujian/:scheduleId`)**:
+    - Login peserta via NIM/Nomor Peserta & Token Sesi, sinkronisasi waktu pengerjaan server-side (*drift mitigation*).
+    - Opsi acak urutan butir soal (*shuffle questions*) dan acak urutan teks pilihan jawaban (*shuffle options*) dengan label huruf opsi (A, B, C, D, E) yang tetap berurutan alfabetis.
+    - Pratinjau Markdown dan LaTeX/KaTeX formula pada teks pertanyaan maupun opsi jawaban.
+    - Navigasi butir soal interaktif dengan palet warna status (sudah dijawab, ragu-ragu, belum dijawab).
+    - Mode fullscreen otomatis, pencegahan alih jendela/aplikasi (*window blur / tab switch*), blok klik kanan, dan proteksi tangkapan layar (tombol PrintScreen & kombinasi tombol).
+    - Kunci layar ujian otomatis dengan dialog peringatan dan pembukaan kembali hanya melalui verifikasi/izin pengawas ruang tanpa mereset jawaban peserta.
+    - Snapshot pengawasan kamera webcam mahasiswa berkala yang ditransmisikan ke server untuk pemantauan integritas ujian.
+  - **Ruang Pengawasan Langsung (Live Proctoring Room `/cbt/proctor/:scheduleId`)**:
+    - Dashboard pemantauan peserta realtime (Sedang Mengerjakan, Layar Terkunci, Sudah Mengumpulkan, Belum Mulai).
+    - Tampilan galeri kamera grid (*live grid monitoring*) snapshot webcam peserta ujian.
+    - Kontrol aksi pengawas: buka kunci layar peserta, tambah kompensasi waktu, jeda/lanjutkan ujian, kumpulkan ujian paksa (*force submit*), ganti token ruangan, tambah peserta massal, dan log audit kecurangan (*cheat logs*).
+  - **Penilaian & Sinkronisasi Nilai ke SIMAK (`/cbt/grading/:scheduleId`)**:
+    - Lembar koreksi esai berbasis rubrik dengan masukan umpan balik dosen.
+    - Sinkronisasi nilai otomatis ke kelas perkuliahan SIMAK (komponen/sub-komponen nilai) atau seleksi PMB.
+    - Ekspor rekapitulasi nilai dalam format CSV.
+  - **Pembatasan Hak Akses Dosen vs Admin pada CBT**:
+    - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
+    - Admin dan Super Admin memiliki kontrol global untuk mengelola dan memantau seluruh paket soal dan jadwal ujian dari semua pengampu.
+    - Validasi hak akses ketat pada pembuatan sesi, pengeditan butir soal, impor naskah soal, dan aksi pengawas ruang.
+- **Keterangan Pelanggaran Panjang & Rich Markdown Editor**:
+  - Perluasan batas karakter `keterangan` pelanggaran hingga 50.000 karakter pada `pelanggaran.schema.ts`.
+  - Integrasi komponen `RichMarkdownEditor` pada formulir pencatatan/pengeditan pelanggaran (`/pelanggaran`) dengan dukungan pemformatan Markdown dan unggah lampiran bukti hingga 25 MB.
+  - Perenderan `MarkdownViewer` (serta `stripMarkdown` pada tooltip) di tabel daftar pelanggaran, modal pratinjau/cetak Surat Peringatan (SP), dan riwayat pelanggaran di halaman `/bimbingan`.
 - **Integrasi Google Workspace Mail API (Gmail API v1 REST)**:
   - Layanan pengiriman email terpadu `MailService` (`apps/backend/src/services/mail.service.ts`) menggunakan Service Account Google Workspace dengan Domain-Wide Delegation (DWD) JWT assertion RS256 dan impersonasi akun resmi kampus `simak@politekniksorowako.ac.id`.
   - In-memory token caching (`cachedGoogleToken`, validitas 3600 detik) untuk efisiensi pengiriman email massal tanpa penukaran token berulang ke Google OAuth endpoint.
@@ -16,7 +50,19 @@ Nilai versi dibaca otomatis dari `package.json`.
 - **Antrean Latar Belakang & Progress Bar Undangan Massal**:
   - Modal pengiriman massal pada Manajemen Pengguna (`/pengguna`) dilengkapi *real-time progress bar* dan indikator statistik (berhasil terkirim, gagal, daftar error).
   - Dukungan penerusan parameter pencarian aktif (`search`) ke backend sehingga penargetan angkatan/cohort tertentu tidak terputus.
-  - Migrasi idempotent `0103_sync_invitation_status_active_users.sql` untuk sinkronisasi otomatis status akun aktif dan penambahan composite index `idx_users_invitation_status_role`.
+  - Migrasi idempotent `0102_user_invitations.sql` dan `0103_sync_invitation_status_active_users.sql` untuk manajemen token undangan, sinkronisasi otomatis status akun aktif, dan penambahan composite index `idx_users_invitation_status_role`.
+- **Pembayaran Online Realtime, Verifikasi Keuangan & Laporan Aliran Kas**:
+  - Pembayaran online UKT & PMB via Virtual Account / QRIS (`PaymentGatewayService`, `PaymentModal.tsx`), verifikasi transaksi keuangan (`FinanceVerificationService`), dan laporan arus kas terpadu (`/laporan/aliran-kas`, `CashFlowService`, migrasi `0100_payment_online_and_cashflow.sql`).
+  - Fitur pembersihan tagihan ganda, pembatalan tagihan massal, dan pencegahan *race condition* tagihan mahasiswa per periode melalui partial unique index (migrasi `0101_unique_tagihan_mahasiswa_periode.sql`).
+- **Mode Impersonasi Pengguna (Super Admin & Admin)**:
+  - Fitur masuk sebagai pengguna aktif tanpa mereset kata sandi (`POST /auth/impersonate/:userId`, `POST /auth/stop-impersonate`), proteksi terhadap *nested impersonation* & pelanggaran hierarki role, banner peringatan `ImpersonationBanner`, serta pencatatan audit `IMPERSONATE_START` dan `IMPERSONATE_STOP`.
+- **Laporan Perolehan IP Semester & IPK serta Tren Regresi Dashboard Mahasiswa**:
+  - Halaman analitik `/laporan/ip-semester-ipk` serta perluasan hak akses role `kemahasiswaan` & `wadir3` pada modul kemahasiswaan.
+  - Grafik tren IPS & IPK dilengkapi garis regresi linier pada dashboard mahasiswa, perbaikan kalkulasi kartu total SKS, dan tata letak 3 kolom berdampingan dengan widget pengumuman.
+- **Perbandingan Nilai Mengulang (Retake) & Auto-Set Nilai Terbaik KHS**:
+  - Modal perbandingan riwayat nilai mata kuliah mengulang (*retake*) dan fitur pemilihan otomatis nilai terbaik untuk perhitungan IPK pada halaman `/khs`.
+- **Tombol Aksi Kontekstual & Navigasi Sumber Pemicu Notifikasi**:
+  - Tombol aksi langsung dari dropdown notifikasi `Navbar` dan sinkronisasi status baca notifikasi bimbingan.
 
 ### Changed
 - **Migrasi Layanan Email Transaksional**:
@@ -25,8 +71,18 @@ Nilai versi dibaca otomatis dari `package.json`.
   - Pemisahan penerbitan token undangan (`createInvitation`) dari penandaan status pengiriman.
   - Status `terkirim` (dan timestamp `invitation_sent_at`) hanya dicatat melalui `recordInvitationSuccess()` setelah email terkonfirmasi sukses dikirim oleh provider.
   - Penambahan penanganan status `gagal` (`recordInvitationFailure()`) jika pengiriman email ditolak/gagal oleh provider.
+- **Filter Periode Semester Aktif Jurnal Presensi**:
+  - Daftar kelas perkuliahan pada `/jurnal-presensi` difilter otomatis mengikuti periode semester aktif.
 
 ### Fixed
+- **Sinkronisasi Perhitungan Rekap Kehadiran & Auto-Init Presensi BAP**:
+  - Pembuatan, pembaruan tanggal/pertemuan baru, dan penyalinan BAP (`BapService.initDefaultPresensiForBap`) kini otomatis menginisialisasi baris presensi default `'hadir'` (`durasi_mangkir = 0`) bagi seluruh mahasiswa aktif di KRS kelas.
+  - Migrasi idempotent `0104_backfill_empty_bap_presensi.sql` untuk mem-backfill presensi `'hadir'` pada BAP historis yang belum memiliki baris presensi.
+  - Penyelarasan formula persentase kehadiran pada seluruh endpoint rekap (`getRekapKehadiranKelas`, `getRekapKelasList`, `getRekapMahasiswaList`, `getRekapKehadiranMahasiswa`) menjadi `(H + T + I + S) / totalPertemuan` selaras dengan syarat kelayakan ujian KHS.
+  - Perbaikan `RombelPraktikumService.syncPresensiPraktikumToKelas` agar tetap menyinkronkan presensi `'hadir'` ke BAP kelas induk ketika seluruh peserta hadir penuh.
+- **Penerusan Environment Google Workspace ke Container Docker & Logging MailService**:
+  - Meneruskan variabel `GOOGLE_WORKSPACE_SENDER`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, dan `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` ke container backend pada `docker-compose.yml` dan `docker-compose.staging.yml`, disertai pemeriksaan prasyarat di `deploy.sh` dan `deploy-staging.sh`.
+  - Sanitasi tanda kutip pembungkus pada `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` dan pengembalian error eksplisit saat Google Workspace API gagal agar tidak tertutup oleh kuota Resend.
 - **Serialisasi Data Pengguna pada Response Schema Elysia**:
   - Menambahkan field `invitationStatus`, `invitationSentAt`, `invitationAcceptedAt`, dan `isGlobalScope` pada `getAllUsersSchema.response[200].data.items` dan `userResponseObject` di `user.schema.ts` guna mencegah serializer Elysia memotong (*strip*) field status undangan dari payload JSON `GET /users`.
   - Menambahkan parameter query `filterInvitationStatus` pada `getAllUsersSchema.query` agar filter status undangan di antarmuka web berfungsi valid.

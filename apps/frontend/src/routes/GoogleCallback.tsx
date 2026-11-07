@@ -53,7 +53,9 @@ export default function GoogleCallback() {
         } else if (res.token && res.user) {
           auth.login(res.user);
           toast.showToast('Login Google SSO berhasil!', 'success');
-          if (res.user.role === 'calon_mahasiswa') {
+          if (searchParams.state === 'cbt') {
+            navigate('/cbt/login', { replace: true });
+          } else if (res.user.role === 'calon_mahasiswa') {
             navigate('/admisi/dashboard', { replace: true });
           } else {
             navigate('/dashboard', { replace: true });

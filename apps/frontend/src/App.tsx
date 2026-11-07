@@ -117,6 +117,14 @@ const TugasAkhir = lazy(() => import('./routes/TugasAkhir'));
 const TugasAkhirKartuKendaliCetak = lazy(() => import('./routes/TugasAkhirKartuKendaliCetak'));
 const TugasAkhirBeritaAcaraCetak = lazy(() => import('./routes/TugasAkhirBeritaAcaraCetak'));
 const TugasAkhirPengesahanCetak = lazy(() => import('./routes/TugasAkhirPengesahanCetak'));
+const CbtPortalLogin = lazy(() => import('./routes/cbt/CbtPortalLogin'));
+const CbtPortalExam = lazy(() => import('./routes/cbt/CbtPortalExam'));
+const CbtLiveProctor = lazy(() => import('./routes/cbt/CbtLiveProctor'));
+const CbtGradingView = lazy(() => import('./routes/cbt/CbtGradingView'));
+const CbtManagement = lazy(() => import('./routes/cbt/CbtManagement'));
+const CbtStudentDashboard = lazy(() => import('./routes/cbt/CbtStudentDashboard'));
+
+import { isCbtDomain } from './utils/host';
 
 import { queryClient } from './utils/queryClient';
 
@@ -232,13 +240,54 @@ function AppContent() {
           <Route path="/v" component={VerifikasiDokumen} />
           <Route path="/v/:uuid" component={VerifikasiDokumen} />
 
+          {/* CBT Online Exam Portal (cbt.politekniksorowako.ac.id) */}
+          <Route path="/cbt" component={CbtPortalLogin} />
+          <Route path="/cbt/login" component={CbtPortalLogin} />
+          <Route path="/cbt/exam" component={CbtPortalExam} />
+          <Route
+            path="/cbt/manage"
+            element={
+              <ProtectedRoute>
+                <CbtManagement />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/proctor/:scheduleId"
+            element={
+              <ProtectedRoute>
+                <CbtLiveProctor />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/grading/:scheduleId"
+            element={
+              <ProtectedRoute>
+                <CbtGradingView />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/mahasiswa"
+            element={
+              <ProtectedRoute>
+                <CbtStudentDashboard />
+              </ProtectedRoute>
+            }
+          />
+
           {/* Protected Routes */}
           <Route
             path="/"
             element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
+              isCbtDomain() ? (
+                <Navigate href="/cbt" />
+              ) : (
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              )
             }
           />
           <Route

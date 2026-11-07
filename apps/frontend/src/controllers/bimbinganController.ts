@@ -47,6 +47,8 @@ export interface SesiBimbingan {
   responsMahasiswa?: string | null;
   statusBkd: boolean;
   kategoriId?: number | null;
+  dosenNama?: string | null;
+  dosenPaNama?: string | null;
   isReadByMahasiswa?: boolean;
   readAtMahasiswa?: string | null;
   isReadByDosen?: boolean;
@@ -56,10 +58,25 @@ export interface SesiBimbingan {
   updatedAt: string;
 }
 
+export interface BimbinganDosen {
+  id?: number;
+  nama?: string;
+  nip?: string | null;
+  gelarDepan?: string | null;
+  gelarBelakang?: string | null;
+  namaGelar?: string | null;
+}
+
 export interface Bimbingan {
   id: number;
   mahasiswaId: number;
   dosenId: number | null;
+  dosenNama?: string | null;
+  dosenPaNama?: string | null;
+  dosenNip?: string | null;
+  dosenGelarDepan?: string | null;
+  dosenGelarBelakang?: string | null;
+  dosen?: BimbinganDosen | null;
   periodeId: string;
   ringkasan: string | null;
   isApproved: boolean;

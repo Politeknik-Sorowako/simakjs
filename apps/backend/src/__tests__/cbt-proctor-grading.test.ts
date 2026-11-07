@@ -1,0 +1,576 @@
+import { describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import {
+  cbtAttemptAnswers,
+  cbtAttempts,
+  cbtCheatLogs,
+  cbtExamQuestions,
+  cbtExams,
+  cbtParticipants,
+  cbtQuestionBanks,
+  cbtQuestions,
+  cbtScheduleProctors,
+  cbtSchedules,
+} from '../models/cbt-schema';
+import {
+  dosen,
+  kelasKuliah,
+  komponenNilai,
+  krs,
+  mahasiswa,
+  mataKuliah,
+  nilaiKomponenMahasiswa,
+  periodeAkademik,
+  programStudi,
+} from '../models/schema';
+import { CbtGradingService } from '../services/cbt-grading.service';
+import { CbtProctorService } from '../services/cbt-proctor.service';
+import { CbtSyncService } from '../services/cbt-sync.service';
+import { cbtDb } from '../utils/cbt-db';
+import { db } from '../utils/db';
+
+describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
+  it('harus memantau ruangan ujian, membuka kunci peserta (unlock), dan menambah waktu (extra time)', async () => {
+    const timestamp = Date.now();
+
+    // 1. Setup Bank & Soal
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_PROC_${timestamp}`,
+        judul: 'Bank Soal Uji Proctor',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal Objektif 1',
+        bobotDefault: '10.00',
+      })
+      .returning();
+
+    // 2. Setup Exam & Schedule
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_PROC_${timestamp}`,
+        judul: 'Ujian Uji Proctor Monitoring',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '60.00',
+        maxCheatViolations: 2,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: q1.id,
+      urutan: 1,
+      bobotKhusus: '10.00',
+    });
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Uji Proctor ${timestamp}`,
+        ruangan: 'Lab Komputer 1',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'TOK123',
+      })
+      .returning();
+
+    // Daftarkan pengawas
+    await cbtDb.insert(cbtScheduleProctors).values({
+      scheduleId: schedule.id,
+      userId: 1,
+      namaPengawasSnapshot: 'Dosen Pengawas Utama',
+      isKoordinator: true,
+    });
+
+    // Daftarkan 2 peserta
+    const [p1] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `MHS_PROC_1_${timestamp}`,
+        namaLengkap: 'Peserta Uji Proctor 1',
+        participantType: 'MAHASISWA',
+        email: `proc1_${timestamp}@politekniksorowako.ac.id`,
+      })
+      .returning();
+
+    const [p2] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `MHS_PROC_2_${timestamp}`,
+        namaLengkap: 'Peserta Uji Proctor 2',
+        participantType: 'MAHASISWA',
+        email: `proc2_${timestamp}@politekniksorowako.ac.id`,
+      })
+      .returning();
+
+    // Buat attempt untuk p1 dengan status LOCKED
+    const expiresAt = new Date(now.getTime() + 3600000);
+    const [att1] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: p1.id,
+        status: 'LOCKED',
+        activeSessionToken: `SESS_1_${timestamp}`,
+        cheatViolationCount: 3,
+        lockReason: 'Keluar mode fullscreen melebihi batas 2 kali.',
+        questionOrderJson: [q1.id],
+        startedAt: now,
+        expiresAt,
+      })
+      .returning();
+
+    // 3. Uji CbtProctorService.getProctorRoomOverview
+    const overview = await CbtProctorService.getProctorRoomOverview(schedule.id);
+    expect(overview.schedule.id).toBe(schedule.id);
+    expect(overview.statistics.totalParticipants).toBe(2);
+    expect(overview.statistics.locked).toBe(1);
+    expect(overview.statistics.notStarted).toBe(1);
+
+    // 4. Uji Proctor Unlock
+    const unlockRes = await CbtProctorService.unlockParticipant(
+      schedule.id,
+      att1.id,
+      1,
+      'Dosen Pengawas',
+      'Peserta tidak sengaja menekan escape',
+    );
+    expect(unlockRes.success).toBe(true);
+    expect(unlockRes.status).toBe('IN_PROGRESS');
+
+    const [updatedAtt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, att1.id));
+    expect(updatedAtt.status).toBe('IN_PROGRESS');
+    expect(updatedAtt.lockReason).toBeNull();
+
+    // Verifikasi log tercatat
+    const cheatLogs = await CbtProctorService.getCheatLogs(schedule.id, att1.id);
+    expect(cheatLogs.length).toBeGreaterThan(0);
+    expect(cheatLogs[0].eventType).toBe('PROCTOR_UNLOCK');
+
+    // 5. Uji Add Extra Time (+15 menit)
+    const extraRes = await CbtProctorService.addExtraTime(
+      schedule.id,
+      att1.id,
+      15,
+      1,
+      'Dosen Pengawas',
+      'Kompensasi gangguan WiFi',
+    );
+    expect(extraRes.success).toBe(true);
+    expect(extraRes.extraMinutes).toBe(15);
+
+    const [attAfterExtra] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, att1.id));
+    expect(attAfterExtra.expiresAt.getTime()).toBeGreaterThan(expiresAt.getTime());
+
+    // 6. Uji Regenerate Room Token
+    const regenRes = await CbtProctorService.regenerateRoomToken(schedule.id);
+    expect(regenRes.success).toBe(true);
+    expect(regenRes.newToken).toHaveLength(6);
+  });
+
+  it('harus mengoreksi soal esai (essay grading), menghitung total nilai akhir, dan menentukan kelulusan', async () => {
+    const timestamp = Date.now();
+
+    // 1. Setup Bank dengan 1 soal Esai
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_ESSAY_${timestamp}`,
+        judul: 'Bank Soal Uji Esai',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [qEssay] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'ESSAY',
+        pertanyaanMarkdown: 'Jelaskan perbedaan motor listrik AC dan DC!',
+        bobotDefault: '25.00',
+        pedomanPenskoranMarkdown: 'Penjelasan prinsip kerja (10), perbedaan konstruksi (10), contoh aplikasi (5)',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_ESSAY_${timestamp}`,
+        judul: 'Ujian Praktikum Listrik',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '70.00',
+      })
+      .returning();
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Esai ${timestamp}`,
+        ruangan: 'D-201',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'ESAY99',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `MHS_ESAI_${timestamp}`,
+        namaLengkap: 'Mahasiswa Penjawab Esai',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    // Buat attempt SUBMITTED dengan objectiveScore = 50.00
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: participant.id,
+        status: 'SUBMITTED',
+        activeSessionToken: `SESS_2_${timestamp}`,
+        objectiveScore: '50.00',
+        essayScore: '0.00',
+        finalScore: '50.00',
+        isPassed: false,
+        questionOrderJson: [qEssay.id],
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+        submittedAt: now,
+      })
+      .returning();
+
+    // Buat jawaban esai dari mahasiswa
+    const [answer] = await cbtDb
+      .insert(cbtAttemptAnswers)
+      .values({
+        attemptId: attempt.id,
+        questionId: qEssay.id,
+        answerText:
+          'Motor AC menggunakan arus bolak-balik tanpa komutator, sedangkan motor DC menggunakan arus searah dengan brush dan komutator.',
+        scoreEarned: '0.00',
+      })
+      .returning();
+
+    // 2. Ambil daftar esai yang menunggu dikoreksi
+    const pendingList = await CbtGradingService.getPendingEssaysForGrading(schedule.id);
+    expect(pendingList.length).toBe(1);
+    expect(pendingList[0].answerId).toBe(answer.id);
+    expect(pendingList[0].pertanyaanMarkdown).toContain('motor listrik AC');
+
+    // 3. Beri nilai esai: 22.00 dari 25.00
+    const gradeRes = await CbtGradingService.gradeEssayAnswer({
+      attemptAnswerId: answer.id,
+      graderUserId: 1,
+      score: 22.0,
+      feedback: 'Penjelasan sangat komprehensif dan tepat.',
+    });
+
+    expect(gradeRes.success).toBe(true);
+    expect(gradeRes.score).toBe(22.0);
+    expect(gradeRes.essayScore).toBe(22.0);
+    // Final score = 50 (objektif) + 22 (esai) = 72.00 -> passing grade 70 -> LULUS!
+    expect(gradeRes.finalScore).toBe(72.0);
+    expect(gradeRes.isPassed).toBe(true);
+    expect(gradeRes.status).toBe('GRADED');
+
+    // 4. Periksa ringkasan penilaian
+    const gradingOverview = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(gradingOverview.statistics.submittedCount).toBe(1);
+    expect(gradingOverview.statistics.passCount).toBe(1);
+    expect(gradingOverview.results[0].finalScore).toBe(72.0);
+    expect(gradingOverview.results[0].isPassed).toBe(true);
+  });
+
+  it('harus menyinkronkan nilai ujian CBT ke tabel KHS Core SIMAK dan mengekspor CSV rekapitulasi', async () => {
+    const timestamp = Date.now();
+
+    // 1. Setup Data Perkuliahan di Core DB (Prodi -> Periode -> MK -> Dosen -> Kelas -> Komponen -> Mahasiswa -> KRS)
+    let [existingPeriode] = await db.select().from(periodeAkademik).limit(1);
+    if (!existingPeriode) {
+      [existingPeriode] = await db
+        .insert(periodeAkademik)
+        .values({
+          id: '20231',
+          nama: '2023/2024 Ganjil',
+          aktif: true,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!existingPeriode) {
+        [existingPeriode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.id, '20231')).limit(1);
+      }
+    }
+    const activePeriodeId = existingPeriode.id;
+
+    const [prodi] = await db
+      .insert(programStudi)
+      .values({
+        kode: `PR_CBT_${timestamp}`,
+        nama: 'Teknik Mesin CBT',
+        jenjang: 'D3',
+      })
+      .returning();
+
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({
+        kode: `MK_CBT_${timestamp}`,
+        nama: 'Pengukuran Teknik',
+        sksTotal: 3,
+        sksTatapMuka: 2,
+        sksPraktek: 1,
+        programStudiId: prodi.id,
+      })
+      .returning();
+
+    const [dsn] = await db
+      .insert(dosen)
+      .values({
+        nip: `NIP_CBT_${timestamp}`,
+        nama: 'Dosen Penguji CBT',
+        email: `dsn_${timestamp}@politekniksorowako.ac.id`,
+        programStudiId: prodi.id,
+      })
+      .returning();
+
+    const [kelas] = await db
+      .insert(kelasKuliah)
+      .values({
+        kodeKelas: `KL_CBT_${timestamp}`,
+        namaKelas: 'Pengukuran Teknik A',
+        mataKuliahId: mk.id,
+        periodeId: activePeriodeId,
+        dosenId: dsn.id,
+        kapasitas: 30,
+      })
+      .returning();
+
+    const [komp] = await db
+      .insert(komponenNilai)
+      .values({
+        kelasKuliahId: kelas.id,
+        nama: 'Ujian Tengah Semester (CBT)',
+        bobot: 30,
+      })
+      .returning();
+
+    const nimMhs = `210199_${timestamp}`;
+    const [mhs] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: nimMhs,
+        nama: 'Budi Santoso Uji CBT',
+        programStudiId: prodi.id,
+        jenisKelamin: 'L',
+        status: 'aktif',
+        email: `budi_${timestamp}@politekniksorowako.ac.id`,
+      })
+      .returning();
+
+    const [krsRow] = await db
+      .insert(krs)
+      .values({
+        mahasiswaId: mhs.id,
+        kelasKuliahId: kelas.id,
+        periodeId: activePeriodeId,
+        status: 'DISETUJUI',
+      })
+      .returning();
+
+    // 2. Setup Data CBT Ujian terkait Kelas & Komponen ini
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_SYNC_${timestamp}`,
+        judul: 'Bank Soal UTS Pengukuran Teknik',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_SYNC_${timestamp}`,
+        judul: 'UTS Pengukuran Teknik Online',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 90,
+        passingGrade: '65.00',
+        contextType: 'AKADEMIK',
+      })
+      .returning();
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `UTS Semester Gasal ${timestamp}`,
+        ruangan: 'Lab CAD/CAM',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'UTS001',
+        kelasKuliahId: kelas.id,
+        komponenNilaiId: komp.id,
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: nimMhs,
+        namaLengkap: 'Budi Santoso Uji CBT',
+        participantType: 'MAHASISWA',
+        email: mhs.email,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtAttempts).values({
+      scheduleId: schedule.id,
+      participantId: participant.id,
+      status: 'GRADED',
+      activeSessionToken: `SESS_3_${timestamp}`,
+      objectiveScore: '88.50',
+      essayScore: '0.00',
+      finalScore: '88.50',
+      isPassed: true,
+      questionOrderJson: [1],
+      startedAt: now,
+      expiresAt: new Date(now.getTime() + 3600000),
+      submittedAt: now,
+    });
+
+    // 3. Uji CbtSyncService.syncScoresToCore
+    const syncRes = await CbtSyncService.syncScoresToCore({
+      scheduleId: schedule.id,
+      currentUserId: 1,
+      targetType: 'AKADEMIK',
+      komponenNilaiId: komp.id,
+    });
+
+    expect(syncRes.syncedCount).toBe(1);
+    expect(syncRes.skippedCount).toBe(0);
+    expect(syncRes.targetDetails.komponenNama).toBe('Ujian Tengah Semester (CBT)');
+
+    // Verifikasi data benar-benar tersimpan di tabel nilai_komponen_mahasiswa di Core DB!
+    const [savedNilai] = await db
+      .select()
+      .from(nilaiKomponenMahasiswa)
+      .where(eq(nilaiKomponenMahasiswa.krsId, krsRow.id));
+
+    expect(savedNilai).toBeDefined();
+    expect(savedNilai.komponenNilaiId).toBe(komp.id);
+    expect(savedNilai.nilai).toBe('88.50');
+
+    // 4. Uji CbtSyncService.exportScoresCsv
+    const csvData = await CbtSyncService.exportScoresCsv(schedule.id);
+    expect(csvData).toContain('Nomor Peserta');
+    expect(csvData).toContain(nimMhs);
+    expect(csvData).toContain('88.50');
+    expect(csvData).toContain('LULUS');
+  });
+
+  it('harus mendukung CRUD Paket Soal, Butir Soal, CRUD Sesi CBT, dan Portal Mahasiswa', async () => {
+    const timestamp = Date.now();
+    const user = { id: 1, nama: 'Admin CBT', email: 'admin@simak.id' };
+
+    // 1. Buat Paket Soal Baru
+    const createExamRes = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EXAM_CRUD_${timestamp}`,
+        judul: `Paket Ujian CRUD ${timestamp}`,
+        deskripsi: 'Deskripsi paket ujian',
+        durasiMenit: 45,
+        passingGrade: 65,
+      },
+      user,
+    );
+    expect(createExamRes.success).toBe(true);
+    const examId = createExamRes.data.id;
+
+    // 2. Tambah Butir Soal Manual
+    const addQRes = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Berapakah 10 + 10?',
+        bobot: 10,
+        opsi: [
+          { label: 'A', teksMarkdown: '15', isCorrect: false },
+          { label: 'B', teksMarkdown: '20', isCorrect: true },
+        ],
+      },
+      user.id,
+    );
+    expect(addQRes.success).toBe(true);
+
+    const questionsList = await CbtProctorService.getExamQuestions(examId);
+    expect(questionsList.questions.length).toBe(1);
+    expect(questionsList.questions[0].opsi.length).toBe(2);
+
+    // 3. Buat Sesi CBT Baru
+    const now = new Date();
+    const createSchedRes = await CbtProctorService.createSchedule(
+      {
+        examId,
+        namaSesi: `Sesi CRUD ${timestamp}`,
+        ruangan: 'Lab CBT Baru',
+        waktuMulai: now.toISOString(),
+        waktuSelesai: new Date(now.getTime() + 3600000).toISOString(),
+        tokenRuang: 'CRU123',
+      },
+      user.id,
+    );
+    expect(createSchedRes.success).toBe(true);
+    const schedId = createSchedRes.data.id;
+
+    // 4. Update Sesi CBT
+    const updateSchedRes = await CbtProctorService.updateSchedule(schedId, {
+      namaSesi: `Sesi CRUD Updated ${timestamp}`,
+      statusSesi: 'BERLANGSUNG',
+    });
+    expect(updateSchedRes.success).toBe(true);
+
+    // 5. Cek Target Akademik
+    const academicTargets = await CbtSyncService.getAcademicSyncTargets();
+    expect(Array.isArray(academicTargets)).toBe(true);
+
+    // 6. Cek Student Sessions (Token tidak boleh dibocorkan ke mahasiswa)
+    const studentSessions = await CbtProctorService.getStudentSessions({ id: 1, email: 'admin@simak.id' });
+    expect(studentSessions.upcoming).toBeDefined();
+    expect(studentSessions.history).toBeDefined();
+    if (studentSessions.upcoming.length > 0) {
+      expect(studentSessions.upcoming[0].tokenRuang).toBeUndefined();
+    }
+
+    // 7. Hapus Sesi & Paket
+    const delSchedRes = await CbtProctorService.deleteSchedule(schedId);
+    expect(delSchedRes.success).toBe(true);
+
+    const delExamRes = await CbtProctorService.deleteExam(examId);
+    expect(delExamRes.success).toBe(true);
+  });
+});

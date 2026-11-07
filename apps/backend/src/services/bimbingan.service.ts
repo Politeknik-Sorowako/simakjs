@@ -13,6 +13,7 @@ import {
   users,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { formatNamaGelar } from '../utils/nama-gelar';
 import { PembimbingService } from './pembimbing.service';
 
 export class BimbinganService {
@@ -73,6 +74,40 @@ export class BimbinganService {
       availablePeriodes.push(activePeriode.id);
     }
 
+    // Ambil data mahasiswa untuk mendapatkan dosenPaId jika diperlukan
+    const [mhs] = await db
+      .select({
+        id: mahasiswa.id,
+        dosenPaId: mahasiswa.dosenPaId,
+      })
+      .from(mahasiswa)
+      .where(eq(mahasiswa.id, mahasiswaId));
+
+    // Helper untuk mengambil dan memformat info dosen
+    const fetchDosenInfo = async (dId: number | null | undefined) => {
+      if (!dId) return null;
+      const [d] = await db
+        .select({
+          id: dosen.id,
+          nama: dosen.nama,
+          nip: dosen.nip,
+          gelarDepan: dosen.gelarDepan,
+          gelarBelakang: dosen.gelarBelakang,
+        })
+        .from(dosen)
+        .where(eq(dosen.id, dId));
+      if (!d) return null;
+      const namaGelar = formatNamaGelar(d.nama, d.gelarDepan, d.gelarBelakang);
+      return {
+        id: d.id,
+        nama: d.nama,
+        nip: d.nip,
+        gelarDepan: d.gelarDepan,
+        gelarBelakang: d.gelarBelakang,
+        namaGelar,
+      };
+    };
+
     // Cari bimbingan untuk periode terpilih & kategori
     const [existing] = await db
       .select()
@@ -86,6 +121,10 @@ export class BimbinganService {
       );
 
     if (existing) {
+      const targetDosenId = existing.dosenId ?? mhs?.dosenPaId ?? null;
+      const dosenInfo = await fetchDosenInfo(targetDosenId);
+      const dosenNama = dosenInfo?.namaGelar ?? null;
+
       const threadMessages = await db
         .select()
         .from(bimbinganThread)
@@ -123,6 +162,12 @@ export class BimbinganService {
 
       return {
         ...existing,
+        dosenNama,
+        dosenPaNama: dosenNama,
+        dosenNip: dosenInfo?.nip ?? null,
+        dosenGelarDepan: dosenInfo?.gelarDepan ?? null,
+        dosenGelarBelakang: dosenInfo?.gelarBelakang ?? null,
+        dosen: dosenInfo,
         topikBimbingan: topik,
         permasalahan: topik,
         thread: threadMessages,
@@ -130,6 +175,8 @@ export class BimbinganService {
           ...s,
           topikBimbingan: s.topikBimbingan || s.permasalahan,
           permasalahan: s.topikBimbingan || s.permasalahan,
+          dosenNama,
+          dosenPaNama: dosenNama,
           balasan: balasanMap.get(s.id) || [],
         })),
         attachments,
@@ -138,10 +185,20 @@ export class BimbinganService {
     }
 
     if (reqPeriodeId !== activePeriode.id) {
+      const targetDosenId = mhs?.dosenPaId ?? null;
+      const dosenInfo = await fetchDosenInfo(targetDosenId);
+      const dosenNama = dosenInfo?.namaGelar ?? null;
+
       return {
         id: 0,
         mahasiswaId,
-        dosenId: null,
+        dosenId: targetDosenId,
+        dosenNama,
+        dosenPaNama: dosenNama,
+        dosenNip: dosenInfo?.nip ?? null,
+        dosenGelarDepan: dosenInfo?.gelarDepan ?? null,
+        dosenGelarBelakang: dosenInfo?.gelarBelakang ?? null,
+        dosen: dosenInfo,
         periodeId: reqPeriodeId,
         ringkasan: null,
         isApproved: false,
@@ -160,14 +217,6 @@ export class BimbinganService {
       };
     }
 
-    const [mhs] = await db
-      .select({
-        id: mahasiswa.id,
-        dosenPaId: mahasiswa.dosenPaId,
-      })
-      .from(mahasiswa)
-      .where(eq(mahasiswa.id, mahasiswaId));
-
     if (!mhs) {
       throw new Error('Mahasiswa tidak ditemukan.');
     }
@@ -176,12 +225,15 @@ export class BimbinganService {
     // modul Penetapan Pembimbing (TA_UTAMA / PKL) bila ada; fallback ke Dosen PA
     // supaya pencatatan tetap berjalan sebelum penetapan dibuat.
     const pembimbingDitetapkan = await PembimbingService.resolvePembimbingDefault(mahasiswaId, kategori);
+    const resolvedDosenId = pembimbingDitetapkan ?? mhs.dosenPaId;
+    const dosenInfo = await fetchDosenInfo(resolvedDosenId);
+    const dosenNama = dosenInfo?.namaGelar ?? null;
 
     const [newBimbingan] = await db
       .insert(bimbingan)
       .values({
         mahasiswaId,
-        dosenId: pembimbingDitetapkan ?? mhs.dosenPaId,
+        dosenId: resolvedDosenId,
         periodeId: activePeriode.id,
         ringkasan: null,
         isApproved: false,
@@ -197,6 +249,12 @@ export class BimbinganService {
 
     return {
       ...newBimbingan,
+      dosenNama,
+      dosenPaNama: dosenNama,
+      dosenNip: dosenInfo?.nip ?? null,
+      dosenGelarDepan: dosenInfo?.gelarDepan ?? null,
+      dosenGelarBelakang: dosenInfo?.gelarBelakang ?? null,
+      dosen: dosenInfo,
       topikBimbingan: null,
       permasalahan: null,
       thread: [],
@@ -586,6 +644,8 @@ export class BimbinganService {
           prodiNama: programStudi.nama,
           dosenPaId: mahasiswa.dosenPaId,
           dosenPaNama: dosen.nama,
+          dosenPaGelarDepan: dosen.gelarDepan,
+          dosenPaGelarBelakang: dosen.gelarBelakang,
         })
         .from(mahasiswa)
         .leftJoin(dosen, eq(mahasiswa.dosenPaId, dosen.id))
@@ -645,8 +705,12 @@ export class BimbinganService {
         const bimb = mapBimbingan.get(mhs.id);
         const totalSesi = bimb ? sesiCountMap.get(bimb.id) || 0 : 0;
         const topik = bimb?.topikBimbingan || bimb?.permasalahan || null;
+        const formattedDosenPa = mhs.dosenPaNama
+          ? formatNamaGelar(mhs.dosenPaNama, mhs.dosenPaGelarDepan, mhs.dosenPaGelarBelakang)
+          : null;
         return {
           ...mhs,
+          dosenPaNama: formattedDosenPa,
           bimbinganId: bimb?.id || null,
           ringkasan: bimb?.ringkasan || null,
           isApproved: bimb?.isApproved || false,
@@ -812,6 +876,8 @@ export class BimbinganService {
           prodiNama: programStudi.nama,
           dosenPaId: mahasiswa.dosenPaId,
           dosenPaNama: dosen.nama,
+          dosenPaGelarDepan: dosen.gelarDepan,
+          dosenPaGelarBelakang: dosen.gelarBelakang,
         })
         .from(mahasiswa)
         .leftJoin(dosen, eq(mahasiswa.dosenPaId, dosen.id))
@@ -884,7 +950,9 @@ export class BimbinganService {
         prodiId: mhs.prodiId,
         prodiNama: mhs.prodiNama || '-',
         dosenPaId: mhs.dosenPaId,
-        dosenPaNama: mhs.dosenPaNama || 'Belum Ditentukan',
+        dosenPaNama: mhs.dosenPaNama
+          ? formatNamaGelar(mhs.dosenPaNama, mhs.dosenPaGelarDepan, mhs.dosenPaGelarBelakang)
+          : 'Belum Ditentukan',
         periodeId: targetPeriodeId,
         bimbinganId: bimb?.id || null,
         totalSesi: sesiList.length,

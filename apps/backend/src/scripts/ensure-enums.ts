@@ -335,6 +335,29 @@ async function ensureEnums() {
     );
   }
 
+  // Self-healing safety check untuk tabel modul CBT
+  try {
+    const cbtTable = await pool.query(
+      `SELECT 1 FROM information_schema.tables WHERE table_name = 'cbt_question_banks'`,
+    );
+    if (cbtTable.rows.length === 0) {
+      console.log('[ENSURE ENUMS] CBT tables missing — executing idempotent 0105 migration...');
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const migrationFile = path.join(process.cwd(), 'drizzle', '0105_cbt_online_exam_module.sql');
+      if (fs.existsSync(migrationFile)) {
+        const sqlContent = fs.readFileSync(migrationFile, 'utf8');
+        await pool.query(sqlContent);
+        console.log('[ENSURE ENUMS] CBT module tables and enums created successfully.');
+      }
+    } else {
+      console.log('[ENSURE ENUMS] Checked cbt tables.');
+    }
+    await pool.query('ALTER TABLE "cbt_schedules" ADD COLUMN IF NOT EXISTS "proctor_settings" jsonb;').catch(() => {});
+  } catch (cbtErr: unknown) {
+    console.log(`[ENSURE ENUMS] CBT table check skipped: ${(cbtErr as Error).message || String(cbtErr)}`);
+  }
+
   await pool.end();
   console.log('[ENSURE ENUMS] Done.');
   process.exit(0);

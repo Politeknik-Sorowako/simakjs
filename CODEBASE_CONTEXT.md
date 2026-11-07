@@ -11,15 +11,15 @@ Sistem ini mencakup siklus akademik end-to-end:
 - **Struktur Kurikulum & Outcome-Based Education (OBE)** (Visi Misi, Profil Lulusan, CPL, CPMK, Sub-CPMK, Bahan Kajian, RPS, Copy RPS Lintas Prodi)
 - **Registrasi & Kartu Rencana Studi (KRS)** (termasuk toggle proteksi tunggakan)
 - **Manajemen Kelas & Rombel Praktikum** (termasuk Self-Enrollment via QR/Link)
-- **Jurnal Perkuliahan (BAP) & Presensi** (Teori & Praktikum dengan verifikasi presensi unknown dan self-healing)
-- **Sistem Kedisiplinan, Apel & Kompensasi** (Pelanggaran, Apel Lintas Prodi dengan autosave, Hitungan Denda/Poin Menit Alpa dengan Cap 480 Menit/Hari)
+- **Jurnal Perkuliahan (BAP) & Presensi** (Teori & Praktikum dengan auto-inisialisasi presensi `'hadir'` saat BAP dibuat, sinkronisasi rumus rekap kehadiran dengan KHS, filter periode semester aktif, serta verifikasi presensi unknown dan self-healing)
+- **Sistem Kedisiplinan, Apel & Kompensasi** (Pelanggaran dengan Rich Markdown Editor hingga 50.000 karakter & lampiran bukti, Apel Lintas Prodi dengan autosave, Hitungan Denda/Poin Menit Alpa dengan Cap 480 Menit/Hari)
 - **Tindak Lanjut Kedisiplinan Berjenjang (BPA Pasal 32)** (Coaching, Pemanggilan Ortu, Sidang Disiplin, approval bertingkat Kaprodi $\rightarrow$ Wadir $\rightarrow$ Direktur, dan QR verification pembinaan)
-- **Bimbingan Akademik & Konseling** (Diskusi dua arah dosen wali-mahasiswa & lampiran berkas)
-- **Penilaian & Kartu Hasil Studi (KHS)** (Multi-metode input M1/M2/M3, envelope konversi nilai dinamis, impor nilai legacy dengan batching, dan sinkronisasi Nilai Sikap BPA 2025 Pasal 20)
+- **Bimbingan Akademik & Konseling** (Diskusi dua arah dosen wali-mahasiswa, tombol aksi kontekstual dari notifikasi, & lampiran berkas)
+- **Penilaian & Kartu Hasil Studi (KHS)** (Multi-metode input M1/M2/M3, envelope konversi nilai dinamis, perbandingan nilai mengulang / *retake* & *auto-set best grades* IPK, impor nilai legacy dengan batching, laporan perolehan IP Semester & IPK, grafik tren IPS/IPK dengan regresi linier di dashboard mahasiswa, dan sinkronisasi Nilai Sikap BPA 2025 Pasal 20)
 - **Tugas Akhir (TA)** (Siklus pengajuan proposal, penetapan pembimbing/penguji, rubrik penilaian seminar & sidang, berita acara, pengesahan, kartu kendali)
 - **Surat Keterangan Pendamping Ijazah (SKPI)** (Pencatatan kegiatan mandiri, verifikasi staf prodi/kemahasiswaan, format nomor otomatis, dan cetak SKPI)
 - **Pengumuman Kampus** (Multi-role targetting, modal pop-up on login, banner quick menu)
-- **Keuangan & Tagihan** (Skema tarif, tagihan UKT/SPP, riwayat pembayaran)
+- **Keuangan, Pembayaran Online & Aliran Kas** (Skema tarif, tagihan UKT/SPP dengan pencegahan duplikat & pembatalan massal, pembayaran online realtime UKT/PMB via Virtual Account/QRIS, verifikasi keuangan, dan laporan aliran kas)
 - **Pengajuan Cuti Akademik & Yudisium/Kelulusan**
 - **Evaluasi Sistem & Feedback Pengguna**
 - **Audit Log & Riwayat Aktivitas Sistem**
@@ -27,7 +27,8 @@ Sistem ini mencakup siklus akademik end-to-end:
 - **Penetapan Pembimbing** (PKL/magang, Tugas Akhir 1 & 2, termasuk pembimbing lapangan eksternal/industri)
 - **Aktivitas MBKM** (magang/KKP dengan anggota, pembimbing, rekognisi SKS, auto-taut bimbingan PKL ke BKD, dan override status persetujuan yang tercatat)
 - **Tanda Tangan Elektronik (TTE) & Verifikasi Dokumen** (QR Signed-Hash internal Fase 1 untuk KHS + halaman publik verifikasi QR)
-- **Manajemen Pengguna & Undangan Aktivasi Massal** (Pengiriman tautan aktivasi & penetapan kata sandi bertahap via Google Workspace Mail API / DWD, pelacakan antrean latar belakang, dan sinkronisasi status undangan akun)
+- **Manajemen Pengguna, Impersonasi & Undangan Aktivasi Massal** (Mode impersonasi pengguna untuk Super Admin/Admin dengan jejak audit, pengiriman tautan aktivasi & penetapan kata sandi bertahap via Google Workspace Mail API / DWD, pelacakan antrean latar belakang, dan sinkronisasi status undangan akun)
+- **Modul Ujian Online CBT & Live Proctoring** (Bank soal mandiri & impor naskah Word .docx/Markdown ZIP/CSV, wacana stimulus bersama, acak soal & teks opsi berhuruf urut A-E, pencegahan kecurangan dengan mode fullscreen, deteksi blur, proteksi tangkapan layar tombol PrintScreen, streaming webcam snapshot mahasiswa berkala ke live proctor grid, kontrol pengawas serentak/individu, koreksi esai berbasis rubrik, ekspor nilai CSV & sinkronisasi nilai ke kelas SIMAK/PMB, serta pembatasan hak akses Dosen vs Admin)
 
 ---
 
@@ -59,15 +60,16 @@ simakjs/
 │   │   ├── src/
 │   │   │   ├── app.ts               # Inisialisasi Elysia app, plugin, CORS, & Swagger
 │   │   │   ├── index.ts             # Entry point runner Bun
-│   │   │   ├── controllers/         # Handler HTTP request (61 file controller)
-│   │   │   ├── services/            # Logika bisnis & query Drizzle (70 file service)
-│   │   │   ├── routes/              # Definisi endpoint Elysia (62 file route)
+│   │   │   ├── controllers/         # Handler HTTP request (64 file controller)
+│   │   │   ├── services/            # Logika bisnis & query Drizzle (82 file service)
+│   │   │   ├── routes/              # Definisi endpoint Elysia (65 file route)
 │   │   │   ├── models/
-│   │   │   │   └── schema.ts        # Skema Drizzle ORM (tabel, enum, relasi DB)
+│   │   │   │   ├── schema.ts        # Skema Drizzle ORM utama (tabel, enum, relasi DB)
+│   │   │   │   └── cbt-schema.ts    # Skema Drizzle ORM modul Ujian Online CBT
 │   │   │   ├── middlewares/         # Auth & context middlewares
 │   │   │   ├── plugins/             # Plugin custom (Audit Log otomatis, JWT)
 │   │   │   ├── schemas/             # TypeBox schema validation
-│   │   │   ├── utils/               # Timezone, DB connection, role utils, dosen-scope, grade-calc, email helper
+│   │   │   ├── utils/               # Timezone, DB connection, cbtDb, role utils, dosen-scope, grade-calc, email helper
 │   │   │   ├── scripts/             # Script DB migration, seed, backup, & safe-migrate
 │   │   │   └── __tests__/           # Test suite backend
 │   │   ├── package.json
@@ -78,9 +80,9 @@ simakjs/
 │       │   ├── index.tsx            # Entry point mount SolidJS
 │       │   ├── App.tsx              # Router utama & provider wrapper
 │       │   ├── index.css            # Custom CSS tokens & utilities
-│       │   ├── components/          # Komponen UI (Layout, Sidebar, Modal, UI primitives, Pagination)
-│       │   ├── controllers/         # Signal/resource wrappers memanggil Eden API (52 file)
-│       │   ├── routes/              # Halaman UI / Views per fitur
+│       │   ├── components/          # Komponen UI (Layout, Sidebar, Modal, UI primitives, Pagination, cbt/*)
+│       │   ├── controllers/         # Signal/resource wrappers memanggil Eden API (55 file)
+│       │   ├── routes/              # Halaman UI / Views per fitur (termasuk cbt/*)
 │       │   ├── contexts/            # Reactivity contexts (Auth, Theme, Toast, Workspace)
 │       │   ├── hooks/               # Custom hooks SolidJS (e.g. usePagination)
 │       │   └── utils/               # Client Eden Treaty (`eden.ts`), export, format
@@ -139,14 +141,14 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
    - `rombelEnrollmentLog`: Log pendaftaran praktikum via QR Code / Link.
 
 5. **Jurnal BAP & Presensi:**
-   - `bap`: Buku Catatan Pelaksanaan Perkuliahan (materi, dosen hadir, jam).
-   - `presensi`: Kehadiran mahasiswa teori (status: `H`, `I`, `S`, `A`, `T`, `?`).
+   - `bap`: Buku Catatan Pelaksanaan Perkuliahan (materi, dosen hadir, jam). Saat dibuat/diperbarui/disalin, otomatis menginisialisasi baris `presensi` berstatus `'hadir'` bagi seluruh mahasiswa aktif di KRS kelas.
+   - `presensi`: Kehadiran mahasiswa teori (status: `hadir`, `izin`, `sakit`, `alpa`, `terlambat`, `?`).
    - `bapPraktikum`, `presensiPraktikum`: BAP dan Presensi khusus kelompok praktikum yang disinkronkan ke kelas induk.
 
 6. **Kedisiplinan, Apel, Ketidakhadiran & Kompensasi:**
    - `kelompokApel`, `kelompokApelAnggota`, `sesiApel`, `presensiApel`: Pengelolaan kehadiran kegiatan Apel (fleksibel lintas prodi & autosave).
    - `ketidakhadiran`: Tabel agregat sentral ketidakhadiran mahasiswa lintas sumber (`BAP`, `APEL`, `MANUAL`, `PRAKTIKUM`) dengan fitur verifikasi unknown presensi & self-healing.
-   - `pasalPelanggaran`, `pelanggaran`: Catatan poin pelanggaran mahasiswa (hard-delete independen oleh admin & prodi).
+   - `pasalPelanggaran`, `pelanggaran`: Catatan poin pelanggaran mahasiswa (hard-delete independen oleh admin & prodi, serta kolom `keterangan` mendukung teks Rich Markdown panjang hingga 50.000 karakter beserta lampiran bukti).
    - `kompensasiBayar`: Catatan pembayaran/pelunasan menit kompensasi alpa.
    - `kompensasiManual`: Penambahan/pengurangan poin kompensasi manual.
 
@@ -158,7 +160,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
    - `konversiNilai`, `skalaPredikatKelulusan`: Aturan skala konversi huruf mutu, indeks, & predikat kelulusan.
    - `pengajuanYudisium`: Pengajuan kelulusan mahasiswa.
    - `gelombangAdmisi`, `pendaftar`, `dokumenPendaftar`, `seleksiPendaftar`, `pembayaranAdmisi`: Modul Admisi.
-   - `tagihan`, `transaksiPembayaran`, `skemaTarif`: Modul Keuangan & Pembayaran UKT/SPP.
+   - `tagihan`, `transaksiPembayaran`, `skemaTarif`, `paymentTransactions`, `financeVerifications`, `cashFlowEntries`: Modul Keuangan, Pembayaran Online Realtime UKT/PMB, Verifikasi Keuangan, dan Laporan Aliran Kas (dengan partial unique index tagihan aktif per `mahasiswa_id, periode_id`).
    - `pengajuanCuti`: Pengajuan izin cuti akademik mahasiswa.
    - `systemFeedbacks`: Umpan balik dan evaluasi pengguna terhadap kinerja sistem (`/evaluasi-sistem`).
    - `documentSignatures`: TTE Fase 1 — tanda tangan QR signed-hash dokumen cetak (KHS, dst.). Multi-tenant; menyimpan `docHash` (SHA-256 kanonik snapshot payload), `signature` (HMAC-SHA256 dari `<kid>:<docHash>`), `kid`, `verifyUuid` unik, identitas penandatangan, `payloadSnapshot` (jsonb), dan `revokedAt`.
@@ -216,7 +218,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 ### D. Rombel Praktikum & Rekapitulasi ke Kelas Induk
 - Kelas mata kuliah praktikum dapat dipecah menjadi kelompok praktikum (`rombelPraktikum`).
 - Dosen/Instruktur dapat mengisi `bapPraktikum` dan `presensiPraktikum` untuk masing-masing kelompok.
-- Metode `syncPresensiPraktikumToKelas` merakapitulasi kehadiran dari seluruh rombel praktikum ke BAP & Presensi `kelasKuliah` induk.
+- Metode `syncPresensiPraktikumToKelas` merekapitulasi kehadiran dari seluruh rombel praktikum ke BAP & Presensi `kelasKuliah` induk, termasuk menyinkronkan status `'hadir'` (`durasiMangkir: 0`) ketika seluruh peserta hadir penuh.
 
 ### E. Multi-Role Access Control (RBAC) & Scoping
 - **Single-Role Restriction**: Role `super_admin`, `mahasiswa`, `guest`, dan `calon_mahasiswa` bersifat eksklusif (tidak bisa digabung dengan role lain).
@@ -230,8 +232,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - Plugin audit global secara otomatis mengintersep dan mencatat setiap operasi mutasi (`POST`, `PUT`, `PATCH`, `DELETE`) ke tabel `audit_logs`.
 - Mencatat `userId`, `actionType`, `tableName`, `recordId`, dan payload detail sebelum/sesudah mutasi tanpa perlu instrumentasi manual di setiap controller.
 
-### G. Self-Healing Verifikasi Presensi Unknown
+### G. Self-Healing Verifikasi Presensi Unknown & Auto-Init Presensi BAP
 - Jika baris ketidakhadiran berstatus *orphan* (hilang karena inkonsistensi historis tetapi catatan sumber presensi BAP masih ada), sistem verifikasi secara otomatis merekonstruksi baris ketidakhadiran sebelum menerapkan anulir/penyesuaian durasi.
+- **Auto-Init Presensi BAP (`BapService.initDefaultPresensiForBap`)**: Setiap pembuatan, pembaruan tanggal/pertemuan baru, atau penyalinan BAP otomatis menginisialisasi baris `presensi` berstatus `'hadir'` (`durasiMangkir: 0`) untuk seluruh mahasiswa aktif (non-cuti) di KRS kelas kuliah tersebut. Data historis dibackfill secara idempoten melalui migrasi `0104_backfill_empty_bap_presensi.sql`.
+- **Sinkronisasi Rumus Rekap Kehadiran**: Seluruh endpoint rekapitulasi kehadiran (`/presensi/rekap-kehadiran`, `/presensi/rekap-kelas-list`, `/presensi/rekap-mahasiswa-list`, `/presensi/rekap-kehadiran-mahasiswa`) menghitung persentase kehadiran secara konsisten dengan rumus kelayakan ujian KHS: $\text{Persentase Hadir} = \text{round}\left(\frac{H + T + I + S}{\text{totalPertemuan}} \times 100\right)$, menggabungkan populasi mahasiswa KRS aktif dan catatan presensi BAP.
 
 ### H. Penanganan Tanggal (Eden Date Handling)
 - **Kolom `date()` (Calendar Date, misal `tanggal`, `tanggalLahir`)**: Menggunakan Drizzle `date('col', { mode: 'string' })` dan schema Eden `t.String()`. String di-pass murni dalam format `'YYYY-MM-DD'` tanpa konversi timezone atau `new Date().toISOString()` untuk mencegah bugs selisih hari.
@@ -241,11 +245,12 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - Seluruh email transaksional sistem (undangan aktivasi akun, verifikasi 2FA OTP, reset password) dikirim secara terpusat melalui fasad `MailService` (`apps/backend/src/services/mail.service.ts`).
 - **Prioritas 1 (Google Workspace API / Gmail API v1)**:
   - Mengirim email langsung via REST endpoint `https://gmail.googleapis.com/gmail/v1/users/{sender}/messages/send`.
-  - Menggunakan Service Account dengan Domain-Wide Delegation (DWD) JWT assertion RS256 dan mengimpersonasi akun resmi institusi `simak@politekniksorowako.ac.id` (`GOOGLE_WORKSPACE_SENDER`).
-  - Dilengkapi *in-memory access token caching* (3600 detik) untuk mengeliminasi overhead penukaran token JWT berulang saat memproses ratusan email di antrean batch.
+  - Menggunakan Service Account dengan Domain-Wide Delegation (DWD) JWT assertion RS256 (`GOOGLE_SERVICE_ACCOUNT_EMAIL` & `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` diteruskan ke container Docker di `docker-compose.yml` & `docker-compose.staging.yml`) dan mengimpersonasi akun resmi institusi `simak@politekniksorowako.ac.id` (`GOOGLE_WORKSPACE_SENDER`).
+  - Dilengkapi *in-memory access token caching* (3600 detik) dan sanitasi otomatis tanda kutip pembungkus pada private key untuk mengeliminasi overhead penukaran token JWT berulang saat memproses ratusan email di antrean batch.
   - Membangun payload pesan RFC 2822 MIME standar secara native (`multipart/alternative`, text/plain, dan text/html dengan encoding Base64URL).
+  - **Fail-Explicit saat Dikonfigurasi**: Jika Google Workspace API sudah dikonfigurasi namun pengiriman gagal, `MailService` mengembalikan error eksplisit (`provider: 'google_workspace'`) tanpa jatuh diam-diam ke Resend agar masalah DWD/kredensial tidak tertutup oleh kuota Resend yang terbatas.
 - **Prioritas 2 / Fallback (Resend API)**:
-  - Jika kredensial Google Workspace belum terpasang di `.env`, sistem secara otomatis beralih (*graceful fallback*) ke Resend API (`resend` v6.16.0) dengan sender terpusat `getEmailFrom()` di `apps/backend/src/utils/email.ts`.
+  - Hanya jika kredensial Google Workspace belum terpasang sama sekali di `.env`, sistem beralih ke Resend API (`resend` v6.16.0) dengan sender terpusat `getEmailFrom()` di `apps/backend/src/utils/email.ts`.
 - **Mode Uji (Test Mode)**:
   - Otomatis beroperasi dalam mode `noop` saat `NODE_ENV === 'test'` sehingga pengujian otomatis tidak memicu pengiriman email fisik ke jaringan eksternal.
 
@@ -327,6 +332,35 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Pencarian Terkoneksi & Serialisasi Schema**:
   - Modal pengiriman massal pada antarmuka `/pengguna` meneruskan parameter pencarian aktif (`search`) ke backend sehingga penargetan cohort/angkatan tertentu tidak terputus.
   - Skema response Elysia (`getAllUsersSchema` & `userResponseObject`) mengekspos properti `invitationStatus`, `invitationSentAt`, `invitationAcceptedAt`, `isGlobalScope`, dan parameter query `filterInvitationStatus` untuk menjamin integritas serialisasi data.
+
+### U. Mode Impersonasi Pengguna (Super Admin & Admin)
+- Super Admin dan Admin dapat masuk sebagai pengguna aktif (`POST /auth/impersonate/:userId`) untuk mendiagnosis kendala pengguna secara langsung tanpa mereset kata sandi pengguna tersebut.
+- Dilindungi dari *nested impersonation* dan pelanggaran hierarki role (Admin tidak dapat mengimpersonasi Super Admin atau sesama Admin).
+- Selama sesi impersonasi aktif, antarmuka menampilkan `ImpersonationBanner` berwarna amber dengan tombol keluar sesi (`POST /auth/stop-impersonate`, dilengkapi fallback email admin asli). Seluruh aktivitas dicatat ke `audit_logs` dengan aksi `IMPERSONATE_START` dan `IMPERSONATE_STOP`.
+
+### V. Pembayaran Online Realtime, Verifikasi Keuangan, & Pencegahan Tagihan Ganda
+- Modul keuangan mendukung pembayaran online UKT & PMB via Virtual Account / QRIS (`PaymentGatewayService`), verifikasi transaksi keuangan (`FinanceVerificationService`), serta pelaporan arus kas terpadu (`CashFlowService`, halaman `/laporan/aliran-kas`, migrasi `0100_payment_online_and_cashflow.sql`). Tombol simulasi pembayaran sandbox otomatis disembunyikan dan dinonaktifkan pada environment `production`.
+- Pencegahan duplikasi dan *race condition* tagihan mahasiswa pada satu periode akademik dijaga menggunakan partial unique index `idx_unique_tagihan_aktif_mhs_periode` (`0101_unique_tagihan_mahasiswa_periode.sql`) disertai fitur pembersihan tagihan ganda dan pembatalan tagihan massal.
+
+### W. Keterangan Pelanggaran Rich Markdown & Lampiran Bukti
+- Kolom `keterangan` pada pencatatan pelanggaran (`/pelanggaran`) mendukung teks berformat Markdown panjang hingga **50.000 karakter** (`pelanggaran.schema.ts`) menggunakan komponen `RichMarkdownEditor` dengan dukungan unggah lampiran bukti hingga 25 MB.
+- Ditampilkan secara terformat menggunakan `MarkdownViewer` (dan `stripMarkdown` untuk tooltip ringkas) pada tabel daftar pelanggaran, modal pratinjau/cetak Surat Peringatan (SP), serta riwayat pelanggaran mahasiswa di halaman `/bimbingan`.
+
+### X. Modul Ujian Online CBT & Live Proctoring Engine
+- **Skema & Database**:
+  - Skema database CBT terisolasi di `apps/backend/src/models/cbt-schema.ts` dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
+  - Mengelola entitas bank soal, butir soal, opsi jawaban berbobot, wacana stimulus bersama, jadwal sesi, pengawas, peserta, pengerjaan (attempt), jawaban, dan cheat logs.
+- **Generator & Parser Naskah Soal**:
+  - `CbtTemplateImportService` mendukung pembuatan template naskah resmi (`.docx`, `.zip` markdown, `.csv`) dan penguraian naskah fleksibel bebas termasuk penomoran otomatis, deteksi gambar tersemat (*embedded images* base64), ekstraksi wacana stimulus bersama, topik/kelompok, dan parsing kunci jawaban.
+- **Keamanan Ujian & Integritas Peserta**:
+  - Antarmuka ujian mahasiswa (`/cbt/ujian/:scheduleId`) dilengkapi deteksi fullscreen, peringatan alih aplikasi (*blur/switch tab*), blok klik kanan, proteksi tombol PrintScreen, kunci otomatis jika pelanggaran melebihi batas (dibuka kembali via izin pengawas tanpa mereset jawaban), dan transmisi snapshot webcam berkala setiap 12 detik.
+  - Opsi acak urutan soal dan teks pilihan jawaban dengan penomoran abjad (A–E) yang tetap berurutan alfabetis.
+- **Live Proctoring & Penilaian**:
+  - Ruang pengawasan langsung (`/cbt/proctor/:scheduleId`) dengan grid kamera live monitoring snapshot mahasiswa, aksi pengawas serentak/individu (buka kunci, tambah waktu, pause/resume, kumpulkan paksa, ganti token, tambah peserta massal).
+  - Penilaian esai berbasis rubrik penskoran dan sinkronisasi nilai langsung ke komponen/sub-komponen kelas perkuliahan SIMAK.
+- **Scoping Hak Akses Dosen vs Admin**:
+  - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
+  - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.
 
 ---
 

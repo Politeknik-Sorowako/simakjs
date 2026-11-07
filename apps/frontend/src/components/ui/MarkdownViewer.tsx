@@ -1,4 +1,6 @@
 import DOMPurify from 'dompurify';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import { marked } from 'marked';
 import { createMemo } from 'solid-js';
 
@@ -20,6 +22,8 @@ export function stripMarkdown(markdown?: string | null): string {
     .replace(/(^|[^_])_([^_]+)_/g, '$1$2')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\$\$[\s\S]*?\$\$/g, '[Persamaan]')
+    .replace(/\$([^\$\n]+)\$/g, '$1')
     .replace(/\n+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -27,12 +31,60 @@ export function stripMarkdown(markdown?: string | null): string {
 
 export function renderMarkdown(markdown: string): string {
   try {
-    const parsed = marked.parse(markdown, {
+    if (!markdown) return '';
+
+    const mathPlaceholders: Record<string, string> = {};
+    let idx = 0;
+
+    // 1. Ekstrak code blocks agar tidak tertukar dengan simbol rumus
+    const codePlaceholders: Record<string, string> = {};
+    let processed = markdown.replace(/(```[\s\S]*?```|`[^`\n]+`)/g, (match) => {
+      const codeKey = `%%%CODE_BLOCK_${idx++}%%%`;
+      codePlaceholders[codeKey] = match;
+      return codeKey;
+    });
+
+    // 2. Ekstrak display math ($$ ... $$)
+    processed = processed.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
+      const key = `%%%KATEX_BLOCK_${idx++}%%%`;
+      try {
+        mathPlaceholders[key] = katex.renderToString(math.trim(), { displayMode: true, throwOnError: false });
+      } catch {
+        mathPlaceholders[key] = `$$${math}$$`;
+      }
+      return key;
+    });
+
+    // 3. Ekstrak inline math ($ ... $)
+    processed = processed.replace(/(?<!\\)\$([^\$\n]+?)\$/g, (_, math) => {
+      const key = `%%%KATEX_INLINE_${idx++}%%%`;
+      try {
+        mathPlaceholders[key] = katex.renderToString(math.trim(), { displayMode: false, throwOnError: false });
+      } catch {
+        mathPlaceholders[key] = `$${math}$`;
+      }
+      return key;
+    });
+
+    // 4. Kembalikan code blocks
+    for (const [codeKey, codeContent] of Object.entries(codePlaceholders)) {
+      processed = processed.replace(codeKey, codeContent);
+    }
+
+    // 5. Parse Markdown dengan Marked
+    let parsed = marked.parse(processed, {
       async: false,
       gfm: true,
       breaks: true,
     }) as string;
+
+    // 6. Masukkan kembali KaTeX HTML
+    for (const [key, rendered] of Object.entries(mathPlaceholders)) {
+      parsed = parsed.replace(key, rendered);
+    }
+
     return DOMPurify.sanitize(parsed, {
+      ADD_TAGS: ['semantics', 'annotation', 'annotation-xml'],
       ADD_ATTR: ['target', 'rel'],
     });
   } catch {

@@ -235,9 +235,19 @@ describe('Thread Balasan per Sesi Bimbingan', () => {
       }),
     );
     expect(res.status).toBe(200);
-    const json = (await res.json()) as { sesi?: { id: number; balasan?: { pesan: string }[] }[] };
+    const json = (await res.json()) as {
+      dosenNama?: string | null;
+      dosenPaNama?: string | null;
+      dosen?: { id: number; nama: string } | null;
+      sesi?: { id: number; dosenNama?: string | null; dosenPaNama?: string | null; balasan?: { pesan: string }[] }[];
+    };
+    expect(json.dosenNama).toBe('Dosen PA Thread');
+    expect(json.dosenPaNama).toBe('Dosen PA Thread');
+    expect(json.dosen?.nama).toBe('Dosen PA Thread');
     const sesi = json.sesi?.find((s) => s.id === sesiMhsId);
     expect(sesi).toBeTruthy();
+    expect(sesi?.dosenNama).toBe('Dosen PA Thread');
+    expect(sesi?.dosenPaNama).toBe('Dosen PA Thread');
     expect(Array.isArray(sesi?.balasan)).toBe(true);
     expect(sesi?.balasan?.[0]?.pesan).toBe('Pesan uji strip schema.');
   });
