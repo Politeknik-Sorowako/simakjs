@@ -195,6 +195,8 @@ Backend berjalan pada `http://localhost:3000`. Swagger docs: `http://localhost:3
 - `/periode-akademik/*` — CRUD Periode Akademik
 - `/mata-kuliah/*` — CRUD Mata Kuliah
 - `/kelas-kuliah/*` — Kelas kuliah & plotting dosen
+- `/rombel-praktikum/*` — Pemecahan rombel praktikum, presensi kelompok praktikum, dan sinkronisasi ke kelas induk
+- `/rombel/enroll/:token` — Pendaftaran mandiri praktikum (self-enrollment) via link/QR dengan deteksi sesi login aktif, preservasi redirect aman pasca-login Google SSO / 2FA, dan navigasi kembali ke dashboard
 
 ### Akademik & Pembimbingan
 - `/krs/*` — Pengambilan mata kuliah & approval Dosen PA

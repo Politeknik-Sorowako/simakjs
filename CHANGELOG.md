@@ -8,6 +8,17 @@ Nilai versi dibaca otomatis dari `package.json`.
 
 ## [Unreleased]
 
+### Fixed
+- **Preservasi URL Redirect Login SSO & Deteksi Sesi Pendaftaran Rombel Mandiri (`/rombel/enroll/:token`)**:
+  - **Deteksi Sesi Aktif Otomatis**: Menghapus `'/rombel/enroll'` dari `PUBLIC_PATHS` di `AuthContext.tsx` dan menambahkan penanganan state `!auth.bootstrapped()` pada `RombelEnroll.tsx`, sehingga pengguna yang sudah memiliki sesi login aktif langsung terdeteksi sesinya dan tidak lagi disajikan tombol `[Masuk / Login]`.
+  - **Preservasi Redirect OAuth Google SSO & 2FA**:
+    - Utilitas terpusat `auth-redirect.ts` untuk sanitasi internal path aman (`getSafeRedirectUrl` pencegah Open Redirect), pembentukan/pembongkaran parameter OAuth `state` (`buildOAuthState` & `parseOAuthState`), dan penyimpanan cadangan di `sessionStorage`.
+    - Dukungan schema query `state` pada backend `GET /auth/google/url` (`auth.schema.ts`, `auth.controller.ts`, `auth.routes.ts`) dan frontend client (`authController.ts`).
+    - Memperbarui `Login.tsx` dan `GoogleCallback.tsx` agar setelah autentikasi Google SSO atau verifikasi 2FA berhasil, pengguna langsung diarahkan kembali ke URL tujuan asal (misalnya `/rombel/enroll/:token`), bukan selalu dialihkan ke dashboard.
+  - **Navigasi Kembali ke Dashboard**:
+    - Menambahkan tombol/link **"Kembali ke Dashboard"** pada `RombelEnroll.tsx` bagi peran non-mahasiswa, setelah mahasiswa berhasil mendaftar, di bawah tombol pendaftaran mahasiswa, serta saat link pendaftaran tidak valid/kedaluwarsa.
+    - Mengganti tag `<a>` navigasi internal dengan komponen `<A>` dari `@solidjs/router` untuk menjaga integritas status SPA.
+
 ### Added
 - **Penyempurnaan Editor Rubrik Esai, Filter & Paginasi, PIN Non-SIMAK, Cetak Kartu Ujian, Zoom KaTeX & Tema Gelap CBT**:
   - **Rich Markdown & Formula KaTeX pada Pedoman Penskoran Esai**:

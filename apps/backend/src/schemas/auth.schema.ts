@@ -183,6 +183,17 @@ export const clearRateLimitSchema = {
   },
 };
 
+export const googleAuthUrlSchema = {
+  detail: {
+    tags: ['Autentikasi'],
+    summary: 'Dapatkan URL OAuth Google',
+    description: 'Menghasilkan URL autentikasi Google Workspace OAuth2 dengan opsi parameter state.',
+  },
+  query: t.Object({
+    state: t.Optional(t.String({ description: 'OAuth state parameter (misal tujuan redirect atau cbt)' })),
+  }),
+};
+
 export const googleCallbackSchema = {
   detail: {
     tags: ['Autentikasi'],
