@@ -144,7 +144,6 @@ export default function CbtManagement() {
 
   const [activeTab, setActiveTab] = createSignal<'schedules' | 'exams'>('schedules');
   const [copiedToken, setCopiedToken] = createSignal<string | null>(null);
-  const [showGuideModal, setShowGuideModal] = createSignal(false);
 
   // ==================== STATE SESI UJIAN ====================
   const [showResetModal, setShowResetModal] = createSignal(false);
@@ -333,6 +332,7 @@ export default function CbtManagement() {
   // State Import Modal
   const [showImportModal, setShowImportModal] = createSignal(false);
   const [importBankId, setImportBankId] = createSignal<number | undefined>(undefined);
+  const [importModalInitialTab, setImportModalInitialTab] = createSignal<'upload' | 'guide'>('upload');
 
   const toLocalDatetime = (dateStr?: string) => {
     if (!dateStr) return '';
@@ -1561,8 +1561,9 @@ export default function CbtManagement() {
     }
   };
 
-  const handleOpenImportModalForExam = (bankId?: number | null) => {
+  const handleOpenImportModalForExam = (bankId?: number | null, tab: 'upload' | 'guide' = 'upload') => {
     setImportBankId(bankId || undefined);
+    setImportModalInitialTab(tab);
     setShowImportModal(true);
   };
 
@@ -1792,9 +1793,6 @@ export default function CbtManagement() {
             >
               🔓 Buka Akses Peserta
             </Button>
-            <Button variant="secondary" class="rounded-full text-caption" onClick={() => setShowGuideModal(true)}>
-              📖 Panduan Naskah Soal
-            </Button>
             <A
               href="/cbt"
               target="_blank"
@@ -1810,59 +1808,6 @@ export default function CbtManagement() {
               </svg>
               Buka Portal Peserta
             </A>
-          </div>
-        </div>
-
-        {/* Overview Stats */}
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
-            <span class="text-caption text-secondary-500 font-medium">Total Sesi Ujian</span>
-            <div class="text-title-2 font-bold text-secondary-900 dark:text-secondary-100 mt-1">
-              {schedules()?.length || 0}
-            </div>
-            <span class="text-caption text-secondary-400 text-[11px] mt-0.5 block">Jadwal tercatat</span>
-          </div>
-
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
-            <span class="text-caption text-secondary-500 font-medium">Total Paket Soal</span>
-            <div class="text-title-2 font-bold text-blue-600 dark:text-blue-400 mt-1">{exams()?.length || 0}</div>
-            <span class="text-caption text-secondary-400 text-[11px] mt-0.5 block">Naskah & Bank Soal</span>
-          </div>
-
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
-            <span class="text-caption text-secondary-500 font-medium">Total Peserta Terdaftar</span>
-            <div class="text-title-2 font-bold text-action mt-1">
-              {schedules()?.reduce((acc, curr) => acc + (curr.totalPeserta || 0), 0) || 0}
-            </div>
-            <span class="text-caption text-secondary-400 text-[11px] mt-0.5 block">Civitas & Calon Mahasiswa</span>
-          </div>
-
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm flex flex-col justify-between">
-            <span class="text-caption text-secondary-500 font-medium">Unduh Template Soal</span>
-            <div class="flex items-center gap-1.5 mt-2">
-              <a
-                href={`${API_URL}/cbt/templates/docx`}
-                download="template-soal-cbt.docx"
-                class="flex-1 py-1 px-2 text-center rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-[11px] font-semibold transition"
-              >
-                Word (.docx)
-              </a>
-              <a
-                href={`${API_URL}/cbt/templates/md`}
-                download="template-soal-cbt.zip"
-                class="flex-1 py-1 px-2 text-center rounded-xl bg-secondary-100 text-secondary-700 hover:bg-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 text-[11px] font-semibold transition"
-              >
-                Markdown
-              </a>
-              <a
-                href={`${API_URL}/cbt/templates/csv`}
-                download="template-soal-cbt.csv"
-                class="flex-1 py-1 px-2 text-center rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px] font-semibold transition"
-              >
-                CSV
-              </a>
-            </div>
-            <span class="text-secondary-400 text-[11px] mt-1 block">Format dinamis & fleksibel</span>
           </div>
         </div>
 
@@ -5658,6 +5603,7 @@ export default function CbtManagement() {
         <Show when={showImportModal()}>
           <CbtImportModal
             bankId={importBankId()}
+            initialTab={importModalInitialTab()}
             onSuccess={() => {
               setShowImportModal(false);
               refetchExams();
@@ -5762,60 +5708,6 @@ export default function CbtManagement() {
                   </Button>
                 </div>
               </form>
-            </div>
-          </div>
-        </Show>
-
-        {/* Modal Panduan Naskah Bebas & Fleksibel */}
-        <Show when={showGuideModal()}>
-          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-2xl w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3">
-                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
-                  <span>📖</span> Panduan Format Naskah Soal Fleksibel CBT
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowGuideModal(false)}
-                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div class="text-caption text-secondary-700 dark:text-secondary-300 space-y-3">
-                <p>
-                  Sistem SIMAK CBT Politeknik Sorowako kini mendukung format naskah bebas (Word / Markdown / CSV) yang
-                  sangat fleksibel tanpa mewajibkan tabel kaku:
-                </p>
-
-                <div class="p-4 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 font-mono text-caption space-y-1.5 border border-secondary-200 dark:border-secondary-700">
-                  <div class="text-action font-semibold">// Contoh Format Naskah Fleksibel:</div>
-                  <div>1. Perhatikan diagram berikut. Satuan SI untuk daya listrik adalah:</div>
-                  <div class="pl-4">a. Watt</div>
-                  <div class="pl-4">b. Joule</div>
-                  <div class="pl-4">c. Volt</div>
-                  <div class="pl-4">d. Ampere</div>
-                  <div class="pt-1 text-emerald-600 dark:text-emerald-400 font-semibold">#Kunci: A</div>
-                  <div class="text-secondary-500">
-                    #Pembahasan: Daya listrik P = V x I dinyatakan dalam Watt. (Opsional)
-                  </div>
-                  <div class="text-secondary-500">#Opsi: SEDANG, BOBOT=1.0 (Opsional)</div>
-                </div>
-
-                <div class="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-200 text-[11px] space-y-1">
-                  <p class="font-bold">Keunggulan Format Bebas:</p>
-                  <p>• Dosen dapat menuliskan soal langsung di Microsoft Word atau Markdown biasa.</p>
-                  <p>• Mendukung gambar tersemat (inline embedded image di Word dan ZIP).</p>
-                  <p>• Kunci jawaban otomatis dideteksi dari tag #Kunci: atau teks berhuruf tebal (bold).</p>
-                </div>
-              </div>
-
-              <div class="flex justify-end pt-2 border-t border-secondary-100 dark:border-secondary-800">
-                <Button variant="secondary" class="rounded-full text-caption" onClick={() => setShowGuideModal(false)}>
-                  Tutup Panduan
-                </Button>
-              </div>
             </div>
           </div>
         </Show>
