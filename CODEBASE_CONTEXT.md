@@ -219,6 +219,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - Kelas mata kuliah praktikum dapat dipecah menjadi kelompok praktikum (`rombelPraktikum`).
 - Dosen/Instruktur dapat mengisi `bapPraktikum` dan `presensiPraktikum` untuk masing-masing kelompok.
 - Metode `syncPresensiPraktikumToKelas` merekapitulasi kehadiran dari seluruh rombel praktikum ke BAP & Presensi `kelasKuliah` induk, termasuk menyinkronkan status `'hadir'` (`durasiMangkir: 0`) ketika seluruh peserta hadir penuh.
+- **Pendaftaran Mandiri Rombel (`/rombel/enroll/:token`) & Penanganan Redirect SSO**:
+  - Mahasiswa dapat mendaftar mandiri ke kelompok praktikum melalui tautan/QR code pendaftaran terbuka (`rombelPraktikumController.enrollByToken`).
+  - Halaman `RombelEnroll.tsx` mendukung deteksi sesi login aktif tanpa melewati probe `/auth/me` di `AuthContext`, menampilkan tombol *Join Rombel* langsung bagi mahasiswa yang sudah login.
+  - Untuk pengguna belum login, alur autentikasi mengamankan URL redirect asal (`/rombel/enroll/:token`) melalui parameter `state` OAuth Google (`redirect:<encodedUrl>`) dan fallback `sessionStorage` (`auth-redirect.ts`), sehingga pasca-login Google SSO atau verifikasi 2FA, pengguna secara otomatis diarahkan kembali ke halaman pendaftaran rombel dengan opsi navigasi kembali ke dashboard.
 
 ### E. Multi-Role Access Control (RBAC) & Scoping
 - **Single-Role Restriction**: Role `super_admin`, `mahasiswa`, `guest`, dan `calon_mahasiswa` bersifat eksklusif (tidak bisa digabung dengan role lain).
