@@ -8,6 +8,33 @@ Nilai versi dibaca otomatis dari `package.json`.
 
 ## [Unreleased]
 
+### Added
+- **Admisi Tahapan Dinamis, Multi-Tier Pleno Approvals, & Biodata Terpusat (PMB)**:
+  - **Tahapan Seleksi Dinamis & Approval Pleno Berjenjang**:
+    - Mendukung konfigurasi tahapan seleksi dinamis pada setiap gelombang/jalur PMB dengan alur verifikasi berkas dan persetujuan pleno kelulusan berjenjang (dari tim seleksi Program Studi hingga validasi Wadir 1 / Direktur).
+    - Status rekomendasi dan penetapan kelulusan transparan dengan catatan evaluasi kuota per program studi.
+  - **Profil Biodata Calon Mahasiswa Terpusat & Reusable**:
+    - Calon mahasiswa hanya perlu mengisi profil biodata (data pribadi, orang tua/wali, kontak) satu kali yang otomatis terhubung ke seluruh pendaftaran gelombang yang diikuti.
+    - Menghapus nilai rapor self-reported dari biodata umum dan memindahkannya ke tahapan seleksi spesifik.
+  - **Saran Otomatis Alamat & Data Asal Sekolah**:
+    - Integrasi basis data wilayah resmi Kemendagri & Pos Indonesia untuk saran kelurahan, kecamatan, kota/kabupaten, dan kode pos secara akurat.
+    - Saran pencarian sekolah Kemendikbud berdasarkan NPSN dan validasi format NISN 10 digit.
+  - **Keterikatan Sesi Admisi dengan Periode Semester Akademik**:
+    - Relasi langsung sesi pendaftaran gelombang PMB dengan tabel `periode_semester` (`periode_id`) untuk otomatisasi plotting angkatan mahasiswa baru.
+  - **Proteksi Anti-Bot & Pengelolaan Kuota Prodi**:
+    - Proteksi form registrasi publik `/daftar` dengan verifikasi Cloudflare Turnstile anti-bot.
+    - Peringatan kuota daya tampung program studi pada antarmuka admin saat melakukan penetapan hasil pleno.
+
+- **Optimasi Kecepatan Eksekusi CI/CD GitHub Actions**:
+  - **Pinning Runtime Bun & Upgrade Runner**:
+    - Memperbarui `oven-sh/setup-bun` ke versi `v2` dan mematok versi Bun ke `1.4.4` pada semua job CI (`Lint Code`, `Type Check Backend`, `Build Frontend`).
+    - Menghilangkan latensi 5–10 menit akibat timeout koneksi ke CDN dinamis `bun.sh/download/latest`, memangkas durasi linting dari 11m menjadi 22 detik dan type check dari 11m menjadi 30 detik.
+  - **Kontrol Konkurensi Alur Kerja (Workflow Concurrency)**:
+    - Menambahkan `concurrency` dengan `cancel-in-progress: true` pada `ci.yml` untuk secara otomatis membatalkan build yang usang saat ada push baru pada branch yang sama.
+    - Menambahkan `concurrency` berurutan (`cancel-in-progress: false`) pada `deploy-staging.yml` dan `deploy-production.yml` guna mencegah konflik SSH deployment saat terjadi merge berdekatan.
+  - **Docker Build Layer Cache (GitHub Actions Cache)**:
+    - Mengaktifkan `cache-from: type=gha` dan `cache-to: type=gha,mode=max` pada job `Docker Build Check`.
+
 ### Fixed
 - **Preservasi URL Redirect Login SSO & Deteksi Sesi Pendaftaran Rombel Mandiri (`/rombel/enroll/:token`)**:
   - **Deteksi Sesi Aktif Otomatis**: Menghapus `'/rombel/enroll'` dari `PUBLIC_PATHS` di `AuthContext.tsx` dan menambahkan penanganan state `!auth.bootstrapped()` pada `RombelEnroll.tsx`, sehingga pengguna yang sudah memiliki sesi login aktif langsung terdeteksi sesinya dan tidak lagi disajikan tombol `[Masuk / Login]`.

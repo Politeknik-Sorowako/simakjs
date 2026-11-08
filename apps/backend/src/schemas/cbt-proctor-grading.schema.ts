@@ -287,3 +287,18 @@ export const cbtRegradeSchema = t.Optional(
     reason: t.Optional(t.String()),
   }),
 );
+
+export const cbtBulkUpdateQuestionWeightsSchema = t.Object({
+  mode: t.Union([t.Literal('UNIFORM'), t.Literal('DISTRIBUTE_TOTAL'), t.Literal('CUSTOM')]),
+  bobot: t.Optional(t.Numeric({ minimum: 0.01, maximum: 1000 })),
+  totalTargetScore: t.Optional(t.Numeric({ minimum: 1, maximum: 10000 })),
+  questionIds: t.Optional(t.Array(t.Numeric())),
+  items: t.Optional(
+    t.Array(
+      t.Object({
+        questionId: t.Numeric(),
+        bobot: t.Numeric({ minimum: 0.01, maximum: 1000 }),
+      }),
+    ),
+  ),
+});
