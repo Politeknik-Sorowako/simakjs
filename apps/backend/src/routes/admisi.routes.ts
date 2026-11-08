@@ -4,10 +4,14 @@ import { AdmisiAdminController } from '../controllers/admisi-admin.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   createApplicationSchema,
+  generateVASchema,
   registerCalonSchema,
   submitApplicationSchema,
   submitDocumentLinkSchema,
+  submitReRegistrationPaymentSchema,
+  submitTransferRequestSchema,
   updateApplicationSchema,
+  updateProfileSchema,
   verifyEmailSchema,
 } from '../schemas/admisi.schema';
 
@@ -18,6 +22,29 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   .post('/verify-email', AdmisiController.verifyEmail, verifyEmailSchema)
 
   // ─── CALON MAHASISWA ROUTES ──────────────────────────────────────
+  .get('/profile', AdmisiController.getProfile, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat profil biodata calon mahasiswa' },
+  })
+  .put('/profile', AdmisiController.updateProfile, updateProfileSchema)
+  // ─── WILAYAH & KODE POS SUGGESTION ──────────────────────────────
+  .get('/wilayah/provinsi', AdmisiController.getProvinces, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar provinsi resmi Indonesia' },
+  })
+  .get('/wilayah/kabupaten', AdmisiController.getRegencies, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar kabupaten/kota resmi Indonesia' },
+  })
+  .get('/wilayah/kecamatan', AdmisiController.getDistricts, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar kecamatan berdasarkan kabupaten/kota' },
+  })
+  .get('/wilayah/kelurahan', AdmisiController.getVillages, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar kelurahan/desa dan kode pos berdasarkan kecamatan' },
+  })
+  .get('/wilayah/search', AdmisiController.searchWilayah, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Pencarian omni-search alamat & kode pos' },
+  })
+  .get('/sekolah/search', AdmisiController.searchSekolah, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Pencarian nama sekolah & NPSN resmi Kemendikbud' },
+  })
   .get('/sessions', AdmisiController.getActiveSessions, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Lihat sesi admisi aktif' },
   })
@@ -49,9 +76,7 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   })
 
   // ─── DAFTAR ULANG (JSON) ──────────────────────────────────────────
-  .post('/applications/:id/re-registration/payment', AdmisiController.submitPayment, {
-    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Kirim bukti bayar daftar ulang' },
-  })
+  .post('/applications/:id/re-registration/payment', AdmisiController.submitPayment, submitReRegistrationPaymentSchema)
 
   // ─── DOKUMEN REQUIREMENTS ────────────────────────────────────────
   .get('/document-requirements', AdmisiController.getDocumentRequirements, {
@@ -69,9 +94,11 @@ export const admisiRoutes = new Elysia({ prefix: '/admisi' })
   .get('/payment/banks', AdmisiController.getActiveBanks, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Daftar bank VA aktif' },
   })
-  .post('/applications/:id/payment/generate-va', AdmisiController.generateVA, {
-    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Generate VA untuk pembayaran' },
-  })
+  .post('/applications/:id/payment/generate-va', AdmisiController.generateVA, generateVASchema)
   .get('/applications/:id/payment/status', AdmisiController.getPaymentStatus, {
     detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Status pembayaran' },
-  });
+  })
+  .get('/applications/:id/stages', AdmisiController.getTimeline, {
+    detail: { tags: ['Admisi - Calon Mahasiswa'], summary: 'Timeline tahapan seleksi & kelulusan' },
+  })
+  .post('/applications/:id/transfer-request', AdmisiController.submitTransferRequest, submitTransferRequestSchema);

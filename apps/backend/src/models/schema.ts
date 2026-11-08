@@ -161,6 +161,8 @@ export const mahasiswa = pgTable('mahasiswa', {
   tanggalLahir: date('tanggal_lahir', { mode: 'string' }),
   tempatLahir: varchar('tempat_lahir', { length: 100 }),
   idAgama: integer('id_agama'),
+  nisn: varchar('nisn', { length: 20 }),
+  npsn: varchar('npsn', { length: 20 }),
   jalan: text('jalan'),
   rt: varchar('rt', { length: 5 }),
   rw: varchar('rw', { length: 5 }),
@@ -2009,6 +2011,7 @@ export const admissionSessions = pgTable('admission_sessions', {
   id: serial('id').primaryKey(),
   kode: varchar('kode', { length: 20 }).notNull().unique(),
   nama: varchar('nama', { length: 255 }).notNull(),
+  periodeId: varchar('periode_id', { length: 5 }).references(() => periodeAkademik.id, { onDelete: 'set null' }),
   deskripsi: text('deskripsi'),
   tanggalMulai: date('tanggal_mulai', { mode: 'string' }).notNull(),
   tanggalTutup: date('tanggal_tutup', { mode: 'string' }).notNull(),
@@ -2016,6 +2019,8 @@ export const admissionSessions = pgTable('admission_sessions', {
   tanggalUjian: date('tanggal_ujian', { mode: 'string' }),
   tanggalPengumuman: date('tanggal_pengumuman', { mode: 'string' }),
   kuota: integer('kuota'),
+  maxPilihanProdi: integer('max_pilihan_prodi').default(2).notNull(),
+  isJalurBypassBiaya: boolean('is_jalur_bypass_biaya').default(false).notNull(),
   isActive: boolean('is_active').default(true).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
@@ -2094,10 +2099,45 @@ export const applications = pgTable('applications', {
   rw: varchar('rw', { length: 5 }),
   kodePos: varchar('kode_pos', { length: 10 }),
   telepon: varchar('telepon', { length: 20 }),
+  noHp: varchar('no_hp', { length: 25 }),
+  alamat1: text('alamat_1'),
+  alamat2: text('alamat_2'),
+  kelurahan: varchar('kelurahan', { length: 100 }),
+  kecamatan: varchar('kecamatan', { length: 100 }),
+  kota: varchar('kota', { length: 100 }),
   namaIbuKandung: varchar('nama_ibu_kandung', { length: 255 }),
   asalSekolah: varchar('asal_sekolah', { length: 255 }),
+  npsn: varchar('npsn', { length: 20 }),
+  jenisSmta: varchar('jenis_smta', { length: 50 }),
   jurusanSekolah: varchar('jurusan_sekolah', { length: 255 }),
   tahunLulus: varchar('tahun_lulus', { length: 4 }),
+  nisn: varchar('nisn', { length: 20 }),
+  kotaSmta: varchar('kota_smta', { length: 100 }),
+  propinsiSmta: varchar('propinsi_smta', { length: 100 }),
+  nilaiRaporMtk: numeric('nilai_rapor_mtk', { precision: 5, scale: 2 }),
+  nilaiRaporBing: numeric('nilai_rapor_bing', { precision: 5, scale: 2 }),
+  nilaiRaporBind: numeric('nilai_rapor_bind', { precision: 5, scale: 2 }),
+  nikAyah: varchar('nik_ayah', { length: 16 }),
+  namaAyah: varchar('nama_ayah', { length: 255 }),
+  pekerjaanAyah: varchar('pekerjaan_ayah', { length: 100 }),
+  penghasilanAyah: varchar('penghasilan_ayah', { length: 100 }),
+  pendidikanAyah: varchar('pendidikan_ayah', { length: 50 }),
+  nikIbu: varchar('nik_ibu', { length: 16 }),
+  namaIbu: varchar('nama_ibu', { length: 255 }),
+  pekerjaanIbu: varchar('pekerjaan_ibu', { length: 100 }),
+  penghasilanIbu: varchar('penghasilan_ibu', { length: 100 }),
+  pendidikanIbu: varchar('pendidikan_ibu', { length: 50 }),
+  alamatOrtu: text('alamat_ortu'),
+  kotaOrtu: varchar('kota_ortu', { length: 100 }),
+  noTelpOrtu: varchar('no_telp_ortu', { length: 25 }),
+  penghasilanOrtu: varchar('penghasilan_ortu', { length: 100 }),
+  sumberInformasi: varchar('sumber_informasi', { length: 100 }),
+  sumberDana: varchar('sumber_dana', { length: 100 }),
+  uktKategori: varchar('ukt_kategori', { length: 50 }),
+  uktNominal: numeric('ukt_nominal', { precision: 12, scale: 2 }),
+  catatanUkt: text('catatan_ukt'),
+  adminPjId: integer('admin_pj_id').references(() => users.id, { onDelete: 'set null' }),
+  catatanAdmin: text('catatan_admin'),
   isReRegistered: boolean('is_re_registered').default(false).notNull(),
   reRegisteredAt: timestamp('re_registered_at'),
   buktiBayarPath: text('bukti_bayar_path'),
@@ -2234,16 +2274,231 @@ export const reRegistrationPayments = pgTable('re_registration_payments', {
     .$onUpdate(() => new Date()),
 });
 
+export const admissionStages = pgTable(
+  'admission_stages',
+  {
+    id: serial('id').primaryKey(),
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => admissionSessions.id, { onDelete: 'cascade' }),
+    kode: varchar('kode', { length: 50 }).notNull(),
+    namaTahap: varchar('nama_tahap', { length: 255 }).notNull(),
+    urutan: integer('urutan').default(1).notNull(),
+    isBypass: boolean('is_bypass').default(false).notNull(),
+    isScorePublished: boolean('is_score_published').default(false).notNull(),
+    tanggalMulai: date('tanggal_mulai', { mode: 'string' }),
+    tanggalSelesai: date('tanggal_selesai', { mode: 'string' }),
+    tanggalPengumuman: timestamp('tanggal_pengumuman'),
+    passingGrade: numeric('passing_grade', { precision: 5, scale: 2 }),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    uqSessionKode: unique('uq_adm_stage_session_kode').on(t.sessionId, t.kode),
+    sessionIdx: index('idx_adm_stage_session').on(t.sessionId, t.urutan),
+  }),
+);
+
+export const applicantStageProgress = pgTable(
+  'applicant_stage_progress',
+  {
+    id: serial('id').primaryKey(),
+    applicationId: integer('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    stageId: integer('stage_id')
+      .notNull()
+      .references(() => admissionStages.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 30 }).default('MENUNGGU').notNull(),
+    score: numeric('score', { precision: 5, scale: 2 }),
+    catatan: text('catatan'),
+    evaluatedBy: integer('evaluated_by').references(() => users.id, { onDelete: 'set null' }),
+    evaluatedAt: timestamp('evaluated_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    uqAppStage: unique('uq_adm_app_stage').on(t.applicationId, t.stageId),
+    appStageIdx: index('idx_adm_app_stage').on(t.applicationId, t.stageId),
+  }),
+);
+
+export const admissionStageApprovals = pgTable(
+  'admission_stage_approvals',
+  {
+    id: serial('id').primaryKey(),
+    stageId: integer('stage_id')
+      .notNull()
+      .references(() => admissionStages.id, { onDelete: 'cascade' }),
+    approverRole: varchar('approver_role', { length: 30 }).notNull(),
+    urutan: integer('urutan').notNull(),
+    status: varchar('status', { length: 20 }).default('MENUNGGU').notNull(),
+    approverUserId: integer('approver_user_id').references(() => users.id, { onDelete: 'set null' }),
+    approverNama: varchar('approver_nama', { length: 255 }),
+    catatan: text('catatan'),
+    signatureUuid: uuid('signature_uuid'),
+    decidedAt: timestamp('decided_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    uqStageRole: unique('uq_adm_stage_approver_role').on(t.stageId, t.approverRole),
+    statusIdx: index('idx_adm_stage_approval').on(t.stageId, t.status),
+  }),
+);
+
+export const applicationProdiChoices = pgTable(
+  'application_prodi_choices',
+  {
+    id: serial('id').primaryKey(),
+    applicationId: integer('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    prodiId: integer('prodi_id')
+      .notNull()
+      .references(() => programStudi.id, { onDelete: 'restrict' }),
+    urutanPilihan: integer('urutan_pilihan').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    uqAppProdiUrutan: unique('uq_adm_app_prodi_urutan').on(t.applicationId, t.urutanPilihan),
+    idxAppUrutan: index('idx_adm_prodi_choices').on(t.applicationId, t.urutanPilihan),
+  }),
+);
+
+export const applicationTransferRequests = pgTable(
+  'application_transfer_requests',
+  {
+    id: serial('id').primaryKey(),
+    applicationId: integer('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    jenisTransfer: varchar('jenis_transfer', { length: 30 }).notNull(),
+    fromSessionId: integer('from_session_id').references(() => admissionSessions.id, { onDelete: 'set null' }),
+    toSessionId: integer('to_session_id').references(() => admissionSessions.id, { onDelete: 'set null' }),
+    fromProdiId: integer('from_prodi_id').references(() => programStudi.id, { onDelete: 'set null' }),
+    toProdiId: integer('to_prodi_id').references(() => programStudi.id, { onDelete: 'set null' }),
+    alasan: text('alasan').notNull(),
+    status: varchar('status', { length: 20 }).default('MENUNGGU').notNull(),
+    approvedBy: integer('approved_by').references(() => users.id, { onDelete: 'set null' }),
+    catatanAdmin: text('catatan_admin'),
+    decidedAt: timestamp('decided_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    statusIdx: index('idx_adm_transfer_req').on(t.applicationId, t.status),
+  }),
+);
+
+export const applicationReportGrades = pgTable(
+  'application_report_grades',
+  {
+    id: serial('id').primaryKey(),
+    applicationId: integer('application_id')
+      .notNull()
+      .references(() => applications.id, { onDelete: 'cascade' }),
+    namaMapel: varchar('nama_mapel', { length: 100 }).notNull(),
+    semester: integer('semester').default(1),
+    nilai: numeric('nilai', { precision: 5, scale: 2 }).notNull(),
+    catatan: text('catatan'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    appIdx: index('idx_app_report_grades').on(t.applicationId),
+  }),
+);
+
+export const applicantProfiles = pgTable(
+  'applicant_profiles',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    nik: varchar('nik', { length: 16 }),
+    namaLengkap: varchar('nama_lengkap', { length: 255 }),
+    tempatLahir: varchar('tempat_lahir', { length: 100 }),
+    tanggalLahir: date('tanggal_lahir', { mode: 'string' }),
+    jenisKelamin: jenisKelaminEnum('jenis_kelamin'),
+    idAgama: integer('id_agama'),
+    kewarganegaraan: varchar('kewarganegaraan', { length: 5 }).default('ID'),
+    jalan: text('jalan'),
+    rt: varchar('rt', { length: 5 }),
+    rw: varchar('rw', { length: 5 }),
+    kodePos: varchar('kode_pos', { length: 10 }),
+    telepon: varchar('telepon', { length: 20 }),
+    noHp: varchar('no_hp', { length: 25 }),
+    alamat1: text('alamat_1'),
+    alamat2: text('alamat_2'),
+    kelurahan: varchar('kelurahan', { length: 100 }),
+    kecamatan: varchar('kecamatan', { length: 100 }),
+    kota: varchar('kota', { length: 100 }),
+    namaIbuKandung: varchar('nama_ibu_kandung', { length: 255 }),
+    asalSekolah: varchar('asal_sekolah', { length: 255 }),
+    npsn: varchar('npsn', { length: 20 }),
+    jenisSmta: varchar('jenis_smta', { length: 50 }),
+    jurusanSekolah: varchar('jurusan_sekolah', { length: 255 }),
+    tahunLulus: varchar('tahun_lulus', { length: 4 }),
+    nisn: varchar('nisn', { length: 20 }),
+    kotaSmta: varchar('kota_smta', { length: 100 }),
+    propinsiSmta: varchar('propinsi_smta', { length: 100 }),
+    nilaiRaporMtk: numeric('nilai_rapor_mtk', { precision: 5, scale: 2 }),
+    nilaiRaporBing: numeric('nilai_rapor_bing', { precision: 5, scale: 2 }),
+    nilaiRaporBind: numeric('nilai_rapor_bind', { precision: 5, scale: 2 }),
+    nikAyah: varchar('nik_ayah', { length: 16 }),
+    namaAyah: varchar('nama_ayah', { length: 255 }),
+    pekerjaanAyah: varchar('pekerjaan_ayah', { length: 100 }),
+    penghasilanAyah: varchar('penghasilan_ayah', { length: 100 }),
+    pendidikanAyah: varchar('pendidikan_ayah', { length: 50 }),
+    nikIbu: varchar('nik_ibu', { length: 16 }),
+    namaIbu: varchar('nama_ibu', { length: 255 }),
+    pekerjaanIbu: varchar('pekerjaan_ibu', { length: 100 }),
+    penghasilanIbu: varchar('penghasilan_ibu', { length: 100 }),
+    pendidikanIbu: varchar('pendidikan_ibu', { length: 50 }),
+    alamatOrtu: text('alamat_ortu'),
+    kotaOrtu: varchar('kota_ortu', { length: 100 }),
+    noTelpOrtu: varchar('no_telp_ortu', { length: 25 }),
+    penghasilanOrtu: varchar('penghasilan_ortu', { length: 100 }),
+    sumberInformasi: varchar('sumber_informasi', { length: 100 }),
+    sumberDana: varchar('sumber_dana', { length: 100 }),
+    ukuranJas: varchar('ukuran_jas', { length: 10 }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    userIdx: index('idx_applicant_profiles_user').on(t.userId),
+  }),
+);
+
 // ────────────────────────────────────────────────────────────────────────────
 // ADMISI RELATIONS
 // ────────────────────────────────────────────────────────────────────────────
 
-export const admissionSessionsRelations = relations(admissionSessions, ({ many }) => ({
+export const admissionSessionsRelations = relations(admissionSessions, ({ one, many }) => ({
+  periodeAkademik: one(periodeAkademik, {
+    fields: [admissionSessions.periodeId],
+    references: [periodeAkademik.id],
+  }),
   sessionProdis: many(admissionSessionProdis),
   documentRequirements: many(documentRequirements),
   applications: many(applications),
   examSchedules: many(examSchedules),
   selectionComponents: many(selectionComponents),
+  stages: many(admissionStages),
 }));
 
 export const admissionSessionProdisRelations = relations(admissionSessionProdis, ({ one }) => ({
@@ -2286,11 +2541,99 @@ export const applicationsRelations = relations(applications, ({ one, many }) => 
     fields: [applications.prodiPilihan2],
     references: [programStudi.id],
   }),
+  adminPj: one(users, {
+    fields: [applications.adminPjId],
+    references: [users.id],
+  }),
   documents: many(applicantDocuments),
   scores: many(selectionScores),
   examSchedules: many(examSchedules),
   logs: many(applicationLogs),
   payments: many(reRegistrationPayments),
+  stagesProgress: many(applicantStageProgress),
+  prodiChoices: many(applicationProdiChoices),
+  transferRequests: many(applicationTransferRequests),
+  reportGrades: many(applicationReportGrades),
+}));
+
+export const applicationReportGradesRelations = relations(applicationReportGrades, ({ one }) => ({
+  application: one(applications, {
+    fields: [applicationReportGrades.applicationId],
+    references: [applications.id],
+  }),
+}));
+
+export const admissionStagesRelations = relations(admissionStages, ({ one, many }) => ({
+  session: one(admissionSessions, {
+    fields: [admissionStages.sessionId],
+    references: [admissionSessions.id],
+  }),
+  progressList: many(applicantStageProgress),
+  approvals: many(admissionStageApprovals),
+}));
+
+export const applicantStageProgressRelations = relations(applicantStageProgress, ({ one }) => ({
+  application: one(applications, {
+    fields: [applicantStageProgress.applicationId],
+    references: [applications.id],
+  }),
+  stage: one(admissionStages, {
+    fields: [applicantStageProgress.stageId],
+    references: [admissionStages.id],
+  }),
+  evaluator: one(users, {
+    fields: [applicantStageProgress.evaluatedBy],
+    references: [users.id],
+  }),
+}));
+
+export const admissionStageApprovalsRelations = relations(admissionStageApprovals, ({ one }) => ({
+  stage: one(admissionStages, {
+    fields: [admissionStageApprovals.stageId],
+    references: [admissionStages.id],
+  }),
+  approverUser: one(users, {
+    fields: [admissionStageApprovals.approverUserId],
+    references: [users.id],
+  }),
+}));
+
+export const applicationProdiChoicesRelations = relations(applicationProdiChoices, ({ one }) => ({
+  application: one(applications, {
+    fields: [applicationProdiChoices.applicationId],
+    references: [applications.id],
+  }),
+  prodi: one(programStudi, {
+    fields: [applicationProdiChoices.prodiId],
+    references: [programStudi.id],
+  }),
+}));
+
+export const applicationTransferRequestsRelations = relations(applicationTransferRequests, ({ one }) => ({
+  application: one(applications, {
+    fields: [applicationTransferRequests.applicationId],
+    references: [applications.id],
+  }),
+  fromSession: one(admissionSessions, {
+    fields: [applicationTransferRequests.fromSessionId],
+    references: [admissionSessions.id],
+  }),
+  toSession: one(admissionSessions, {
+    fields: [applicationTransferRequests.toSessionId],
+    references: [admissionSessions.id],
+  }),
+  fromProdi: one(programStudi, {
+    fields: [applicationTransferRequests.fromProdiId],
+    references: [programStudi.id],
+  }),
+  toProdi: one(programStudi, {
+    fields: [applicationTransferRequests.toProdiId],
+    references: [programStudi.id],
+  }),
+  approvedByUser: one(users, {
+    fields: [applicationTransferRequests.approvedBy],
+    references: [users.id],
+  }),
 }));
 
 export const applicantDocumentsRelations = relations(applicantDocuments, ({ one }) => ({

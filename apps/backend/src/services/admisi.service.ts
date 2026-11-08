@@ -4,11 +4,14 @@ import {
   admissionSessionProdis,
   admissionSessions,
   applicantDocuments,
+  applicantProfiles,
   applicationLogs,
+  applicationProdiChoices,
   applications,
   documentRequirements,
   passwordResets,
   paymentVirtualAccounts,
+  periodeAkademik,
   programStudi,
   reRegistrationPayments,
   users,
@@ -16,8 +19,127 @@ import {
 } from '../models/schema';
 import { db } from '../utils/db';
 import { assertValidPassword } from '../utils/password-policy';
+import { AdmisiStageService } from './admisi-stage.service';
+
+const BIODATA_FIELDS = [
+  'nik',
+  'namaLengkap',
+  'tempatLahir',
+  'tanggalLahir',
+  'jenisKelamin',
+  'idAgama',
+  'kewarganegaraan',
+  'jalan',
+  'rt',
+  'rw',
+  'kodePos',
+  'telepon',
+  'noHp',
+  'alamat1',
+  'alamat2',
+  'kelurahan',
+  'kecamatan',
+  'kota',
+  'namaIbuKandung',
+  'asalSekolah',
+  'jenisSmta',
+  'jurusanSekolah',
+  'tahunLulus',
+  'nisn',
+  'npsn',
+  'kotaSmta',
+  'propinsiSmta',
+  'nilaiRaporMtk',
+  'nilaiRaporBing',
+  'nilaiRaporBind',
+  'nikAyah',
+  'namaAyah',
+  'pekerjaanAyah',
+  'penghasilanAyah',
+  'pendidikanAyah',
+  'nikIbu',
+  'namaIbu',
+  'pekerjaanIbu',
+  'penghasilanIbu',
+  'pendidikanIbu',
+  'alamatOrtu',
+  'kotaOrtu',
+  'noTelpOrtu',
+  'penghasilanOrtu',
+  'sumberInformasi',
+  'sumberDana',
+  'ukuranJas',
+] as const;
+
+function sanitizeBiodataPayload(data: Record<string, unknown>) {
+  const sanitized: Record<string, unknown> = {};
+  for (const field of BIODATA_FIELDS) {
+    if (field in data && data[field] !== undefined) {
+      if (field === 'nilaiRaporMtk' || field === 'nilaiRaporBing' || field === 'nilaiRaporBind') {
+        sanitized[field] = data[field] !== null && data[field] !== '' ? String(data[field]) : null;
+      } else {
+        sanitized[field] = data[field] === '' ? null : data[field];
+      }
+    }
+  }
+  return sanitized;
+}
 
 export class AdmisiService {
+  static async getApplicantProfile(userId: number) {
+    const [profile] = await db.select().from(applicantProfiles).where(eq(applicantProfiles.userId, userId)).limit(1);
+
+    if (profile) return profile;
+
+    // Fallback: check if user already has an application with biodata or get user's registered name
+    const [latestApp] = await db
+      .select()
+      .from(applications)
+      .where(eq(applications.userId, userId))
+      .orderBy(sql`${applications.createdAt} DESC`)
+      .limit(1);
+
+    if (latestApp && (latestApp.nik || latestApp.namaLengkap)) {
+      const payload = sanitizeBiodataPayload(latestApp as unknown as Record<string, unknown>);
+      const [created] = await db
+        .insert(applicantProfiles)
+        .values({ userId, ...payload })
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+    }
+
+    const [u] = await db.select({ nama: users.nama }).from(users).where(eq(users.id, userId)).limit(1);
+
+    return {
+      userId,
+      namaLengkap: u?.nama || '',
+    };
+  }
+
+  static async updateApplicantProfile(userId: number, data: Record<string, unknown>) {
+    const payload = sanitizeBiodataPayload(data);
+    const [existing] = await db
+      .select({ id: applicantProfiles.id })
+      .from(applicantProfiles)
+      .where(eq(applicantProfiles.userId, userId))
+      .limit(1);
+
+    if (existing) {
+      const [updated] = await db
+        .update(applicantProfiles)
+        .set({ ...payload, updatedAt: new Date() })
+        .where(eq(applicantProfiles.userId, userId))
+        .returning();
+      return updated;
+    }
+
+    const [inserted] = await db
+      .insert(applicantProfiles)
+      .values({ userId, ...payload })
+      .returning();
+    return inserted;
+  }
   static async register(email: string, password: string, nama: string) {
     assertValidPassword(password);
     const hashed = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 12 });
@@ -105,6 +227,8 @@ export class AdmisiService {
         id: admissionSessions.id,
         kode: admissionSessions.kode,
         nama: admissionSessions.nama,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
         deskripsi: admissionSessions.deskripsi,
         tanggalMulai: admissionSessions.tanggalMulai,
         tanggalTutup: admissionSessions.tanggalTutup,
@@ -114,6 +238,7 @@ export class AdmisiService {
         kuota: admissionSessions.kuota,
       })
       .from(admissionSessions)
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
       .where(
         and(
           eq(admissionSessions.isActive, true),
@@ -143,7 +268,7 @@ export class AdmisiService {
 
   static async createApplication(
     userId: number,
-    data: { sessionId: number; prodiPilihan1: number; prodiPilihan2?: number },
+    data: { sessionId: number; prodiPilihan1?: number; prodiPilihan2?: number; prodiIds?: number[] },
   ) {
     const noPendaftar = await this.generateNoPendaftar(data.sessionId);
 
@@ -162,6 +287,20 @@ export class AdmisiService {
     if (session.tanggalMulai > todayLocal) throw new Error('Sesi admisi belum dimulai');
     if (session.tanggalTutup < todayLocal) throw new Error('Sesi admisi sudah ditutup');
 
+    // Check applicant limit (kuota pendaftar sesi)
+    if (session.kuota && session.kuota > 0) {
+      const [appCount] = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(applications)
+        .where(eq(applications.sessionId, data.sessionId));
+
+      if (Number(appCount.count) >= session.kuota) {
+        throw new Error(
+          `Kuota pendaftaran untuk sesi "${session.nama}" telah penuh (maksimal ${session.kuota} pendaftar). Pendaftaran ditutup.`,
+        );
+      }
+    }
+
     // Prevent duplicate application in same session
     const [existing] = await db
       .select()
@@ -171,19 +310,36 @@ export class AdmisiService {
 
     if (existing) throw new Error('Anda sudah mendaftar di sesi ini. Tidak dapat mendaftar lagi.');
 
+    // Resolve prodi choices
+    const prodiIds =
+      data.prodiIds && data.prodiIds.length
+        ? data.prodiIds
+        : [data.prodiPilihan1!, ...(data.prodiPilihan2 ? [data.prodiPilihan2] : [])].filter(Boolean);
+
+    if (!prodiIds.length) {
+      throw new Error('Minimal harus memilih 1 program studi');
+    }
+
+    const maxAllowed = session.maxPilihanProdi || 2;
+    if (prodiIds.length > maxAllowed) {
+      throw new Error(`Maksimal hanya boleh memilih ${maxAllowed} program studi pada jalur ini`);
+    }
+
+    const p1 = prodiIds[0];
+    const p2 = prodiIds.length > 1 ? prodiIds[1] : null;
+
     // Check prodi is available for this session
     const [prodi] = await db
       .select()
       .from(admissionSessionProdis)
-      .where(
-        and(
-          eq(admissionSessionProdis.sessionId, data.sessionId),
-          eq(admissionSessionProdis.prodiId, data.prodiPilihan1),
-        ),
-      )
+      .where(and(eq(admissionSessionProdis.sessionId, data.sessionId), eq(admissionSessionProdis.prodiId, p1)))
       .limit(1);
 
     if (!prodi) throw new Error('Program studi pilihan 1 tidak tersedia di sesi ini');
+
+    // Auto-populate biodata from centralized applicant profile if available
+    const profile = await this.getApplicantProfile(userId);
+    const initialBiodata = sanitizeBiodataPayload(profile as unknown as Record<string, unknown>);
 
     const [app] = await db
       .insert(applications)
@@ -191,11 +347,27 @@ export class AdmisiService {
         userId,
         sessionId: data.sessionId,
         noPendaftar,
-        prodiPilihan1: data.prodiPilihan1,
-        prodiPilihan2: data.prodiPilihan2 || null,
+        prodiPilihan1: p1,
+        prodiPilihan2: p2,
         status: 'draft',
+        ...initialBiodata,
       })
       .returning({ id: applications.id, noPendaftar: applications.noPendaftar, status: applications.status });
+
+    // Insert choices into application_prodi_choices
+    for (let i = 0; i < prodiIds.length; i++) {
+      await db
+        .insert(applicationProdiChoices)
+        .values({
+          applicationId: app.id,
+          prodiId: prodiIds[i],
+          urutanPilihan: i + 1,
+        })
+        .onConflictDoNothing();
+    }
+
+    // Initialize stage progress for this application
+    await AdmisiStageService.initApplicantStages(app.id, data.sessionId);
 
     // Log
     await db.insert(applicationLogs).values({
@@ -221,6 +393,9 @@ export class AdmisiService {
     }
 
     const [updated] = await db.update(applications).set(data).where(eq(applications.id, applicationId)).returning();
+
+    // Sync biodata changes to centralized applicant profile
+    await this.updateApplicantProfile(userId, data);
 
     return updated;
   }
@@ -287,6 +462,8 @@ export class AdmisiService {
         sessionId: applications.sessionId,
         sessionNama: admissionSessions.nama,
         sessionKode: admissionSessions.kode,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
         tanggalMulai: admissionSessions.tanggalMulai,
         tanggalTutup: admissionSessions.tanggalTutup,
         tanggalUjian: admissionSessions.tanggalUjian,
@@ -296,6 +473,7 @@ export class AdmisiService {
       })
       .from(applications)
       .leftJoin(admissionSessions, eq(applications.sessionId, admissionSessions.id))
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
       .where(eq(applications.userId, userId))
       .orderBy(sql`${applications.createdAt} DESC`);
   }
@@ -314,6 +492,8 @@ export class AdmisiService {
       .select({
         nama: admissionSessions.nama,
         kode: admissionSessions.kode,
+        periodeId: admissionSessions.periodeId,
+        periodeNama: periodeAkademik.nama,
         tanggalMulai: admissionSessions.tanggalMulai,
         tanggalTutup: admissionSessions.tanggalTutup,
         tanggalVerif: admissionSessions.tanggalVerif,
@@ -321,6 +501,7 @@ export class AdmisiService {
         tanggalPengumuman: admissionSessions.tanggalPengumuman,
       })
       .from(admissionSessions)
+      .leftJoin(periodeAkademik, eq(admissionSessions.periodeId, periodeAkademik.id))
       .where(eq(admissionSessions.id, app.sessionId))
       .limit(1);
 
@@ -351,11 +532,27 @@ export class AdmisiService {
       prodi2 = p2;
     }
 
+    // Attach all prodi choices
+    const choices = await db
+      .select({
+        id: applicationProdiChoices.id,
+        prodiId: applicationProdiChoices.prodiId,
+        urutanPilihan: applicationProdiChoices.urutanPilihan,
+        namaProdi: programStudi.nama,
+        kodeProdi: programStudi.kode,
+        jenjang: programStudi.jenjang,
+      })
+      .from(applicationProdiChoices)
+      .leftJoin(programStudi, eq(applicationProdiChoices.prodiId, programStudi.id))
+      .where(eq(applicationProdiChoices.applicationId, applicationId))
+      .orderBy(applicationProdiChoices.urutanPilihan);
+
     return {
       ...app,
       session: session || null,
       prodiPilihan1Data: prodi1 || null,
       prodiPilihan2Data: prodi2,
+      prodiChoices: choices || [],
       isFree,
     };
   }
@@ -526,14 +723,34 @@ export class AdmisiService {
     return db.select().from(vaBanks).where(eq(vaBanks.isActive, true)).orderBy(vaBanks.nama);
   }
 
-  static async generateVA(applicationId: number, userId: number, vaBankId: number) {
+  static async generateVA(applicationId: number, userId: number, vaBankId: number, userRole?: string) {
+    const isAdminOrStaff = userRole ? ['admin', 'pmb', 'panitia_pmb'].includes(userRole) : false;
     const [app] = await db
       .select()
       .from(applications)
-      .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
+      .where(
+        isAdminOrStaff
+          ? eq(applications.id, applicationId)
+          : and(eq(applications.id, applicationId), eq(applications.userId, userId)),
+      )
       .limit(1);
     if (!app) throw new Error('Pendaftaran tidak ditemukan');
-    if (app.status !== 'draft') throw new Error('Status pendaftaran tidak memungkinkan pembayaran');
+
+    // Cek apakah pembayaran sudah tuntas
+    const [existingPaidVA] = await db
+      .select()
+      .from(paymentVirtualAccounts)
+      .where(and(eq(paymentVirtualAccounts.applicationId, applicationId), eq(paymentVirtualAccounts.isPaid, true)))
+      .limit(1);
+    if (existingPaidVA) {
+      throw new Error('Biaya pendaftaran untuk pendaftaran ini sudah lunas.');
+    }
+
+    // Izinkan pembuatan / pembaruan VA jika status masih dalam proses awal
+    const allowedStatuses = ['draft', 'awaiting_payment', 'submitted', 'returned', 'documents_rejected'];
+    if (!allowedStatuses.includes(app.status)) {
+      throw new Error('Status pendaftaran tidak memungkinkan pembuatan tiket pembayaran.');
+    }
 
     // Get fee from session_prodi
     const [sp] = await db
@@ -543,11 +760,15 @@ export class AdmisiService {
         and(eq(admissionSessionProdis.sessionId, app.sessionId), eq(admissionSessionProdis.prodiId, app.prodiPilihan1)),
       )
       .limit(1);
-    const nominal = sp?.biayaDaftar || 150000;
+    const nominal = sp?.biayaDaftar ?? 150000;
 
     // Get bank info
-    const [bank] = await db.select({ kode: vaBanks.kode }).from(vaBanks).where(eq(vaBanks.id, vaBankId)).limit(1);
-    if (!bank) throw new Error('Bank tidak ditemukan');
+    const [bank] = await db
+      .select({ id: vaBanks.id, kode: vaBanks.kode, nama: vaBanks.nama })
+      .from(vaBanks)
+      .where(eq(vaBanks.id, Number(vaBankId)))
+      .limit(1);
+    if (!bank) throw new Error('Bank tidak ditemukan atau tidak aktif');
 
     // Generate VA number with retry to handle unique constraint
     let vaNumber: string;
@@ -576,28 +797,49 @@ export class AdmisiService {
     // Expire in 7 days
     const expiredAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
+    // Hapus / timpa VA pending sebelumnya agar tidak menumpuk
+    await db
+      .delete(paymentVirtualAccounts)
+      .where(and(eq(paymentVirtualAccounts.applicationId, applicationId), eq(paymentVirtualAccounts.isPaid, false)));
+
     const [va] = await db
       .insert(paymentVirtualAccounts)
-      .values({ applicationId, vaBankId, vaNumber: vaNumber!, nominal, expiredAt })
+      .values({ applicationId, vaBankId: bank.id, vaNumber: vaNumber!, nominal, expiredAt })
       .returning();
 
-    // Update app status
-    await db.update(applications).set({ status: 'awaiting_payment' }).where(eq(applications.id, applicationId));
+    // Update app status jika masih draft
+    if (app.status === 'draft') {
+      await db.update(applications).set({ status: 'awaiting_payment' }).where(eq(applications.id, applicationId));
+    }
 
     await db.insert(applicationLogs).values({
       applicationId,
-      statusTo: 'awaiting_payment',
-      message: `VA dibuat: ${vaNumber} (${bank.kode})`,
+      // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
+      statusTo: (app.status === 'draft' ? 'awaiting_payment' : app.status) as any,
+      message: `Tiket VA dibuat: ${vaNumber} (${bank.nama})`,
       createdBy: userId,
     });
 
-    return { ...va, bankKode: bank.kode };
+    return { ...va, bankKode: bank.kode, nama: bank.nama };
   }
 
   static async getPaymentStatus(applicationId: number) {
     return db
-      .select()
+      .select({
+        id: paymentVirtualAccounts.id,
+        applicationId: paymentVirtualAccounts.applicationId,
+        vaBankId: paymentVirtualAccounts.vaBankId,
+        vaNumber: paymentVirtualAccounts.vaNumber,
+        nominal: paymentVirtualAccounts.nominal,
+        isPaid: paymentVirtualAccounts.isPaid,
+        paidAt: paymentVirtualAccounts.paidAt,
+        expiredAt: paymentVirtualAccounts.expiredAt,
+        createdAt: paymentVirtualAccounts.createdAt,
+        nama: vaBanks.nama,
+        kode: vaBanks.kode,
+      })
       .from(paymentVirtualAccounts)
+      .leftJoin(vaBanks, eq(paymentVirtualAccounts.vaBankId, vaBanks.id))
       .where(eq(paymentVirtualAccounts.applicationId, applicationId))
       .orderBy(paymentVirtualAccounts.createdAt);
   }

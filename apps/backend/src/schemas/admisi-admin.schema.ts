@@ -8,6 +8,7 @@ export const createSessionSchema = {
   body: t.Object({
     kode: t.String({ minLength: 2, maxLength: 20 }),
     nama: t.String({ minLength: 3, maxLength: 255 }),
+    periodeId: t.Optional(t.Union([t.String({ maxLength: 5 }), t.Null()])),
     deskripsi: t.Optional(t.String()),
     tanggalMulai: t.String({ description: 'YYYY-MM-DD' }),
     tanggalTutup: t.String({ description: 'YYYY-MM-DD' }),
@@ -15,6 +16,8 @@ export const createSessionSchema = {
     tanggalUjian: t.Optional(t.String()),
     tanggalPengumuman: t.Optional(t.String()),
     kuota: t.Optional(t.Number()),
+    maxPilihanProdi: t.Optional(t.Number()),
+    isJalurBypassBiaya: t.Optional(t.Boolean()),
   }),
   response: {
     201: t.Object({ message: t.String(), sessionId: t.Number() }),
@@ -30,6 +33,7 @@ export const updateSessionSchema = {
   body: t.Object({
     kode: t.Optional(t.String({ minLength: 2, maxLength: 20 })),
     nama: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+    periodeId: t.Optional(t.Union([t.String({ maxLength: 5 }), t.Null()])),
     deskripsi: t.Optional(t.String()),
     tanggalMulai: t.Optional(t.String()),
     tanggalTutup: t.Optional(t.String()),
@@ -37,6 +41,8 @@ export const updateSessionSchema = {
     tanggalUjian: t.Optional(t.String()),
     tanggalPengumuman: t.Optional(t.String()),
     kuota: t.Optional(t.Number()),
+    maxPilihanProdi: t.Optional(t.Number()),
+    isJalurBypassBiaya: t.Optional(t.Boolean()),
     isActive: t.Optional(t.Boolean()),
   }),
   response: {
@@ -197,6 +203,177 @@ export const updateApplicationStatusSchema = {
   body: t.Object({
     status: t.String(),
     notes: t.Optional(t.String()),
+  }),
+  response: {
+    200: t.Object({ message: t.String() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+// ─── TAHAPAN DINAMIS SCHEMAS ───────────────────────────────────
+
+export const createStageSchema = {
+  detail: {
+    tags: ['Admisi - Admin Stages'],
+    summary: 'Buat tahapan seleksi baru',
+  },
+  body: t.Object({
+    kode: t.String({ minLength: 2, maxLength: 50 }),
+    namaTahap: t.String({ minLength: 3, maxLength: 255 }),
+    urutan: t.Optional(t.Number()),
+    isBypass: t.Optional(t.Boolean()),
+    isScorePublished: t.Optional(t.Boolean()),
+    tanggalMulai: t.Optional(t.String()),
+    tanggalSelesai: t.Optional(t.String()),
+    tanggalPengumuman: t.Optional(t.String()),
+    passingGrade: t.Optional(t.Number()),
+  }),
+  response: {
+    201: t.Object({ message: t.String(), stageId: t.Number() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+export const updateStageSchema = {
+  detail: {
+    tags: ['Admisi - Admin Stages'],
+    summary: 'Update tahapan seleksi',
+  },
+  body: t.Object({
+    namaTahap: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+    urutan: t.Optional(t.Number()),
+    isBypass: t.Optional(t.Boolean()),
+    isScorePublished: t.Optional(t.Boolean()),
+    tanggalMulai: t.Optional(t.String()),
+    tanggalSelesai: t.Optional(t.String()),
+    tanggalPengumuman: t.Optional(t.String()),
+    passingGrade: t.Optional(t.Number()),
+    isActive: t.Optional(t.Boolean()),
+  }),
+  response: {
+    200: t.Object({ message: t.String() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+export const reorderStagesSchema = {
+  detail: {
+    tags: ['Admisi - Admin Stages'],
+    summary: 'Ubah urutan tahapan seleksi',
+  },
+  body: t.Object({
+    stageIds: t.Array(t.Number(), { minItems: 1 }),
+  }),
+  response: {
+    200: t.Object({ message: t.String(), count: t.Number() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+export const evaluateStageSchema = {
+  detail: {
+    tags: ['Admisi - Admin Stages'],
+    summary: 'Input evaluasi / nilai peserta di tahapan',
+  },
+  body: t.Object({
+    applicationId: t.Number(),
+    status: t.String({ description: 'MENUNGGU, PROSES, LULUS, TIDAK_LULUS, BYPASS' }),
+    score: t.Optional(t.Number()),
+    catatan: t.Optional(t.String()),
+  }),
+  response: {
+    200: t.Object({ message: t.String() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+export const bulkEvaluateStageSchema = {
+  detail: {
+    tags: ['Admisi - Admin Stages'],
+    summary: 'Input massal nilai peserta di tahapan',
+  },
+  body: t.Object({
+    evaluations: t.Array(
+      t.Object({
+        applicationId: t.Number(),
+        status: t.String(),
+        score: t.Optional(t.Number()),
+        catatan: t.Optional(t.String()),
+      }),
+    ),
+  }),
+  response: {
+    200: t.Object({ message: t.String(), count: t.Number() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+export const approveStagePlenoSchema = {
+  detail: {
+    tags: ['Admisi - Admin Stages'],
+    summary: 'Persetujuan pleno berjenjang tahapan (Komite / Wadir 1 / Direktur)',
+  },
+  body: t.Object({
+    approverRole: t.Union([t.Literal('komite_pmb'), t.Literal('wadir1'), t.Literal('direktur')]),
+    action: t.Union([t.Literal('SETUJU'), t.Literal('TOLAK')]),
+    notes: t.Optional(t.String()),
+    signatureUuid: t.Optional(t.String()),
+  }),
+  response: {
+    200: t.Object({ message: t.String() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+// ─── VERIFIKASI ADMINISTRASI & UKT SCHEMAS ────────────────────
+
+export const verifyAdministrasiDanUktSchema = {
+  detail: {
+    tags: ['Admisi - Admin Verifikasi'],
+    summary: 'Verifikasi administrasi, penetapan UKT, dan catatan admin',
+  },
+  body: t.Object({
+    status: t.Optional(t.String()),
+    uktKategori: t.Optional(t.String()),
+    uktNominal: t.Optional(t.Number()),
+    catatanUkt: t.Optional(t.String()),
+    catatanAdmin: t.Optional(t.String()),
+    isBiayaPendaftaranLunas: t.Optional(t.Boolean()),
+  }),
+  response: {
+    200: t.Object({ message: t.String() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+// ─── MUTASI / PINDAH PRODI & JALUR SCHEMAS ────────────────────
+
+export const processTransferRequestSchema = {
+  detail: {
+    tags: ['Admisi - Admin Mutasi'],
+    summary: 'Proses permohonan pindah prodi / jalur (Setuju / Tolak)',
+  },
+  body: t.Object({
+    action: t.Union([t.Literal('SETUJU'), t.Literal('TOLAK')]),
+    catatanAdmin: t.Optional(t.String()),
+  }),
+  response: {
+    200: t.Object({ message: t.String() }),
+    400: t.Object({ error: t.String() }),
+  },
+};
+
+export const directTransferSchema = {
+  detail: {
+    tags: ['Admisi - Admin Mutasi'],
+    summary: 'Pemindahan langsung prodi / jalur oleh admin',
+  },
+  body: t.Object({
+    applicationId: t.Number(),
+    jenisTransfer: t.Union([t.Literal('PINDAH_PRODI'), t.Literal('PINDAH_JALUR')]),
+    toSessionId: t.Optional(t.Number()),
+    toProdiId: t.Optional(t.Number()),
+    alasan: t.String({ minLength: 3 }),
   }),
   response: {
     200: t.Object({ message: t.String() }),

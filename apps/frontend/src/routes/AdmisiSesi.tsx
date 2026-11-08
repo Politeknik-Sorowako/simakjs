@@ -71,6 +71,8 @@ export default function AdmisiSesi() {
                 id: number;
                 sessionNama?: string;
                 sessionId: number;
+                periodeNama?: string;
+                periodeId?: string;
                 status: string;
                 noPendaftar: string;
                 tanggalMulai?: string;
@@ -81,8 +83,13 @@ export default function AdmisiSesi() {
                 <div class="bg-white dark:bg-secondary-800/40 border-2 border-brand-200 dark:border-brand-800 rounded-xl p-5">
                   <div class="flex items-start justify-between">
                     <div class="flex-1">
-                      <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-2 flex-wrap">
                         <h3 class="font-semibold text-lg">{app.sessionNama || `Sesi #${app.sessionId}`}</h3>
+                        <Show when={app.periodeNama || app.periodeId}>
+                          <span class="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-medium">
+                            🎓 {app.periodeNama || app.periodeId}
+                          </span>
+                        </Show>
                         <span
                           class={`text-xs px-2 py-0.5 rounded-full font-semibold ${statusColors[app.status] || 'bg-gray-100 text-gray-700'}`}
                         >
@@ -158,19 +165,18 @@ export default function AdmisiSesi() {
           <h2 class="text-sm font-semibold text-secondary-500 uppercase tracking-wider mb-3">Sesi Aktif Lainnya</h2>
           <div class="grid gap-4">
             <For each={newSessions()}>
-              {(session: {
-                id: number;
-                nama: string;
-                deskripsi?: string;
-                tanggalMulai: string;
-                tanggalTutup: string;
-                tanggalUjian?: string;
-                tanggalPengumuman?: string;
-              }) => (
+              {(session) => (
                 <div class="bg-white dark:bg-secondary-800/40 border-2 border-secondary-200 dark:border-secondary-700 rounded-xl p-5">
                   <div class="flex items-start justify-between">
                     <div class="flex-1">
-                      <h3 class="font-semibold text-lg">{session.nama}</h3>
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h3 class="font-semibold text-lg">{session.nama}</h3>
+                        <Show when={session.periodeNama || session.periodeId}>
+                          <span class="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-medium">
+                            🎓 {session.periodeNama || session.periodeId}
+                          </span>
+                        </Show>
+                      </div>
                       <Show when={session.deskripsi}>
                         <p class="text-sm text-secondary-500 dark:text-secondary-400 mt-1">{session.deskripsi}</p>
                       </Show>

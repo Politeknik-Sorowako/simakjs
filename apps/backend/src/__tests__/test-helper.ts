@@ -3,13 +3,19 @@ import { app } from '../app';
 import {
   admissionSessionProdis,
   admissionSessions,
+  admissionStageApprovals,
+  admissionStages,
   aktivitasMbkm,
   aktivitasMbkmStatusLog,
   anggotaAktivitasMbkm,
   angkatanKurikulum,
   angsuranTagihan,
   announcements,
+  applicantProfiles,
+  applicantStageProgress,
+  applicationProdiChoices,
   applications,
+  applicationTransferRequests,
   auditLogs,
   bahanKajian,
   bahanKajianCpl,
@@ -106,7 +112,20 @@ import {
 } from '../models/schema';
 import { db } from '../utils/db';
 
-const ELEVATED_ROLES = ['admin', 'prodi', 'keuangan', 'kaprodi', 'super_admin', 'kemahasiswaan', 'lppm'];
+const ELEVATED_ROLES = [
+  'admin',
+  'prodi',
+  'keuangan',
+  'kaprodi',
+  'super_admin',
+  'kemahasiswaan',
+  'lppm',
+  'wadir1',
+  'wadir2',
+  'wadir3',
+  'direktur',
+  'calon_mahasiswa',
+];
 
 const tokenCache = new Map<string, string>();
 
@@ -159,8 +178,14 @@ export async function clearDatabase() {
   await db.delete(aktivitasMbkm);
   await db.delete(jenisAktivitasMbkm);
   await db.delete(announcements);
+  await db.delete(applicationTransferRequests);
+  await db.delete(applicantStageProgress);
+  await db.delete(applicationProdiChoices);
   await db.delete(applications);
+  await db.delete(applicantProfiles);
   await db.delete(documentRequirements);
+  await db.delete(admissionStageApprovals);
+  await db.delete(admissionStages);
   await db.delete(admissionSessionProdis);
   await db.delete(admissionSessions);
   await db.delete(pengajuanCuti);
@@ -258,7 +283,22 @@ export async function clearDatabase() {
 // Helper function to register and login a user, returning their JWT authorization token
 export async function getAuthToken(
   email: string,
-  role: 'admin' | 'dosen' | 'mahasiswa' | 'keuangan' | 'prodi' | 'kaprodi' | 'super_admin' | 'kemahasiswaan' | 'lppm',
+  role:
+    | 'admin'
+    | 'dosen'
+    | 'mahasiswa'
+    | 'keuangan'
+    | 'prodi'
+    | 'kaprodi'
+    | 'super_admin'
+    | 'kemahasiswaan'
+    | 'lppm'
+    | 'wadir1'
+    | 'wadir2'
+    | 'wadir3'
+    | 'direktur'
+    | 'calon_mahasiswa'
+    | 'guest',
 ) {
   const cacheKey = `${email}:${role}`;
   if (tokenCache.has(cacheKey)) {

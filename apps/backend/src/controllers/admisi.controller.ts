@@ -1,20 +1,82 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'path';
 import { AdmisiService } from '../services/admisi.service';
+import { AdmisiAdminVerifikasiService } from '../services/admisi-admin-verifikasi.service';
+import { AdmisiStageService } from '../services/admisi-stage.service';
+import { SekolahService } from '../services/sekolah.service';
+import { WilayahService } from '../services/wilayah.service';
 import {
   sanitizeContentDispositionName,
   validateAdmissionFile,
   validateAdmissionFileMagic,
 } from '../utils/file-validation';
 import { hasRole } from '../utils/role';
+import { verifyTurnstile } from '../utils/turnstile';
 import { AuthContext } from '../utils/types';
 
 export const STORAGE_DIR = resolve(import.meta.dir!, '../../storage/applications');
 
+// ─── ANTI-BOT & RATE LIMITING ──────────────────────────────────────
+const ADMISI_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const ADMISI_REGISTER_MAX_ATTEMPTS = 5;
+const registerCalonRateLimit = new Map<string, { count: number; resetTime: number }>();
+
+function getClientIp(request: Request): string {
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0].trim();
+  return request.headers.get('x-real-ip') ?? 'unknown';
+}
+
+function checkRateLimit(
+  map: Map<string, { count: number; resetTime: number }>,
+  key: string,
+  maxAttempts: number,
+): { limited: boolean; retryAfter?: number } {
+  if (process.env.NODE_ENV === 'test') return { limited: false };
+  const now = Date.now();
+  const record = map.get(key);
+  if (!record || now >= record.resetTime) {
+    map.set(key, { count: 1, resetTime: now + ADMISI_RATE_LIMIT_WINDOW_MS });
+    return { limited: false };
+  }
+  record.count++;
+  if (record.count >= maxAttempts) {
+    return { limited: true, retryAfter: Math.max(1, Math.ceil((record.resetTime - now) / 1000)) };
+  }
+  return { limited: false };
+}
+
 export class AdmisiController {
-  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async register({ body, set }: AuthContext<{ email: string; password: string; nama: string }>): Promise<any> {
+  static async register({
+    body,
+    request,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any>): Promise<any> {
     try {
+      // 1. Honeypot check - bot that automatically fills hidden inputs will fail
+      if (body.hpField && body.hpField.trim() !== '') {
+        set.status = 400;
+        return { error: 'Permintaan pendaftaran tidak valid.' };
+      }
+
+      // 2. Cloudflare Turnstile Verification
+      const turnstile = await verifyTurnstile(body.turnstileToken, getClientIp(request));
+      if (!turnstile.ok) {
+        set.status = 400;
+        return { error: turnstile.error || 'Verifikasi keamanan gagal' };
+      }
+
+      // 3. Rate limiting per IP & email
+      const rateLimitKey = `admisiReg:${getClientIp(request)}:${body.email.toLowerCase().trim()}`;
+      const rate = checkRateLimit(registerCalonRateLimit, rateLimitKey, ADMISI_REGISTER_MAX_ATTEMPTS);
+      if (rate.limited) {
+        set.status = 429;
+        return {
+          error: `Terlalu banyak permintaan pendaftaran dari IP ini. Silakan coba lagi dalam ${rate.retryAfter} detik.`,
+        };
+      }
+
       const user = await AdmisiService.register(body.email, body.password, body.nama);
       set.status = 201;
       return { message: 'Akun berhasil dibuat. Silakan cek email untuk verifikasi.', userId: user.id };
@@ -50,9 +112,93 @@ export class AdmisiController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getProfile({ getCurrentUser, set }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const profile = await AdmisiService.getApplicantProfile(user.id);
+      return { data: profile };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat profil biodata' };
+    }
+  }
+
+  static async updateProfile({
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const updated = await AdmisiService.updateApplicantProfile(user.id, body || {});
+      return { message: 'Profil biodata berhasil disimpan', data: updated };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan profil biodata' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getSessionProdis({ params }: AuthContext<any, any, { id: string }>): Promise<any> {
     const prodis = await AdmisiService.getSessionProdis(Number(params.id));
     return { data: prodis };
+  }
+
+  // ─── WILAYAH & KODE POS SUGGESTION ──────────────────────────────
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getProvinces(): Promise<any> {
+    const list = await WilayahService.getProvinces();
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getRegencies({ query }: AuthContext<any>): Promise<any> {
+    const q = (query?.q as string | undefined) || undefined;
+    const provinceId = (query?.provinceId as string | undefined) || undefined;
+    const list = await WilayahService.searchRegencies(q, provinceId);
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getDistricts({ query }: AuthContext<any>): Promise<any> {
+    const regency = (query?.kabupaten as string | undefined) || (query?.regencyId as string | undefined) || '';
+    const list = await WilayahService.getDistricts(regency);
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getVillages({ query }: AuthContext<any>): Promise<any> {
+    const regency = (query?.kabupaten as string | undefined) || (query?.regencyId as string | undefined) || '';
+    const district = (query?.kecamatan as string | undefined) || (query?.districtId as string | undefined) || '';
+    const list = await WilayahService.getVillages(regency, district);
+    return { data: list };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async searchWilayah({ query }: AuthContext<any>): Promise<any> {
+    const q = (query?.q as string | undefined) || '';
+    const list = await WilayahService.quickSearch(q);
+    return { data: list };
+  }
+
+  // ─── SEKOLAH & NPSN SUGGESTION (KEMENDIKBUD) ──────────────────────
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async searchSekolah({ query }: AuthContext<any>): Promise<any> {
+    const q = (query?.q as string | undefined) || '';
+    if (!q || q.trim().length < 2) {
+      return { data: [] };
+    }
+    const list = await SekolahService.searchSchools(q);
+    return { data: list };
   }
 
   static async createApplication({
@@ -60,7 +206,7 @@ export class AdmisiController {
     getCurrentUser,
     set,
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  }: AuthContext<{ sessionId: number; prodiPilihan1: number; prodiPilihan2?: number }>): Promise<any> {
+  }: AuthContext<any>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -72,6 +218,7 @@ export class AdmisiController {
         sessionId: body.sessionId,
         prodiPilihan1: body.prodiPilihan1,
         prodiPilihan2: body.prodiPilihan2,
+        prodiIds: body.prodiIds,
       });
 
       set.status = 201;
@@ -485,7 +632,7 @@ export class AdmisiController {
         set.status = 401;
         return { error: 'Unauthorized' };
       }
-      const va = await AdmisiService.generateVA(Number(params.id), user.id, body.vaBankId);
+      const va = await AdmisiService.generateVA(Number(params.id), user.id, body.vaBankId, user.role);
       set.status = 201;
       return { message: 'VA berhasil digenerate', data: va };
     } catch (e: unknown) {
@@ -510,6 +657,48 @@ export class AdmisiController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+    }
+  }
+
+  static async getTimeline({
+    params,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, Record<string, unknown>, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const timeline = await AdmisiStageService.getApplicantTimeline(Number(params.id), user.id);
+      return { data: timeline };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil timeline seleksi' };
+    }
+  }
+
+  static async submitTransferRequest({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, Record<string, unknown>, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Unauthorized' };
+      }
+      const req = await AdmisiAdminVerifikasiService.submitTransferRequest(Number(params.id), user.id, body);
+      set.status = 201;
+      return { message: 'Permohonan berhasil dikirim', requestId: req.id };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengajukan permohonan' };
     }
   }
 }
