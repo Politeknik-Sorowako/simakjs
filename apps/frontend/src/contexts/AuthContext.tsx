@@ -94,7 +94,6 @@ const PUBLIC_PATHS = [
   '/forgot-password',
   '/reset-password',
   '/activate',
-  '/rombel/enroll',
   '/protocol',
   // Halaman verifikasi dokumen (TTE) bersifat publik — setara
   // PUBLIC_NO_SESSION_PATHS di backend; tanpa probe /auth/me.
