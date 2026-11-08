@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
   cbtAttempts,
@@ -52,8 +52,10 @@ export interface AcademicSyncTargetClass {
   namaKelas: string;
   kodeMk: string;
   namaMk: string;
+  periodeId?: string;
   semester: string;
   tahunAjaran: string;
+  isPeriodeAktif?: boolean;
   prodiNama: string;
   components: Array<{
     id: number;
@@ -90,24 +92,53 @@ export interface AcademicSyncTargetClass {
 export class CbtSyncService {
   /**
    * Mengambil daftar target akademik (Kelas Kuliah, Komponen Nilai, & Sub-Komponen Nilai)
+   * Terfilter otomatis ke periode semester aktif (dengan opsi periodeId atau includeKelasId).
    */
-  static async getAcademicSyncTargets(): Promise<AcademicSyncTargetClass[]> {
-    // Ambil kelas kuliah 100 teratas dengan join mata kuliah, periode, dan prodi
+  static async getAcademicSyncTargets(
+    requestedPeriodeId?: string,
+    includeKelasId?: number,
+  ): Promise<AcademicSyncTargetClass[]> {
+    let targetPeriodeId = requestedPeriodeId ? String(requestedPeriodeId).trim() : undefined;
+
+    if (!targetPeriodeId) {
+      const [activePeriode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.aktif, true)).limit(1);
+
+      if (activePeriode) {
+        targetPeriodeId = activePeriode.id;
+      } else {
+        const [latestPeriode] = await db.select().from(periodeAkademik).orderBy(desc(periodeAkademik.id)).limit(1);
+        targetPeriodeId = latestPeriode?.id;
+      }
+    }
+
+    const whereConditions = [];
+    if (targetPeriodeId && includeKelasId) {
+      whereConditions.push(or(eq(kelasKuliah.periodeId, targetPeriodeId), eq(kelasKuliah.id, Number(includeKelasId))));
+    } else if (targetPeriodeId) {
+      whereConditions.push(eq(kelasKuliah.periodeId, targetPeriodeId));
+    } else if (includeKelasId) {
+      whereConditions.push(eq(kelasKuliah.id, Number(includeKelasId)));
+    }
+
+    // Ambil kelas kuliah dengan join mata kuliah, periode, dan prodi
     const kelasRows = await db
       .select({
         kelasId: kelasKuliah.id,
         namaKelas: kelasKuliah.namaKelas,
         kodeMk: mataKuliah.kode,
         namaMk: mataKuliah.nama,
+        periodeId: periodeAkademik.id,
         tahunAjaran: periodeAkademik.nama,
+        isPeriodeAktif: periodeAkademik.aktif,
         prodiNama: programStudi.nama,
       })
       .from(kelasKuliah)
       .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
       .innerJoin(periodeAkademik, eq(kelasKuliah.periodeId, periodeAkademik.id))
       .leftJoin(programStudi, eq(mataKuliah.programStudiId, programStudi.id))
-      .orderBy(desc(kelasKuliah.id))
-      .limit(100);
+      .where(whereConditions.length > 0 ? and(...whereConditions) : undefined)
+      .orderBy(asc(mataKuliah.nama), asc(kelasKuliah.namaKelas))
+      .limit(500);
 
     if (kelasRows.length === 0) return [];
 
@@ -173,8 +204,10 @@ export class CbtSyncService {
         namaKelas: k.namaKelas,
         kodeMk: k.kodeMk,
         namaMk: k.namaMk,
+        periodeId: k.periodeId,
         semester: k.tahunAjaran,
         tahunAjaran: k.tahunAjaran,
+        isPeriodeAktif: k.isPeriodeAktif,
         prodiNama: k.prodiNama || 'Politeknik Sorowako',
         components: formattedComps,
         komponenList: formattedComps,

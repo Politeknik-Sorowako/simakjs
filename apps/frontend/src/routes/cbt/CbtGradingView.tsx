@@ -153,11 +153,15 @@ export default function CbtGradingView() {
   const [newSubComponentName, setNewSubComponentName] = createSignal('');
   const [syncScaleMode, setSyncScaleMode] = createSignal<'AUTO' | '0-10' | '0-100'>('AUTO');
 
-  const fetchAcademicTargets = async () => {
+  const fetchAcademicTargets = async (includeKelasId?: number) => {
     setLoadingTargets(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/academic-targets`, {
+      const url = new URL(`${API_URL}/cbt/academic-targets`);
+      if (includeKelasId) {
+        url.searchParams.set('includeKelasId', String(includeKelasId));
+      }
+      const res = await fetch(url.toString(), {
         credentials: 'include',
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
@@ -175,9 +179,10 @@ export default function CbtGradingView() {
   const openSyncModal = async () => {
     setShowSyncModal(true);
     setSyncResult(null);
-    await fetchAcademicTargets();
-    if (data()?.schedule.kelasKuliahId) {
-      setSelectedKelasId(data()?.schedule.kelasKuliahId || null);
+    const linkedKelasId = data()?.schedule.kelasKuliahId;
+    await fetchAcademicTargets(linkedKelasId || undefined);
+    if (linkedKelasId) {
+      setSelectedKelasId(linkedKelasId);
     }
   };
 
@@ -1338,11 +1343,21 @@ export default function CbtGradingView() {
                     >
                       <option value="">-- Gunakan Kelas Bawaan Sesi ({data()?.schedule.namaSesi}) --</option>
                       <For each={academicTargets()}>
-                        {(target) => (
-                          <option value={target.id}>
-                            [{target.kodeMk}] {target.namaMk} - {target.nama} ({target.prodiNama})
-                          </option>
-                        )}
+                        {(target) => {
+                          const rawKelas = (target.nama || '').trim();
+                          const kelasDisplay = rawKelas
+                            ? rawKelas.toLowerCase().startsWith('kelas')
+                              ? rawKelas
+                              : `Kelas ${rawKelas}`
+                            : '';
+                          return (
+                            <option value={target.id}>
+                              [{target.kodeMk}] {target.namaMk}
+                              {kelasDisplay ? ` - ${kelasDisplay}` : ''} ({target.prodiNama})
+                              {target.tahunAjaran ? ` • ${target.tahunAjaran}` : ''}
+                            </option>
+                          );
+                        }}
                       </For>
                     </select>
                   </div>

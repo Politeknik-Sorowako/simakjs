@@ -614,9 +614,10 @@ export class CbtProctorGradingController {
 
   /**
    * Mengambil target akademik (Kelas Kuliah, Komponen, Sub-Komponen) untuk sinkronisasi nilai
+   * Terfilter otomatis ke periode semester aktif secara default.
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
-  static async getAcademicTargets({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+  static async getAcademicTargets({ set, getCurrentUser, query }: AuthContext<any>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -624,7 +625,10 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
 
-      const data = await CbtSyncService.getAcademicSyncTargets();
+      const periodeId = query?.periodeId ? String(query.periodeId).trim() : undefined;
+      const includeKelasId = query?.includeKelasId ? Number(query.includeKelasId) : undefined;
+
+      const data = await CbtSyncService.getAcademicSyncTargets(periodeId, includeKelasId);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;
