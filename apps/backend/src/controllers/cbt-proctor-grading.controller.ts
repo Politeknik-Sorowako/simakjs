@@ -359,6 +359,72 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Men-generate PIN acak untuk peserta ujian (khususnya non-SIMAK)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async generateParticipantPins({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const result = await CbtProctorService.generateParticipantPins(scheduleId, body || {}, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal men-generate PIN peserta.' };
+    }
+  }
+
+  /**
+   * Mengunduh daftar PIN peserta sesi ujian (CSV)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async exportParticipantPinsCsv({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const csvStr = await CbtProctorService.exportParticipantPinsCsv(scheduleId, user);
+
+      set.headers['Content-Type'] = 'text/csv; charset=utf-8';
+      set.headers['Content-Disposition'] = `attachment; filename="daftar-pin-cbt-sesi-${scheduleId}.csv"`;
+      return csvStr;
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal mengekspor CSV PIN peserta.' };
+    }
+  }
+
+  /**
+   * Mengambil data untuk cetak kartu peserta ujian CBT
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getParticipantCards({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const data = await CbtProctorService.getParticipantCards(scheduleId, user);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat kartu peserta ujian.' };
+    }
+  }
+
+  /**
    * Mengambil rekapitulasi nilai ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
+import '../../utils/cbtMathScale';
 import { marked } from 'marked';
 import { createMemo } from 'solid-js';
 

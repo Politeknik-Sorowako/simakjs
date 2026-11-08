@@ -11,6 +11,7 @@ import {
   cbtCreateScheduleSchema,
   cbtCreateTopicSchema,
   cbtForceSubmitSchema,
+  cbtGeneratePinsSchema,
   cbtGradeEssaySchema,
   cbtJoinProctorSchema,
   cbtPauseExamSchema,
@@ -123,6 +124,11 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtBulkAddParticipantsSchema,
   })
   .delete('/schedules/:scheduleId/proctor/participants/:participantId', CbtProctorGradingController.removeParticipant)
+  .post('/schedules/:scheduleId/participants/generate-pins', CbtProctorGradingController.generateParticipantPins, {
+    body: cbtGeneratePinsSchema,
+  })
+  .get('/schedules/:scheduleId/participants/export-pins', CbtProctorGradingController.exportParticipantPinsCsv)
+  .get('/schedules/:scheduleId/participants/cards', CbtProctorGradingController.getParticipantCards)
 
   // 4. Grading & Essay Assessment
   .get('/schedules/:scheduleId/grading', CbtProctorGradingController.getGradingOverview)

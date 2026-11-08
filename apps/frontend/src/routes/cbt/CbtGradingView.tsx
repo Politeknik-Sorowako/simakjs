@@ -4,6 +4,7 @@ import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { API_URL } from '../../utils/api';
+import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface GradingOverviewData {
   schedule: {
@@ -253,6 +254,7 @@ export default function CbtGradingView() {
   };
 
   onMount(() => {
+    initMathScale();
     fetchOverview();
   });
 
@@ -918,6 +920,35 @@ export default function CbtGradingView() {
                     <option value="ESSAY">Hanya Esai</option>
                     <option value="SHORT_ANSWER">Hanya Isian Singkat</option>
                   </select>
+
+                  {/* Pengaturan Ukuran Notasi KaTeX */}
+                  <div class="flex items-center gap-1.5 bg-blue-50/90 border border-blue-200 px-3 py-1 rounded-full text-xs shadow-2xs">
+                    <span class="font-bold font-mono text-blue-700 text-[11px]">∑ Notasi:</span>
+                    <button
+                      type="button"
+                      onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
+                      class="w-5 h-5 rounded-full flex items-center justify-center font-bold bg-white text-blue-800 hover:bg-blue-100 active:scale-95 transition shadow-2xs"
+                      title="Perkecil Ukuran Rumus KaTeX (-25%)"
+                    >
+                      -
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cycleMathScale}
+                      class="font-mono font-bold text-blue-900 hover:underline px-1 text-[11px] min-w-[36px] text-center cursor-pointer"
+                      title="Klik untuk siklus ukuran rumus (100% - 200%)"
+                    >
+                      {Math.round(mathScale() * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
+                      class="w-5 h-5 rounded-full flex items-center justify-center font-bold bg-white text-blue-800 hover:bg-blue-100 active:scale-95 transition shadow-2xs"
+                      title="Perbesar Ukuran Rumus KaTeX (+25%)"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1006,8 +1037,23 @@ export default function CbtGradingView() {
 
                               {/* Teks Pertanyaan & Pedoman Penskoran */}
                               <div class="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/60 space-y-2">
-                                <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                                  Pertanyaan Ujian:
+                                <div class="flex items-center justify-between">
+                                  <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                    Pertanyaan Ujian:
+                                  </div>
+                                  <Show
+                                    when={hasEquation(item.pertanyaanMarkdown) || hasEquation(item.rubrikPenskoran)}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={cycleMathScale}
+                                      class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 hover:bg-blue-200 active:scale-95 flex items-center gap-1 transition cursor-pointer"
+                                      title="Klik untuk memperbesar / mengubah ukuran rumus KaTeX"
+                                    >
+                                      <span>∑</span>
+                                      <span>Perbesar Rumus ({Math.round(mathScale() * 100)}%) 🔍</span>
+                                    </button>
+                                  </Show>
                                 </div>
                                 <div class="text-sm text-slate-900 leading-relaxed">
                                   <MarkdownViewer content={item.pertanyaanMarkdown} class="text-sm leading-relaxed" />
@@ -1066,10 +1112,15 @@ export default function CbtGradingView() {
                                   <div class="text-[11px] font-bold text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
                                     <span>Jawaban Peserta:</span>
                                     <Show when={hasEquation(item.answerText)}>
-                                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={cycleMathScale}
+                                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 hover:bg-blue-200 active:scale-95 flex items-center gap-1 transition cursor-pointer"
+                                        title="Klik untuk memperbesar / mengubah skala notasi rumus KaTeX"
+                                      >
                                         <span>∑</span>
-                                        <span>Rumus KaTeX</span>
-                                      </span>
+                                        <span>Perbesar Rumus ({Math.round(mathScale() * 100)}%) 🔍</span>
+                                      </button>
                                     </Show>
                                   </div>
 

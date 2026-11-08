@@ -993,4 +993,109 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     await CbtProctorService.deleteSchedule(schedule.id, user);
     await CbtProctorService.deleteExam(exam.id, user);
   });
+
+  it('harus men-generate PIN acak untuk peserta non-SIMAK, mengekspor CSV PIN, dan mengambil data kartu peserta', async () => {
+    const timestamp = Date.now();
+    const user: UserPayload = {
+      id: 1,
+      nama: 'Super Admin',
+      email: 'admin@politekniksorowako.ac.id',
+      roles: ['SUPERADMIN'],
+    };
+
+    // 1. Buat Bank Soal & Paket Ujian
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_PIN_${timestamp}`,
+        judul: 'Bank Soal Uji PIN',
+        ownerUserId: user.id,
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_PIN_${timestamp}`,
+        judul: 'Ujian Masuk PMB CBT',
+        bankId: bank.id,
+        contextType: 'PMB',
+        ownerUserId: user.id,
+        durasiMenit: 60,
+      })
+      .returning();
+
+    // 2. Buat Jadwal Ujian
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 60 * 60 * 1000);
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Seleksi PMB Gelombang 1',
+        ruangan: 'Lab CBT 1',
+        waktuMulai: now,
+        waktuSelesai: expiresAt,
+        tokenRuang: 'PMBPIN',
+        createdBy: user.id,
+      })
+      .returning();
+
+    // 3. Tambahkan Peserta Non-SIMAK (PMB) via addParticipant (harus auto-generate PIN)
+    const addRes = await CbtProctorService.addParticipant(schedule.id, {
+      nomorPeserta: `PMB_${timestamp}_1`,
+      namaLengkap: 'Calon Mahasiswa 1',
+      participantType: 'PMB',
+      instansiAtauProdi: 'D3 Teknik Mesin',
+    });
+    expect(addRes.success).toBe(true);
+    expect(addRes.participant.accessPinEncrypted).toBeDefined();
+    expect(addRes.participant.accessPinEncrypted!.length).toBe(6);
+    expect(addRes.participant.accessPinHash).toBeDefined();
+
+    // 4. Tambahkan Peserta Non-SIMAK tanpa PIN langsung di DB untuk menguji batch generator
+    const [pManual] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `PMB_${timestamp}_2`,
+        namaLengkap: 'Calon Mahasiswa 2',
+        participantType: 'PMB',
+        instansiAtauProdi: 'D3 Perawatan Alat Berat',
+      })
+      .returning();
+    expect(pManual.accessPinEncrypted).toBeNull();
+
+    // 5. Jalankan generateParticipantPins untuk mengisi PIN peserta yang belum punya
+    const genRes = await CbtProctorService.generateParticipantPins(
+      schedule.id,
+      { target: 'NON_SIMAK', overwriteExisting: false },
+      user,
+    );
+    expect(genRes.success).toBe(true);
+    expect(genRes.count).toBe(1);
+
+    const [updatedPManual] = await cbtDb.select().from(cbtParticipants).where(eq(cbtParticipants.id, pManual.id));
+    expect(updatedPManual.accessPinEncrypted).toBeDefined();
+    expect(updatedPManual.accessPinEncrypted!.length).toBe(6);
+
+    // 6. Uji Ekspor CSV PIN Peserta
+    const csvStr = await CbtProctorService.exportParticipantPinsCsv(schedule.id, user);
+    expect(csvStr).toContain('Nomor Peserta (NIM/ID)');
+    expect(csvStr).toContain('PIN Akses');
+    expect(csvStr).toContain('Token Ruangan (Dibagikan di Ruangan)');
+    expect(csvStr).toContain(`PMB_${timestamp}_1`);
+    expect(csvStr).toContain(`PMB_${timestamp}_2`);
+
+    // 7. Uji Data Cetak Kartu Peserta
+    const cardData = await CbtProctorService.getParticipantCards(schedule.id, user);
+    expect(cardData.schedule.namaSesi).toBe('Sesi Seleksi PMB Gelombang 1');
+    expect(cardData.schedule.tokenRuang).toBe('PMBPIN');
+    expect(cardData.participants.length).toBe(2);
+    expect(cardData.participants[0].accessPin).toBeDefined();
+
+    // Cleanup
+    await CbtProctorService.deleteSchedule(schedule.id, user);
+    await CbtProctorService.deleteExam(exam.id, user);
+  });
 });
