@@ -6,15 +6,20 @@ import {
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
   cbtCreateExamSchema,
+  cbtCreateFollowUpScheduleSchema,
   cbtCreatePassageSchema,
   cbtCreateScheduleSchema,
   cbtCreateTopicSchema,
   cbtForceSubmitSchema,
+  cbtGeneratePinsSchema,
   cbtGradeEssaySchema,
+  cbtJoinProctorSchema,
   cbtPauseExamSchema,
   cbtRegenerateTokenSchema,
+  cbtRegradeSchema,
   cbtResetAttemptSchema,
   cbtResumeExamSchema,
+  cbtSyncScheduleProctorsSchema,
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
   cbtUpdateExamSchema,
@@ -37,6 +42,22 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .patch('/schedules/:scheduleId/settings', CbtProctorGradingController.updateScheduleSettings, {
     body: cbtUpdateScheduleSettingsSchema,
   })
+  .post('/schedules/:scheduleId/followup', CbtProctorGradingController.createFollowUpSchedule, {
+    body: cbtCreateFollowUpScheduleSchema,
+  })
+  .post('/schedules/:scheduleId/regrade', CbtProctorGradingController.regradeSchedule, {
+    body: cbtRegradeSchema,
+  })
+
+  // Manajemen & Akses Pengawas Ruang (Proctor)
+  .get('/proctor-candidates', CbtProctorGradingController.getProctorCandidates)
+  .get('/schedules/:scheduleId/proctors', CbtProctorGradingController.getScheduleProctors)
+  .put('/schedules/:scheduleId/proctors', CbtProctorGradingController.syncScheduleProctors, {
+    body: cbtSyncScheduleProctorsSchema,
+  })
+  .post('/schedules/join-proctor', CbtProctorGradingController.joinScheduleAsProctor, {
+    body: cbtJoinProctorSchema,
+  })
 
   // 1. Paket & Bank Soal CBT
   .get('/exams', CbtProctorGradingController.getAllExams)
@@ -47,6 +68,10 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtUpdateExamSchema,
   })
   .delete('/exams/:examId', CbtProctorGradingController.deleteExam)
+  .post('/exams/:examId/duplicate', CbtProctorGradingController.duplicateExam)
+  .post('/exams/:examId/regrade', CbtProctorGradingController.regradeExam, {
+    body: cbtRegradeSchema,
+  })
   .get('/exams/:examId/questions', CbtProctorGradingController.getExamQuestions)
   .post('/exams/:examId/questions', CbtProctorGradingController.saveExamQuestion, {
     body: cbtUpsertQuestionSchema,
@@ -99,6 +124,11 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtBulkAddParticipantsSchema,
   })
   .delete('/schedules/:scheduleId/proctor/participants/:participantId', CbtProctorGradingController.removeParticipant)
+  .post('/schedules/:scheduleId/participants/generate-pins', CbtProctorGradingController.generateParticipantPins, {
+    body: cbtGeneratePinsSchema,
+  })
+  .get('/schedules/:scheduleId/participants/export-pins', CbtProctorGradingController.exportParticipantPinsCsv)
+  .get('/schedules/:scheduleId/participants/cards', CbtProctorGradingController.getParticipantCards)
 
   // 4. Grading & Essay Assessment
   .get('/schedules/:scheduleId/grading', CbtProctorGradingController.getGradingOverview)

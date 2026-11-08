@@ -28,7 +28,7 @@ Sistem ini mencakup siklus akademik end-to-end:
 - **Aktivitas MBKM** (magang/KKP dengan anggota, pembimbing, rekognisi SKS, auto-taut bimbingan PKL ke BKD, dan override status persetujuan yang tercatat)
 - **Tanda Tangan Elektronik (TTE) & Verifikasi Dokumen** (QR Signed-Hash internal Fase 1 untuk KHS + halaman publik verifikasi QR)
 - **Manajemen Pengguna, Impersonasi & Undangan Aktivasi Massal** (Mode impersonasi pengguna untuk Super Admin/Admin dengan jejak audit, pengiriman tautan aktivasi & penetapan kata sandi bertahap via Google Workspace Mail API / DWD, pelacakan antrean latar belakang, dan sinkronisasi status undangan akun)
-- **Modul Ujian Online CBT & Live Proctoring** (Bank soal mandiri & impor naskah Word .docx/Markdown ZIP/CSV, wacana stimulus bersama, acak soal & teks opsi berhuruf urut A-E, pencegahan kecurangan dengan mode fullscreen, deteksi blur, proteksi tangkapan layar tombol PrintScreen, streaming webcam snapshot mahasiswa berkala ke live proctor grid, kontrol pengawas serentak/individu, koreksi esai berbasis rubrik, ekspor nilai CSV & sinkronisasi nilai ke kelas SIMAK/PMB, serta pembatasan hak akses Dosen vs Admin)
+- **Modul Ujian Online CBT & Live Proctoring** (Bank soal mandiri & impor naskah Word .docx/Markdown ZIP/CSV, wacana stimulus bersama, acak soal & teks opsi berhuruf urut A-E, pencegahan kecurangan dengan mode fullscreen, deteksi blur, proteksi tangkapan layar tombol PrintScreen & Snipping Tool, streaming webcam snapshot mahasiswa berkala ke live proctor grid, kontrol pengawas serentak/individu, koreksi esai berbasis rubrik dengan Rich Markdown & formula KaTeX, ekspor nilai CSV & matriks respon butir, penskalaan nilai ujian 0-100 terhadap passing grade, sinkronisasi nilai fleksibel ke kelas SIMAK dengan konversi skala 0-10 vs 0-100, sesi susulan otomatis, re-grading in-place, pembatasan hak akses Dosen vs Admin, filter & paginasi sesi/paket, generator PIN acak & ekspor kredensial non-SIMAK, cetak kartu ujian resmi A4 di `/cbt/cards/:scheduleId`, kontrol zoom notasi rumus KaTeX dinamis 100%–200%, dan toggle tema terang/gelap pada portal peserta)
 
 ---
 
@@ -356,8 +356,26 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Antarmuka ujian mahasiswa (`/cbt/ujian/:scheduleId`) dilengkapi deteksi fullscreen, peringatan alih aplikasi (*blur/switch tab*), blok klik kanan, proteksi tombol PrintScreen, kunci otomatis jika pelanggaran melebihi batas (dibuka kembali via izin pengawas tanpa mereset jawaban), dan transmisi snapshot webcam berkala setiap 12 detik.
   - Opsi acak urutan soal dan teks pilihan jawaban dengan penomoran abjad (A–E) yang tetap berurutan alfabetis.
 - **Live Proctoring & Penilaian**:
-  - Ruang pengawasan langsung (`/cbt/proctor/:scheduleId`) dengan grid kamera live monitoring snapshot mahasiswa, aksi pengawas serentak/individu (buka kunci, tambah waktu, pause/resume, kumpulkan paksa, ganti token, tambah peserta massal).
+  - Ruang pengawasan langsung (`/cbt/proctor/:scheduleId`) dengan grid kamera live monitoring snapshot mahasiswa (berbasis `ImageCapture API` & fallback video), aksi pengawas serentak/individu (buka kunci, tambah waktu, pause/resume, kumpulkan paksa, ganti token, tambah peserta massal).
   - Penilaian esai berbasis rubrik penskoran dan sinkronisasi nilai langsung ke komponen/sub-komponen kelas perkuliahan SIMAK.
+- **Akses Pengawas Ruang, Passcode Darurat, Sesi Susulan & Re-Grading**:
+  - Penugasan pengawas ruang terpisah (`cbt_schedule_proctors`) untuk Dosen/PLP/Instruktur dengan hak pantau tanpa merusak kepemilikan sesi.
+  - Akses pengawas darurat berbasis passcode (`proctorPasscode`) untuk pengambilalihan instan tanpa penugasan awal.
+  - Mode pengerjaan tugas mandiri tanpa pengawasan (`PENUGASAN` / *deadline-only*).
+  - Generator sesi ujian susulan/remedial otomatis dari sesi induk berdasarkan kriteria pengerjaan/kelulusan peserta.
+  - Pemeliharaan ID opsi jawaban in-place saat revisi soal serta layanan hitung ulang nilai (*re-grading*) otomatis.
+  - Ekspor hasil ujian dalam format CSV UTF-8 BOM untuk Rekapitulasi Ringkas maupun Matriks Rincian Butir Soal Lengkap.
+  - Pengelompokan baris sesi menjadi menu dropdown terpadu `⚙️ Opsi Sesi ▾`.
+  - Dukungan duplikasi paket soal (`POST /cbt/exams/:examId/duplicate`), rincian komposisi butir soal (PG, Esai, Isian, Bobot Poin), dan penguncian tambah/impor butir jika paket soal telah terpakai di sesi ujian (`isUsed = true`).
+  - Mekanisme koreksi kunci dan status penskoran bonus: `NORMAL`, `ALL_CORRECT` (bonus penuh), dan `VOID` (diabaikan dengan mengecualikan bobot soal dari pembagi `maxScore`).
+  - Skoring otomatis soal isian singkat (`SHORT_ANSWER`) dengan kemiripan string (*Levenshtein distance similarity*) mengabaikan spasi dan huruf kapital, multi alternatif kunci, serta panel koreksi manual terkelompok per mahasiswa dengan filtering pencarian dan paginasi rekapitulasi nilai.
+- **Rubrik Esai Rich Editor, PIN Non-SIMAK, Kartu Ujian A4, Zoom KaTeX & Tema Gelap**:
+  - `RichMarkdownEditor` terintegrasi pada pembuatan/pengeditan rubrik pedoman penskoran butir esai di `CbtManagement.tsx` dengan formula KaTeX (`$f(x) = \dots$`) dan ditampilkan terformat melalui `MarkdownViewer` di `CbtGradingView.tsx`.
+  - Filter pencarian dan paginasi interaktif pada daftar sesi dan daftar paket soal di `CbtManagement.tsx`.
+  - Generator PIN acak 6-karakter otomatis (`POST /cbt/schedules/:scheduleId/participants/generate-pins`) dengan filter karakter mudah dibaca (menghindari `0, O, 1, I, L`) bagi peserta non-SIMAK/eksternal dan ekspor kredensial ke berkas CSV (`GET /cbt/schedules/:scheduleId/participants/export-pins`).
+  - Halaman cetak kartu ujian resmi A4 mandiri di rute `/cbt/cards/:scheduleId` (`CbtParticipantCardsCetak.tsx`) dengan layout cetak 2 kolom standar A4 (`@media print`) tanpa elemen navigasi manajemen.
+  - Kontrol pembesaran formula matematika KaTeX (100%–200%) dengan tombol `A-`, persentase, `A+`, dan siklus instan melalui modul utilitas `cbtMathScale.ts` yang menginjeksi tag `<style id="cbt-katex-dynamic-scale">` ke `document.head` secara dinamis dan auto-initialize di `MarkdownViewer.tsx`.
+  - Fitur toggle mode terang dan gelap (*light/dark mode*) pada portal ujian peserta (`CbtPortalLogin.tsx` dan `CbtPortalExam.tsx`).
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.

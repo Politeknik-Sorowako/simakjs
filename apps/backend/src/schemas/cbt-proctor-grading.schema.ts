@@ -57,6 +57,12 @@ export const cbtBulkAddParticipantsSchema = t.Object({
   ),
 });
 
+export const cbtGeneratePinsSchema = t.Object({
+  target: t.Optional(t.Union([t.Literal('NON_SIMAK'), t.Literal('ALL'), t.Literal('UNASSIGNED_ONLY')])),
+  overwriteExisting: t.Optional(t.Boolean()),
+  pinLength: t.Optional(t.Numeric()),
+});
+
 export const cbtResetAttemptSchema = t.Object({
   attemptId: t.Numeric(),
   reason: t.String({ minLength: 3 }),
@@ -81,6 +87,7 @@ export const cbtBatchGradeEssaySchema = t.Object({
 
 export const cbtSyncScoreSchema = t.Object({
   targetType: t.Optional(t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('AUTO')])),
+  targetScale: t.Optional(t.Union([t.Literal('AUTO'), t.Literal('0-10'), t.Literal('0-100')])),
   kelasKuliahId: t.Optional(t.Numeric()),
   komponenNilaiId: t.Optional(t.Numeric()),
   subKomponenNilaiId: t.Optional(t.Numeric()),
@@ -101,6 +108,9 @@ export const cbtProctorSettingsSchema = t.Optional(
     preventAppSwitch: t.Optional(t.Boolean()),
     preventScreenCapture: t.Optional(t.Boolean()),
     requireCamera: t.Optional(t.Boolean()),
+    isAssignmentMode: t.Optional(t.Boolean()),
+    deadlineOnly: t.Optional(t.Boolean()),
+    proctorPasscode: t.Optional(t.String()),
   }),
 );
 
@@ -166,7 +176,8 @@ export const cbtUpsertQuestionSchema = t.Object({
   pertanyaanMarkdown: t.Optional(t.String()),
   pertanyaan: t.Optional(t.String()),
   bobot: t.Optional(t.Numeric({ minimum: 0.1, maximum: 100 })),
-  kunciIsianSingkat: t.Optional(t.Array(t.String())),
+  kunciIsianSingkat: t.Optional(t.Union([t.Array(t.String()), t.String(), t.Null()])),
+  scoringMode: t.Optional(t.Union([t.Literal('NORMAL'), t.Literal('ALL_CORRECT'), t.Literal('VOID')])),
   kunciJawaban: t.Optional(t.Union([t.String(), t.Null()])),
   pedomanPenskoranMarkdown: t.Optional(t.Union([t.String(), t.Null()])),
   rubrikPenskoran: t.Optional(t.Union([t.String(), t.Null()])),
@@ -202,7 +213,7 @@ export const cbtCreateScheduleSchema = t.Object({
   ruangan: t.Optional(t.String()),
   waktuMulai: t.String(),
   waktuSelesai: t.Optional(t.String()),
-  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI')])),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
   tokenRuang: t.Optional(t.String()),
   statusSesi: t.Optional(
     t.Union([t.Literal('TERJADWAL'), t.Literal('BERLANGSUNG'), t.Literal('SELESAI'), t.Literal('DITUTUP')]),
@@ -215,6 +226,8 @@ export const cbtCreateScheduleSchema = t.Object({
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   proctorSettings: cbtProctorSettingsSchema,
+  proctorUserIds: t.Optional(t.Array(t.Numeric())),
+  proctorPasscode: t.Optional(t.String()),
 });
 
 export const cbtUpdateScheduleSchema = t.Object({
@@ -223,7 +236,7 @@ export const cbtUpdateScheduleSchema = t.Object({
   ruangan: t.Optional(t.String()),
   waktuMulai: t.Optional(t.String()),
   waktuSelesai: t.Optional(t.String()),
-  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI')])),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
   tokenRuang: t.Optional(t.String()),
   statusSesi: t.Optional(
     t.Union([t.Literal('TERJADWAL'), t.Literal('BERLANGSUNG'), t.Literal('SELESAI'), t.Literal('DITUTUP')]),
@@ -235,4 +248,42 @@ export const cbtUpdateScheduleSchema = t.Object({
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   proctorSettings: cbtProctorSettingsSchema,
+  proctorUserIds: t.Optional(t.Array(t.Numeric())),
+  proctorPasscode: t.Optional(t.String()),
 });
+
+export const cbtSyncScheduleProctorsSchema = t.Object({
+  proctorUserIds: t.Array(t.Numeric()),
+  proctorPasscode: t.Optional(t.String()),
+});
+
+export const cbtJoinProctorSchema = t.Object({
+  passcode: t.String({ minLength: 3 }),
+  scheduleId: t.Optional(t.Numeric()),
+});
+
+export const cbtCreateFollowUpScheduleSchema = t.Object({
+  namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+  waktuMulai: t.String(),
+  waktuSelesai: t.String(),
+  ruangan: t.Optional(t.String()),
+  modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
+  participantFilter: t.Optional(
+    t.Union([
+      t.Literal('NOT_ATTEMPTED'),
+      t.Literal('FAILED_ONLY'),
+      t.Literal('NOT_ATTEMPTED_OR_FAILED'),
+      t.Literal('CUSTOM'),
+    ]),
+  ),
+  customParticipantIds: t.Optional(t.Array(t.Numeric())),
+  proctorUserIds: t.Optional(t.Array(t.Numeric())),
+  proctorPasscode: t.Optional(t.String()),
+});
+
+export const cbtRegradeSchema = t.Optional(
+  t.Object({
+    grantFullPointsToAllQuestionIds: t.Optional(t.Array(t.Numeric())),
+    reason: t.Optional(t.String()),
+  }),
+);

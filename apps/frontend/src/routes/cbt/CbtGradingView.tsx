@@ -2,7 +2,9 @@ import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { API_URL } from '../../utils/api';
+import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface GradingOverviewData {
   schedule: {
@@ -13,6 +15,8 @@ interface GradingOverviewData {
     passingGrade: number;
     contextType: string;
     kelasKuliahId?: number | null;
+    maxScore?: number;
+    simakScaleMax?: number;
   };
   statistics: {
     totalParticipants: number;
@@ -35,6 +39,9 @@ interface GradingOverviewData {
     objectiveScore: number | null;
     essayScore: number | null;
     finalScore: number | null;
+    rawScore?: number | null;
+    maxScore?: number;
+    scaledScore?: number | null;
     isPassed: boolean | null;
     pendingEssayCount: number;
     submittedAt: string | null;
@@ -55,6 +62,10 @@ interface PendingEssayItem {
   currentScore: number;
   graderFeedback: string | null;
   isGraded: boolean;
+  tipeSoal?: 'ESSAY' | 'SHORT_ANSWER';
+  kunciIsianSingkat?: string[] | string | null;
+  similarityPercentage?: number | null;
+  bestMatchedKey?: string | null;
 }
 
 interface SyncModalResult {
@@ -140,6 +151,7 @@ export default function CbtGradingView() {
   const [newComponentName, setNewComponentName] = createSignal('');
   const [createNewSubComponent, setCreateNewSubComponent] = createSignal(false);
   const [newSubComponentName, setNewSubComponentName] = createSignal('');
+  const [syncScaleMode, setSyncScaleMode] = createSignal<'AUTO' | '0-10' | '0-100'>('AUTO');
 
   const fetchAcademicTargets = async () => {
     setLoadingTargets(true);
@@ -173,6 +185,14 @@ export default function CbtGradingView() {
   const [essayScores, setEssayScores] = createSignal<Record<number, number>>({});
   const [essayFeedbacks, setEssayFeedbacks] = createSignal<Record<number, string>>({});
   const [savingEssayId, setSavingEssayId] = createSignal<number | null>(null);
+
+  // View Mode Koreksi Esai (Preview KaTeX vs Teks Mentah)
+  const [essayViewModes, setEssayViewModes] = createSignal<Record<number, 'preview' | 'raw'>>({});
+
+  const hasEquation = (text?: string | null): boolean => {
+    if (!text) return false;
+    return /(\$\$[\s\S]+?\$\$|(?<!\\)\$[^\$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\))/.test(text);
+  };
 
   const fetchOverview = async () => {
     try {
@@ -234,6 +254,7 @@ export default function CbtGradingView() {
   };
 
   onMount(() => {
+    initMathScale();
     fetchOverview();
   });
 
@@ -288,11 +309,13 @@ export default function CbtGradingView() {
     }
   };
 
+  const [isRegrading, setIsRegrading] = createSignal(false);
+
   // Unduh CSV
-  const handleDownloadCsv = async () => {
+  const handleDownloadCsv = async (mode: 'summary' | 'detailed' = 'summary') => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores`, {
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
         credentials: 'include',
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
@@ -301,13 +324,44 @@ export default function CbtGradingView() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rekap-nilai-cbt-sesi-${scheduleId}.csv`;
+      a.download = `rekap-nilai-cbt-sesi-${scheduleId}-${mode}.csv`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+    }
+  };
+
+  // Hitung Ulang Nilai Objektif (Re-grading)
+  const handleRegrade = async () => {
+    if (
+      !confirm(
+        'Apakah Anda yakin ingin menghitung ulang seluruh skor objektif peserta? Gunakan ini jika terdapat revisi kunci jawaban atau opsi soal.',
+      )
+    )
+      return;
+    setIsRegrading(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/regrade`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menghitung ulang nilai.');
+      alert(resJson.message || 'Perhitungan ulang nilai objektif berhasil!');
+      await fetchOverview();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Terjadi kesalahan saat menghitung ulang.');
+    } finally {
+      setIsRegrading(false);
     }
   };
 
@@ -320,6 +374,7 @@ export default function CbtGradingView() {
       const token = localStorage.getItem('token');
       const payload: Record<string, unknown> = {
         targetType: syncTargetType(),
+        targetScale: syncScaleMode(),
       };
 
       if (syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO') {
@@ -376,6 +431,10 @@ export default function CbtGradingView() {
     }
   };
 
+  // Pagination State Rekap Nilai
+  const [currentPage, setCurrentPage] = createSignal(1);
+  const [pageSize, setPageSize] = createSignal(25);
+
   const filteredResults = () => {
     const d = data();
     if (!d) return [];
@@ -389,6 +448,78 @@ export default function CbtGradingView() {
         r.nomorPeserta.toLowerCase().includes(q) ||
         (r.email && r.email.toLowerCase().includes(q)),
     );
+  };
+
+  const totalPages = () => Math.max(1, Math.ceil(filteredResults().length / pageSize()));
+  const paginatedResults = () => {
+    const list = filteredResults();
+    const start = (currentPage() - 1) * pageSize();
+    return list.slice(start, start + pageSize());
+  };
+
+  // Filter & Grouping Koreksi Esai / Isian Singkat Manual
+  const [essaySearchQuery, setEssaySearchQuery] = createSignal('');
+  const [essayStatusFilter, setEssayStatusFilter] = createSignal<'ALL' | 'UNGRADED' | 'GRADED'>('ALL');
+  const [essayTypeFilter, setEssayTypeFilter] = createSignal<'ALL' | 'ESSAY' | 'SHORT_ANSWER'>('ALL');
+
+  interface GroupedParticipantEssays {
+    attemptId: number;
+    nomorPeserta: string;
+    participantName: string;
+    items: PendingEssayItem[];
+    gradedCount: number;
+    totalCount: number;
+    totalMaxScore: number;
+    totalScoreEarned: number;
+  }
+
+  const groupedEssays = () => {
+    const list = essays();
+    const q = essaySearchQuery().toLowerCase().trim();
+    const status = essayStatusFilter();
+    const type = essayTypeFilter();
+
+    const filtered = list.filter((item) => {
+      if (q) {
+        const matchName = item.participantName.toLowerCase().includes(q);
+        const matchNim = item.nomorPeserta.toLowerCase().includes(q);
+        if (!matchName && !matchNim) return false;
+      }
+      if (status === 'UNGRADED' && item.isGraded) return false;
+      if (status === 'GRADED' && !item.isGraded) return false;
+      if (type !== 'ALL') {
+        const itemType = item.tipeSoal || 'ESSAY';
+        if (itemType !== type) return false;
+      }
+      return true;
+    });
+
+    const groupsMap = new Map<number, GroupedParticipantEssays>();
+    for (const it of filtered) {
+      let group = groupsMap.get(it.attemptId);
+      if (!group) {
+        group = {
+          attemptId: it.attemptId,
+          nomorPeserta: it.nomorPeserta,
+          participantName: it.participantName,
+          items: [],
+          gradedCount: 0,
+          totalCount: 0,
+          totalMaxScore: 0,
+          totalScoreEarned: 0,
+        };
+        groupsMap.set(it.attemptId, group);
+      }
+      group.items.push(it);
+      group.totalCount++;
+      group.totalMaxScore += it.maxBobot;
+      if (it.isGraded) {
+        group.gradedCount++;
+        group.totalScoreEarned += it.currentScore;
+      }
+    }
+
+    return Array.from(groupsMap.values());
   };
 
   return (
@@ -409,23 +540,51 @@ export default function CbtGradingView() {
             <h1 class="text-2xl font-bold tracking-tight text-slate-900">Rekapitulasi Nilai & Penilaian Ujian</h1>
             <p class="text-sm text-slate-500 mt-0.5">
               {data()?.schedule.examJudul} • Passing Grade:{' '}
-              <span class="font-bold text-slate-700">{data()?.schedule.passingGrade}</span>
+              <span class="font-bold text-slate-700">{data()?.schedule.passingGrade}</span>{' '}
+              <span class="text-xs text-slate-400">(Skala 0 - 100)</span>
+              <Show when={data()?.schedule.maxScore}>
+                <span class="ml-2 text-xs text-slate-400">
+                  • Total Bobot Soal: <span class="font-bold text-slate-700">{data()?.schedule.maxScore}</span> Poin
+                </span>
+              </Show>
             </p>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={handleDownloadCsv}
-              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all"
+              onClick={handleRegrade}
+              disabled={isRegrading()}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 shadow-sm transition-all active:scale-95 disabled:opacity-50"
+              title="Hitung ulang otomatis seluruh skor objektif (misal setelah revisi kunci jawaban)"
+            >
+              <span>🔄</span>
+              <span>{isRegrading() ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai (Re-Grade)'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('summary')}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all active:scale-95"
+              title="Unduh Rekapitulasi Nilai Ringkas CSV"
             >
               <span>📥</span>
-              <span>Unduh CSV</span>
+              <span>Rekap Ringkas (CSV)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('detailed')}
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 hover:bg-indigo-100 shadow-sm transition-all active:scale-95"
+              title="Unduh Matriks Rincian Jawaban Per Butir Soal Lengkap CSV"
+            >
+              <span>📊</span>
+              <span>Matriks Butir Soal (CSV)</span>
             </button>
 
             <Button
               onClick={openSyncModal}
-              class="rounded-full text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
+              class="rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
             >
               <span>⚡</span>
               <span>Sinkronkan ke SIMAK</span>
@@ -510,7 +669,10 @@ export default function CbtGradingView() {
                     type="text"
                     placeholder="Cari nama / NIM..."
                     value={searchQuery()}
-                    onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                    onInput={(e) => {
+                      setSearchQuery(e.currentTarget.value);
+                      setCurrentPage(1);
+                    }}
                     class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                   <span class="absolute left-2.5 top-2 text-slate-400 text-xs">🔍</span>
@@ -525,13 +687,14 @@ export default function CbtGradingView() {
                       <th class="py-3 px-4">Status Pengerjaan</th>
                       <th class="py-3 px-4 text-center">Skor Objektif</th>
                       <th class="py-3 px-4 text-center">Skor Esai</th>
-                      <th class="py-3 px-4 text-center">Nilai Akhir</th>
+                      <th class="py-3 px-4 text-center">Total Skor</th>
+                      <th class="py-3 px-4 text-center">Nilai Skala (0 - 100)</th>
                       <th class="py-3 px-4 text-center">Kelulusan</th>
                       <th class="py-3 px-4 text-right">Esai Pending</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100">
-                    <For each={filteredResults()}>
+                    <For each={paginatedResults()}>
                       {(r) => (
                         <tr class="hover:bg-slate-50/60 transition-colors">
                           <td class="py-3.5 px-4">
@@ -562,9 +725,27 @@ export default function CbtGradingView() {
                           </td>
 
                           <td class="py-3.5 px-4 text-center">
-                            <span class="text-base font-bold font-mono text-blue-600">
-                              {r.finalScore !== null ? r.finalScore.toFixed(2) : '-'}
-                            </span>
+                            <Show
+                              when={r.finalScore !== null}
+                              fallback={<span class="font-mono text-slate-400">-</span>}
+                            >
+                              <span class="font-bold font-mono text-slate-900">{r.finalScore?.toFixed(2)}</span>
+                              <span class="text-xs text-slate-400 font-mono">
+                                {' '}
+                                / {r.maxScore ?? data()?.schedule.maxScore ?? 100}
+                              </span>
+                            </Show>
+                          </td>
+
+                          <td class="py-3.5 px-4 text-center">
+                            <Show
+                              when={r.scaledScore !== null && r.scaledScore !== undefined}
+                              fallback={<span class="font-mono text-slate-400">-</span>}
+                            >
+                              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200">
+                                {r.scaledScore?.toFixed(2)}
+                              </span>
+                            </Show>
                           </td>
 
                           <td class="py-3.5 px-4 text-center">
@@ -596,121 +777,477 @@ export default function CbtGradingView() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Pagination Controls Rekap Nilai */}
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
+                <div class="flex items-center gap-3">
+                  <span>
+                    Menampilkan{' '}
+                    <strong class="text-slate-700">
+                      {filteredResults().length === 0 ? 0 : (currentPage() - 1) * pageSize() + 1}
+                    </strong>{' '}
+                    -{' '}
+                    <strong class="text-slate-700">
+                      {Math.min(currentPage() * pageSize(), filteredResults().length)}
+                    </strong>{' '}
+                    dari <strong class="text-slate-700">{filteredResults().length}</strong> peserta
+                  </span>
+
+                  <div class="flex items-center gap-1.5">
+                    <span>Baris:</span>
+                    <select
+                      value={pageSize()}
+                      onChange={(e) => {
+                        setPageSize(Number(e.currentTarget.value));
+                        setCurrentPage(1);
+                      }}
+                      class="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 focus:ring-1 focus:ring-blue-500"
+                    >
+                      <option value={10}>10</option>
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={currentPage() === 1}
+                    onClick={() => setCurrentPage(1)}
+                    class="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed font-medium"
+                    title="Halaman Pertama"
+                  >
+                    ⏮
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentPage() === 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed font-medium"
+                  >
+                    ◀ Sebelumnya
+                  </button>
+                  <span class="px-3 py-1 font-semibold text-slate-700">
+                    {currentPage()} / {totalPages()}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentPage() >= totalPages()}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages(), p + 1))}
+                    class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed font-medium"
+                  >
+                    Selanjutnya ▶
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentPage() >= totalPages()}
+                    onClick={() => setCurrentPage(totalPages())}
+                    class="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed font-medium"
+                    title="Halaman Terakhir"
+                  >
+                    ⏭
+                  </button>
+                </div>
+              </div>
             </div>
           </Show>
 
-          {/* TAB 2: KOREKSI ESAI MANUAL */}
+          {/* TAB 2: KOREKSI ESAI & ISIAN SINGKAT MANUAL */}
           <Show when={activeTab() === 'essays'}>
             <div class="space-y-4">
+              {/* Filtering Controls Bar */}
+              <div class="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div class="flex items-center gap-2 flex-1 max-w-md">
+                  <div class="relative flex-1">
+                    <input
+                      type="text"
+                      placeholder="Cari nama atau NIM peserta..."
+                      value={essaySearchQuery()}
+                      onInput={(e) => setEssaySearchQuery(e.currentTarget.value)}
+                      class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                    <span class="absolute left-2.5 top-2 text-slate-400 text-xs">🔍</span>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2 flex-wrap text-xs">
+                  {/* Filter Status Koreksi */}
+                  <div class="flex items-center gap-1 bg-slate-100 p-0.5 rounded-full">
+                    <button
+                      type="button"
+                      onClick={() => setEssayStatusFilter('ALL')}
+                      class={`px-3 py-1 rounded-full font-semibold transition ${
+                        essayStatusFilter() === 'ALL'
+                          ? 'bg-white text-blue-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEssayStatusFilter('UNGRADED')}
+                      class={`px-3 py-1 rounded-full font-semibold transition ${
+                        essayStatusFilter() === 'UNGRADED'
+                          ? 'bg-white text-amber-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Belum Dinilai
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEssayStatusFilter('GRADED')}
+                      class={`px-3 py-1 rounded-full font-semibold transition ${
+                        essayStatusFilter() === 'GRADED'
+                          ? 'bg-white text-emerald-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Sudah Dinilai
+                    </button>
+                  </div>
+
+                  {/* Filter Tipe Soal */}
+                  <select
+                    value={essayTypeFilter()}
+                    onChange={(e) => setEssayTypeFilter(e.currentTarget.value as 'ALL' | 'ESSAY' | 'SHORT_ANSWER')}
+                    class="px-3 py-1 rounded-full border border-slate-200 bg-slate-50 font-semibold text-slate-700 focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="ALL">Semua Tipe Soal</option>
+                    <option value="ESSAY">Hanya Esai</option>
+                    <option value="SHORT_ANSWER">Hanya Isian Singkat</option>
+                  </select>
+
+                  {/* Pengaturan Ukuran Notasi KaTeX */}
+                  <div class="flex items-center gap-1.5 bg-blue-50/90 border border-blue-200 px-3 py-1 rounded-full text-xs shadow-2xs">
+                    <span class="font-bold font-mono text-blue-700 text-[11px]">∑ Notasi:</span>
+                    <button
+                      type="button"
+                      onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
+                      class="w-5 h-5 rounded-full flex items-center justify-center font-bold bg-white text-blue-800 hover:bg-blue-100 active:scale-95 transition shadow-2xs"
+                      title="Perkecil Ukuran Rumus KaTeX (-25%)"
+                    >
+                      -
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cycleMathScale}
+                      class="font-mono font-bold text-blue-900 hover:underline px-1 text-[11px] min-w-[36px] text-center cursor-pointer"
+                      title="Klik untuk siklus ukuran rumus (100% - 200%)"
+                    >
+                      {Math.round(mathScale() * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
+                      class="w-5 h-5 rounded-full flex items-center justify-center font-bold bg-white text-blue-800 hover:bg-blue-100 active:scale-95 transition shadow-2xs"
+                      title="Perbesar Ukuran Rumus KaTeX (+25%)"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Daftar Jawaban Terkelompok per Peserta */}
               <Show
                 when={!loadingEssays()}
-                fallback={<div class="p-8 text-center text-slate-500">Memuat lembar jawaban esai...</div>}
+                fallback={
+                  <div class="p-8 text-center text-slate-500">Memuat lembar jawaban esai & isian singkat...</div>
+                }
               >
                 <For
-                  each={essays()}
+                  each={groupedEssays()}
                   fallback={
-                    <div class="p-12 text-center bg-white rounded-2xl border border-slate-200/80 text-slate-400">
-                      Tidak ada soal esai yang perlu dikoreksi pada jadwal ujian ini.
+                    <div class="p-12 text-center bg-white rounded-2xl border border-slate-200/80 text-slate-400 space-y-1">
+                      <p class="font-semibold text-slate-600">Tidak ada lembar jawaban yang cocok dengan filter.</p>
+                      <p class="text-xs">Silakan periksa kriteria pencarian atau pilih sesi ujian lainnya.</p>
                     </div>
                   }
                 >
-                  {(item) => (
-                    <div class="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-sm space-y-4">
-                      {/* Header Soal & Mahasiswa */}
-                      <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                        <div>
-                          <div class="text-xs text-slate-500 font-semibold uppercase tracking-wider">
-                            Peserta: <span class="text-slate-800 font-bold">{item.participantName}</span> (
-                            {item.nomorPeserta})
+                  {(group) => (
+                    <div class="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden space-y-0">
+                      {/* Header Kartu Peserta */}
+                      <div class="p-5 bg-slate-50/80 border-b border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div class="flex items-center gap-3">
+                          <div class="w-10 h-10 rounded-2xl bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-sm shadow-2xs">
+                            👤
                           </div>
-                          <div class="text-xs text-slate-400 mt-0.5">Soal #{item.questionId}</div>
+                          <div>
+                            <div class="text-sm font-bold text-slate-900">{group.participantName}</div>
+                            <div class="text-xs text-slate-500 font-mono">
+                              NIM / Nomor Peserta: <span class="font-bold text-slate-700">{group.nomorPeserta}</span>
+                            </div>
+                          </div>
                         </div>
 
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-                            Bobot Maksimal: {item.maxBobot} Poin
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-700 shadow-2xs">
+                            {group.totalCount} Butir Jawaban ({group.gradedCount} selesai)
                           </span>
-                          <Show when={item.isGraded}>
-                            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              ✓ Sudah Dinilai
+                          <Show
+                            when={group.gradedCount === group.totalCount}
+                            fallback={
+                              <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shadow-2xs">
+                                ✍️ Perlu Diperiksa
+                              </span>
+                            }
+                          >
+                            <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                              ✓ Seluruhnya Dinilai
                             </span>
                           </Show>
                         </div>
                       </div>
 
-                      {/* Pertanyaan Soal */}
-                      <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/60">
-                        <div class="text-xs font-bold text-slate-700 uppercase mb-1">Pertanyaan Ujian:</div>
-                        <div class="text-sm text-slate-900 whitespace-pre-wrap">{item.pertanyaanMarkdown}</div>
+                      {/* Daftar Butir Soal & Lembar Jawaban Mahasiswa Ini */}
+                      <div class="p-5 space-y-6 divide-y divide-slate-100">
+                        <For each={group.items}>
+                          {(item, itemIdx) => (
+                            <div class={`space-y-4 ${itemIdx() > 0 ? 'pt-6' : ''}`}>
+                              {/* Sub-header Butir Soal */}
+                              <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <div class="flex items-center gap-2">
+                                  <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 font-mono">
+                                    Soal #{item.questionId}
+                                  </span>
+                                  <span
+                                    class={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                      item.tipeSoal === 'SHORT_ANSWER'
+                                        ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                                        : 'bg-blue-100 text-blue-800 border border-blue-200'
+                                    }`}
+                                  >
+                                    {item.tipeSoal === 'SHORT_ANSWER' ? 'ISIAN SINGKAT' : 'ESAI'}
+                                  </span>
+                                  <span class="text-xs font-semibold text-slate-500">
+                                    Bobot Maks: <strong class="text-slate-800">{item.maxBobot}</strong> Poin
+                                  </span>
+                                </div>
 
-                        <Show when={item.rubrikPenskoran}>
-                          <div class="mt-3 pt-2 border-t border-slate-200/60 text-xs text-slate-600">
-                            <span class="font-bold">Pedoman Penskoran:</span> {item.rubrikPenskoran}
-                          </div>
-                        </Show>
-                      </div>
+                                <Show when={item.isGraded}>
+                                  <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    ✓ Sudah Disimpan ({item.currentScore} Poin)
+                                  </span>
+                                </Show>
+                              </div>
 
-                      {/* Jawaban Peserta */}
-                      <div class="p-4 rounded-xl bg-blue-50/40 border border-blue-200/60 space-y-2">
-                        <div class="text-xs font-bold text-blue-900 uppercase">Jawaban Peserta:</div>
-                        <div class="text-sm text-slate-900 whitespace-pre-wrap bg-white p-3.5 rounded-lg border border-blue-100 font-serif leading-relaxed">
-                          {item.answerText || '(Peserta tidak mengisi jawaban teks)'}
-                        </div>
+                              {/* Teks Pertanyaan & Pedoman Penskoran */}
+                              <div class="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/60 space-y-2">
+                                <div class="flex items-center justify-between">
+                                  <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                    Pertanyaan Ujian:
+                                  </div>
+                                  <Show
+                                    when={hasEquation(item.pertanyaanMarkdown) || hasEquation(item.rubrikPenskoran)}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={cycleMathScale}
+                                      class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 hover:bg-blue-200 active:scale-95 flex items-center gap-1 transition cursor-pointer"
+                                      title="Klik untuk memperbesar / mengubah ukuran rumus KaTeX"
+                                    >
+                                      <span>∑</span>
+                                      <span>Perbesar Rumus ({Math.round(mathScale() * 100)}%) 🔍</span>
+                                    </button>
+                                  </Show>
+                                </div>
+                                <div class="text-sm text-slate-900 leading-relaxed">
+                                  <MarkdownViewer content={item.pertanyaanMarkdown} class="text-sm leading-relaxed" />
+                                </div>
+                                <Show when={item.rubrikPenskoran}>
+                                  <div class="pt-2 mt-2 border-t border-slate-200/60 text-xs text-slate-600 flex items-start gap-1.5 flex-wrap">
+                                    <span class="font-bold">Pedoman Penskoran:</span>
+                                    <div class="flex-1 min-w-[200px]">
+                                      <MarkdownViewer
+                                        content={item.rubrikPenskoran}
+                                        class="text-xs inline leading-normal"
+                                      />
+                                    </div>
+                                  </div>
+                                </Show>
+                              </div>
 
-                        <Show when={item.attachmentUrl}>
-                          <div class="pt-1">
-                            <a
-                              href={item.attachmentUrl!}
-                              target="_blank"
-                              rel="noreferrer"
-                              class="inline-flex items-center gap-1.5 text-xs text-blue-700 font-semibold hover:underline"
-                            >
-                              <span>📎 Buka Berkas Lampiran Jawaban</span>
-                            </a>
-                          </div>
-                        </Show>
-                      </div>
+                              {/* Info Isian Singkat: Kemiripan & Alternatif Kunci */}
+                              <Show when={item.tipeSoal === 'SHORT_ANSWER'}>
+                                <div class="p-3.5 rounded-2xl bg-purple-50/60 border border-purple-200/80 space-y-1.5 text-xs">
+                                  <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="font-bold text-purple-900">🤖 Evaluasi Kemiripan Otomatis:</span>
+                                    <Show
+                                      when={
+                                        item.similarityPercentage !== null && item.similarityPercentage !== undefined
+                                      }
+                                    >
+                                      <span class="inline-flex items-center px-2 py-0.5 rounded-md font-bold font-mono bg-purple-200 text-purple-900">
+                                        {item.similarityPercentage}% Cocok
+                                      </span>
+                                    </Show>
+                                    <Show when={item.bestMatchedKey}>
+                                      <span class="text-secondary-600 text-[11px]">
+                                        (Kunci terdekat:{' '}
+                                        <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-purple-200 font-bold text-purple-800">
+                                          {item.bestMatchedKey}
+                                        </code>
+                                        )
+                                      </span>
+                                    </Show>
+                                  </div>
+                                  <Show when={item.kunciIsianSingkat}>
+                                    <div class="text-[11px] text-purple-800/90">
+                                      <strong>Alternatif Kunci Resmi:</strong>{' '}
+                                      {Array.isArray(item.kunciIsianSingkat)
+                                        ? item.kunciIsianSingkat.join(' • ')
+                                        : item.kunciIsianSingkat}
+                                    </div>
+                                  </Show>
+                                </div>
+                              </Show>
 
-                      {/* Form Penilaian & Feedback */}
-                      <div class="flex flex-col md:flex-row items-end gap-3 pt-2">
-                        <div class="w-full md:w-40">
-                          <label class="block text-xs font-bold text-slate-700 mb-1">
-                            Beri Skor (0 - {item.maxBobot})
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            max={item.maxBobot}
-                            step="0.5"
-                            value={essayScores()[item.answerId] ?? 0}
-                            onInput={(e) => {
-                              const val = Number.parseFloat(e.currentTarget.value) || 0;
-                              setEssayScores({ ...essayScores(), [item.answerId]: val });
-                            }}
-                            class="w-full px-3 py-2 text-sm font-bold font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                          />
-                        </div>
+                              {/* Jawaban Peserta */}
+                              <div class="p-4 rounded-2xl bg-blue-50/30 border border-blue-200/60 space-y-2.5">
+                                <div class="flex items-center justify-between flex-wrap gap-2">
+                                  <div class="text-[11px] font-bold text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
+                                    <span>Jawaban Peserta:</span>
+                                    <Show when={hasEquation(item.answerText)}>
+                                      <button
+                                        type="button"
+                                        onClick={cycleMathScale}
+                                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 hover:bg-blue-200 active:scale-95 flex items-center gap-1 transition cursor-pointer"
+                                        title="Klik untuk memperbesar / mengubah skala notasi rumus KaTeX"
+                                      >
+                                        <span>∑</span>
+                                        <span>Perbesar Rumus ({Math.round(mathScale() * 100)}%) 🔍</span>
+                                      </button>
+                                    </Show>
+                                  </div>
 
-                        <div class="w-full flex-1">
-                          <label class="block text-xs font-bold text-slate-700 mb-1">Catatan Korektor / Feedback</label>
-                          <input
-                            type="text"
-                            placeholder="Tuliskan catatan perbaikan atau apresiasi jawaban..."
-                            value={essayFeedbacks()[item.answerId] ?? ''}
-                            onInput={(e) => {
-                              setEssayFeedbacks({ ...essayFeedbacks(), [item.answerId]: e.currentTarget.value });
-                            }}
-                            class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                          />
-                        </div>
+                                  {/* Toggle View: Pratinjau Terformat vs Teks Mentah (Raw) */}
+                                  <div class="flex items-center bg-white rounded-full p-0.5 border border-blue-200/80 text-[11px] shadow-2xs">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEssayViewModes({
+                                          ...essayViewModes(),
+                                          [item.answerId]: 'preview',
+                                        })
+                                      }
+                                      class={`px-2.5 py-0.5 rounded-full font-medium transition active:scale-95 ${
+                                        (essayViewModes()[item.answerId] ?? 'preview') === 'preview'
+                                          ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                      title="Tampilkan rumus matematika & format teks ter-render rapi"
+                                    >
+                                      📐 Pratinjau
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEssayViewModes({
+                                          ...essayViewModes(),
+                                          [item.answerId]: 'raw',
+                                        })
+                                      }
+                                      class={`px-2.5 py-0.5 rounded-full font-medium transition active:scale-95 ${
+                                        essayViewModes()[item.answerId] === 'raw'
+                                          ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                      title="Tampilkan teks sintaks mentah apa adanya"
+                                    >
+                                      📝 Teks Mentah
+                                    </button>
+                                  </div>
+                                </div>
 
-                        <Button
-                          onClick={() => handleSaveEssayGrade(item.answerId, item.maxBobot)}
-                          disabled={savingEssayId() === item.answerId}
-                          class="rounded-xl text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2"
-                        >
-                          {savingEssayId() === item.answerId ? 'Menyimpan...' : 'Simpan Nilai'}
-                        </Button>
+                                <Show
+                                  when={essayViewModes()[item.answerId] === 'raw'}
+                                  fallback={
+                                    <div class="text-sm text-slate-900 bg-white p-4 rounded-xl border border-blue-100 leading-relaxed min-h-[56px]">
+                                      <Show
+                                        when={item.answerText && item.answerText.trim().length > 0}
+                                        fallback={
+                                          <span class="italic text-slate-400 text-xs">
+                                            (Peserta tidak mengisi jawaban teks)
+                                          </span>
+                                        }
+                                      >
+                                        <MarkdownViewer content={item.answerText} class="text-sm leading-relaxed" />
+                                      </Show>
+                                    </div>
+                                  }
+                                >
+                                  <div class="text-xs text-slate-900 whitespace-pre-wrap bg-white p-4 rounded-xl border border-blue-100 font-mono leading-relaxed min-h-[56px] selection:bg-blue-100">
+                                    {item.answerText || '(Peserta tidak mengisi jawaban teks)'}
+                                  </div>
+                                </Show>
+
+                                <Show when={item.attachmentUrl}>
+                                  <div class="pt-1">
+                                    <a
+                                      href={item.attachmentUrl!}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      class="inline-flex items-center gap-1.5 text-xs text-blue-700 font-semibold hover:underline"
+                                    >
+                                      <span>📎 Buka Berkas Lampiran Jawaban</span>
+                                    </a>
+                                  </div>
+                                </Show>
+                              </div>
+
+                              {/* Form Input Penilaian & Catatan Feedback */}
+                              <div class="flex flex-col md:flex-row items-end gap-3 pt-1">
+                                <div class="w-full md:w-44">
+                                  <label class="block text-xs font-bold text-slate-700 mb-1">
+                                    Beri Skor (0 - {item.maxBobot})
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max={item.maxBobot}
+                                    step="0.5"
+                                    value={essayScores()[item.answerId] ?? 0}
+                                    onInput={(e) => {
+                                      const val = Number.parseFloat(e.currentTarget.value) || 0;
+                                      setEssayScores({ ...essayScores(), [item.answerId]: val });
+                                    }}
+                                    class="w-full px-3 py-2 text-sm font-bold font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                  />
+                                </div>
+
+                                <div class="w-full flex-1">
+                                  <label class="block text-xs font-bold text-slate-700 mb-1">
+                                    Catatan Korektor / Feedback Mahasiswa
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="Tuliskan catatan perbaikan atau apresiasi jawaban..."
+                                    value={essayFeedbacks()[item.answerId] ?? ''}
+                                    onInput={(e) => {
+                                      setEssayFeedbacks({
+                                        ...essayFeedbacks(),
+                                        [item.answerId]: e.currentTarget.value,
+                                      });
+                                    }}
+                                    class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                  />
+                                </div>
+
+                                <Button
+                                  onClick={() => handleSaveEssayGrade(item.answerId, item.maxBobot)}
+                                  disabled={savingEssayId() === item.answerId}
+                                  class="rounded-xl text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2"
+                                >
+                                  {savingEssayId() === item.answerId ? 'Menyimpan...' : 'Simpan Nilai'}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </For>
                       </div>
                     </div>
                   )}
@@ -1024,6 +1561,61 @@ export default function CbtGradingView() {
                   </Show>
                 </div>
               </Show>
+
+              {/* Pilihan Skala Konversi Nilai ke SIMAK */}
+              <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <label class="block text-xs font-semibold text-slate-800">Skala Target Konversi Nilai:</label>
+                  <span class="text-[11px] text-slate-500">
+                    Skala Sistem SIMAK:{' '}
+                    <strong class="text-slate-700">0 - {data()?.schedule.simakScaleMax ?? 100}</strong>
+                  </span>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSyncScaleMode('AUTO')}
+                    class={`py-2 px-2 text-xs font-semibold rounded-xl border transition-all text-center ${
+                      syncScaleMode() === 'AUTO'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>Otomatis</div>
+                    <div class="text-[10px] opacity-80 font-normal">
+                      Ikuti SIMAK (0 - {data()?.schedule.simakScaleMax ?? 100})
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncScaleMode('0-100')}
+                    class={`py-2 px-2 text-xs font-semibold rounded-xl border transition-all text-center ${
+                      syncScaleMode() === '0-100'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>Skala 0 - 100</div>
+                    <div class="text-[10px] opacity-80 font-normal">Contoh: 85.50</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncScaleMode('0-10')}
+                    class={`py-2 px-2 text-xs font-semibold rounded-xl border transition-all text-center ${
+                      syncScaleMode() === '0-10'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>Skala 0 - 10</div>
+                    <div class="text-[10px] opacity-80 font-normal">Contoh: 8.55</div>
+                  </button>
+                </div>
+                <p class="text-[11px] text-slate-500">
+                  Nilai akhir peserta ujian CBT (skor skala 0-100) akan otomatis dikonversi sesuai skala di atas saat
+                  disimpan ke KHS mahasiswa.
+                </p>
+              </div>
 
               {/* Tampilan Hasil Sinkronisasi */}
               <Show when={syncResult()}>

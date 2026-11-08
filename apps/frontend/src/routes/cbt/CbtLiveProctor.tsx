@@ -29,6 +29,14 @@ interface ProctorData {
     examKode: string;
     durasiMenit: number;
     maxCheatViolations: number;
+    accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR';
+    proctorPasscode?: string | null;
+    proctors?: Array<{
+      id: number;
+      userId: number;
+      namaPengawas: string;
+      isKoordinator: boolean;
+    }>;
     proctorSettings?: ProctorSettingsData;
   };
   statistics: {
@@ -45,6 +53,7 @@ interface ProctorData {
     tipePeserta: string;
     email: string | null;
     instansiAtauProdi: string | null;
+    accessPin?: string | null;
     attempt: {
       id: number;
       status: string;
@@ -228,6 +237,40 @@ export default function CbtLiveProctor() {
 
   // Real-time countdown clock
   const [nowTime, setNowTime] = createSignal(Date.now());
+  const [emergencyPasscode, setEmergencyPasscode] = createSignal('');
+  const [isJoiningWithPasscode, setIsJoiningWithPasscode] = createSignal(false);
+
+  const handleJoinWithPasscode = async (e: Event) => {
+    e.preventDefault();
+    if (!emergencyPasscode().trim()) return;
+    setIsJoiningWithPasscode(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/join-proctor`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          passcode: emergencyPasscode().trim(),
+          scheduleId: Number(scheduleId),
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) {
+        throw new Error(resJson.error || 'Passcode salah atau sesi tidak ditemukan.');
+      }
+      setError('');
+      setEmergencyPasscode('');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.');
+    } finally {
+      setIsJoiningWithPasscode(false);
+    }
+  };
 
   let pollTimer: number | undefined;
   let secondTickTimer: number | undefined;
@@ -760,6 +803,61 @@ export default function CbtLiveProctor() {
     }
   };
 
+  const handleGeneratePins = async () => {
+    if (
+      !confirm(
+        'Generate PIN acak otomatis untuk semua peserta Non-SIMAK yang belum memiliki PIN? PIN akan dibuat dengan format acak 6 karakter.',
+      )
+    ) {
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN.');
+
+      alert(resJson.message || 'PIN berhasil digenerate.');
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  };
+
+  const handleDownloadPinsCsv = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/export-pins`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh CSV PIN.');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `daftar-pin-cbt-sesi-${scheduleId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN');
+    }
+  };
+
   // Filter Peserta
   const filteredParticipants = () => {
     const d = data();
@@ -837,6 +935,35 @@ export default function CbtLiveProctor() {
                   <span>📷</span> Kamera Monitor
                 </span>
               </Show>
+              <Show when={data()?.schedule.accessRole}>
+                <span
+                  class={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs font-bold ${
+                    data()?.schedule.accessRole === 'PROCTOR'
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  }`}
+                >
+                  <span>
+                    {data()?.schedule.accessRole === 'PROCTOR' ? '👮 Pengawas Ditugaskan' : '👑 Hak Akses Penuh'}
+                  </span>
+                </span>
+              </Show>
+              <Show when={data()?.schedule.proctorPasscode}>
+                <span class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200/80 font-mono font-bold text-xs">
+                  <span>🔑</span> Passcode: {data()?.schedule.proctorPasscode}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(data()?.schedule.proctorPasscode || '');
+                      alert('Passcode pengawas berhasil disalin!');
+                    }}
+                    class="hover:text-purple-900 transition ml-1"
+                    title="Salin Passcode Pengawas"
+                  >
+                    📋
+                  </button>
+                </span>
+              </Show>
             </div>
           </div>
 
@@ -898,9 +1025,41 @@ export default function CbtLiveProctor() {
           </div>
         </div>
 
-        {/* Error Alert */}
+        {/* Error Alert & Emergency Passcode Join */}
         <Show when={error()}>
-          <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">{error()}</div>
+          <div class="p-6 rounded-3xl bg-rose-50 border border-rose-200 text-rose-800 space-y-4 shadow-sm">
+            <div class="flex items-center gap-2 font-bold text-base text-rose-900">
+              <span>🚨</span>
+              <span>{error()}</span>
+            </div>
+            <Show when={error().toLowerCase().includes('akses ditolak') || error().toLowerCase().includes('pengawas')}>
+              <div class="p-4 bg-white rounded-2xl border border-rose-200 text-slate-700 space-y-3">
+                <p class="text-xs font-semibold text-slate-800">
+                  🔑 Masukkan Passcode Akses Darurat Pengawas untuk masuk ke ruangan ini:
+                </p>
+                <form onSubmit={handleJoinWithPasscode} class="flex items-center gap-2 max-w-md">
+                  <input
+                    type="text"
+                    value={emergencyPasscode()}
+                    onInput={(e) => setEmergencyPasscode(e.currentTarget.value.toUpperCase())}
+                    placeholder="Contoh: A9B2C1"
+                    maxLength={10}
+                    class="flex-1 px-3.5 py-2 text-xs font-mono font-bold uppercase rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    class="rounded-xl text-xs bg-purple-600 hover:bg-purple-700 text-white font-bold"
+                    disabled={isJoiningWithPasscode()}
+                  >
+                    {isJoiningWithPasscode() ? 'Memvalidasi...' : 'Masuk Pengawas'}
+                  </Button>
+                </form>
+              </div>
+            </Show>
+          </div>
         </Show>
 
         <Show when={!loading()} fallback={<div class="p-8 text-center text-slate-500">Memuat data pengawas...</div>}>
@@ -1192,7 +1351,64 @@ export default function CbtLiveProctor() {
                         </button>
                       </div>
 
-                      {/* Group 2: Kontrol Sesi Serentak */}
+                      {/* Group 2: Kartu Peserta & PIN Akses */}
+                      <div class="px-1 py-1 space-y-0.5">
+                        <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          Kartu Peserta & Kredensial PIN
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            window.open(`/cbt/cards/${scheduleId}`, '_blank');
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 dark:hover:text-blue-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 flex items-center justify-center text-xs font-bold">
+                            🖨️
+                          </span>
+                          <div>
+                            <div class="font-semibold">Cetak Kartu Peserta</div>
+                            <div class="text-[11px] text-slate-400">Cetak kartu ujian berisi nomor & PIN</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleGeneratePins();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40 hover:text-purple-600 dark:hover:text-purple-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 flex items-center justify-center text-xs font-bold">
+                            🔑
+                          </span>
+                          <div>
+                            <div class="font-semibold">Generate PIN Non-SIMAK</div>
+                            <div class="text-[11px] text-slate-400">Buat PIN acak peserta non-SIMAK</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleDownloadPinsCsv();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 dark:hover:text-emerald-300 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center justify-center text-xs font-bold">
+                            📥
+                          </span>
+                          <div>
+                            <div class="font-semibold">Unduh CSV PIN</div>
+                            <div class="text-[11px] text-slate-400">Daftar nomor, nama & PIN akses</div>
+                          </div>
+                        </button>
+                      </div>
+
+                      {/* Group 3: Kontrol Sesi Serentak */}
                       <div class="px-1 py-1 space-y-0.5">
                         <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                           Kontrol Ruang Serentak
@@ -1316,10 +1532,19 @@ export default function CbtLiveProctor() {
                           >
                             <td class="py-3.5 px-4">
                               <div class="font-semibold text-slate-900">{p.namaLengkap}</div>
-                              <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                              <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 <span class="font-mono text-slate-700">{p.nomorPeserta}</span>
                                 <span>•</span>
                                 <span>{p.tipePeserta}</span>
+                                <Show when={p.accessPin}>
+                                  <span>•</span>
+                                  <span
+                                    class="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 font-mono text-[11px] font-bold border border-purple-200 dark:border-purple-800"
+                                    title="PIN Akses Masuk Portal CBT"
+                                  >
+                                    PIN: {p.accessPin}
+                                  </span>
+                                </Show>
                               </div>
                             </td>
 
@@ -1553,7 +1778,7 @@ export default function CbtLiveProctor() {
                           {/* Webcam Frame Box */}
                           <div class="relative aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
                             <Show
-                              when={att?.lastWebcamSnapshot}
+                              when={p.attempt?.lastWebcamSnapshot}
                               fallback={
                                 <div class="w-full h-full bg-gradient-to-tr from-slate-900 to-slate-800 flex items-center justify-center relative">
                                   <span class="text-4xl select-none">
@@ -1563,7 +1788,7 @@ export default function CbtLiveProctor() {
                               }
                             >
                               <img
-                                src={att?.lastWebcamSnapshot || ''}
+                                src={p.attempt?.lastWebcamSnapshot || ''}
                                 alt={p.namaLengkap}
                                 class="w-full h-full object-cover -scale-x-100"
                               />
@@ -1635,6 +1860,16 @@ export default function CbtLiveProctor() {
                                 </h4>
                                 <span class="text-[10px] font-mono text-slate-500 shrink-0">{p.nomorPeserta}</span>
                               </div>
+                              <Show when={p.accessPin}>
+                                <div class="mt-0.5">
+                                  <span
+                                    class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 font-mono text-[10px] font-bold border border-purple-200"
+                                    title="PIN Akses Masuk Portal CBT"
+                                  >
+                                    PIN: {p.accessPin}
+                                  </span>
+                                </div>
+                              </Show>
                               <p class="text-[11px] text-slate-500 truncate mt-0.5">
                                 Progres: {att?.answeredCount || 0}/{att?.totalQuestions || '-'} Soal
                               </p>
@@ -2523,7 +2758,7 @@ export default function CbtLiveProctor() {
                     {/* Simulated / Live Camera Feed */}
                     <div class="relative aspect-video rounded-2xl bg-slate-950 flex flex-col items-center justify-center overflow-hidden border border-slate-800">
                       <Show
-                        when={att?.lastWebcamSnapshot}
+                        when={p().attempt?.lastWebcamSnapshot}
                         fallback={
                           <div class="text-center space-y-2 select-none">
                             <span class="text-6xl">
@@ -2542,7 +2777,7 @@ export default function CbtLiveProctor() {
                         }
                       >
                         <img
-                          src={att?.lastWebcamSnapshot || ''}
+                          src={p().attempt?.lastWebcamSnapshot || ''}
                           alt={p().namaLengkap}
                           class="w-full h-full object-cover -scale-x-100"
                         />

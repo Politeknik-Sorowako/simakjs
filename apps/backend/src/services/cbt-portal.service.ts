@@ -14,6 +14,7 @@ import {
 } from '../models/cbt-schema';
 import { mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import { db } from '../utils/db';
 
 export interface CbtClientQuestion {
@@ -500,9 +501,15 @@ export class CbtExamPortalService {
         questionOrder = [...questionOrder].sort(() => Math.random() - 0.5);
       }
 
+      const isDeadlineOnly = Boolean(
+        schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,
+      );
       const totalDurasi = exam.durasiMenit + (participant.extraTimeMinutes || 0);
       const startedAt = new Date();
-      const expiresAt = new Date(startedAt.getTime() + totalDurasi * 60 * 1000);
+      const expiresAt =
+        isDeadlineOnly && schedule.waktuSelesai && schedule.waktuSelesai.getTime() > startedAt.getTime()
+          ? schedule.waktuSelesai
+          : new Date(startedAt.getTime() + totalDurasi * 60 * 1000);
 
       const [newAttempt] = await cbtDb
         .insert(cbtAttempts)
@@ -738,6 +745,7 @@ export class CbtExamPortalService {
       .select({
         attempt: cbtAttempts,
         exam: cbtExams,
+        schedule: cbtSchedules,
       })
       .from(cbtAttempts)
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
@@ -749,13 +757,18 @@ export class CbtExamPortalService {
       throw new Error('Sesi pengerjaan tidak ditemukan.');
     }
 
-    const { attempt, exam } = row;
+    const { attempt, exam, schedule } = row;
     const now = new Date();
     let violationCount = attempt.cheatViolationCount;
     let newStatus = attempt.status;
     let lockReason = attempt.lockReason;
 
-    if (cheatEvent && attempt.status === 'IN_PROGRESS') {
+    const isAssignment = Boolean(
+      schedule?.proctorSettings?.isAssignmentMode || schedule?.proctorSettings?.deadlineOnly,
+    );
+    const maxViolations = isAssignment ? 0 : (exam.maxCheatViolations ?? 3);
+
+    if (cheatEvent && attempt.status === 'IN_PROGRESS' && !isAssignment) {
       // Catat log pelanggaran
       await cbtDb.insert(cbtCheatLogs).values({
         attemptId,
@@ -764,12 +777,14 @@ export class CbtExamPortalService {
         metadataJson: cheatEvent.metadata || null,
       });
 
-      violationCount += 1;
+      if (maxViolations > 0) {
+        violationCount += 1;
 
-      // Jika pelanggaran melebihi batas toleransi ujian -> Lock layar
-      if (violationCount >= exam.maxCheatViolations) {
-        newStatus = 'LOCKED';
-        lockReason = `Layar terkunci otomatis karena terdeteksi ${violationCount} kali pelanggaran integritas ujian (misal pindah tab / keluar fullscreen). Hubungi Pengawas Ruang untuk membuka kunci.`;
+        // Jika pelanggaran melebihi batas toleransi ujian -> Lock layar
+        if (violationCount >= maxViolations) {
+          newStatus = 'LOCKED';
+          lockReason = `Layar terkunci otomatis karena terdeteksi ${violationCount} kali pelanggaran integritas ujian (misal pindah tab / keluar fullscreen). Hubungi Pengawas Ruang untuk membuka kunci.`;
+        }
       }
     }
 
@@ -833,18 +848,24 @@ export class CbtExamPortalService {
       const questions =
         questionIds.length > 0
           ? await cbtDb
-              .select({ id: cbtQuestions.id, tipeSoal: cbtQuestions.tipeSoal })
+              .select({ id: cbtQuestions.id, tipeSoal: cbtQuestions.tipeSoal, bobotDefault: cbtQuestions.bobotDefault })
               .from(cbtQuestions)
               .where(inArray(cbtQuestions.id, questionIds))
           : [];
       const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
       const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
       const finalScore = Number.parseFloat(attempt.finalScore);
+      let attMaxScore = questions.reduce((acc, q) => acc + (Number.parseFloat(q.bobotDefault || '1') || 1), 0);
+      if (attMaxScore <= 0) attMaxScore = 100.0;
+      const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
 
       return {
         success: true,
         alreadySubmitted: true,
         finalScore,
+        rawScore: finalScore,
+        maxScore: attMaxScore,
+        scaledScore,
         passingGrade,
         isPassed: attempt.isPassed,
         hasEssayQuestions,
@@ -861,6 +882,17 @@ export class CbtExamPortalService {
 
     const questionIds = (attempt.questionOrderJson as number[]) || [];
     const questions = await cbtDb.select().from(cbtQuestions).where(inArray(cbtQuestions.id, questionIds));
+
+    // Ambil metadata relasi exam_questions untuk bobot & scoring_mode spesifik paket
+    const examQuestionRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+    const examQMap = new Map(examQuestionRows.map((eqRow) => [eqRow.questionId, eqRow]));
 
     const options = await cbtDb
       .select()
@@ -893,9 +925,18 @@ export class CbtExamPortalService {
 
       let isCorrect = false;
       let scoreEarned = 0;
-      const bobot = Number.parseFloat(q.bobotDefault) || 1.0;
+      const eqData = examQMap.get(q.id);
+      const bobot = Number.parseFloat(eqData?.bobot || q.bobotDefault) || 1.0;
+      const scoringMode = eqData?.scoringMode || q.scoringMode || 'NORMAL';
 
-      if (q.tipeSoal === 'SINGLE_CHOICE' || q.tipeSoal === 'TRUE_FALSE') {
+      // Evaluasi status bonus / pembatalan soal
+      if (scoringMode === 'ALL_CORRECT') {
+        isCorrect = true;
+        scoreEarned = bobot;
+      } else if (scoringMode === 'VOID') {
+        isCorrect = false;
+        scoreEarned = 0;
+      } else if (q.tipeSoal === 'SINGLE_CHOICE' || q.tipeSoal === 'TRUE_FALSE') {
         const selectedId = (ans.selectedOptionIds as number[])?.[0];
         const correctOpts = correctOptionsMap.get(q.id) || [];
         if (selectedId && correctOpts.some((o) => o.id === selectedId)) {
@@ -910,13 +951,26 @@ export class CbtExamPortalService {
           scoreEarned = Number.parseFloat(chosen.scoreWeight) || 0;
           isCorrect = scoreEarned > 0;
         }
-      } else if (q.tipeSoal === 'SHORT_ANSWER') {
-        const studentAns = (ans.answerText || '').trim().toLowerCase();
-        const validKeys = ((q.kunciIsianSingkat as string[]) || []).map((k) => k.trim().toLowerCase());
-        if (studentAns && validKeys.includes(studentAns)) {
+      } else if (q.tipeSoal === 'MULTIPLE_CHOICE') {
+        const selectedIds = ((ans.selectedOptionIds as number[]) || []).sort();
+        const correctIds = (correctOptionsMap.get(q.id) || []).map((o) => o.id).sort();
+        if (
+          selectedIds.length > 0 &&
+          selectedIds.length === correctIds.length &&
+          selectedIds.every((v, i) => v === correctIds[i])
+        ) {
           isCorrect = true;
           scoreEarned = bobot;
         }
+      } else if (q.tipeSoal === 'SHORT_ANSWER') {
+        // Skoring kemiripan string otomatis (abaikan spasi & huruf kapital)
+        const evalRes = evaluateShortAnswer(
+          ans.answerText,
+          q.kunciIsianSingkat as string[] | string | null | undefined,
+          bobot,
+        );
+        isCorrect = evalRes.isCorrect;
+        scoreEarned = evalRes.scoreEarned;
       }
 
       objectiveScore += scoreEarned;
@@ -933,9 +987,20 @@ export class CbtExamPortalService {
     }
 
     const finalScore = objectiveScore;
+    let attMaxScore = 0;
+    for (const qId of questionIds) {
+      const eqData = examQMap.get(qId);
+      const q = questionMap.get(qId);
+      const scMode = eqData?.scoringMode || q?.scoringMode || 'NORMAL';
+      if (scMode !== 'VOID') {
+        attMaxScore += Number.parseFloat(eqData?.bobot || q?.bobotDefault || '1') || 1;
+      }
+    }
+    if (attMaxScore <= 0) attMaxScore = 100.0;
+    const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
-    const isPassed = finalScore >= passingGrade;
-    const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
+    const isPassed = scaledScore >= passingGrade;
+    const hasManualQuestions = questions.some((q) => q.tipeSoal === 'ESSAY' || q.tipeSoal === 'SHORT_ANSWER');
 
     // Kunci attempt menjadi SUBMITTED
     await cbtDb
@@ -955,13 +1020,16 @@ export class CbtExamPortalService {
       submittedAt: now.toISOString(),
       objectiveScore,
       finalScore,
+      rawScore: finalScore,
+      maxScore: attMaxScore,
+      scaledScore,
       passingGrade,
       isPassed,
-      hasEssayQuestions,
+      hasEssayQuestions: hasManualQuestions,
       resultVisibility: exam.resultVisibility,
       showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
-      disclaimer: hasEssayQuestions
-        ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
+      disclaimer: hasManualQuestions
+        ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif & isian singkat. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan verifikasi manual.'
         : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
     };
   }

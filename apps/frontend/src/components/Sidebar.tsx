@@ -1199,7 +1199,16 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
 
             <Show when={isCbtOpen()}>
               <div class="mt-1 space-y-1 pl-2 border-l border-brand-950/60 ml-3 sidebar-submenu">
-                <Show when={isAdmin() || isDosen() || isProdi() || isSuperAdmin() || auth.hasRole(['kaprodi'])}>
+                <Show
+                  when={
+                    isAdmin() ||
+                    isDosen() ||
+                    isProdi() ||
+                    isSuperAdmin() ||
+                    auth.hasRole(['kaprodi']) ||
+                    auth.hasRole(['instruktur', 'plp'])
+                  }
+                >
                   <A
                     href="/cbt/manage"
                     onClick={() => props.onClose()}

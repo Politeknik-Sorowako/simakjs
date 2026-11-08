@@ -4,7 +4,9 @@ import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
+import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
+import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
   id: number;
@@ -79,6 +81,9 @@ interface CbtFinishResult {
   submittedAt: string;
   objectiveScore: number;
   finalScore: number;
+  rawScore?: number;
+  maxScore?: number;
+  scaledScore?: number;
   passingGrade?: number;
   isPassed: boolean;
   resultVisibility: string;
@@ -89,6 +94,7 @@ interface CbtFinishResult {
 
 export default function CbtPortalExam() {
   const navigate = useNavigate();
+  const { effectiveTheme, toggleTheme } = useTheme();
 
   // State Utama
   const [sessionData, setSessionData] = createSignal<CbtSessionData | null>(null);
@@ -123,21 +129,63 @@ export default function CbtPortalExam() {
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
   let webcamVideoRef: HTMLVideoElement | undefined;
 
-  const captureWebcamSnapshot = (): string | null => {
+  // Sinkronisasi cameraStream ke elemen video jika video sudah terpasang di DOM
+  createEffect(() => {
     const stream = cameraStream();
-    if (!stream || !webcamVideoRef) return null;
-    if (webcamVideoRef.readyState < 2) return null;
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 320;
-      canvas.height = 240;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(webcamVideoRef, 0, 0, 320, 240);
-      return canvas.toDataURL('image/jpeg', 0.6);
-    } catch {
-      return null;
+    if (webcamVideoRef && stream) {
+      if (webcamVideoRef.srcObject !== stream) {
+        webcamVideoRef.srcObject = stream;
+        webcamVideoRef.play().catch(() => {});
+      }
     }
+  });
+
+  const captureWebcamSnapshot = async (): Promise<string | null> => {
+    const stream = cameraStream();
+    if (!stream) return null;
+
+    // 1. Coba ImageCapture API (Chromium / Chrome / Edge) langsung dari MediaStreamTrack
+    try {
+      const tracks = stream.getVideoTracks();
+      if (tracks.length > 0 && tracks[0].readyState === 'live') {
+        // biome-ignore lint/suspicious/noExplicitAny: Standard ImageCapture API polyfill/check
+        const win = window as any;
+        if (typeof win !== 'undefined' && win.ImageCapture) {
+          const imageCapture = new win.ImageCapture(tracks[0]);
+          const bitmap = await imageCapture.grabFrame();
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 240;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(bitmap, 0, 0, 320, 240);
+            return canvas.toDataURL('image/jpeg', 0.6);
+          }
+        }
+      }
+    } catch {
+      // Fallback ke elemen video di bawah
+    }
+
+    // 2. Fallback via elemen video (Safari / Firefox / browser tanpa ImageCapture)
+    if (webcamVideoRef) {
+      try {
+        if (webcamVideoRef.videoWidth > 0 || webcamVideoRef.readyState >= 2) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 240;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(webcamVideoRef, 0, 0, 320, 240);
+            return canvas.toDataURL('image/jpeg', 0.6);
+          }
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    return null;
   };
 
   const stopCamera = () => {
@@ -149,27 +197,54 @@ export default function CbtPortalExam() {
   };
 
   const clearClipboardAndBlock = () => {
-    if (navigator.clipboard?.writeText) {
+    // 1. Modern Async Clipboard API
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText('⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.')
         .catch(() => {});
+    }
+
+    // 2. Synchronous execCommand copy fallback (efektif memotong clipboard OS saat keydown/blur)
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = '⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.';
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.top = '-9999px';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    } catch {
+      // abaikan jika tidak diizinkan browser
     }
   };
 
   const obfuscateScreen = () => {
     document.body.classList.add('cbt-screen-blur');
     window.setTimeout(() => {
-      document.body.classList.remove('cbt-screen-blur');
-    }, 1200);
+      if (document.hasFocus()) {
+        document.body.classList.remove('cbt-screen-blur');
+      }
+    }, 1500);
   };
 
   const isPrintScreenKey = (e: KeyboardEvent) =>
-    e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44 || e.which === 44;
+    e.key === 'PrintScreen' ||
+    e.key === 'Snapshot' ||
+    e.key === 'PrtScn' ||
+    e.key === 'Print' ||
+    e.code === 'PrintScreen' ||
+    e.keyCode === 44 ||
+    e.which === 44;
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
 
   onMount(() => {
+    initMathScale();
     const rawData = sessionStorage.getItem('cbt_session_data');
     if (!rawData) {
       navigate('/cbt/login');
@@ -277,15 +352,15 @@ export default function CbtPortalExam() {
     window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('copy', handleCopy);
     window.addEventListener('cut', handleCut);
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
 
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('copy', handleCopy);
       window.removeEventListener('cut', handleCut);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
       stopCamera();
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
@@ -389,7 +464,9 @@ export default function CbtPortalExam() {
       }, 1000);
 
       // Jalankan Heartbeat 12 Detik & Snapshot Kamera
-      heartbeatInterval = window.setInterval(sendHeartbeat, 12000);
+      heartbeatInterval = window.setInterval(() => {
+        sendHeartbeat();
+      }, 12000);
       window.setTimeout(() => {
         sendHeartbeat();
       }, 2500);
@@ -452,18 +529,25 @@ export default function CbtPortalExam() {
       if (isFilePickerActive()) {
         handleFilePickerEnd();
       }
-      if (proctorSettings()?.preventScreenCapture !== false) {
+      if (isExamStarted() && !isFinished()) {
         clearClipboardAndBlock();
+        window.setTimeout(() => {
+          document.body.classList.remove('cbt-screen-blur');
+        }, 300);
       }
     };
 
     const handleWindowBlur = () => {
       if (isFilePickerActive()) return;
-      if (proctorSettings()?.preventAppSwitch !== false && isExamStarted() && !isFinished()) {
-        sendHeartbeat({
-          eventType: 'TAB_SWITCH',
-          keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
-        });
+      if (isExamStarted() && !isFinished()) {
+        clearClipboardAndBlock();
+        document.body.classList.add('cbt-screen-blur');
+        if (proctorSettings()?.preventAppSwitch !== false) {
+          sendHeartbeat({
+            eventType: 'WINDOW_BLUR',
+            keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
+          });
+        }
       }
     };
 
@@ -471,11 +555,20 @@ export default function CbtPortalExam() {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
       if (isFilePickerActive()) return;
 
-      if (document.hidden && isExamStarted() && !isFinished()) {
-        sendHeartbeat({
-          eventType: 'TAB_SWITCH',
-          keterangan: 'Peserta beralih tab atau meminimumkan jendela ujian.',
-        });
+      if (isExamStarted() && !isFinished()) {
+        if (document.hidden) {
+          clearClipboardAndBlock();
+          document.body.classList.add('cbt-screen-blur');
+          sendHeartbeat({
+            eventType: 'TAB_SWITCH',
+            keterangan: 'Peserta beralih tab atau meminimumkan jendela ujian.',
+          });
+        } else {
+          clearClipboardAndBlock();
+          window.setTimeout(() => {
+            document.body.classList.remove('cbt-screen-blur');
+          }, 300);
+        }
       }
     };
 
@@ -514,7 +607,7 @@ export default function CbtPortalExam() {
     const attId = attemptId();
     if (!attId || isFinished()) return;
 
-    const webcamSnapshot = captureWebcamSnapshot();
+    const webcamSnapshot = await captureWebcamSnapshot();
 
     try {
       const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
@@ -775,7 +868,20 @@ export default function CbtPortalExam() {
 
       {/* 1. Layar Konfirmasi Awal (Sebelum Mulai) */}
       <Show when={!isExamStarted() && !isFinished()}>
-        <div class="flex-1 flex items-center justify-center p-6">
+        <div class="flex-1 flex flex-col items-center justify-center p-6 relative">
+          {/* Tombol Tema Mode Gelap/Terang */}
+          <div class="absolute top-4 right-4">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              class="px-3.5 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            >
+              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+              <span>{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+          </div>
+
           <div class="max-w-xl w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-xl">
             <div class="text-center mb-6">
               <span class="inline-block px-3 py-1 rounded-full bg-action/10 text-action text-caption font-semibold uppercase tracking-wider mb-2">
@@ -898,7 +1004,17 @@ export default function CbtPortalExam() {
                 <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">
                   Nilai Akhir Sementara:
                 </p>
-                <p class="text-title-1 font-bold text-action">{finishResult()?.finalScore}</p>
+                <div class="flex items-baseline justify-center gap-1.5">
+                  <p class="text-title-1 font-bold text-action">
+                    {finishResult()?.scaledScore ?? finishResult()?.finalScore}
+                  </p>
+                  <span class="text-xs text-secondary-500 font-medium">(Skala 0 - 100)</span>
+                </div>
+                <Show when={finishResult()?.maxScore}>
+                  <p class="text-xs text-secondary-500 font-mono">
+                    Total Skor: {finishResult()?.finalScore?.toFixed(2)} / {finishResult()?.maxScore} Poin
+                  </p>
+                </Show>
                 <span
                   class={`inline-block px-3 py-1 rounded-full text-caption font-semibold ${
                     finishResult()?.isPassed
@@ -911,7 +1027,7 @@ export default function CbtPortalExam() {
                 <p class="text-[11px] text-secondary-400">
                   Ambang Batas (Passing Grade):{' '}
                   <span class="font-semibold text-secondary-700 dark:text-secondary-300">
-                    {finishResult()?.passingGrade ?? 60} Poin
+                    {finishResult()?.passingGrade ?? 60} Poin (Skala 0 - 100)
                   </span>
                 </p>
               </div>
@@ -1035,6 +1151,30 @@ export default function CbtPortalExam() {
 
       {/* 4. Layar Pengerjaan Soal (Header + Main + Sidebar Grid) */}
       <Show when={isExamStarted() && !isFinished()}>
+        {/* Dynamic Security Anti-Screenshot Watermark */}
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(24).fill(0)}>
+            {() => (
+              <div class="whitespace-nowrap tracking-wider">
+                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              </div>
+            )}
+          </For>
+        </div>
+
+        {/* Dynamic Security Anti-Screenshot Watermark */}
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(24).fill(0)}>
+            {() => (
+              <div class="whitespace-nowrap tracking-wider">
+                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              </div>
+            )}
+          </For>
+        </div>
+
         {/* Header Frosted Bar */}
         <header class="sticky top-0 z-30 bg-pearl/80 dark:bg-secondary-900/80 backdrop-blur-md border-b border-secondary-200/80 dark:border-secondary-800 px-6 py-3 flex items-center justify-between">
           <div>
@@ -1046,7 +1186,47 @@ export default function CbtPortalExam() {
             </p>
           </div>
 
-          <div class="flex items-center gap-4">
+          <div class="flex items-center gap-3">
+            {/* KaTeX Math Scale Controls */}
+            <div class="hidden sm:flex items-center gap-1 bg-secondary-100 dark:bg-secondary-800 px-2.5 py-1 rounded-full border border-secondary-200 dark:border-secondary-700 text-xs text-secondary-700 dark:text-secondary-300">
+              <span class="font-mono font-bold text-action text-[11px] pl-0.5">∑</span>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
+                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                title="Perkecil Notasi Rumus KaTeX (-25%)"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={cycleMathScale}
+                class="font-mono font-bold text-[11px] min-w-[34px] text-center hover:underline cursor-pointer"
+                title="Klik untuk siklus ukuran rumus (100% - 200%)"
+              >
+                {Math.round(mathScale() * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
+                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                title="Perbesar Notasi Rumus KaTeX (+25%)"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Theme Toggle Button (Terang / Gelap) */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            >
+              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+              <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+
             {/* Timer Badge */}
             <div
               class={`px-4 py-2 rounded-2xl font-mono text-subheadline font-bold flex items-center gap-2 ${

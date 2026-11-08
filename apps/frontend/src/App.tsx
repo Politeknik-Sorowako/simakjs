@@ -123,6 +123,7 @@ const CbtLiveProctor = lazy(() => import('./routes/cbt/CbtLiveProctor'));
 const CbtGradingView = lazy(() => import('./routes/cbt/CbtGradingView'));
 const CbtManagement = lazy(() => import('./routes/cbt/CbtManagement'));
 const CbtStudentDashboard = lazy(() => import('./routes/cbt/CbtStudentDashboard'));
+const CbtParticipantCardsCetak = lazy(() => import('./routes/cbt/CbtParticipantCardsCetak'));
 
 import { isCbtDomain } from './utils/host';
 
@@ -249,6 +250,14 @@ function AppContent() {
             element={
               <ProtectedRoute>
                 <CbtManagement />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/cards/:scheduleId"
+            element={
+              <ProtectedRoute>
+                <CbtParticipantCardsCetak />
               </ProtectedRoute>
             }
           />

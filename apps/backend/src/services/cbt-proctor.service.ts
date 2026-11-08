@@ -15,11 +15,12 @@ import {
   cbtScheduleProctors,
   cbtSchedules,
 } from '../models/cbt-schema';
-import { kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, users } from '../models/schema';
+import { kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, userRoles, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { db } from '../utils/db';
 import { isSuperAdminOrAdmin } from '../utils/role';
 import type { UserPayload } from '../utils/types';
+import { CbtGradingService } from './cbt-grading.service';
 import { CbtExamPortalService } from './cbt-portal.service';
 
 export interface ProctorParticipantItem {
@@ -29,6 +30,7 @@ export interface ProctorParticipantItem {
   tipePeserta: string;
   email: string | null;
   instansiAtauProdi: string | null;
+  accessPin?: string | null;
   attempt: {
     id: number;
     status: string;
@@ -78,7 +80,12 @@ export class CbtProctorService {
   static async verifyScheduleAccess(
     scheduleId: number,
     user?: UserPayload,
-  ): Promise<{ schedule: typeof cbtSchedules.$inferSelect; exam: typeof cbtExams.$inferSelect }> {
+    options?: { requireOwnerOrAdmin?: boolean; proctorPasscode?: string },
+  ): Promise<{
+    schedule: typeof cbtSchedules.$inferSelect;
+    exam: typeof cbtExams.$inferSelect;
+    accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR';
+  }> {
     const [row] = await cbtDb
       .select({
         schedule: cbtSchedules,
@@ -93,31 +100,64 @@ export class CbtProctorService {
       throw new Error('Jadwal sesi ujian tidak ditemukan.');
     }
 
-    if (user && !isSuperAdminOrAdmin(user)) {
-      const isCreator = row.schedule.createdBy === user.id;
-      const isExamOwner = row.exam.ownerUserId === user.id;
-      if (!isCreator && !isExamOwner) {
-        // Also check if assigned as proctor
-        const [proctor] = await cbtDb
-          .select()
+    let accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR' = 'PROCTOR';
+
+    if (!user || isSuperAdminOrAdmin(user)) {
+      accessRole = 'ADMIN';
+    } else if (row.schedule.createdBy === user.id || row.exam.ownerUserId === user.id) {
+      accessRole = 'OWNER';
+    } else {
+      // Check if assigned as proctor
+      const [proctor] = await cbtDb
+        .select()
+        .from(cbtScheduleProctors)
+        .where(and(eq(cbtScheduleProctors.scheduleId, scheduleId), eq(cbtScheduleProctors.userId, user.id)))
+        .limit(1);
+
+      if (proctor) {
+        accessRole = 'PROCTOR';
+      } else if (
+        options?.proctorPasscode &&
+        row.schedule.proctorSettings?.proctorPasscode &&
+        options.proctorPasscode.trim().toUpperCase() ===
+          row.schedule.proctorSettings.proctorPasscode.trim().toUpperCase()
+      ) {
+        // Auto-register as proctor via emergency passcode
+        const [existing] = await cbtDb
+          .select({ id: cbtScheduleProctors.id })
           .from(cbtScheduleProctors)
           .where(and(eq(cbtScheduleProctors.scheduleId, scheduleId), eq(cbtScheduleProctors.userId, user.id)))
           .limit(1);
 
-        if (!proctor) {
-          throw new Error('Akses ditolak: Dosen hanya dapat mengelola sesi ujian yang dibuat sendiri.');
+        if (!existing) {
+          await cbtDb.insert(cbtScheduleProctors).values({
+            scheduleId,
+            userId: user.id,
+            namaPengawasSnapshot: user.nama || user.email || 'Pengawas Ruang',
+            isKoordinator: false,
+          });
         }
+        accessRole = 'PROCTOR';
+      } else {
+        throw new Error('Akses ditolak: Anda tidak memiliki izin untuk mengakses sesi ujian ini.');
       }
     }
 
-    return row;
+    if (options?.requireOwnerOrAdmin && accessRole === 'PROCTOR') {
+      throw new Error('Akses ditolak: Tindakan ini hanya dapat dilakukan oleh Pemilik Sesi atau Administrator.');
+    }
+
+    return {
+      ...row,
+      accessRole,
+    };
   }
 
   /**
    * Mengambil ikhtisar ruang pengawasan ujian (Proctor Dashboard)
    */
   static async getProctorRoomOverview(scheduleId: number, user?: UserPayload) {
-    const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+    const { schedule, exam, accessRole } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
 
     // Ambil daftar pengawas terdaftar
     const proctors = await cbtDb
@@ -181,6 +221,7 @@ export class CbtProctorService {
           tipePeserta: p.participantType,
           email: p.email,
           instansiAtauProdi: p.instansiAtauProdi,
+          accessPin: p.accessPinEncrypted || null,
           attempt: null,
         };
       }
@@ -205,6 +246,7 @@ export class CbtProctorService {
         tipePeserta: p.participantType,
         email: p.email,
         instansiAtauProdi: p.instansiAtauProdi,
+        accessPin: p.accessPinEncrypted || null,
         attempt: {
           id: att.id,
           status: att.status,
@@ -252,6 +294,8 @@ export class CbtProctorService {
           preventScreenCapture: true,
           requireCamera: false,
         },
+        accessRole,
+        proctorPasscode: schedule.proctorSettings?.proctorPasscode,
       },
       proctors: proctors.map((pr) => ({
         id: pr.id,
@@ -763,6 +807,15 @@ export class CbtProctorService {
       throw new Error(`Peserta dengan nomor "${nomor}" sudah terdaftar pada sesi ujian ini.`);
     }
 
+    const pType = data.participantType || 'MAHASISWA';
+    const isNonSimak = pType === 'PMB' || pType === 'EXTERNAL';
+    let pinPlain: string | null = null;
+    let pinHash: string | null = null;
+    if (isNonSimak) {
+      pinPlain = CbtProctorService.generateRandomPin(6);
+      pinHash = await Bun.password.hash(pinPlain);
+    }
+
     const now = new Date();
     const [inserted] = await cbtDb
       .insert(cbtParticipants)
@@ -770,10 +823,12 @@ export class CbtProctorService {
         scheduleId,
         nomorPeserta: nomor,
         namaLengkap: nama,
-        participantType: data.participantType || 'MAHASISWA',
+        participantType: pType,
         email: data.email?.trim() || null,
         instansiAtauProdi: data.instansiAtauProdi?.trim() || null,
         mahasiswaId: data.mahasiswaId ? Number(data.mahasiswaId) : null,
+        accessPinEncrypted: pinPlain,
+        accessPinHash: pinHash,
         createdAt: now,
       })
       .returning();
@@ -929,6 +984,14 @@ export class CbtProctorService {
         continue;
       }
 
+      const isNonSimak = c.participantType === 'PMB' || c.participantType === 'EXTERNAL';
+      let pinPlain: string | null = null;
+      let pinHash: string | null = null;
+      if (isNonSimak) {
+        pinPlain = CbtProctorService.generateRandomPin(6);
+        pinHash = await Bun.password.hash(pinPlain);
+      }
+
       await cbtDb.insert(cbtParticipants).values({
         scheduleId,
         nomorPeserta: c.nomorPeserta,
@@ -937,6 +1000,8 @@ export class CbtProctorService {
         email: c.email || null,
         instansiAtauProdi: c.instansiAtauProdi || null,
         mahasiswaId: c.mahasiswaId || null,
+        accessPinEncrypted: pinPlain,
+        accessPinHash: pinHash,
         createdAt: now,
       });
 
@@ -992,9 +1057,211 @@ export class CbtProctorService {
   }
 
   /**
+   * Helper untuk membuat PIN acak yang mudah dibaca (uppercase alphanumeric, tanpa karakter ambigu)
+   */
+  static generateRandomPin(length = 6): string {
+    const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const bytes = crypto.getRandomValues(new Uint8Array(length));
+    let pin = '';
+    for (let i = 0; i < length; i++) {
+      pin += chars[bytes[i] % chars.length];
+    }
+    return pin;
+  }
+
+  /**
+   * Men-generate PIN acak untuk peserta ujian (terutama peserta Non-SIMAK)
+   */
+  static async generateParticipantPins(
+    scheduleId: number,
+    params: {
+      target?: 'NON_SIMAK' | 'ALL' | 'UNASSIGNED_ONLY';
+      overwriteExisting?: boolean;
+      pinLength?: number;
+    } = {},
+    user?: UserPayload,
+  ) {
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+    const pinLen = params.pinLength || 6;
+    const target = params.target || 'NON_SIMAK';
+    const overwrite = params.overwriteExisting ?? false;
+
+    const allParticipants = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId));
+
+    const eligible = allParticipants.filter((p) => {
+      if (target === 'NON_SIMAK') {
+        const isNonSimak =
+          p.participantType === 'PMB' || p.participantType === 'EXTERNAL' || (!p.userId && !p.mahasiswaId);
+        if (!isNonSimak) return false;
+      }
+      if (!overwrite && p.accessPinEncrypted && p.accessPinEncrypted.trim().length > 0) {
+        return false;
+      }
+      return true;
+    });
+
+    if (eligible.length === 0) {
+      return {
+        success: true,
+        count: 0,
+        message:
+          'Tidak ada peserta yang memenuhi kriteria untuk digenerate PIN (semua sudah memiliki PIN atau bukan non-SIMAK).',
+        data: { generatedCount: 0 },
+      };
+    }
+
+    const generated: Array<{ id: number; nomorPeserta: string; pin: string }> = [];
+    for (const p of eligible) {
+      const pin = CbtProctorService.generateRandomPin(pinLen);
+      const hash = await Bun.password.hash(pin);
+
+      await cbtDb
+        .update(cbtParticipants)
+        .set({
+          accessPinHash: hash,
+          accessPinEncrypted: pin,
+        })
+        .where(eq(cbtParticipants.id, p.id));
+
+      generated.push({ id: p.id, nomorPeserta: p.nomorPeserta, pin });
+    }
+
+    return {
+      success: true,
+      count: generated.length,
+      message: `Berhasil meng-generate ${generated.length} PIN acak untuk peserta ujian.`,
+      data: {
+        generatedCount: generated.length,
+        items: generated,
+      },
+    };
+  }
+
+  /**
+   * Mengunduh file CSV daftar PIN peserta untuk sesi ujian
+   */
+  static async exportParticipantPinsCsv(scheduleId: number, user?: UserPayload): Promise<string> {
+    const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+    const participants = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId))
+      .orderBy(cbtParticipants.nomorPeserta);
+
+    const escapeCsv = (str: string | number | null | undefined) => {
+      if (str === null || str === undefined) return '""';
+      const clean = String(str).replace(/"/g, '""');
+      return `"${clean}"`;
+    };
+
+    const lines: string[] = [];
+    lines.push(
+      [
+        escapeCsv('No.'),
+        escapeCsv('Nomor Peserta (NIM/ID)'),
+        escapeCsv('Nama Lengkap'),
+        escapeCsv('Tipe Peserta'),
+        escapeCsv('Instansi / Prodi'),
+        escapeCsv('PIN Akses'),
+        escapeCsv('Paket Soal'),
+        escapeCsv('Sesi Ujian'),
+        escapeCsv('Ruangan'),
+        escapeCsv('Token Ruangan (Dibagikan di Ruangan)'),
+        escapeCsv('Catatan Akses'),
+      ].join(','),
+    );
+
+    let no = 1;
+    for (const p of participants) {
+      const isSimak = p.participantType === 'MAHASISWA' && (Boolean(p.userId) || Boolean(p.mahasiswaId));
+      const pin = p.accessPinEncrypted || (isSimak ? 'Gunakan Akun SIMAK' : 'Belum di-generate');
+      const catatan = isSimak
+        ? 'Login via Akun SIMAK (SSO Google / Username & Password SIMAK)'
+        : 'Masukkan Nomor Peserta & PIN Akses ini saat masuk ke Portal CBT';
+
+      lines.push(
+        [
+          escapeCsv(no++),
+          escapeCsv(p.nomorPeserta),
+          escapeCsv(p.namaLengkap),
+          escapeCsv(p.participantType),
+          escapeCsv(p.instansiAtauProdi || '-'),
+          escapeCsv(pin),
+          escapeCsv(`[${exam.kodeUjian}] ${exam.judul}`),
+          escapeCsv(schedule.namaSesi),
+          escapeCsv(schedule.ruangan || 'Online / Lab CBT'),
+          escapeCsv(schedule.tokenRuang),
+          escapeCsv(catatan),
+        ].join(','),
+      );
+    }
+
+    return `\uFEFF${lines.join('\r\n')}`;
+  }
+
+  /**
+   * Mengambil data untuk cetak kartu peserta ujian CBT
+   */
+  static async getParticipantCards(scheduleId: number, user?: UserPayload) {
+    const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+    const participants = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.scheduleId, scheduleId))
+      .orderBy(cbtParticipants.nomorPeserta);
+
+    return {
+      schedule: {
+        id: schedule.id,
+        namaSesi: schedule.namaSesi,
+        ruangan: schedule.ruangan,
+        waktuMulai: schedule.waktuMulai.toISOString(),
+        waktuSelesai: schedule.waktuSelesai.toISOString(),
+        tokenRuang: schedule.tokenRuang,
+        durasiMenit: exam.durasiMenit,
+        contextType: exam.contextType,
+      },
+      exam: {
+        id: exam.id,
+        kode: exam.kodeUjian,
+        judul: exam.judul,
+        passingGrade: exam.passingGrade,
+      },
+      participants: participants.map((p) => {
+        const isSimak = p.participantType === 'MAHASISWA' && (Boolean(p.userId) || Boolean(p.mahasiswaId));
+        return {
+          id: p.id,
+          nomorPeserta: p.nomorPeserta,
+          namaLengkap: p.namaLengkap,
+          participantType: p.participantType,
+          instansiAtauProdi: p.instansiAtauProdi,
+          email: p.email,
+          accessPin: p.accessPinEncrypted || null,
+          isSimak,
+        };
+      }),
+    };
+  }
+
+  /**
    * Mengambil daftar seluruh jadwal sesi ujian CBT untuk Manajemen
    */
   static async getAllSchedules(user?: UserPayload) {
+    let assignedScheduleIds: number[] = [];
+    if (user && !isSuperAdminOrAdmin(user)) {
+      const assigned = await cbtDb
+        .select({ scheduleId: cbtScheduleProctors.scheduleId })
+        .from(cbtScheduleProctors)
+        .where(eq(cbtScheduleProctors.userId, user.id));
+      assignedScheduleIds = assigned.map((a) => a.scheduleId);
+    }
+
     let query = cbtDb
       .select({
         id: cbtSchedules.id,
@@ -1007,6 +1274,7 @@ export class CbtProctorService {
         statusSesi: cbtSchedules.statusSesi,
         kelasKuliahId: cbtSchedules.kelasKuliahId,
         komponenNilaiId: cbtSchedules.komponenNilaiId,
+        subKomponenNilaiId: cbtSchedules.subKomponenNilaiId,
         createdBy: cbtSchedules.createdBy,
         examId: cbtExams.id,
         examJudul: cbtExams.judul,
@@ -1025,12 +1293,68 @@ export class CbtProctorService {
       .leftJoin(cbtParticipants, eq(cbtSchedules.id, cbtParticipants.scheduleId));
 
     if (user && !isSuperAdminOrAdmin(user)) {
-      query = query.where(or(eq(cbtSchedules.createdBy, user.id), eq(cbtExams.ownerUserId, user.id))) as typeof query;
+      if (assignedScheduleIds.length > 0) {
+        query = query.where(
+          or(
+            eq(cbtSchedules.createdBy, user.id),
+            eq(cbtExams.ownerUserId, user.id),
+            inArray(cbtSchedules.id, assignedScheduleIds),
+          ),
+        ) as typeof query;
+      } else {
+        query = query.where(or(eq(cbtSchedules.createdBy, user.id), eq(cbtExams.ownerUserId, user.id))) as typeof query;
+      }
     }
 
     const schedules = await query.groupBy(cbtSchedules.id, cbtExams.id).orderBy(desc(cbtSchedules.id));
 
-    return schedules;
+    if (schedules.length === 0) return [];
+
+    const scheduleIds = schedules.map((s) => s.id);
+    const allProctors = await cbtDb
+      .select({
+        id: cbtScheduleProctors.id,
+        scheduleId: cbtScheduleProctors.scheduleId,
+        userId: cbtScheduleProctors.userId,
+        namaPengawasSnapshot: cbtScheduleProctors.namaPengawasSnapshot,
+        isKoordinator: cbtScheduleProctors.isKoordinator,
+      })
+      .from(cbtScheduleProctors)
+      .where(inArray(cbtScheduleProctors.scheduleId, scheduleIds));
+
+    const proctorsBySchedule = new Map<
+      number,
+      Array<{ id: number; userId: number; namaPengawas: string; isKoordinator: boolean }>
+    >();
+    for (const pr of allProctors) {
+      const list = proctorsBySchedule.get(pr.scheduleId) || [];
+      list.push({
+        id: pr.id,
+        userId: pr.userId,
+        namaPengawas: pr.namaPengawasSnapshot || 'Pengawas Ruang',
+        isKoordinator: pr.isKoordinator,
+      });
+      proctorsBySchedule.set(pr.scheduleId, list);
+    }
+
+    return schedules.map((s) => {
+      let accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR' = 'PROCTOR';
+      if (user && isSuperAdminOrAdmin(user)) {
+        accessRole = 'ADMIN';
+      } else if (user && (s.createdBy === user.id || s.examOwnerUserId === user.id)) {
+        accessRole = 'OWNER';
+      } else {
+        accessRole = 'PROCTOR';
+      }
+
+      const assignedProctors = proctorsBySchedule.get(s.id) || [];
+      return {
+        ...s,
+        accessRole,
+        proctors: assignedProctors,
+        proctorPasscode: s.proctorSettings?.proctorPasscode,
+      };
+    });
   }
 
   /**
@@ -1161,10 +1485,14 @@ export class CbtProctorService {
         maxCheatViolations: cbtExams.maxCheatViolations,
         resultVisibility: cbtExams.resultVisibility,
         bankId: cbtExams.bankId,
-        totalQuestions: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
-        totalSoal: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = ${cbtExams.id})`,
-        totalBobot: sql<number>`coalesce((select sum(ceq.bobot)::int from ${cbtExamQuestions} ceq where ceq.exam_id = ${cbtExams.id}), 100)`,
-        totalSesi: sql<number>`(select count(*)::int from ${cbtSchedules} where ${cbtSchedules.examId} = ${cbtExams.id})`,
+        totalQuestions: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = cbt_exams.id)`,
+        totalSoal: sql<number>`(select count(*)::int from ${cbtExamQuestions} where ${cbtExamQuestions.examId} = cbt_exams.id)`,
+        totalPg: sql<number>`coalesce((select count(*)::int from ${cbtExamQuestions} ceq inner join ${cbtQuestions} cq on ceq.question_id = cq.id where ceq.exam_id = cbt_exams.id and cq.tipe_soal in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE', 'WEIGHTED_CHOICE')), 0)`,
+        totalEssay: sql<number>`coalesce((select count(*)::int from ${cbtExamQuestions} ceq inner join ${cbtQuestions} cq on ceq.question_id = cq.id where ceq.exam_id = cbt_exams.id and cq.tipe_soal = 'ESSAY'), 0)`,
+        totalShortAnswer: sql<number>`coalesce((select count(*)::int from ${cbtExamQuestions} ceq inner join ${cbtQuestions} cq on ceq.question_id = cq.id where ceq.exam_id = cbt_exams.id and cq.tipe_soal = 'SHORT_ANSWER'), 0)`,
+        totalBobot: sql<number>`coalesce((select sum(ceq.bobot)::float from ${cbtExamQuestions} ceq where ceq.exam_id = cbt_exams.id and ceq.scoring_mode != 'VOID'), 0)`,
+        totalSesi: sql<number>`(select count(*)::int from ${cbtSchedules} where ${cbtSchedules.examId} = cbt_exams.id)`,
+        isUsed: sql<boolean>`((select count(*) from ${cbtSchedules} where ${cbtSchedules.examId} = cbt_exams.id) > 0)`,
         createdAt: cbtExams.createdAt,
         updatedAt: cbtExams.updatedAt,
       })
@@ -1251,6 +1579,68 @@ export class CbtProctorService {
   }
 
   /**
+   * Menduplikasi paket soal CBT dan seluruh butir soalnya menjadi paket baru yang belum terikat sesi
+   */
+  static async duplicateExam(examId: number, user: UserPayload) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
+
+    // Generate kode unik baru
+    const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+    let newKode = `EXAM-${randomSuffix}`;
+    // Jika kode asli belum terlalu panjang, bisa tambahkan awalan
+    if (exam.kodeUjian && exam.kodeUjian.length <= 15) {
+      newKode = `${exam.kodeUjian}-CPY-${randomSuffix}`;
+    }
+
+    // 1. Buat record exam baru
+    const [duplicatedExam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: newKode,
+        judul: `${exam.judul} (Salinan)`,
+        deskripsi: exam.deskripsi,
+        contextType: exam.contextType,
+        ownerUserId: user.id,
+        ownerNamaSnapshot: user.nama || user.email || 'Pengampu CBT',
+        bankId: exam.bankId,
+        durasiMenit: exam.durasiMenit,
+        passingGrade: exam.passingGrade,
+        shuffleQuestions: exam.shuffleQuestions,
+        shuffleOptions: exam.shuffleOptions,
+        maxCheatViolations: exam.maxCheatViolations,
+        resultVisibility: exam.resultVisibility,
+        programStudiId: exam.programStudiId,
+        mataKuliahId: exam.mataKuliahId,
+      })
+      .returning();
+
+    // 2. Ambil seluruh butir soal yang ditautkan ke paket sumber
+    const sourceQuestions = await cbtDb
+      .select()
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId))
+      .orderBy(cbtExamQuestions.urutan);
+
+    if (sourceQuestions.length > 0) {
+      await cbtDb.insert(cbtExamQuestions).values(
+        sourceQuestions.map((q) => ({
+          examId: duplicatedExam.id,
+          questionId: q.questionId,
+          urutan: q.urutan,
+          bobot: q.bobot,
+          scoringMode: q.scoringMode || 'NORMAL',
+        })),
+      );
+    }
+
+    return {
+      success: true,
+      message: `Paket soal berhasil diduplikasi menjadi '${duplicatedExam.judul}' (${sourceQuestions.length} butir soal tersalin).`,
+      data: duplicatedExam,
+    };
+  }
+
+  /**
    * Memperbarui informasi paket soal CBT
    */
   static async updateExam(
@@ -1330,6 +1720,7 @@ export class CbtProctorService {
         examQuestionId: cbtExamQuestions.id,
         urutan: cbtExamQuestions.urutan,
         bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
         tipeSoal: cbtQuestions.tipeSoal,
         tingkatKesulitan: cbtQuestions.tingkatKesulitan,
         pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
@@ -1475,7 +1866,8 @@ export class CbtProctorService {
       pertanyaanMarkdown: string;
       bobot?: number;
       pedomanPenskoranMarkdown?: string;
-      kunciIsianSingkat?: string[];
+      kunciIsianSingkat?: string[] | string;
+      scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
       topicId?: number | null;
       passageId?: number | null;
       opsi?: Array<{ label: string; teksMarkdown: string; isCorrect: boolean; scoreWeight?: number }>;
@@ -1491,6 +1883,19 @@ export class CbtProctorService {
       throw new Error('Bank soal induk paket ujian tidak terkonfigurasi.');
     }
 
+    // Normalisasi kunciIsianSingkat menjadi array string
+    let parsedKunciIsian: string[] | null = null;
+    if (params.kunciIsianSingkat) {
+      if (Array.isArray(params.kunciIsianSingkat)) {
+        parsedKunciIsian = params.kunciIsianSingkat.flatMap((k) =>
+          typeof k === 'string' ? k.split(/[\n,;]+/).map((s) => s.trim()) : [],
+        );
+      } else if (typeof params.kunciIsianSingkat === 'string') {
+        parsedKunciIsian = params.kunciIsianSingkat.split(/[\n,;]+/).map((s) => s.trim());
+      }
+      parsedKunciIsian = (parsedKunciIsian || []).filter((s) => s.length > 0);
+    }
+
     if (questionId) {
       // Update existing question
       await cbtDb
@@ -1501,37 +1906,110 @@ export class CbtProctorService {
           pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
           bobotDefault: (params.bobot || 1).toFixed(2),
           pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
-          kunciIsianSingkat: params.kunciIsianSingkat,
+          kunciIsianSingkat: parsedKunciIsian,
+          scoringMode: params.scoringMode || 'NORMAL',
           topicId: params.topicId !== undefined ? params.topicId : undefined,
           passageId: params.passageId !== undefined ? params.passageId : undefined,
         })
         .where(eq(cbtQuestions.id, questionId));
 
+      const updateEqPayload: Record<string, unknown> = {};
       if (params.bobot !== undefined) {
+        updateEqPayload.bobot = params.bobot.toFixed(2);
+      }
+      if (params.scoringMode) {
+        updateEqPayload.scoringMode = params.scoringMode;
+      }
+      if (Object.keys(updateEqPayload).length > 0) {
         await cbtDb
           .update(cbtExamQuestions)
-          .set({ bobot: params.bobot.toFixed(2) })
+          .set(updateEqPayload)
           .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
       }
 
-      // Re-create options
+      // Update options in-place to preserve option IDs referenced in attempt answers
       if (params.opsi) {
-        await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.questionId, questionId));
-        if (params.opsi.length > 0) {
+        const existingOptions = await cbtDb
+          .select()
+          .from(cbtQuestionOptions)
+          .where(eq(cbtQuestionOptions.questionId, questionId))
+          .orderBy(cbtQuestionOptions.urutan, cbtQuestionOptions.id);
+
+        const newOptions = params.opsi;
+
+        // Update existing matching options by index/order
+        for (let i = 0; i < Math.min(existingOptions.length, newOptions.length); i++) {
+          const ex = existingOptions[i];
+          const incoming = newOptions[i];
+          await cbtDb
+            .update(cbtQuestionOptions)
+            .set({
+              label: incoming.label.toUpperCase(),
+              teksMarkdown: incoming.teksMarkdown,
+              isCorrect: incoming.isCorrect,
+              scoreWeight: (incoming.scoreWeight ?? (incoming.isCorrect ? 1 : 0)).toFixed(2),
+              urutan: i + 1,
+            })
+            .where(eq(cbtQuestionOptions.id, ex.id));
+        }
+
+        // If newOptions has more than existing, insert remaining
+        if (newOptions.length > existingOptions.length) {
+          const toInsert = newOptions.slice(existingOptions.length);
           await cbtDb.insert(cbtQuestionOptions).values(
-            params.opsi.map((o, idx) => ({
+            toInsert.map((o, idx) => ({
               questionId,
               label: o.label.toUpperCase(),
               teksMarkdown: o.teksMarkdown,
               isCorrect: o.isCorrect,
               scoreWeight: (o.scoreWeight ?? (o.isCorrect ? 1 : 0)).toFixed(2),
-              urutan: idx + 1,
+              urutan: existingOptions.length + idx + 1,
             })),
           );
         }
+
+        // If existing had more options, delete excess trailing options
+        if (existingOptions.length > newOptions.length) {
+          const toDeleteIds = existingOptions.slice(newOptions.length).map((o) => o.id);
+          if (toDeleteIds.length > 0) {
+            await cbtDb.delete(cbtQuestionOptions).where(inArray(cbtQuestionOptions.id, toDeleteIds));
+          }
+        }
       }
 
-      return { success: true, message: 'Butir soal berhasil diperbarui.' };
+      // Automatically re-grade all completed exam attempts
+      let regradeSummary: { totalRegraded: number; totalScoreChanged: number } | null = null;
+      try {
+        const regradeRes = await CbtGradingService.regradeExamAttempts(examId);
+        regradeSummary = {
+          totalRegraded: regradeRes.totalRegraded,
+          totalScoreChanged: regradeRes.totalScoreChanged,
+        };
+      } catch (err) {
+        console.error('Auto-regrade after question update error:', err);
+      }
+
+      return {
+        success: true,
+        message: `Butir soal berhasil diperbarui.${
+          regradeSummary && regradeSummary.totalRegraded > 0
+            ? ` (${regradeSummary.totalRegraded} peserta dihitung ulang, ${regradeSummary.totalScoreChanged} nilai disesuaikan)`
+            : ''
+        }`,
+      };
+    }
+
+    // Cegah penambahan butir soal baru jika paket soal sudah digunakan pada jadwal sesi ujian
+    const [usedSchedule] = await cbtDb
+      .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.examId, examId))
+      .limit(1);
+
+    if (usedSchedule) {
+      throw new Error(
+        `Paket soal ini sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Penambahan butir soal baru dikunci untuk menjaga integritas ujian. Silakan duplikat paket soal ini jika ingin membuat versi baru.`,
+      );
     }
 
     // Insert new question
@@ -1546,7 +2024,8 @@ export class CbtProctorService {
         pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
         bobotDefault: (params.bobot || 1).toFixed(2),
         pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
-        kunciIsianSingkat: params.kunciIsianSingkat,
+        kunciIsianSingkat: parsedKunciIsian,
+        scoringMode: params.scoringMode || 'NORMAL',
         createdBy: userId,
       })
       .returning();
@@ -1575,6 +2054,7 @@ export class CbtProctorService {
       questionId: q.id,
       urutan: (lastQ?.maxUrutan || 0) + 1,
       bobot: (params.bobot || 1).toFixed(2),
+      scoringMode: params.scoringMode || 'NORMAL',
     });
 
     return { success: true, message: 'Butir soal baru berhasil ditambahkan ke paket ujian.' };
@@ -1586,6 +2066,19 @@ export class CbtProctorService {
   static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
     await CbtProctorService.verifyExamAccess(examId, user);
 
+    const [existingAttempt] = await cbtDb
+      .select({ id: cbtAttempts.id })
+      .from(cbtAttempts)
+      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+      .where(eq(cbtSchedules.examId, examId))
+      .limit(1);
+
+    if (existingAttempt) {
+      throw new Error(
+        'Butir soal tidak dapat dihapus karena sudah ada peserta yang mengerjakan ujian pada sesi paket ini. Silakan ubah status butir soal menjadi "Diabaikan (VOID)" agar nilainya dinolkan, atau gunakan fitur "Duplikat Paket Soal".',
+      );
+    }
+
     await cbtDb
       .delete(cbtExamQuestions)
       .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
@@ -1593,7 +2086,337 @@ export class CbtProctorService {
     await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.questionId, questionId));
     await cbtDb.delete(cbtQuestions).where(eq(cbtQuestions.id, questionId));
 
+    try {
+      await CbtGradingService.regradeExamAttempts(examId);
+    } catch (err) {
+      console.error('Auto-regrade after question delete error:', err);
+    }
+
     return { success: true, message: 'Butir soal berhasil dihapus dari paket ujian.' };
+  }
+
+  /**
+   * Mengambil daftar kandidat pengawas ujian (Dosen, PLP, Instruktur, Admin, Kaprodi)
+   */
+  static async getProctorCandidates() {
+    const rows = await db
+      .select({
+        id: users.id,
+        nama: users.nama,
+        email: users.email,
+        role: users.role,
+      })
+      .from(users)
+      .where(eq(users.isActive, true))
+      .orderBy(users.nama);
+
+    const userIds = rows.map((r) => r.id);
+    const multiRoles =
+      userIds.length > 0
+        ? await db
+            .select({
+              userId: userRoles.userId,
+              role: userRoles.role,
+            })
+            .from(userRoles)
+            .where(inArray(userRoles.userId, userIds))
+        : [];
+
+    const rolesMap = new Map<number, string[]>();
+    for (const mr of multiRoles) {
+      const list = rolesMap.get(mr.userId) || [];
+      list.push(mr.role);
+      rolesMap.set(mr.userId, list);
+    }
+
+    const allowedRoleKeys = ['dosen', 'instruktur', 'plp', 'admin', 'super_admin', 'kaprodi', 'prodi'];
+
+    return rows
+      .filter((u) => {
+        const userRolesList = [u.role, ...(rolesMap.get(u.id) || [])].map((r) => String(r).toLowerCase());
+        return userRolesList.some((r) => allowedRoleKeys.includes(r));
+      })
+      .map((u) => {
+        const allRoles = Array.from(new Set([u.role, ...(rolesMap.get(u.id) || [])]));
+        return {
+          id: u.id,
+          nama: u.nama || u.email,
+          email: u.email,
+          roles: allRoles,
+        };
+      });
+  }
+
+  /**
+   * Mengambil daftar pengawas ruang yang ditugaskan pada sesi ujian
+   */
+  static async getScheduleProctors(scheduleId: number, user?: UserPayload) {
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+    const proctorRows = await cbtDb
+      .select({
+        id: cbtScheduleProctors.id,
+        userId: cbtScheduleProctors.userId,
+        namaPengawasSnapshot: cbtScheduleProctors.namaPengawasSnapshot,
+        isKoordinator: cbtScheduleProctors.isKoordinator,
+        createdAt: cbtScheduleProctors.createdAt,
+      })
+      .from(cbtScheduleProctors)
+      .where(eq(cbtScheduleProctors.scheduleId, scheduleId));
+
+    const userIds = proctorRows.map((p) => p.userId);
+    const userMap = new Map<number, { nama: string; email: string }>();
+
+    if (userIds.length > 0) {
+      const uRows = await db
+        .select({ id: users.id, nama: users.nama, email: users.email })
+        .from(users)
+        .where(inArray(users.id, userIds));
+      for (const u of uRows) {
+        userMap.set(u.id, { nama: u.nama, email: u.email });
+      }
+    }
+
+    return proctorRows.map((p) => ({
+      id: p.id,
+      userId: p.userId,
+      namaPengawas: userMap.get(p.userId)?.nama || p.namaPengawasSnapshot || 'Pengawas Ruang',
+      email: userMap.get(p.userId)?.email || null,
+      isKoordinator: p.isKoordinator,
+      createdAt: p.createdAt.toISOString(),
+    }));
+  }
+
+  /**
+   * Menyinkronkan daftar pengawas ruang pada sesi ujian
+   */
+  static async syncScheduleProctors(
+    scheduleId: number,
+    proctorUserIds: number[],
+    user?: UserPayload,
+    proctorPasscode?: string,
+  ) {
+    const { schedule } = await CbtProctorService.verifyScheduleAccess(scheduleId, user, {
+      requireOwnerOrAdmin: true,
+    });
+
+    if (proctorPasscode !== undefined) {
+      const updatedSettings: CbtProctorSettings = {
+        ...(schedule.proctorSettings || {}),
+        proctorPasscode: proctorPasscode.trim().toUpperCase() || undefined,
+      };
+      await cbtDb.update(cbtSchedules).set({ proctorSettings: updatedSettings }).where(eq(cbtSchedules.id, scheduleId));
+    }
+
+    const uniqueIds = Array.from(new Set(proctorUserIds.filter((id) => !Number.isNaN(id) && id > 0)));
+
+    const userRows =
+      uniqueIds.length > 0
+        ? await db
+            .select({ id: users.id, nama: users.nama, email: users.email })
+            .from(users)
+            .where(inArray(users.id, uniqueIds))
+        : [];
+
+    const userMap = new Map(userRows.map((u) => [u.id, u.nama || u.email]));
+
+    await cbtDb.delete(cbtScheduleProctors).where(eq(cbtScheduleProctors.scheduleId, scheduleId));
+
+    if (uniqueIds.length > 0) {
+      await cbtDb.insert(cbtScheduleProctors).values(
+        uniqueIds.map((uId, idx) => ({
+          scheduleId,
+          userId: uId,
+          namaPengawasSnapshot: userMap.get(uId) || 'Pengawas Ruang',
+          isKoordinator: idx === 0,
+        })),
+      );
+    }
+
+    return {
+      success: true,
+      message: `Daftar pengawas berhasil diperbarui (${uniqueIds.length} pengawas ditugaskan).`,
+    };
+  }
+
+  /**
+   * Bergabung ke sesi CBT sebagai pengawas menggunakan password akses (proctorPasscode)
+   */
+  static async joinScheduleAsProctorByPasscode(passcode: string, user: UserPayload, scheduleId?: number) {
+    const cleanPass = passcode.trim().toUpperCase();
+    if (!cleanPass) {
+      throw new Error('Password akses pengawas wajib diisi.');
+    }
+
+    let query = cbtDb.select().from(cbtSchedules);
+    if (scheduleId) {
+      query = query.where(eq(cbtSchedules.id, scheduleId)) as typeof query;
+    }
+
+    const schedules = await query;
+    const matched = schedules.find((s) => {
+      const p = s.proctorSettings?.proctorPasscode?.trim().toUpperCase();
+      return p && p === cleanPass;
+    });
+
+    if (!matched) {
+      throw new Error('Password akses pengawas tidak cocok atau sesi ujian tidak ditemukan.');
+    }
+
+    const [existing] = await cbtDb
+      .select({ id: cbtScheduleProctors.id })
+      .from(cbtScheduleProctors)
+      .where(and(eq(cbtScheduleProctors.scheduleId, matched.id), eq(cbtScheduleProctors.userId, user.id)))
+      .limit(1);
+
+    if (!existing) {
+      await cbtDb.insert(cbtScheduleProctors).values({
+        scheduleId: matched.id,
+        userId: user.id,
+        namaPengawasSnapshot: user.nama || user.email || 'Pengawas Ruang',
+        isKoordinator: false,
+      });
+    }
+
+    return {
+      success: true,
+      scheduleId: matched.id,
+      namaSesi: matched.namaSesi,
+      message: `Berhasil bergabung sebagai Pengawas Ruang pada sesi '${matched.namaSesi}'.`,
+    };
+  }
+
+  /**
+   * Membuat sesi susulan (Make-up Session) dari sesi induk
+   */
+  static async createFollowUpSchedule(
+    parentScheduleId: number,
+    params: {
+      namaSesi?: string;
+      waktuMulai: string;
+      waktuSelesai: string;
+      ruangan?: string;
+      modePelaksanaan?: 'SERENTAK' | 'MANDIRI' | 'PENUGASAN';
+      participantFilter?: 'NOT_ATTEMPTED' | 'FAILED_ONLY' | 'NOT_ATTEMPTED_OR_FAILED' | 'CUSTOM';
+      customParticipantIds?: number[];
+      proctorUserIds?: number[];
+      proctorPasscode?: string;
+    },
+    user?: UserPayload,
+  ) {
+    const { schedule: parent, exam } = await CbtProctorService.verifyScheduleAccess(parentScheduleId, user, {
+      requireOwnerOrAdmin: true,
+    });
+
+    const namaSesi = params.namaSesi?.trim() || `[Susulan] ${parent.namaSesi}`;
+    const waktuMulaiDate = new Date(params.waktuMulai);
+    const waktuSelesaiDate = new Date(params.waktuSelesai);
+
+    const parentParticipants = await cbtDb
+      .select({
+        participant: cbtParticipants,
+        attempt: cbtAttempts,
+      })
+      .from(cbtParticipants)
+      .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+      .where(eq(cbtParticipants.scheduleId, parentScheduleId));
+
+    const filter = params.participantFilter || 'NOT_ATTEMPTED_OR_FAILED';
+    const eligibleParticipants = parentParticipants.filter(({ participant, attempt }) => {
+      if (filter === 'CUSTOM' && params.customParticipantIds) {
+        return params.customParticipantIds.includes(participant.id);
+      }
+      const notStarted = !attempt || attempt.status === 'IN_PROGRESS' || attempt.status === 'LOCKED';
+      const failed = attempt && (attempt.status === 'SUBMITTED' || attempt.status === 'GRADED') && !attempt.isPassed;
+
+      if (filter === 'NOT_ATTEMPTED') return notStarted;
+      if (filter === 'FAILED_ONLY') return failed;
+      return notStarted || failed;
+    });
+
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let token = '';
+    for (let i = 0; i < 6; i++) {
+      token += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+
+    let passcode = params.proctorPasscode?.trim().toUpperCase() || parent.proctorSettings?.proctorPasscode;
+    if (!passcode) {
+      passcode = '';
+      for (let i = 0; i < 6; i++) {
+        passcode += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+    }
+
+    const proctorSettings: CbtProctorSettings = {
+      ...(parent.proctorSettings || {}),
+      proctorPasscode: passcode,
+    };
+
+    if (params.modePelaksanaan === 'PENUGASAN') {
+      proctorSettings.isAssignmentMode = true;
+      proctorSettings.deadlineOnly = true;
+      proctorSettings.requireFullscreen = false;
+      proctorSettings.requireCamera = false;
+      proctorSettings.preventAppSwitch = false;
+      proctorSettings.disableRightClick = false;
+      proctorSettings.preventScreenCapture = false;
+      proctorSettings.blockMobile = false;
+      proctorSettings.maxCheatViolations = 0;
+      proctorSettings.allowedBrowsers = ['ALL'];
+    }
+
+    const [newSchedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: parent.examId,
+        namaSesi,
+        ruangan: params.ruangan?.trim() || parent.ruangan,
+        waktuMulai: waktuMulaiDate,
+        waktuSelesai: waktuSelesaiDate,
+        tokenRuang: token,
+        statusSesi: 'TERJADWAL',
+        kelasKuliahId: parent.kelasKuliahId,
+        komponenNilaiId: parent.komponenNilaiId,
+        subKomponenNilaiId: parent.subKomponenNilaiId,
+        proctorSettings,
+        createdBy: user?.id,
+      })
+      .returning();
+
+    let enrolledCount = 0;
+    const now = new Date();
+    for (const { participant: p } of eligibleParticipants) {
+      await cbtDb.insert(cbtParticipants).values({
+        scheduleId: newSchedule.id,
+        participantType: p.participantType,
+        nomorPeserta: p.nomorPeserta,
+        namaLengkap: p.namaLengkap,
+        email: p.email,
+        mahasiswaId: p.mahasiswaId,
+        instansiAtauProdi: p.instansiAtauProdi,
+        createdAt: now,
+      });
+      enrolledCount++;
+    }
+
+    const targetProctorIds =
+      params.proctorUserIds ||
+      (
+        await cbtDb
+          .select({ userId: cbtScheduleProctors.userId })
+          .from(cbtScheduleProctors)
+          .where(eq(cbtScheduleProctors.scheduleId, parentScheduleId))
+      ).map((r) => r.userId);
+
+    if (targetProctorIds.length > 0) {
+      await CbtProctorService.syncScheduleProctors(newSchedule.id, targetProctorIds, user);
+    }
+
+    return {
+      success: true,
+      message: `Sesi susulan '${newSchedule.namaSesi}' berhasil dibuat dengan ${enrolledCount} peserta dan token ${token}.`,
+      data: newSchedule,
+    };
   }
 
   /**
@@ -1606,7 +2429,7 @@ export class CbtProctorService {
       ruangan?: string;
       waktuMulai: string;
       waktuSelesai?: string;
-      modePelaksanaan?: 'SERENTAK' | 'MANDIRI';
+      modePelaksanaan?: 'SERENTAK' | 'MANDIRI' | 'PENUGASAN';
       tokenRuang?: string;
       statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
       kelasKuliahId?: number;
@@ -1617,14 +2440,16 @@ export class CbtProctorService {
       passingGrade?: number;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
+      proctorUserIds?: number[];
+      proctorPasscode?: string;
     },
     userId: number,
     user?: UserPayload,
   ) {
     const exam = await CbtProctorService.verifyExamAccess(Number(params.examId), user);
 
-    if (params.modePelaksanaan === 'MANDIRI' && !params.waktuSelesai) {
-      throw new Error('Waktu selesai wajib diisi untuk mode pengerjaan mandiri.');
+    if ((params.modePelaksanaan === 'MANDIRI' || params.modePelaksanaan === 'PENUGASAN') && !params.waktuSelesai) {
+      throw new Error('Waktu selesai wajib diisi untuk mode pengerjaan mandiri dan penugasan.');
     }
 
     const waktuMulaiDate = new Date(params.waktuMulai);
@@ -1632,13 +2457,50 @@ export class CbtProctorService {
       ? new Date(params.waktuSelesai)
       : new Date(waktuMulaiDate.getTime() + 7 * 24 * 60 * 60 * 1000);
 
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let token = params.tokenRuang?.trim().toUpperCase();
     if (!token) {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       token = '';
       for (let i = 0; i < 6; i++) {
         token += chars.charAt(Math.floor(Math.random() * chars.length));
       }
+    }
+
+    let passcode =
+      params.proctorPasscode?.trim().toUpperCase() || params.proctorSettings?.proctorPasscode?.trim().toUpperCase();
+    if (!passcode) {
+      passcode = '';
+      for (let i = 0; i < 6; i++) {
+        passcode += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+    }
+
+    const isAssignment = params.modePelaksanaan === 'PENUGASAN';
+    const activeProctorSettings: CbtProctorSettings = {
+      ...(params.proctorSettings || {
+        allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+        blockMobile: true,
+        maxCheatViolations: exam.maxCheatViolations ?? 3,
+        requireFullscreen: exam.requireFullscreen ?? true,
+        disableRightClick: true,
+        preventAppSwitch: true,
+        preventScreenCapture: true,
+        requireCamera: false,
+      }),
+      proctorPasscode: passcode,
+    };
+
+    if (isAssignment) {
+      activeProctorSettings.isAssignmentMode = true;
+      activeProctorSettings.deadlineOnly = true;
+      activeProctorSettings.requireFullscreen = false;
+      activeProctorSettings.requireCamera = false;
+      activeProctorSettings.preventAppSwitch = false;
+      activeProctorSettings.disableRightClick = false;
+      activeProctorSettings.preventScreenCapture = false;
+      activeProctorSettings.blockMobile = false;
+      activeProctorSettings.maxCheatViolations = 0;
+      activeProctorSettings.allowedBrowsers = ['ALL'];
     }
 
     const [newSchedule] = await cbtDb
@@ -1646,7 +2508,7 @@ export class CbtProctorService {
       .values({
         examId: exam.id,
         namaSesi: params.namaSesi.trim(),
-        ruangan: params.ruangan?.trim() || 'Online / Lab CBT',
+        ruangan: params.ruangan?.trim() || (isAssignment ? 'Penugasan Online' : 'Online / Lab CBT'),
         waktuMulai: waktuMulaiDate,
         waktuSelesai: waktuSelesaiDate,
         tokenRuang: token,
@@ -1654,16 +2516,7 @@ export class CbtProctorService {
         kelasKuliahId: params.kelasKuliahId ? Number(params.kelasKuliahId) : null,
         komponenNilaiId: params.komponenNilaiId ? Number(params.komponenNilaiId) : null,
         subKomponenNilaiId: params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null,
-        proctorSettings: params.proctorSettings || {
-          allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-          blockMobile: true,
-          maxCheatViolations: exam.maxCheatViolations ?? 3,
-          requireFullscreen: exam.requireFullscreen ?? true,
-          disableRightClick: true,
-          preventAppSwitch: true,
-          preventScreenCapture: true,
-          requireCamera: false,
-        },
+        proctorSettings: activeProctorSettings,
         createdBy: userId,
       })
       .returning();
@@ -1696,6 +2549,11 @@ export class CbtProctorService {
       }
     }
 
+    // Assign pengawas ruang jika disediakan
+    if (params.proctorUserIds && params.proctorUserIds.length > 0) {
+      await CbtProctorService.syncScheduleProctors(newSchedule.id, params.proctorUserIds, user);
+    }
+
     // Update konfigurasi paket exam jika ada
     const updateExam: Record<string, unknown> = {};
     if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
@@ -1726,6 +2584,7 @@ export class CbtProctorService {
       ruangan?: string;
       waktuMulai?: string;
       waktuSelesai?: string;
+      modePelaksanaan?: 'SERENTAK' | 'MANDIRI' | 'PENUGASAN';
       tokenRuang?: string;
       statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
       kelasKuliahId?: number;
@@ -1735,17 +2594,16 @@ export class CbtProctorService {
       passingGrade?: number;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
+      proctorUserIds?: number[];
+      proctorPasscode?: string;
     },
     user?: UserPayload,
   ) {
-    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+    const { schedule } = await CbtProctorService.verifyScheduleAccess(scheduleId, user, {
+      requireOwnerOrAdmin: true,
+    });
     if (params.examId !== undefined) {
       await CbtProctorService.verifyExamAccess(Number(params.examId), user);
-    }
-
-    const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
-    if (!schedule) {
-      throw new Error('Jadwal sesi ujian tidak ditemukan.');
     }
 
     const updateSched: Record<string, unknown> = {};
@@ -1762,10 +2620,37 @@ export class CbtProctorService {
       updateSched.komponenNilaiId = params.komponenNilaiId ? Number(params.komponenNilaiId) : null;
     if (params.subKomponenNilaiId !== undefined)
       updateSched.subKomponenNilaiId = params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null;
-    if (params.proctorSettings !== undefined) updateSched.proctorSettings = params.proctorSettings;
+
+    const mergedSettings: CbtProctorSettings = {
+      ...(schedule.proctorSettings || {}),
+      ...(params.proctorSettings || {}),
+    };
+
+    if (params.proctorPasscode !== undefined) {
+      mergedSettings.proctorPasscode = params.proctorPasscode.trim().toUpperCase() || undefined;
+    }
+
+    if (params.modePelaksanaan === 'PENUGASAN') {
+      mergedSettings.isAssignmentMode = true;
+      mergedSettings.deadlineOnly = true;
+      mergedSettings.requireFullscreen = false;
+      mergedSettings.requireCamera = false;
+      mergedSettings.preventAppSwitch = false;
+      mergedSettings.disableRightClick = false;
+      mergedSettings.preventScreenCapture = false;
+      mergedSettings.blockMobile = false;
+      mergedSettings.maxCheatViolations = 0;
+      mergedSettings.allowedBrowsers = ['ALL'];
+    }
+
+    updateSched.proctorSettings = mergedSettings;
 
     if (Object.keys(updateSched).length > 0) {
       await cbtDb.update(cbtSchedules).set(updateSched).where(eq(cbtSchedules.id, scheduleId));
+    }
+
+    if (params.proctorUserIds !== undefined) {
+      await CbtProctorService.syncScheduleProctors(scheduleId, params.proctorUserIds, user);
     }
 
     // Update konfigurasi paket exam jika ada
@@ -1788,7 +2673,7 @@ export class CbtProctorService {
    * Menghapus sesi ujian CBT beserta peserta & catatan pengerjaan
    */
   static async deleteSchedule(scheduleId: number, user?: UserPayload) {
-    await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+    await CbtProctorService.verifyScheduleAccess(scheduleId, user, { requireOwnerOrAdmin: true });
 
     const [schedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, scheduleId)).limit(1);
     if (!schedule) {
@@ -1859,6 +2744,7 @@ export class CbtProctorService {
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
         resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
+        proctorSettings: cbtSchedules.proctorSettings,
       })
       .from(cbtSchedules)
       .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
@@ -1899,6 +2785,22 @@ export class CbtProctorService {
 
     const now = new Date();
 
+    const examIds = Array.from(new Set(relevantSchedules.map((s) => s.examId)));
+    const examQuestionsMap = new Map<number, number>();
+    if (examIds.length > 0) {
+      const eqRows = await cbtDb
+        .select({
+          examId: cbtExamQuestions.examId,
+          totalBobot: sql<number>`coalesce(sum(${cbtExamQuestions.bobot}::numeric), 0)::float`,
+        })
+        .from(cbtExamQuestions)
+        .where(inArray(cbtExamQuestions.examId, examIds))
+        .groupBy(cbtExamQuestions.examId);
+      for (const eqRow of eqRows) {
+        examQuestionsMap.set(eqRow.examId, eqRow.totalBobot > 0 ? eqRow.totalBobot : 100);
+      }
+    }
+
     for (const s of relevantSchedules) {
       const pData = participantBySchedule.get(s.scheduleId);
       const attempt = pData?.attempt;
@@ -1918,14 +2820,24 @@ export class CbtProctorService {
         isScoreVisible = s.statusSesi === 'SELESAI' || s.statusSesi === 'DITUTUP' || now > new Date(s.waktuSelesai);
       }
 
+      const isAssignment = Boolean(s.proctorSettings?.isAssignmentMode || s.proctorSettings?.deadlineOnly);
+      const maxScore = examQuestionsMap.get(s.examId) || 100;
+      const rawFinal = attempt?.finalScore ? Number.parseFloat(attempt.finalScore) : null;
+      const scaledScore =
+        isScoreVisible && rawFinal !== null && maxScore > 0
+          ? Number(Math.min(100, (rawFinal / maxScore) * 100).toFixed(2))
+          : null;
+
       const item = {
         scheduleId: s.scheduleId,
         namaSesi: s.namaSesi,
         ruangan: s.ruangan,
         waktuMulai: s.waktuMulai,
         waktuSelesai: s.waktuSelesai,
-        // Token ruang ujian sengaja TIDAK dikirimkan ke mahasiswa untuk mencegah login tanpa pengawasan.
-        // Mahasiswa wajib memintanya langsung pada pengawas di tempat ujian.
+        // Token ruang ujian hanya dikirimkan jika mode penugasan tanpa pengawasan
+        tokenRuang: isAssignment ? s.tokenRuang : undefined,
+        isAssignmentMode: isAssignment,
+        deadlineOnly: Boolean(s.proctorSettings?.deadlineOnly),
         statusSesi: s.statusSesi,
         examJudul: s.examJudul,
         examKode: s.examKode,
@@ -1938,6 +2850,9 @@ export class CbtProctorService {
         objectiveScore: isScoreVisible ? attempt?.objectiveScore || null : null,
         essayScore: isScoreVisible ? attempt?.essayScore || null : null,
         finalScore: isScoreVisible ? attempt?.finalScore || null : null,
+        rawScore: isScoreVisible ? attempt?.finalScore || null : null,
+        maxScore: isScoreVisible ? maxScore : null,
+        scaledScore,
         isPassed: isScoreVisible ? attempt?.isPassed : null,
         isScoreVisible,
       };

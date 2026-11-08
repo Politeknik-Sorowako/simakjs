@@ -9,6 +9,41 @@ Nilai versi dibaca otomatis dari `package.json`.
 ## [Unreleased]
 
 ### Added
+- **Penyempurnaan Editor Rubrik Esai, Filter & Paginasi, PIN Non-SIMAK, Cetak Kartu Ujian, Zoom KaTeX & Tema Gelap CBT**:
+  - **Rich Markdown & Formula KaTeX pada Pedoman Penskoran Esai**:
+    - Integrasi `RichMarkdownEditor` pada formulir penambahan dan pengeditan butir soal esai di manajemen CBT (`CbtManagement.tsx`), memungkinkan dosen menyusun rubrik penilaian lengkap dengan pemformatan teks, daftar, dan notasi rumus matematika LaTeX/KaTeX (`$f(x) = ...$`).
+    - Penayangan rubrik pedoman penskoran secara terformat menggunakan `MarkdownViewer` berdampingan dengan lembar jawaban peserta di panel koreksi ujian (`CbtGradingView.tsx`).
+  - **Filter Pencarian & Paginasi Daftar Sesi CBT & Paket Soal**:
+    - Menambahkan input pencarian real-time dan kontrol paginasi pada tab *Jadwal & Sesi Ujian* maupun tab *Paket & Bank Soal* di `CbtManagement.tsx` untuk kemudahan navigasi saat daftar sesi dan naskah bertambah banyak.
+  - **Generator PIN Otomatis Peserta Non-SIMAK & Ekspor Kredensial CSV**:
+    - Fitur pembangkitan PIN acak 6-karakter otomatis (`POST /cbt/schedules/:scheduleId/participants/generate-pins`) dengan filter karakter mudah dibaca (menghindari karakter ambigu seperti `0, O, 1, I, L`) khusus untuk peserta seleksi PMB atau ujian eksternal tanpa akun SIMAK.
+    - Opsi unduh daftar kredensial peserta (NIM/Nomor Ujian, Nama, Sesi, PIN Akses) ke dalam berkas CSV terstruktur (`GET /cbt/schedules/:scheduleId/participants/export-pins`).
+  - **Halaman Khusus Cetak Kartu Peserta Ujian A4 (`/cbt/cards/:scheduleId`)**:
+    - Halaman cetak terisolasi (`CbtParticipantCardsCetak.tsx`) dengan tata letak kisi 2 kolom standar A4 (`@media print`), menampilkan kartu peserta resmi (Nomor Ujian, Nama, Informasi Jadwal/Ruangan, PIN Akses Masuk Portal, dan catatan token ruang) bersih dari elemen navigasi web manajemen.
+  - **Kontrol Pembesaran Rumus Matematika (KaTeX Math Zoom) Dinamis**:
+    - Penambahan kontrol zoom ukuran rumus KaTeX (100% hingga 200%) dengan tombol cepat `A-`, persentase, `A+`, serta tombol siklus `🔍 Ukuran Rumus` pada portal ujian peserta (`CbtPortalExam.tsx`) dan lembar koreksi dosen (`CbtGradingView.tsx`).
+    - Injeksi gaya terpusat via utilitas `cbtMathScale.ts` yang memperbarui tag `<style id="cbt-katex-dynamic-scale">` di `document.head` secara reaktif dan otomatis terinisialisasi saat perenderan `MarkdownViewer`.
+  - **Penyesuaian Tema Tampilan (Mode Terang / Gelap) Peserta CBT**:
+    - Tombol pemilihan tema (*Light / Dark mode toggle*) yang intuitif pada halaman login portal CBT (`CbtPortalLogin.tsx`), layar konfirmasi petunjuk ujian, dan bilah atas (*header*) pengerjaan ujian.
+- **Penyempurnaan Pengelolaan Sesi CBT, Koreksi Jawaban, & Bonus Scoring**:
+  - **Dropdown Action Button Sesi Ujian**: Mengelompokkan deretan tombol aksi horizontal menjadi menu dropdown ringkas `⚙️ Opsi Sesi ▾` (Kelola Pengawas, Sesi Susulan, Edit Sesi, Unduh Rekap CSV Ringkas, Unduh Matriks Butir Soal CSV, Hapus Sesi) berdampingan dengan tombol aksi cepat `📡 Pengawas`, `📝 Nilai & KHS`, dan status toggle sesi (`🚀 Buka Sesi` / `🏁 Selesai Sesi`).
+  - **Rincian Komposisi & Proteksi Paket Soal**:
+    - Ringkasan kartu paket soal mencantumkan rincian jumlah butir soal Pilihan Ganda (PG), Esai, Isian Singkat, dan total skor/bobot poin.
+    - Menampilkan status badge `🔒 Terpakai di Sesi` jika paket soal sudah digunakan pada sesi ujian.
+    - Memblokir penambahan atau impor butir soal baru pada paket soal yang sedang/sudah diujikan untuk menjaga integritas pengerjaan peserta.
+    - Fitur **Duplikasi Paket Soal (`POST /cbt/exams/:examId/duplicate`)**: Menggandakan naskah ujian beserta butir-butir soalnya menjadi paket baru yang belum terikat sesi.
+  - **Mekanisme Koreksi Kunci & Status Penskoran Bonus Soal**:
+    - Dukungan status penskoran per butir soal: `NORMAL` (penilaian standar), `ALL_CORRECT` (bonus penuh untuk seluruh peserta), dan `VOID` (diabaikan/dibatalkan, di mana bobot soal otomatis dikeluarkan dari pembagi nilai maksimal ujian `maxScore`).
+    - Fitur hitung ulang nilai (*re-grading*) otomatis dan aman pasca-koreksi kunci jawaban tanpa menimpa nilai yang telah dikoreksi manual oleh dosen.
+  - **Skoring Kemiripan Teks Otomatis untuk Soal Isian Singkat (`SHORT_ANSWER`)**:
+    - Skoring cerdas berbasis *Levenshtein distance similarity* yang mengabaikan spasi (*strip whitespaces*) dan perbedaan huruf besar/kecil (*case-insensitive*).
+    - Dukungan multi alternatif kunci jawaban resmi yang dapat dipisahkan tanda koma atau baris baru.
+  - **Panel Koreksi Manual Terkelompok per Peserta & Filtering**:
+    - Menyajikan lembar jawaban esai dan isian singkat terkelompok per mahasiswa dalam satu kartu terpadu.
+    - Filter pencarian nama/NIM peserta, filter status koreksi (Semua / Belum Dinilai / Sudah Dinilai), dan filter tipe soal (Semua / Esai / Isian Singkat).
+    - Kartu butir isian singkat menampilkan persentase kemiripan teks otomatis, kunci terdekat, alternatif kunci resmi, dan formulir revisi nilai/umpan balik dosen.
+  - **Paginasi Rekapitulasi Nilai Peserta**:
+    - Kontrol halaman dinamis (10, 25, 50, 100 baris per halaman) dengan ringkasan rentang data peserta dan navigasi halaman lengkap pada tab Rekap Nilai Peserta.
 - **Modul Ujian Online CBT (Computer-Based Test) & Proctoring Terpadu**:
   - **Arsitektur & Skema Database Terpisah**:
     - Skema database terisolasi (`apps/backend/src/models/cbt-schema.ts`) dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
@@ -39,6 +74,23 @@ Nilai versi dibaca otomatis dari `package.json`.
     - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
     - Admin dan Super Admin memiliki kontrol global untuk mengelola dan memantau seluruh paket soal dan jadwal ujian dari semua pengampu.
     - Validasi hak akses ketat pada pembuatan sesi, pengeditan butir soal, impor naskah soal, dan aksi pengawas ruang.
+  - **Akses Pengawas Ruang (Proctor), Passcode Darurat, Sesi Susulan & Re-Grading CBT**:
+    - **Akses Pengawas Terpisah & Passcode Darurat**: Pemilik sesi dan Admin dapat menugaskan dosen/instruktur/PLP lain sebagai Pengawas Ruang (`cbt_schedule_proctors`) dengan hak memantau ruangan tanpa wewenang mengubah naskah/jadwal/nilai. Disediakan juga fitur *Passcode Darurat* (`proctorPasscode`) untuk pengambilalihan ruang pengawas secara mendadak tanpa penugasan awal.
+    - **CBT Mode Penugasan Tanpa Pengawasan (`PENUGASAN`)**: Sesi tugas mandiri berbasis batas waktu pengumpulan saja (*deadline-only*) yang bebas dari *lockout*, tanpa wajib token ruangan, dan tidak memicu penalti anti-curang ketat.
+    - **Sesi Ujian Susulan / Remedial Otomatis**: Generator sesi susulan instan dari sesi induk dengan filter kriteria peserta: belum mengerjakan (*unattempted only*), belum mencapai passing grade (*failed/remedial only*), atau seluruh peserta.
+    - **Solusi Perubahan Kunci/Konten Soal & Auto Re-Grading**: Pemeliharaan ID opsi jawaban secara in-place saat update butir soal (mencegah *orphaned answers*) serta layanan hitung ulang otomatis (*re-grading*) untuk seluruh attempt yang telah diserahkan jika kunci jawaban diperbarui.
+    - **Unduh Hasil Ujian & Matriks Butir Soal Lengkap**: Pilihan ekspor CSV berstandar UTF-8 BOM untuk Rekapitulasi Nilai Ringkas (*Summary*) maupun Matriks Rincian Jawaban Per Butir Soal Lengkap (*Detailed Response Matrix*).
+    - **Perbaikan Kamera Pemantauan Mahasiswa & Proteksi PrintScreen/Snipping Tool**:
+      - Pengambilan snapshot webcam peserta diperbarui menggunakan `ImageCapture API` langsung dari `MediaStreamTrack` perangkat keras (*fallback* ke elemen `<video>`), menyelesaikan kendala layar hitam/avatar pada galeri pemantauan pengawas.
+      - Proteksi menyeluruh terhadap tombol *PrintScreen* dan *Snipping Tool* (Win+Shift+S): integrasi *capture-phase keyboard listeners*, pembersihan ganda clipboard (`writeText` + `execCommand('copy')`), *instant full-page blur shield* saat jendela kehilangan fokus (`blur` / `visibilitychange`), serta lapisan *security watermark* dinamis berulang (NIM + Nama Mahasiswa + CBT SIMAK) di seluruh layar ujian.
+    - **Penskalaan Nilai Ujian (Skala 0–100) & Fleksibilitas Konversi Skala SIMAK (0–10 vs 0–100)**:
+      - **Pemisahan Total Skor Mentah vs Nilai Skala (0–100)**: Nilai akumulasi jawaban ujian (`finalScore` = objektif + esai) dipisahkan dari perbandingan ambang batas kelulusan (*passing grade*). Total skor mentah ditampilkan berdampingan dengan bobot maksimal ujian (`rawScore / maxScore`), dan nilai skala 0–100 (`scaledScore = (raw / max) * 100`) digunakan sebagai dasar penentuan status kelulusan (`isPassed = scaledScore >= passingGrade`) serta ringkasan statistik (rata-rata, tertinggi, terendah).
+      - **Dukungan Skala Konversi SIMAK (0–10 vs 0–100)**: Sinkronisasi nilai CBT ke KHS Core SIMAK secara cerdas mendeteksi skala sistem aktif (`konversi_nilai` via `resolveNilaiEnvelope`). Disediakan opsi pemilihan skala target (`AUTO`, `0-10`, `0-100`) pada modal sinkronisasi nilai di frontend dan kalkulasi otomatis nilai akhir mata kuliah mahasiswa via `YudisiumService.recalcFinalGrades`.
+      - **Pembaruan Antarmuka Pengawas, Portal Ujian, dan Riwayat Mahasiswa**:
+        - Halaman Rekapitulasi Nilai (`CbtGradingView`): Kolom *Total Skor* (`raw / max`) dan *Nilai Skala (0–100)* terpisah rapi dengan badge visual Apple HIG.
+        - Portal Selesai Ujian Mahasiswa (`CbtPortalExam`): Penayangan Nilai Akhir Sementara yang transparan dalam skala 0–100 disertai rincian total skor perolehan per bobot maksimal soal.
+        - Dashboard Mahasiswa (`CbtStudentDashboard`): Riwayat pengerjaan menampilkan nilai skala 0–100 yang konsisten dengan passing grade.
+        - Ekspor CSV Rekapitulasi: Penambahan kolom *Total Skor*, *Bobot Maksimal*, dan *Nilai Skala (0–100)*.
 - **Keterangan Pelanggaran Panjang & Rich Markdown Editor**:
   - Perluasan batas karakter `keterangan` pelanggaran hingga 50.000 karakter pada `pelanggaran.schema.ts`.
   - Integrasi komponen `RichMarkdownEditor` pada formulir pencatatan/pengeditan pelanggaran (`/pelanggaran`) dengan dukungan pemformatan Markdown dan unggah lampiran bukti hingga 25 MB.
