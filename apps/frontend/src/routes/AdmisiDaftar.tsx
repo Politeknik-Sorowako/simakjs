@@ -1,10 +1,13 @@
 import { A, useNavigate } from '@solidjs/router';
-import { createSignal } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import logoImg from '../assets/logo.png';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { TurnstileWidget } from '../components/ui/TurnstileWidget';
 import { useToast } from '../contexts/ToastContext';
 import { admisiController } from '../controllers/admisiController';
+
+const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || '';
 
 export default function AdmisiDaftar() {
   const navigate = useNavigate();
@@ -13,18 +16,35 @@ export default function AdmisiDaftar() {
   const [email, setEmail] = createSignal('');
   const [password, setPassword] = createSignal('');
   const [nama, setNama] = createSignal('');
+  const [honeypot, setHoneypot] = createSignal('');
+  const [turnstileToken, setTurnstileToken] = createSignal('');
+  const [turnstileReset, setTurnstileReset] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [success, setSuccess] = createSignal(false);
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
+
+    if (TURNSTILE_SITE_KEY && !turnstileToken()) {
+      toast.showToast('Silakan selesaikan verifikasi captcha keamanan terlebih dahulu.', 'info');
+      return;
+    }
+
     setLoading(true);
     try {
-      await admisiController.register(email(), password(), nama());
+      await admisiController.register(
+        email(),
+        password(),
+        nama(),
+        turnstileToken() || undefined,
+        honeypot() || undefined,
+      );
       setSuccess(true);
       toast.showToast('Akun berhasil dibuat! Silakan cek email untuk verifikasi.', 'success');
     } catch (err: unknown) {
       toast.showToast((err as Error).message || 'Gagal mendaftar', 'error');
+      setTurnstileToken('');
+      setTurnstileReset((c) => c + 1);
     } finally {
       setLoading(false);
     }
@@ -82,7 +102,40 @@ export default function AdmisiDaftar() {
             disabled={loading()}
           />
 
-          <Button type="submit" disabled={loading()} class="w-full mt-2">
+          {/* Honeypot field — hidden from real human users, caught by bots */}
+          <div class="hidden" aria-hidden="true" style={{ display: 'none' }}>
+            <input
+              type="text"
+              name="hp_website"
+              tabindex="-1"
+              autocomplete="off"
+              value={honeypot()}
+              onInput={(e) => setHoneypot(e.currentTarget.value)}
+            />
+          </div>
+
+          {/* Cloudflare Turnstile CAPTCHA */}
+          <Show when={TURNSTILE_SITE_KEY}>
+            <div class="flex justify-center my-1">
+              <TurnstileWidget
+                siteKey={TURNSTILE_SITE_KEY}
+                theme="auto"
+                onVerify={(token) => setTurnstileToken(token)}
+                onExpire={() => setTurnstileToken('')}
+                onError={() => setTurnstileToken('')}
+                resetCounter={turnstileReset()}
+              />
+            </div>
+            <Show when={!turnstileToken()}>
+              <p class="text-xs text-center text-secondary-400">Verifikasi keamanan diperlukan sebelum mendaftar.</p>
+            </Show>
+          </Show>
+
+          <Button
+            type="submit"
+            disabled={loading() || Boolean(TURNSTILE_SITE_KEY && !turnstileToken())}
+            class="w-full mt-2"
+          >
             {loading() ? 'Memproses...' : 'Daftar Sekarang'}
           </Button>
         </form>

@@ -5,6 +5,8 @@ interface AdmisiSession {
   id: number;
   nama: string;
   kode: string;
+  periodeId?: string | null;
+  periodeNama?: string | null;
   tahun: string;
   tanggalMulai: string;
   tanggalTutup: string;
@@ -44,6 +46,7 @@ interface AdmisiApplication {
   tanggalLahir?: string;
   jenisKelamin?: string;
   asalSekolah?: string;
+  npsn?: string;
   telepon?: string;
   namaIbuKandung?: string;
   jurusanSekolah?: string;
@@ -55,10 +58,38 @@ interface AdmisiApplication {
   createdAt?: string;
 }
 
+export interface AdmisiStageTimelineItem {
+  stageId: number;
+  kode: string;
+  namaTahap: string;
+  urutan: number;
+  isBypass: boolean;
+  status: string;
+  score: number | null;
+  catatan: string | null;
+  tanggalMulai?: string | null;
+  tanggalSelesai?: string | null;
+  tanggalPengumuman?: string | null;
+  isPublished: boolean;
+  isDirekturApproved: boolean;
+  isAnnounceTime: boolean;
+}
+
+export interface AdmisiProdiChoice {
+  id: number;
+  prodiId: number;
+  urutanPilihan: number;
+  namaProdi: string;
+  kodeProdi?: string;
+  jenjang?: string;
+}
+
 interface AdmisiApplicationDetail extends AdmisiApplication {
   session: {
     nama: string;
     kode: string;
+    periodeId?: string | null;
+    periodeNama?: string | null;
     tanggalMulai: string;
     tanggalTutup: string;
     tanggalVerif?: string;
@@ -67,6 +98,11 @@ interface AdmisiApplicationDetail extends AdmisiApplication {
   } | null;
   prodiPilihan1Data: { nama: string; jenjang?: string } | null;
   prodiPilihan2Data: { nama: string; jenjang?: string } | null;
+  prodiChoices?: AdmisiProdiChoice[];
+  uktKategori?: string;
+  uktNominal?: number | string;
+  catatanUkt?: string;
+  catatanAdmin?: string;
   isFree: boolean;
   documents: AdmisiDocument[];
   finalScore?: number;
@@ -139,11 +175,29 @@ interface AdmisiAnnouncement {
 
 export const admisiController = {
   // Calon Mahasiswa - Auth
-  register(email: string, password: string, nama: string) {
+  register(email: string, password: string, nama: string, turnstileToken?: string, hpField?: string) {
     return fetchApi<User>('/admisi/register', {
       method: 'POST',
       requireAuth: false,
-      body: JSON.stringify({ email, password, nama }),
+      body: JSON.stringify({
+        email,
+        password,
+        nama,
+        ...(turnstileToken ? { turnstileToken } : {}),
+        ...(hpField ? { hpField } : {}),
+      }),
+    });
+  },
+
+  // Profil Biodata Terpusat (Reusable across sessions)
+  getProfile() {
+    return fetchApi<{ data: Record<string, unknown> }>('/admisi/profile');
+  },
+
+  updateProfile(data: Record<string, unknown>) {
+    return fetchApi<{ message: string; data: Record<string, unknown> }>('/admisi/profile', {
+      method: 'PUT',
+      body: JSON.stringify(data),
     });
   },
 
@@ -157,7 +211,7 @@ export const admisiController = {
   },
 
   // Aplikasi
-  createApplication(data: { sessionId: number; prodiPilihan1: number; prodiPilihan2?: number }) {
+  createApplication(data: { sessionId: number; prodiPilihan1?: number; prodiPilihan2?: number; prodiIds?: number[] }) {
     return fetchApi<{ message: string; applicationId: number; noPendaftar: string }>('/admisi/apply', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -245,5 +299,74 @@ export const admisiController = {
 
   getPaymentStatus(applicationId: number) {
     return fetchApi<{ data: AdmisiPayment[] }>(`/admisi/applications/${applicationId}/payment/status`);
+  },
+
+  getTimeline(applicationId: number) {
+    return fetchApi<{ data: AdmisiStageTimelineItem[] }>(`/admisi/applications/${applicationId}/stages`);
+  },
+
+  submitTransferRequest(
+    applicationId: number,
+    data: {
+      tipe: 'PINDAH_PRODI' | 'PINDAH_JALUR' | 'PINDAH_KEDUANYA';
+      targetSessionId?: number;
+      targetProdiIds?: number[];
+      alasan: string;
+    },
+  ) {
+    return fetchApi<{ message: string; requestId: number }>(`/admisi/applications/${applicationId}/transfer-request`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  // ─── WILAYAH & KODE POS SUGGESTION ──────────────────────────────
+  getWilayahProvinces() {
+    return fetchApi<{ data: { id: string; name: string }[] }>('/admisi/wilayah/provinsi');
+  },
+
+  getWilayahRegencies(query?: string, provinceId?: string) {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    if (provinceId) params.set('provinceId', provinceId);
+    return fetchApi<{ data: { id: string; name: string; provinceId: string; provinceName: string }[] }>(
+      `/admisi/wilayah/kabupaten?${params.toString()}`,
+    );
+  },
+
+  getWilayahDistricts(kabupaten: string) {
+    const params = new URLSearchParams({ kabupaten });
+    return fetchApi<{ data: { id: string; name: string }[] }>(`/admisi/wilayah/kecamatan?${params.toString()}`);
+  },
+
+  getWilayahVillages(kabupaten: string, kecamatan: string) {
+    const params = new URLSearchParams({ kabupaten, kecamatan });
+    return fetchApi<{ data: { id: string; name: string; postalCode?: string }[] }>(
+      `/admisi/wilayah/kelurahan?${params.toString()}`,
+    );
+  },
+
+  searchWilayahQuick(query: string) {
+    const params = new URLSearchParams({ q: query });
+    return fetchApi<{
+      data: { kelurahan: string; kecamatan: string; kabupaten: string; provinsi: string; kodePos?: string }[];
+    }>(`/admisi/wilayah/search?${params.toString()}`);
+  },
+
+  // ─── SEKOLAH & NPSN SUGGESTION (KEMENDIKBUD) ──────────────────────
+  searchSekolah(query: string) {
+    const params = new URLSearchParams({ q: query });
+    return fetchApi<{
+      data: {
+        npsn: string;
+        nama: string;
+        bentuk: string;
+        status: 'Negeri' | 'Swasta';
+        alamat?: string;
+        kecamatan?: string;
+        kabupatenKota: string;
+        provinsi: string;
+      }[];
+    }>(`/admisi/sekolah/search?${params.toString()}`);
   },
 };

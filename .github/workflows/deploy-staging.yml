@@ -6,6 +6,10 @@ on:
       - development
   workflow_dispatch:
 
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
 jobs:
   deploy-staging:
     name: Deploy to Staging

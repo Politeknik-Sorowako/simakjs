@@ -2,7 +2,6 @@
  * Utility untuk mendeteksi apakah aplikasi dibuka melalui domain khusus
  * misal: cbt.politekniksorowako.ac.id atau subdomain cbt.*
  */
-
 export function isCbtDomain(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
@@ -11,6 +10,10 @@ export function isCbtDomain(): boolean {
   );
 }
 
+/**
+ * Utility untuk mendeteksi apakah aplikasi dibuka melalui domain khusus PMB
+ * misal: pmb.politekniksorowako.ac.id atau subdomain pmb.*
+ */
 export function isPmbDomain(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();

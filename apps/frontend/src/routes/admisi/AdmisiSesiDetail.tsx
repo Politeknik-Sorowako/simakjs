@@ -4,6 +4,7 @@ import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { useToast } from '../../contexts/ToastContext';
 import { admisiAdminController } from '../../controllers/admisiAdminController';
+import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 
 export default function AdmisiSesiDetail() {
   const params = useParams();
@@ -14,17 +15,74 @@ export default function AdmisiSesiDetail() {
     () => Number(params.id),
     (id) => admisiAdminController.getSessionDetail(id).then((r) => r.data),
   );
+  const [periodes] = createResource(() =>
+    periodeAkademikController.getAll('', 1, 100, 'id', 'desc').then((r) => r.data || []),
+  );
 
   const [showAddProdi, setShowAddProdi] = createSignal(false);
   const [prodiId, setProdiId] = createSignal('');
+  const [kuotaProdi, setKuotaProdi] = createSignal('');
   const [biayaDaftar, setBiayaDaftar] = createSignal('');
   const [allProdis, setAllProdis] = createSignal<{ id: number; nama: string; jenjang: string }[]>([]);
   const [editBiaya, setEditBiaya] = createSignal<string>(''); // 'prodiId:value' or ''
+  const [editKuota, setEditKuota] = createSignal<string>(''); // 'prodiId:value' or ''
 
   // Syarat Dokumen state
   const [showAddReq, setShowAddReq] = createSignal(false);
   const [reqForm, setReqForm] = createSignal<Record<string, string>>({});
   const [savingReq, setSavingReq] = createSignal(false);
+
+  // Edit Session Info state
+  const [showEditSession, setShowEditSession] = createSignal(false);
+  const [sessionEditForm, setSessionEditForm] = createSignal<Record<string, string>>({});
+  const [savingSessionEdit, setSavingSessionEdit] = createSignal(false);
+
+  const startEditSession = () => {
+    const s = session();
+    if (!s) return;
+    setSessionEditForm({
+      kode: s.kode || '',
+      nama: s.nama || '',
+      periodeId: s.periodeId || '',
+      deskripsi: s.deskripsi || '',
+      tanggalMulai: s.tanggalMulai || '',
+      tanggalTutup: s.tanggalTutup || '',
+      tanggalVerif: s.tanggalVerif || '',
+      tanggalUjian: s.tanggalUjian || '',
+      tanggalPengumuman: s.tanggalPengumuman || '',
+      kuota: s.kuota ? String(s.kuota) : '',
+    });
+    setShowEditSession(true);
+  };
+
+  const handleSaveSessionEdit = async (e: Event) => {
+    e.preventDefault();
+    setSavingSessionEdit(true);
+    try {
+      const f = sessionEditForm();
+      await admisiAdminController.updateSession(Number(params.id), {
+        kode: f.kode,
+        nama: f.nama,
+        periodeId: f.periodeId || null,
+        deskripsi: f.deskripsi || undefined,
+        tanggalMulai: f.tanggalMulai,
+        tanggalTutup: f.tanggalTutup,
+        tanggalAkhir: f.tanggalTutup,
+        tanggalVerif: f.tanggalVerif || undefined,
+        tanggalUjian: f.tanggalUjian || undefined,
+        tanggalPengumuman: f.tanggalPengumuman || undefined,
+        kuota: f.kuota ? Number(f.kuota) : undefined,
+      });
+      toast.showToast('Informasi sesi berhasil diperbarui!', 'success');
+      setShowEditSession(false);
+      refetch();
+    } catch (err: unknown) {
+      toast.showToast((err as Error).message || 'Gagal menyimpan', 'error');
+    } finally {
+      setSavingSessionEdit(false);
+    }
+  };
+
   // Exam types
   const [showAddExam, setShowAddExam] = createSignal(false);
   const [examForm, setExamForm] = createSignal<Record<string, string>>({});
@@ -44,11 +102,13 @@ export default function AdmisiSesiDetail() {
     try {
       await admisiAdminController.addProdiToSession(Number(params.id), {
         prodiId: Number(prodiId()),
+        kuota: kuotaProdi() ? Number(kuotaProdi()) : undefined,
         biayaDaftar: biayaDaftar() ? Number(biayaDaftar()) : undefined,
       });
       toast.showToast('Prodi ditambahkan', 'success');
       setShowAddProdi(false);
       setProdiId('');
+      setKuotaProdi('');
       setBiayaDaftar('');
       refetch();
     } catch (err: unknown) {
@@ -208,14 +268,146 @@ export default function AdmisiSesiDetail() {
 
           <div class="grid md:grid-cols-2 gap-4 mb-6">
             <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-xl p-4">
-              <h2 class="font-semibold text-sm mb-2">Informasi Sesi</h2>
+              <div class="flex items-center justify-between mb-2">
+                <h2 class="font-semibold text-sm">Informasi Sesi</h2>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => (showEditSession() ? setShowEditSession(false) : startEditSession())}
+                >
+                  {showEditSession() ? 'Tutup Edit' : 'Edit Sesi'}
+                </Button>
+              </div>
+
+              <Show when={showEditSession()}>
+                <form
+                  onSubmit={handleSaveSessionEdit}
+                  class="space-y-3 pt-2 pb-1 border-t border-secondary-100 dark:border-secondary-700/60 mb-2"
+                >
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Periode Semester</label>
+                    <select
+                      value={sessionEditForm().periodeId || ''}
+                      onChange={(e) => setSessionEditForm((p) => ({ ...p, periodeId: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    >
+                      <option value="">-- Tanpa Periode --</option>
+                      <For each={periodes() || []}>
+                        {(p) => (
+                          <option value={p.id}>
+                            {p.nama} ({p.id}){p.aktif ? ' - Aktif' : ''}
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Kode Sesi</label>
+                    <input
+                      required
+                      value={sessionEditForm().kode || ''}
+                      onInput={(e) => setSessionEditForm((p) => ({ ...p, kode: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    />
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Nama Sesi</label>
+                    <input
+                      required
+                      value={sessionEditForm().nama || ''}
+                      onInput={(e) => setSessionEditForm((p) => ({ ...p, nama: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    />
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="text-xs font-semibold block mb-1">Tgl Mulai</label>
+                      <input
+                        required
+                        type="date"
+                        value={sessionEditForm().tanggalMulai || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalMulai: e.currentTarget.value }))}
+                        class="w-full px-2 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                    <div>
+                      <label class="text-xs font-semibold block mb-1">Tgl Tutup</label>
+                      <input
+                        required
+                        type="date"
+                        value={sessionEditForm().tanggalTutup || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalTutup: e.currentTarget.value }))}
+                        class="w-full px-2 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold block mb-1">Batas Pendaftar / Kuota (Opsional)</label>
+                    <input
+                      type="number"
+                      placeholder="Kosongkan jika tak terbatas"
+                      value={sessionEditForm().kuota || ''}
+                      onInput={(e) => setSessionEditForm((p) => ({ ...p, kuota: e.currentTarget.value }))}
+                      class="w-full px-2.5 py-1.5 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                    />
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="text-[11px] font-semibold block mb-1">Tgl Verif</label>
+                      <input
+                        type="date"
+                        value={sessionEditForm().tanggalVerif || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalVerif: e.currentTarget.value }))}
+                        class="w-full px-1.5 py-1 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                    <div>
+                      <label class="text-[11px] font-semibold block mb-1">Tgl Ujian</label>
+                      <input
+                        type="date"
+                        value={sessionEditForm().tanggalUjian || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalUjian: e.currentTarget.value }))}
+                        class="w-full px-1.5 py-1 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                    <div>
+                      <label class="text-[11px] font-semibold block mb-1">Tgl Pengumuman</label>
+                      <input
+                        type="date"
+                        value={sessionEditForm().tanggalPengumuman || ''}
+                        onInput={(e) => setSessionEditForm((p) => ({ ...p, tanggalPengumuman: e.currentTarget.value }))}
+                        class="w-full px-1.5 py-1 border border-secondary-300 dark:border-secondary-600 rounded-lg text-xs bg-white dark:bg-secondary-800"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex justify-end gap-2 pt-2">
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setShowEditSession(false)}>
+                      Batal
+                    </Button>
+                    <Button type="submit" size="sm" disabled={savingSessionEdit()}>
+                      {savingSessionEdit() ? 'Menyimpan...' : 'Simpan'}
+                    </Button>
+                  </div>
+                </form>
+              </Show>
+
               <div class="text-xs space-y-1 text-secondary-600 dark:text-secondary-300">
+                <Show when={session()?.periodeNama || session()?.periodeId}>
+                  <p>
+                    Semester:{' '}
+                    <span class="font-semibold text-blue-600 dark:text-blue-400">
+                      {session()?.periodeNama || session()?.periodeId}
+                    </span>
+                  </p>
+                </Show>
                 <p>Mulai: {session()?.tanggalMulai}</p>
                 <p>Tutup: {session()?.tanggalTutup}</p>
                 <p>Verif: {session()?.tanggalVerif || '-'}</p>
                 <p>Ujian: {session()?.tanggalUjian || '-'}</p>
                 <p>Pengumuman: {session()?.tanggalPengumuman || '-'}</p>
-                <p>Kuota: {session()?.kuota || 'Tak terbatas'}</p>
+                <p>
+                  Batas Pendaftar: <strong>{session()?.kuota ? `${session()?.kuota} orang` : 'Tak terbatas'}</strong>
+                </p>
                 <p>
                   Status:{' '}
                   <span class={`font-semibold ${session()?.isActive ? 'text-green-600' : 'text-red-500'}`}>
@@ -251,10 +443,17 @@ export default function AdmisiSesiDetail() {
                   </select>
                   <input
                     type="number"
+                    placeholder="Daya tampung (kuota)"
+                    value={kuotaProdi()}
+                    onInput={(e) => setKuotaProdi(e.currentTarget.value)}
+                    class="w-36 px-2 py-1 border border-secondary-300 rounded text-sm bg-white dark:bg-secondary-800"
+                  />
+                  <input
+                    type="number"
                     placeholder="Biaya daftar (Rp)"
                     value={biayaDaftar()}
                     onInput={(e) => setBiayaDaftar(e.currentTarget.value)}
-                    class="w-40 px-2 py-1 border border-secondary-300 rounded text-sm bg-white dark:bg-secondary-800"
+                    class="w-36 px-2 py-1 border border-secondary-300 rounded text-sm bg-white dark:bg-secondary-800"
                   />
                   <Button size="sm" onClick={handleAddProdi}>
                     Tambah
@@ -274,6 +473,38 @@ export default function AdmisiSesiDetail() {
                         >
                           {sp.isActive ? 'Dibuka' : 'Ditutup'}
                         </span>
+                        {/* Daya Tampung Prodi */}
+                        <Show when={editKuota() !== `${sp.prodiId}`}>
+                          <span
+                            onClick={() => setEditKuota(String(sp.prodiId))}
+                            class="text-xs px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium cursor-pointer hover:underline"
+                            title="Klik untuk ubah daya tampung prodi"
+                          >
+                            Daya Tampung: {sp.kuota ? `${sp.kuota} mhs` : 'Tak terbatas'} ✏️
+                          </span>
+                        </Show>
+                        <Show when={editKuota() === `${sp.prodiId}`}>
+                          <input
+                            type="number"
+                            value={sp.kuota || ''}
+                            ref={(el: HTMLInputElement) => setTimeout(() => el?.focus(), 100)}
+                            onBlur={async (e: FocusEvent) => {
+                              const val = (e.currentTarget as HTMLInputElement).value;
+                              try {
+                                await admisiAdminController.updateSesiProdi(Number(params.id), sp.prodiId, {
+                                  kuota: val ? Number(val) : undefined,
+                                });
+                                setEditKuota('');
+                                refetch();
+                              } catch {
+                                setEditKuota('');
+                              }
+                            }}
+                            class="w-20 px-1 py-0.5 border border-secondary-300 rounded text-xs bg-white"
+                            placeholder="Daya tampung"
+                          />
+                        </Show>
+
                         <Show when={editBiaya() !== `${sp.prodiId}`}>
                           <Show when={sp.biayaDaftar}>
                             <span

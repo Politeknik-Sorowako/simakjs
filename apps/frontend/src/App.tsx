@@ -18,9 +18,11 @@ import GoogleCallback from './routes/GoogleCallback';
 import Login from './routes/Login';
 import ResetPassword from './routes/ResetPassword';
 import SetPassword from './routes/SetPassword';
+import { isCbtDomain, isPmbDomain } from './utils/host';
 
 // Lazy Loaded Protected Routes for Performance Optimization
 const AdminPasalBpa = lazy(() => import('./routes/AdminPasalBpa'));
+const AdmisiBiodata = lazy(() => import('./routes/AdmisiBiodata'));
 const AdmisiDaftar = lazy(() => import('./routes/AdmisiDaftar'));
 const AdmisiDaftarUlang = lazy(() => import('./routes/AdmisiDaftarUlang'));
 const AdmisiDashboard = lazy(() => import('./routes/AdmisiDashboard'));
@@ -39,13 +41,16 @@ const AdmisiImportUjian = lazy(() => import('./routes/admisi/AdmisiImportUjian')
 const AdmisiJadwal = lazy(() => import('./routes/admisi/AdmisiJadwal'));
 const AdmisiLaporan = lazy(() => import('./routes/admisi/AdmisiLaporan'));
 const AdmisiManajemenDashboard = lazy(() => import('./routes/admisi/AdmisiManajemenDashboard'));
+const AdmisiMutasiPendaftar = lazy(() => import('./routes/admisi/AdmisiMutasiPendaftar'));
 const AdmisiPengumuman = lazy(() => import('./routes/admisi/AdmisiPengumuman'));
 const AdmisiPenilaian = lazy(() => import('./routes/admisi/AdmisiPenilaian'));
 const AdmisiSeleksiMassal = lazy(() => import('./routes/admisi/AdmisiSeleksiMassal'));
 const AdmisiSesiDetail = lazy(() => import('./routes/admisi/AdmisiSesiDetail'));
 const AdmisiSesiList = lazy(() => import('./routes/admisi/AdmisiSesiList'));
+const AdmisiTahapanKelola = lazy(() => import('./routes/admisi/AdmisiTahapanKelola'));
 const AdmisiVABanks = lazy(() => import('./routes/admisi/AdmisiVABanks'));
 const AdmisiVerifikasi = lazy(() => import('./routes/admisi/AdmisiVerifikasi'));
+const AdmisiVerifikasiAdministrasi = lazy(() => import('./routes/admisi/AdmisiVerifikasiAdministrasi'));
 const BahanKajian = lazy(() => import('./routes/BahanKajian'));
 const BapPresensi = lazy(() => import('./routes/BapPresensi'));
 const AktivitasMbkm = lazy(() => import('./routes/AktivitasMbkm'));
@@ -124,8 +129,6 @@ const CbtGradingView = lazy(() => import('./routes/cbt/CbtGradingView'));
 const CbtManagement = lazy(() => import('./routes/cbt/CbtManagement'));
 const CbtStudentDashboard = lazy(() => import('./routes/cbt/CbtStudentDashboard'));
 const CbtParticipantCardsCetak = lazy(() => import('./routes/cbt/CbtParticipantCardsCetak'));
-
-import { isCbtDomain } from './utils/host';
 
 import { queryClient } from './utils/queryClient';
 
@@ -292,6 +295,12 @@ function AppContent() {
             element={
               isCbtDomain() ? (
                 <Navigate href="/cbt" />
+              ) : isPmbDomain() ? (
+                auth.isAuthenticated() ? (
+                  <Navigate href="/admisi/dashboard" />
+                ) : (
+                  <Navigate href="/daftar" />
+                )
               ) : (
                 <ProtectedRoute>
                   <Dashboard />
@@ -1039,6 +1048,14 @@ function AppContent() {
             }
           />
           <Route
+            path="/admisi/biodata"
+            element={
+              <ProtectedRoute allowedRoles={['calon_mahasiswa']}>
+                <AdmisiBiodata />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/admisi/sesi"
             element={
               <ProtectedRoute allowedRoles={['calon_mahasiswa']}>
@@ -1123,8 +1140,24 @@ function AppContent() {
           <Route
             path="/admisi/manajemen/verifikasi"
             element={
-              <ProtectedRoute allowedRoles={['admin']}>
-                <AdmisiVerifikasi />
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'kemahasiswaan', 'wadir1']}>
+                <AdmisiVerifikasiAdministrasi />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admisi/manajemen/tahapan"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'kemahasiswaan', 'wadir1', 'direktur']}>
+                <AdmisiTahapanKelola />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admisi/manajemen/mutasi"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'kemahasiswaan', 'wadir1']}>
+                <AdmisiMutasiPendaftar />
               </ProtectedRoute>
             }
           />

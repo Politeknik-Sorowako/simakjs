@@ -2,6 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 import { programStudi, reRegistrationPayments } from '../models/schema';
 import { AdmisiAdminService } from '../services/admisi-admin.service';
+import { AdmisiAdminVerifikasiService } from '../services/admisi-admin-verifikasi.service';
+import { AdmisiStageService } from '../services/admisi-stage.service';
 import { db } from '../utils/db';
 import { AuthContext } from '../utils/types';
 
@@ -719,6 +721,222 @@ export class AdmisiAdminController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+    }
+  }
+
+  // ─── TAHAPAN DINAMIS SELEKSI ───────────────────────────────────
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getStages({ params }: AuthContext<any, any, { id: string }>): Promise<any> {
+    const stages = await AdmisiStageService.getStagesBySession(Number(params.id));
+    return { data: stages };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async createStage({ params, body, set }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const stage = await AdmisiStageService.createCustomStage(Number(params.id), body);
+      set.status = 201;
+      return { message: 'Tahap seleksi berhasil dibuat', stageId: stage.id };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuat tahapan' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async updateStage({ params, body, set }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      await AdmisiStageService.updateStage(Number(params.id), body);
+      return { message: 'Tahap seleksi berhasil diperbarui' };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui tahapan' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async reorderStages({ params, body, set }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const res = await AdmisiStageService.reorderStages(Number(params.id), body.stageIds);
+      return { message: 'Urutan tahapan berhasil diperbarui', count: res.count };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengubah urutan tahapan' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getStageParticipants({ params, query }: AuthContext<any, any, { id: string }>): Promise<any> {
+    const participants = await AdmisiStageService.getStageParticipants(Number(params.id), query);
+    return { data: participants };
+  }
+
+  static async evaluateStageParticipant({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      await AdmisiStageService.evaluateApplicantStage(body.applicationId, Number(params.id), user!.id, body);
+      return { message: 'Nilai/evaluasi peserta berhasil disimpan' };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan evaluasi' };
+    }
+  }
+
+  static async bulkEvaluateStage({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      const res = await AdmisiStageService.bulkEvaluateStage(Number(params.id), user!.id, body.evaluations);
+      return { message: 'Evaluasi massal berhasil disimpan', count: res.count };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan evaluasi massal' };
+    }
+  }
+
+  static async approveStagePleno({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      const updated = await AdmisiStageService.approveStagePleno(
+        Number(params.id),
+        body.approverRole,
+        user!.id,
+        user!.nama || user!.email,
+        body.action,
+        body.notes,
+        body.signatureUuid,
+      );
+      return { message: `Persetujuan tingkat ${body.approverRole} berhasil dicatat`, status: updated.status };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memproses persetujuan' };
+    }
+  }
+
+  // ─── VERIFIKASI ADMINISTRASI & UKT ────────────────────────────
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getVerifikasiList({ query }: AuthContext<any>): Promise<any> {
+    const res = await AdmisiAdminVerifikasiService.getVerifikasiList({
+      sessionId: query?.sessionId ? Number(query.sessionId) : undefined,
+      status: query?.status,
+      uktKategori: query?.uktKategori,
+      search: query?.search,
+      page: query?.page ? Number(query.page) : undefined,
+      limit: query?.limit ? Number(query.limit) : undefined,
+    });
+    return res;
+  }
+
+  static async verifyAdministrasiDanUkt({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      await AdmisiAdminVerifikasiService.verifyAdministrasiDanUkt(Number(params.id), user!.id, body);
+      return { message: 'Verifikasi administrasi & UKT berhasil disimpan' };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan verifikasi' };
+    }
+  }
+
+  static async getApplicationReportGrades({
+    params,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const data = await AdmisiAdminVerifikasiService.getApplicationReportGrades(Number(params.id));
+      return { data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil nilai rapor' };
+    }
+  }
+
+  static async saveApplicationReportGrades({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      const grades = (body?.grades || []) as Array<{
+        namaMapel: string;
+        semester?: number;
+        nilai: number;
+        catatan?: string;
+      }>;
+      const data = await AdmisiAdminVerifikasiService.saveApplicationReportGrades(Number(params.id), user!.id, grades);
+      return { message: 'Nilai rapor berhasil disimpan', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan nilai rapor' };
+    }
+  }
+
+  // ─── MUTASI PRODI & JALUR ─────────────────────────────────────
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getTransferRequests({ query }: AuthContext<any>): Promise<any> {
+    const data = await AdmisiAdminVerifikasiService.getTransferRequests({
+      sessionId: query?.sessionId ? Number(query.sessionId) : undefined,
+      status: query?.status,
+    });
+    return { data };
+  }
+
+  static async processTransferRequest({
+    params,
+    body,
+    getCurrentUser,
+    set,
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }: AuthContext<any, any, { id: string }>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      await AdmisiAdminVerifikasiService.processTransferRequest(Number(params.id), user!.id, body);
+      return { message: `Permohonan transfer ${body.action === 'SETUJU' ? 'disetujui' : 'ditolak'}` };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memproses permohonan transfer' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async directTransfer({ body, getCurrentUser, set }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      await AdmisiAdminVerifikasiService.directTransfer(body.applicationId, user!.id, body);
+      return { message: `Pemindahan ${body.jenisTransfer} berhasil dieksekusi` };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengeksekusi pemindahan' };
     }
   }
 }

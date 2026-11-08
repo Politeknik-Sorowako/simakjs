@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from '@solidjs/router';
 import { createResource, createSignal, For, Show } from 'solid-js';
+import AdmisiStageTimeline from '../components/admisi/AdmisiStageTimeline';
 import TimelineStatus from '../components/admisi/TimelineStatus';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
@@ -42,10 +43,44 @@ export default function AdmisiDetail() {
   const toast = useToast();
 
   const [submitting, setSubmitting] = createSignal(false);
+  const [showTransferModal, setShowTransferModal] = createSignal(false);
+  const [transferType, setTransferType] = createSignal<'PINDAH_PRODI' | 'PINDAH_JALUR' | 'PINDAH_KEDUANYA'>(
+    'PINDAH_PRODI',
+  );
+  const [transferReason, setTransferReason] = createSignal('');
+  const [transferProdiPilihan, setTransferProdiPilihan] = createSignal<number[]>([]);
+  const [submittingTransfer, setSubmittingTransfer] = createSignal(false);
 
   const [app] = createResource(
     () => Number(params.id),
     (id) => admisiController.getApplicationDetail(id).then((r) => r.data),
+  );
+
+  const [timeline, { refetch: refetchTimeline }] = createResource(
+    () => Number(params.id),
+    (id) =>
+      admisiController
+        .getTimeline(id)
+        .then((r) => r.data)
+        .catch(() => []),
+  );
+
+  const [sessions] = createResource(() =>
+    admisiController
+      .getActiveSessions()
+      .then((r) => r.data)
+      .catch(() => []),
+  );
+  const [targetSessionId, setTargetSessionId] = createSignal<number | undefined>(undefined);
+  const [sessionProdis] = createResource(
+    () => targetSessionId() || app()?.sessionId,
+    (sid) =>
+      sid
+        ? admisiController
+            .getSessionProdis(sid)
+            .then((r) => r.data)
+            .catch(() => [])
+        : [],
   );
 
   const handleSubmit = async () => {
@@ -58,6 +93,31 @@ export default function AdmisiDetail() {
       toast.showToast((err as Error).message || 'Gagal mengirim', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleTransferSubmit = async (e: Event) => {
+    e.preventDefault();
+    if (!transferReason()) {
+      toast.showToast('Alasan permohonan harus diisi', 'error');
+      return;
+    }
+    setSubmittingTransfer(true);
+    try {
+      await admisiController.submitTransferRequest(Number(params.id), {
+        tipe: transferType(),
+        targetSessionId: transferType() !== 'PINDAH_PRODI' ? targetSessionId() : undefined,
+        targetProdiIds: transferProdiPilihan().length > 0 ? transferProdiPilihan() : undefined,
+        alasan: transferReason(),
+      });
+      toast.showToast('Permohonan pindah berhasil diajukan ke admin', 'success');
+      setShowTransferModal(false);
+      setTransferReason('');
+      setTransferProdiPilihan([]);
+    } catch (err: unknown) {
+      toast.showToast((err as Error).message || 'Gagal mengajukan permohonan pindah', 'error');
+    } finally {
+      setSubmittingTransfer(false);
     }
   };
 
@@ -75,7 +135,14 @@ export default function AdmisiDetail() {
         <Show when={app()}>
           <div class="flex items-center justify-between mb-4">
             <div>
-              <h1 class="text-2xl font-bold">Detail Pendaftaran</h1>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h1 class="text-2xl font-bold">Detail Pendaftaran</h1>
+                <Show when={app()?.session?.periodeNama || app()?.session?.periodeId}>
+                  <span class="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 font-medium">
+                    🎓 {app()?.session?.periodeNama || app()?.session?.periodeId}
+                  </span>
+                </Show>
+              </div>
               <p class="text-sm text-secondary-500 font-mono">{app()?.noPendaftar}</p>
             </div>
             <span class={`px-3 py-1 rounded-full text-xs font-semibold ${statusColors[app()?.status ?? ''] || ''}`}>
@@ -202,7 +269,47 @@ export default function AdmisiDetail() {
             </For>
           </div>
 
-          {/* Timeline Visual */}
+          {/* Info UKT & Catatan Admin */}
+          <Show when={app()?.uktKategori || app()?.catatanAdmin || app()?.catatanUkt}>
+            <div class="bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 rounded-xl p-5 mb-6">
+              <h2 class="font-semibold text-blue-900 dark:text-blue-300 mb-2 flex items-center gap-2">
+                <span>📋</span> Penetapan UKT & Catatan Verifikator
+              </h2>
+              <div class="grid md:grid-cols-2 gap-4 text-sm mt-3">
+                <Show when={app()?.uktKategori}>
+                  <div>
+                    <span class="text-secondary-500">Kategori UKT:</span>
+                    <span class="ml-2 font-bold text-blue-700 dark:text-blue-400 uppercase">{app()?.uktKategori}</span>
+                  </div>
+                </Show>
+                <Show when={app()?.uktNominal}>
+                  <div>
+                    <span class="text-secondary-500">Nominal UKT:</span>
+                    <span class="ml-2 font-bold text-ink dark:text-white">
+                      Rp {Number(app()?.uktNominal).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                </Show>
+              </div>
+              <Show when={app()?.catatanUkt}>
+                <p class="text-xs text-secondary-600 dark:text-secondary-400 mt-2">
+                  <strong>Catatan UKT:</strong> {app()?.catatanUkt}
+                </p>
+              </Show>
+              <Show when={app()?.catatanAdmin}>
+                <p class="text-xs text-amber-700 dark:text-amber-400 mt-2 bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800">
+                  <strong>Catatan Verifikator Administrasi:</strong> {app()?.catatanAdmin}
+                </p>
+              </Show>
+            </div>
+          </Show>
+
+          {/* Dynamic Selection Stages Timeline */}
+          <div class="mb-6">
+            <AdmisiStageTimeline timeline={timeline() || []} loading={timeline.loading} />
+          </div>
+
+          {/* Timeline Visual (Legacy Status Stepper) */}
           <TimelineStatus
             status={app()?.status || 'draft'}
             session={{
@@ -282,6 +389,148 @@ export default function AdmisiDetail() {
               <h2 class="font-semibold text-brand-700 dark:text-brand-400 mb-1">NIM Telah Diterbitkan</h2>
               <p class="text-lg font-bold font-mono">{app()?.nimDiterbitkan}</p>
               <p class="text-xs text-secondary-400 mt-1">Anda resmi menjadi mahasiswa Politeknik Sorowako</p>
+            </div>
+          </Show>
+          {/* Tombol Ajukan Pindah Prodi / Pindah Jalur */}
+          <div class="mt-6 pt-4 border-t border-secondary-200/60 dark:border-secondary-700/60 flex items-center justify-between">
+            <div>
+              <p class="text-xs text-secondary-500">
+                Memerlukan penyesuaian program studi pilihan atau perubahan jalur pendaftaran?
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => setShowTransferModal(true)} class="rounded-full">
+              🔄 Permohonan Pindah Prodi / Jalur
+            </Button>
+          </div>
+
+          {/* Modal Permohonan Pindah */}
+          <Show when={showTransferModal()}>
+            <div class="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div class="bg-white dark:bg-secondary-800 border border-secondary-200 dark:border-secondary-700 rounded-2xl max-w-md w-full p-6 shadow-xl">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-base font-bold text-ink dark:text-white">Permohonan Mutasi / Pindah</h3>
+                  <button
+                    onClick={() => setShowTransferModal(false)}
+                    class="text-secondary-400 hover:text-secondary-600 text-lg leading-none"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <form onSubmit={handleTransferSubmit} class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
+                      Jenis Permohonan
+                    </label>
+                    <select
+                      value={transferType()}
+                      onChange={(e) =>
+                        setTransferType(e.currentTarget.value as 'PINDAH_PRODI' | 'PINDAH_JALUR' | 'PINDAH_KEDUANYA')
+                      }
+                      class="w-full text-sm rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 p-2.5"
+                    >
+                      <option value="PINDAH_PRODI">Pindah Pilihan Program Studi</option>
+                      <option value="PINDAH_JALUR">Pindah Jalur Pendaftaran (Sesi Admisi)</option>
+                      <option value="PINDAH_KEDUANYA">Pindah Jalur & Pilihan Program Studi</option>
+                    </select>
+                  </div>
+
+                  <Show when={transferType() !== 'PINDAH_PRODI'}>
+                    <div>
+                      <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
+                        Pilih Sesi / Jalur Tujuan
+                      </label>
+                      <select
+                        value={targetSessionId() || ''}
+                        onChange={(e) => setTargetSessionId(Number(e.currentTarget.value) || undefined)}
+                        class="w-full text-sm rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 p-2.5"
+                        required
+                      >
+                        <option value="">-- Pilih Sesi Admisi Baru --</option>
+                        <For each={sessions() || []}>
+                          {(s) => (
+                            <option value={s.id} disabled={s.id === app()?.sessionId}>
+                              {s.nama} ({s.tahun}) {s.id === app()?.sessionId ? '- (Sesi Saat Ini)' : ''}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                    </div>
+                  </Show>
+
+                  <div>
+                    <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
+                      Pilihan Program Studi Baru
+                    </label>
+                    <select
+                      onChange={(e) => {
+                        const val = Number(e.currentTarget.value);
+                        if (val && !transferProdiPilihan().includes(val)) {
+                          setTransferProdiPilihan([...transferProdiPilihan(), val]);
+                        }
+                      }}
+                      class="w-full text-sm rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 p-2.5"
+                    >
+                      <option value="">+ Tambah Pilihan Prodi</option>
+                      <For each={sessionProdis() || []}>
+                        {(p) => (
+                          <option value={p.prodiId}>
+                            {p.namaProdi} ({p.jenjang || '-'})
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                    <div class="flex flex-wrap gap-1.5 mt-2">
+                      <For each={transferProdiPilihan()}>
+                        {(pid, idx) => {
+                          const pData = sessionProdis()?.find((p) => p.prodiId === pid);
+                          return (
+                            <span class="inline-flex items-center gap-1 text-xs bg-action/10 text-action px-2.5 py-1 rounded-full font-medium">
+                              #{idx() + 1} {pData?.namaProdi || `Prodi #${pid}`}
+                              <button
+                                type="button"
+                                onClick={() => setTransferProdiPilihan(transferProdiPilihan().filter((x) => x !== pid))}
+                                class="hover:text-red-500 font-bold ml-1"
+                              >
+                                ✕
+                              </button>
+                            </span>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1">
+                      Alasan Permohonan
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={transferReason()}
+                      onInput={(e) => setTransferReason(e.currentTarget.value)}
+                      placeholder="Jelaskan alasan pengajuan perubahan prodi / jalur seleksi..."
+                      class="w-full text-sm rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 p-2.5"
+                      required
+                    />
+                  </div>
+
+                  <div class="flex justify-end gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setShowTransferModal(false)}
+                      disabled={submittingTransfer()}
+                    >
+                      Batal
+                    </Button>
+                    <Button type="submit" size="sm" disabled={submittingTransfer()}>
+                      {submittingTransfer() ? 'Mengajukan...' : 'Kirim Permohonan'}
+                    </Button>
+                  </div>
+                </form>
+              </div>
             </div>
           </Show>
         </Show>
