@@ -1,0 +1,892 @@
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import {
+  cbtAttemptAnswers,
+  cbtAttempts,
+  cbtExamQuestions,
+  cbtExams,
+  cbtParticipants,
+  cbtQuestionOptions,
+  cbtQuestions,
+  cbtSchedules,
+} from '../models/cbt-schema';
+import {
+  applications,
+  kelasKuliah,
+  komponenNilai,
+  konversiNilai,
+  krs,
+  mahasiswa,
+  mataKuliah,
+  nilaiKomponenMahasiswa,
+  nilaiSubKomponenMahasiswa,
+  periodeAkademik,
+  programStudi,
+  selectionComponents,
+  selectionScores,
+  subKomponenNilai,
+} from '../models/schema';
+import { cbtDb } from '../utils/cbt-db';
+import { db } from '../utils/db';
+import { type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
+import { YudisiumService } from './yudisium.service';
+
+export interface CbtSyncResult {
+  scheduleId: number;
+  contextType: string;
+  totalParticipants: number;
+  syncedCount: number;
+  skippedCount: number;
+  targetDetails: {
+    targetType: string;
+    komponenNama?: string;
+    subKomponenNama?: string;
+    kelasNama?: string;
+  };
+  logs: string[];
+}
+
+export interface AcademicSyncTargetClass {
+  id: number;
+  kelasId: number;
+  nama: string;
+  namaKelas: string;
+  kodeMk: string;
+  namaMk: string;
+  semester: string;
+  tahunAjaran: string;
+  prodiNama: string;
+  components: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+  komponenList: Array<{
+    id: number;
+    nama: string;
+    bobot: number;
+    subComponents: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+    subKomponenList: Array<{
+      id: number;
+      nama: string;
+      bobot: number;
+    }>;
+  }>;
+}
+
+export class CbtSyncService {
+  /**
+   * Mengambil daftar target akademik (Kelas Kuliah, Komponen Nilai, & Sub-Komponen Nilai)
+   */
+  static async getAcademicSyncTargets(): Promise<AcademicSyncTargetClass[]> {
+    // Ambil kelas kuliah 100 teratas dengan join mata kuliah, periode, dan prodi
+    const kelasRows = await db
+      .select({
+        kelasId: kelasKuliah.id,
+        namaKelas: kelasKuliah.namaKelas,
+        kodeMk: mataKuliah.kode,
+        namaMk: mataKuliah.nama,
+        tahunAjaran: periodeAkademik.nama,
+        prodiNama: programStudi.nama,
+      })
+      .from(kelasKuliah)
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .innerJoin(periodeAkademik, eq(kelasKuliah.periodeId, periodeAkademik.id))
+      .leftJoin(programStudi, eq(mataKuliah.programStudiId, programStudi.id))
+      .orderBy(desc(kelasKuliah.id))
+      .limit(100);
+
+    if (kelasRows.length === 0) return [];
+
+    const kelasIds = kelasRows.map((k) => k.kelasId);
+
+    // Ambil semua komponen nilai untuk kelas-kelas ini
+    const compRows = await db.select().from(komponenNilai).where(inArray(komponenNilai.kelasKuliahId, kelasIds));
+
+    const compIds = compRows.map((c) => c.id);
+
+    // Ambil semua sub-komponen nilai
+    const subRows =
+      compIds.length > 0
+        ? await db.select().from(subKomponenNilai).where(inArray(subKomponenNilai.komponenNilaiId, compIds))
+        : [];
+
+    const subsByComp = new Map<number, Array<{ id: number; nama: string; bobot: number }>>();
+    for (const s of subRows) {
+      const list = subsByComp.get(s.komponenNilaiId) ?? [];
+      list.push({ id: s.id, nama: s.nama, bobot: s.bobot });
+      subsByComp.set(s.komponenNilaiId, list);
+    }
+
+    const compsByKelas = new Map<
+      number,
+      Array<{
+        id: number;
+        nama: string;
+        bobot: number;
+        subKomponenList: Array<{ id: number; nama: string; bobot: number }>;
+      }>
+    >();
+
+    for (const c of compRows) {
+      const list = compsByKelas.get(c.kelasKuliahId) ?? [];
+      list.push({
+        id: c.id,
+        nama: c.nama,
+        bobot: c.bobot,
+        subKomponenList: subsByComp.get(c.id) ?? [],
+      });
+      compsByKelas.set(c.kelasKuliahId, list);
+    }
+
+    return kelasRows.map((k) => {
+      const compList = compsByKelas.get(k.kelasId) ?? [];
+      const formattedComps = compList.map((c) => ({
+        id: c.id,
+        nama: c.nama,
+        bobot: c.bobot,
+        subComponents: c.subKomponenList.map((s) => ({
+          id: s.id,
+          nama: s.nama,
+          bobot: s.bobot,
+        })),
+        subKomponenList: c.subKomponenList,
+      }));
+
+      return {
+        id: k.kelasId,
+        kelasId: k.kelasId,
+        nama: k.namaKelas,
+        namaKelas: k.namaKelas,
+        kodeMk: k.kodeMk,
+        namaMk: k.namaMk,
+        semester: k.tahunAjaran,
+        tahunAjaran: k.tahunAjaran,
+        prodiNama: k.prodiNama || 'Politeknik Sorowako',
+        components: formattedComps,
+        komponenList: formattedComps,
+      };
+    });
+  }
+
+  /**
+   * Menyinkronkan nilai ujian CBT ke database Core SIMAK (KHS Mahasiswa atau PMB)
+   */
+  static async syncScoresToCore(params: {
+    scheduleId: number;
+    currentUserId: number;
+    targetType?: 'AKADEMIK' | 'PMB' | 'AUTO';
+    targetScale?: 'AUTO' | '0-10' | '0-100';
+    kelasKuliahId?: number;
+    komponenNilaiId?: number;
+    subKomponenNilaiId?: number;
+    selectionComponentId?: number;
+    createNewComponent?: boolean;
+    newComponentName?: string;
+    createNewSubComponent?: boolean;
+    newSubComponentName?: string;
+  }): Promise<CbtSyncResult> {
+    const {
+      scheduleId,
+      currentUserId,
+      targetType,
+      targetScale,
+      kelasKuliahId,
+      komponenNilaiId,
+      subKomponenNilaiId,
+      selectionComponentId,
+      createNewComponent,
+      newComponentName,
+      createNewSubComponent,
+      newSubComponentName,
+    } = params;
+
+    // Ambil info jadwal dan paket ujian dari cbtDb
+    const [scheduleRow] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!scheduleRow) {
+      throw new Error('Jadwal ujian tidak ditemukan.');
+    }
+
+    const { schedule, exam } = scheduleRow;
+    const effectiveContext = targetType && targetType !== 'AUTO' ? targetType : exam.contextType;
+
+    // Ambil peserta dan hasil attempt ujian yang sudah selesai (SUBMITTED / GRADED)
+    const participantsWithAttempts = await cbtDb
+      .select({
+        participant: cbtParticipants,
+        attempt: cbtAttempts,
+      })
+      .from(cbtParticipants)
+      .innerJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+      .where(and(eq(cbtParticipants.scheduleId, scheduleId), inArray(cbtAttempts.status, ['SUBMITTED', 'GRADED'])));
+
+    if (participantsWithAttempts.length === 0) {
+      throw new Error('Belum ada nilai peserta yang selesai untuk disinkronkan.');
+    }
+
+    const logs: string[] = [];
+    let syncedCount = 0;
+    let skippedCount = 0;
+
+    // Hitung bobot total butir soal ujian
+    const examQuestions = await cbtDb
+      .select({ questionId: cbtExamQuestions.questionId, bobot: cbtExamQuestions.bobot })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+
+    const questionWeightMap = new Map<number, number>();
+    let totalExamWeight = 0;
+    for (const eqRow of examQuestions) {
+      const w = Number.parseFloat(eqRow.bobot) || 1.0;
+      questionWeightMap.set(eqRow.questionId, w);
+      totalExamWeight += w;
+    }
+    const defaultMaxScore = totalExamWeight > 0 ? totalExamWeight : 100.0;
+
+    // Tentukan target skala konversi (0-10 vs 0-100)
+    let targetScaleMax = 100;
+    if (targetScale === '0-10') {
+      targetScaleMax = 10;
+    } else if (targetScale === '0-100') {
+      targetScaleMax = 100;
+    } else {
+      // AUTO: Deteksi skala aktif SIMAK
+      if (effectiveContext === 'AKADEMIK') {
+        try {
+          const activeRules = (await db
+            .select()
+            .from(konversiNilai)
+            .where(isNull(konversiNilai.programStudiId))) as KonversiRule[];
+          const envelope = resolveNilaiEnvelope(activeRules);
+          targetScaleMax = envelope.max;
+        } catch {
+          targetScaleMax = 100;
+        }
+      } else {
+        targetScaleMax = 100;
+      }
+    }
+
+    logs.push(
+      `Skala target sinkronisasi: 0 - ${targetScaleMax} (${targetScale ? `Mode: ${targetScale}` : 'Mode: Otomatis SIMAK'}). Total bobot maksimal soal: ${defaultMaxScore.toFixed(2)}.`,
+    );
+
+    // SKENARIO 1: Konteks AKADEMIK (Sinkronisasi ke Komponen / Sub-Komponen Nilai KHS)
+    if (effectiveContext === 'AKADEMIK') {
+      const targetKelasId = kelasKuliahId || schedule.kelasKuliahId;
+      if (!targetKelasId) {
+        throw new Error('Kelas mata kuliah belum dipilih untuk jadwal atau sinkronisasi nilai ini.');
+      }
+
+      let targetKomponenId = komponenNilaiId || schedule.komponenNilaiId;
+
+      // OPSI: Buat komponen nilai baru otomatis dengan bobot 0%
+      if (createNewComponent) {
+        const compName = newComponentName?.trim() || `Ujian CBT: ${exam.judul}`;
+        const [newComp] = await db
+          .insert(komponenNilai)
+          .values({
+            kelasKuliahId: targetKelasId,
+            nama: compName,
+            bobot: 0,
+          })
+          .returning();
+
+        targetKomponenId = newComp.id;
+        logs.push(`Komponen nilai baru dibuat: "${compName}" (Bobot 0%) pada kelas ID ${targetKelasId}.`);
+
+        await cbtDb
+          .update(cbtSchedules)
+          .set({ kelasKuliahId: targetKelasId, komponenNilaiId: targetKomponenId })
+          .where(eq(cbtSchedules.id, scheduleId));
+      }
+
+      if (!targetKomponenId) {
+        throw new Error(
+          'Target Komponen Nilai belum ditentukan. Pilih komponen nilai atau buat komponen baru (bobot 0%).',
+        );
+      }
+
+      // Validasi komponen nilai dan kelas kuliah terkait di SIMAK DB
+      const [compRecord] = await db
+        .select({
+          komponen: komponenNilai,
+          kelas: kelasKuliah,
+        })
+        .from(komponenNilai)
+        .innerJoin(kelasKuliah, eq(komponenNilai.kelasKuliahId, kelasKuliah.id))
+        .where(eq(komponenNilai.id, targetKomponenId))
+        .limit(1);
+
+      if (!compRecord) {
+        throw new Error(`Komponen nilai ID ${targetKomponenId} tidak ditemukan di sistem SIMAK.`);
+      }
+
+      let targetSubKomponenId = subKomponenNilaiId || schedule.subKomponenNilaiId;
+
+      // OPSI: Buat sub-komponen nilai baru otomatis di bawah komponen induk dengan bobot 0%
+      if (createNewSubComponent) {
+        const subName = newSubComponentName?.trim() || `Sesi CBT: ${schedule.namaSesi}`;
+        const [newSub] = await db
+          .insert(subKomponenNilai)
+          .values({
+            komponenNilaiId: targetKomponenId,
+            nama: subName,
+            bobot: 0,
+            urutan: 1,
+          })
+          .returning();
+
+        targetSubKomponenId = newSub.id;
+        logs.push(`Sub-komponen baru dibuat: "${subName}" (Bobot 0%) di bawah komponen "${compRecord.komponen.nama}".`);
+
+        await cbtDb
+          .update(cbtSchedules)
+          .set({
+            kelasKuliahId: targetKelasId,
+            komponenNilaiId: targetKomponenId,
+            subKomponenNilaiId: targetSubKomponenId,
+          })
+          .where(eq(cbtSchedules.id, scheduleId));
+      }
+
+      let subRecordName: string | undefined;
+      if (targetSubKomponenId) {
+        const [sub] = await db
+          .select()
+          .from(subKomponenNilai)
+          .where(eq(subKomponenNilai.id, targetSubKomponenId))
+          .limit(1);
+        subRecordName = sub?.nama;
+      }
+
+      const syncedKrsIds: number[] = [];
+
+      // Lakukan pencocokan peserta dengan data KRS di SIMAK
+      for (const row of participantsWithAttempts) {
+        const { participant, attempt } = row;
+        const rawFinalScore = Number.parseFloat(attempt.finalScore) || 0;
+        const cleanNim = participant.nomorPeserta.trim();
+
+        // Cari data mahasiswa berdasarkan NIM
+        const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.nim, cleanNim)).limit(1);
+
+        if (!mhs) {
+          skippedCount++;
+          logs.push(`Peserta ${participant.namaLengkap} (${cleanNim}): dilewati (NIM tidak terdaftar di SIMAK).`);
+          continue;
+        }
+
+        // Cari KRS mahasiswa pada kelas kuliah yang bersangkutan
+        const [krsRow] = await db
+          .select()
+          .from(krs)
+          .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, compRecord.kelas.id)))
+          .limit(1);
+
+        if (!krsRow) {
+          skippedCount++;
+          logs.push(`Peserta ${participant.namaLengkap} (${cleanNim}): dilewati (KRS kelas kuliah tidak ditemukan).`);
+          continue;
+        }
+
+        const qOrders = (attempt.questionOrderJson as number[]) || [];
+        let attemptMaxScore = defaultMaxScore;
+        if (qOrders.length > 0 && questionWeightMap.size > 0) {
+          let sumQ = 0;
+          for (const qId of qOrders) {
+            sumQ += questionWeightMap.get(qId) || 1.0;
+          }
+          if (sumQ > 0) attemptMaxScore = sumQ;
+        }
+
+        const scaledScore100 = attemptMaxScore > 0 ? Math.min(100, (rawFinalScore / attemptMaxScore) * 100) : 0;
+        const finalScoreForSimak =
+          targetScaleMax <= 10 ? Math.round((scaledScore100 / 10) * 100) / 100 : Math.round(scaledScore100 * 100) / 100;
+
+        const now = new Date();
+
+        if (targetSubKomponenId) {
+          // Sinkronisasi ke level SUB-KOMPONEN NILAI
+          const existingSub = await db
+            .select({ id: nilaiSubKomponenMahasiswa.id })
+            .from(nilaiSubKomponenMahasiswa)
+            .where(
+              and(
+                eq(nilaiSubKomponenMahasiswa.krsId, krsRow.id),
+                eq(nilaiSubKomponenMahasiswa.subKomponenNilaiId, targetSubKomponenId),
+              ),
+            )
+            .limit(1);
+
+          if (existingSub.length > 0) {
+            await db
+              .update(nilaiSubKomponenMahasiswa)
+              .set({
+                nilai: finalScoreForSimak.toFixed(2),
+                updatedAt: now,
+              })
+              .where(eq(nilaiSubKomponenMahasiswa.id, existingSub[0].id));
+          } else {
+            await db.insert(nilaiSubKomponenMahasiswa).values({
+              krsId: krsRow.id,
+              subKomponenNilaiId: targetSubKomponenId,
+              nilai: finalScoreForSimak.toFixed(2),
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+
+          // Bersihkan entri langsung di nilai_komponen_mahasiswa agar simetri dengan SoT sub-komponen
+          await db
+            .delete(nilaiKomponenMahasiswa)
+            .where(
+              and(
+                eq(nilaiKomponenMahasiswa.krsId, krsRow.id),
+                eq(nilaiKomponenMahasiswa.komponenNilaiId, targetKomponenId),
+              ),
+            );
+
+          logs.push(
+            `Peserta ${participant.namaLengkap} (${cleanNim}): skor ${rawFinalScore.toFixed(2)}/${attemptMaxScore.toFixed(2)} dikonversi ke skala 0-${targetScaleMax} (${finalScoreForSimak.toFixed(2)}) disinkronkan ke sub-komponen "${subRecordName || targetSubKomponenId}".`,
+          );
+        } else {
+          // Sinkronisasi ke level KOMPONEN NILAI UTAMA
+          const existing = await db
+            .select({ id: nilaiKomponenMahasiswa.id })
+            .from(nilaiKomponenMahasiswa)
+            .where(
+              and(
+                eq(nilaiKomponenMahasiswa.krsId, krsRow.id),
+                eq(nilaiKomponenMahasiswa.komponenNilaiId, targetKomponenId),
+              ),
+            )
+            .limit(1);
+
+          if (existing.length > 0) {
+            await db
+              .update(nilaiKomponenMahasiswa)
+              .set({
+                nilai: finalScoreForSimak.toFixed(2),
+                updatedAt: now,
+              })
+              .where(eq(nilaiKomponenMahasiswa.id, existing[0].id));
+          } else {
+            await db.insert(nilaiKomponenMahasiswa).values({
+              krsId: krsRow.id,
+              komponenNilaiId: targetKomponenId,
+              nilai: finalScoreForSimak.toFixed(2),
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+
+          logs.push(
+            `Peserta ${participant.namaLengkap} (${cleanNim}): skor ${rawFinalScore.toFixed(2)}/${attemptMaxScore.toFixed(2)} dikonversi ke skala 0-${targetScaleMax} (${finalScoreForSimak.toFixed(2)}) disinkronkan ke komponen "${compRecord.komponen.nama}".`,
+          );
+        }
+
+        syncedCount++;
+        syncedKrsIds.push(krsRow.id);
+      }
+
+      // Hitung ulang Nilai Akhir (L0) KRS jika kelas kuliah belum dikunci
+      if (syncedKrsIds.length > 0 && !compRecord.kelas.isLocked) {
+        try {
+          const components = await db
+            .select({ id: komponenNilai.id, bobot: komponenNilai.bobot })
+            .from(komponenNilai)
+            .where(eq(komponenNilai.kelasKuliahId, compRecord.kelas.id));
+          const componentIds = components.map((c) => c.id);
+          const subDefs =
+            componentIds.length > 0
+              ? await db.select().from(subKomponenNilai).where(inArray(subKomponenNilai.komponenNilaiId, componentIds))
+              : [];
+          const subDefsByKomponen = YudisiumService.buildSubDefsMap(subDefs);
+          const activeRules = (await db
+            .select()
+            .from(konversiNilai)
+            .where(isNull(konversiNilai.programStudiId))) as KonversiRule[];
+          // biome-ignore lint/suspicious/noExplicitAny: Drizzle transaction compatibility
+          await YudisiumService.recalcFinalGrades(db as any, syncedKrsIds, components, subDefsByKomponen, activeRules);
+          logs.push(`Nilai Akhir (KRS) untuk ${syncedKrsIds.length} mahasiswa berhasil diperbarui secara otomatis.`);
+        } catch (recalcErr) {
+          console.warn('Gagal menghitung ulang NA KRS otomatis:', recalcErr);
+        }
+      }
+
+      return {
+        scheduleId,
+        contextType: 'AKADEMIK',
+        totalParticipants: participantsWithAttempts.length,
+        syncedCount,
+        skippedCount,
+        targetDetails: {
+          targetType: 'AKADEMIK',
+          komponenNama: compRecord.komponen.nama,
+          subKomponenNama: subRecordName,
+          kelasNama: compRecord.kelas.namaKelas,
+        },
+        logs,
+      };
+    }
+
+    // SKENARIO 2: Konteks PMB (Sinkronisasi ke Komponen Seleksi PMB)
+    if (effectiveContext === 'PMB') {
+      const targetComponentId = selectionComponentId || schedule.selectionComponentId;
+      if (!targetComponentId) {
+        throw new Error('Target Komponen Seleksi PMB belum ditentukan untuk jadwal ujian ini.');
+      }
+
+      const [selComp] = await db
+        .select()
+        .from(selectionComponents)
+        .where(eq(selectionComponents.id, targetComponentId))
+        .limit(1);
+
+      if (!selComp) {
+        throw new Error(`Komponen seleksi PMB ID ${targetComponentId} tidak ditemukan.`);
+      }
+
+      for (const row of participantsWithAttempts) {
+        const { participant, attempt } = row;
+        const rawFinalScore = Number.parseFloat(attempt.finalScore) || 0;
+        const noPeserta = participant.nomorPeserta.trim();
+
+        // Cari aplikasi pendaftar PMB berdasarkan nomor pendaftaran
+        const [appRow] = await db.select().from(applications).where(eq(applications.noPendaftar, noPeserta)).limit(1);
+
+        if (!appRow) {
+          skippedCount++;
+          logs.push(
+            `Pendaftar ${participant.namaLengkap} (${noPeserta}): dilewati (nomor pendaftaran PMB tidak cocok).`,
+          );
+          continue;
+        }
+
+        const qOrders = (attempt.questionOrderJson as number[]) || [];
+        let attemptMaxScore = defaultMaxScore;
+        if (qOrders.length > 0 && questionWeightMap.size > 0) {
+          let sumQ = 0;
+          for (const qId of qOrders) {
+            sumQ += questionWeightMap.get(qId) || 1.0;
+          }
+          if (sumQ > 0) attemptMaxScore = sumQ;
+        }
+
+        const scaledScore100 = attemptMaxScore > 0 ? Math.min(100, (rawFinalScore / attemptMaxScore) * 100) : 0;
+        const finalScoreForPmb =
+          targetScaleMax <= 10 ? Math.round((scaledScore100 / 10) * 100) / 100 : Math.round(scaledScore100 * 100) / 100;
+
+        // Upsert nilai ke selection_scores
+        const existing = await db
+          .select({ id: selectionScores.id })
+          .from(selectionScores)
+          .where(and(eq(selectionScores.applicationId, appRow.id), eq(selectionScores.componentId, targetComponentId)))
+          .limit(1);
+
+        const now = new Date();
+        const noteText = `Sinkronisasi SIMAK CBT: ${schedule.namaSesi} (${new Date().toLocaleDateString('id-ID')})`;
+
+        if (existing.length > 0) {
+          await db
+            .update(selectionScores)
+            .set({
+              score: finalScoreForPmb.toFixed(2),
+              scoredBy: currentUserId,
+              notes: noteText,
+            })
+            .where(eq(selectionScores.id, existing[0].id));
+        } else {
+          await db.insert(selectionScores).values({
+            applicationId: appRow.id,
+            componentId: targetComponentId,
+            score: finalScoreForPmb.toFixed(2),
+            scoredBy: currentUserId,
+            notes: noteText,
+            createdAt: now,
+          });
+        }
+
+        syncedCount++;
+        logs.push(
+          `Pendaftar ${participant.namaLengkap} (${noPeserta}): skor ${rawFinalScore.toFixed(2)}/${attemptMaxScore.toFixed(2)} dikonversi ke skala 0-${targetScaleMax} (${finalScoreForPmb.toFixed(2)}) berhasil disinkronkan ke PMB.`,
+        );
+      }
+
+      return {
+        scheduleId,
+        contextType: 'PMB',
+        totalParticipants: participantsWithAttempts.length,
+        syncedCount,
+        skippedCount,
+        targetDetails: {
+          targetType: 'PMB',
+          komponenNama: selComp.namaKomponen,
+        },
+        logs,
+      };
+    }
+
+    throw new Error(`Sinkronisasi otomatis untuk konteks '${effectiveContext}' belum didukung.`);
+  }
+
+  /**
+   * Menghasilkan file CSV rekapitulasi nilai ujian untuk diunduh (dengan UTF-8 BOM untuk Excel)
+   */
+  static async exportScoresCsv(scheduleId: number, mode: 'summary' | 'detailed' = 'summary'): Promise<string> {
+    const [scheduleRow] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!scheduleRow) {
+      throw new Error('Jadwal ujian tidak ditemukan.');
+    }
+
+    const { schedule, exam } = scheduleRow;
+
+    const participants = await cbtDb
+      .select({
+        participant: cbtParticipants,
+        attempt: cbtAttempts,
+      })
+      .from(cbtParticipants)
+      .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+      .where(eq(cbtParticipants.scheduleId, scheduleId))
+      .orderBy(cbtParticipants.nomorPeserta);
+
+    // Ambil bobot soal dari cbtExamQuestions untuk menghitung maxScore & scaledScore
+    const examQuestionsWeightRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+
+    const questionWeightMap = new Map<number, number>();
+    let defaultMaxScore = 0;
+    for (const eqRow of examQuestionsWeightRows) {
+      const b = Number.parseFloat(eqRow.bobot || '0') || 0;
+      questionWeightMap.set(eqRow.questionId, b);
+      defaultMaxScore += b;
+    }
+    if (defaultMaxScore <= 0) defaultMaxScore = 100;
+
+    const escapeCsv = (str: string | number | null | undefined) => {
+      if (str === null || str === undefined) return '""';
+      const clean = String(str).replace(/"/g, '""');
+      return `"${clean}"`;
+    };
+
+    const formatDateWita = (d: Date | null | undefined) => {
+      if (!d) return '-';
+      return d.toLocaleString('id-ID', { timeZone: 'Asia/Makassar' });
+    };
+
+    // Jika mode detailed, ambil seluruh butir soal ujian
+    let examQuestionsList: Array<{
+      id: number;
+      urutan: number;
+      tipeSoal: string;
+      pertanyaan: string;
+      bobot: string;
+    }> = [];
+    const optionsMap = new Map<number, { label: string; teks: string }>();
+    const answersMap = new Map<string, { answerText: string | null; selectedIds: number[]; score: string }>();
+
+    if (mode === 'detailed') {
+      const qRows = await cbtDb
+        .select({
+          id: cbtQuestions.id,
+          urutan: cbtExamQuestions.urutan,
+          tipeSoal: cbtQuestions.tipeSoal,
+          pertanyaan: cbtQuestions.pertanyaanMarkdown,
+          bobot: cbtExamQuestions.bobot,
+        })
+        .from(cbtExamQuestions)
+        .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+        .where(eq(cbtExamQuestions.examId, exam.id))
+        .orderBy(cbtExamQuestions.urutan);
+
+      examQuestionsList = qRows;
+      const qIds = qRows.map((q) => q.id);
+
+      if (qIds.length > 0) {
+        const opts = await cbtDb
+          .select({
+            id: cbtQuestionOptions.id,
+            label: cbtQuestionOptions.label,
+            teks: cbtQuestionOptions.teksMarkdown,
+          })
+          .from(cbtQuestionOptions)
+          .where(inArray(cbtQuestionOptions.questionId, qIds));
+
+        for (const opt of opts) {
+          optionsMap.set(opt.id, { label: opt.label, teks: opt.teks });
+        }
+      }
+
+      const attemptIds = participants.map((p) => p.attempt?.id).filter((id): id is number => typeof id === 'number');
+      if (attemptIds.length > 0) {
+        const ansRows = await cbtDb
+          .select({
+            attemptId: cbtAttemptAnswers.attemptId,
+            questionId: cbtAttemptAnswers.questionId,
+            answerText: cbtAttemptAnswers.answerText,
+            selectedOptionIds: cbtAttemptAnswers.selectedOptionIds,
+            scoreEarned: cbtAttemptAnswers.scoreEarned,
+          })
+          .from(cbtAttemptAnswers)
+          .where(inArray(cbtAttemptAnswers.attemptId, attemptIds));
+
+        for (const a of ansRows) {
+          answersMap.set(`${a.attemptId}_${a.questionId}`, {
+            answerText: a.answerText,
+            selectedIds: (a.selectedOptionIds as number[]) || [],
+            score: a.scoreEarned,
+          });
+        }
+      }
+    }
+
+    const headers = [
+      'No',
+      'Nomor Peserta / NIM',
+      'Nama Lengkap',
+      'Tipe Peserta',
+      'Email',
+      'Instansi / Prodi',
+      'Status Pengerjaan',
+      'Pelanggaran Integritas',
+      'Skor Objektif',
+      'Skor Esai',
+      'Total Skor',
+      'Bobot Maksimal',
+      'Nilai Skala (0-100)',
+      'Passing Grade (0-100)',
+      'Status Kelulusan',
+      'Waktu Mulai (WITA)',
+      'Waktu Kumpul (WITA)',
+      'Durasi Kerja (Menit)',
+    ];
+
+    if (mode === 'detailed') {
+      examQuestionsList.forEach((q, idx) => {
+        headers.push(`Q${idx + 1} (${q.tipeSoal}) - Jawaban`);
+        headers.push(`Q${idx + 1} - Skor [Max ${q.bobot}]`);
+      });
+    }
+
+    const rows: string[] = [headers.join(',')];
+
+    participants.forEach((row, idx) => {
+      const p = row.participant;
+      const a = row.attempt;
+
+      let durasiMenitStr = '-';
+      if (a?.startedAt && a?.submittedAt) {
+        const diffMs = a.submittedAt.getTime() - a.startedAt.getTime();
+        durasiMenitStr = (Math.max(0, diffMs) / (60 * 1000)).toFixed(1);
+      }
+
+      let participantMaxScore = defaultMaxScore;
+      let scaledScoreStr = '-';
+      if (a) {
+        const qOrders = (a.questionOrderJson as number[]) || [];
+        if (qOrders.length > 0 && questionWeightMap.size > 0) {
+          let sumQ = 0;
+          for (const qId of qOrders) {
+            sumQ += questionWeightMap.get(qId) || 1.0;
+          }
+          if (sumQ > 0) participantMaxScore = sumQ;
+        }
+
+        if (a.finalScore !== null && participantMaxScore > 0) {
+          const raw = Number.parseFloat(a.finalScore) || 0;
+          scaledScoreStr = Math.min(100, (raw / participantMaxScore) * 100).toFixed(2);
+        }
+      }
+
+      const baseRow = [
+        idx + 1,
+        escapeCsv(p.nomorPeserta),
+        escapeCsv(p.namaLengkap),
+        escapeCsv(p.participantType),
+        escapeCsv(p.email),
+        escapeCsv(p.instansiAtauProdi || '-'),
+        escapeCsv(a ? a.status : 'BELUM_MULAI'),
+        escapeCsv(a?.cheatViolationCount ?? 0),
+        escapeCsv(a?.objectiveScore ?? '-'),
+        escapeCsv(a?.essayScore ?? '-'),
+        escapeCsv(a?.finalScore ?? '-'),
+        escapeCsv(participantMaxScore.toFixed(2)),
+        escapeCsv(scaledScoreStr),
+        escapeCsv(exam.passingGrade),
+        escapeCsv(a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-'),
+        escapeCsv(formatDateWita(a?.startedAt)),
+        escapeCsv(formatDateWita(a?.submittedAt)),
+        escapeCsv(durasiMenitStr),
+      ];
+
+      if (mode === 'detailed') {
+        examQuestionsList.forEach((q) => {
+          if (!a) {
+            baseRow.push(escapeCsv('-'));
+            baseRow.push(escapeCsv('-'));
+            return;
+          }
+
+          const ans = answersMap.get(`${a.id}_${q.id}`);
+          if (!ans) {
+            baseRow.push(escapeCsv('[Tidak Dijawab]'));
+            baseRow.push(escapeCsv('0.00'));
+            return;
+          }
+
+          let responseText = ans.answerText || '';
+          if (ans.selectedIds.length > 0) {
+            const chosenLabels = ans.selectedIds.map((id) => optionsMap.get(id)?.label || `ID:${id}`);
+            responseText = chosenLabels.join(', ');
+          }
+
+          baseRow.push(escapeCsv(responseText || '-'));
+          baseRow.push(escapeCsv(ans.score));
+        });
+      }
+
+      rows.push(baseRow.join(','));
+    });
+
+    // Awalan UTF-8 BOM agar rapi langsung dibuka di Excel
+    return `\uFEFF${rows.join('\r\n')}`;
+  }
+}

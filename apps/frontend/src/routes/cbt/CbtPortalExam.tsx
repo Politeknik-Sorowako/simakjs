@@ -1,0 +1,1540 @@
+import { useNavigate } from '@solidjs/router';
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
+import { Button } from '../../components/ui/Button';
+import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
+import { Modal } from '../../components/ui/Modal';
+import { useTheme } from '../../contexts/ThemeContext';
+import { API_URL } from '../../utils/api';
+import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
+
+interface CbtOption {
+  id: number;
+  label: string;
+  teksMarkdown: string;
+  mediaUrl: string | null;
+}
+
+interface CbtQuestion {
+  id: number;
+  urutan: number;
+  tipeSoal: string;
+  pertanyaanMarkdown: string;
+  mediaUrl: string | null;
+  bobot: number;
+  passage?: {
+    judul: string;
+    kontenMarkdown: string;
+    audioUrl: string | null;
+    maxAudioPlay: number;
+  } | null;
+  opsi: CbtOption[];
+}
+
+interface StudentAnswerState {
+  selectedOptionIds: number[];
+  answerText: string;
+  isDoubtful: boolean;
+  isSaved: boolean;
+}
+
+interface CbtSessionData {
+  sessionToken: string;
+  participant: {
+    id: number;
+    nomorPeserta: string;
+    namaLengkap: string;
+    participantType: string;
+    extraTimeMinutes: number;
+  };
+  schedule: {
+    id: number;
+    namaSesi: string;
+    ruangan: string | null;
+    waktuMulai: string;
+    waktuSelesai: string;
+  };
+  exam: {
+    id: number;
+    judul: string;
+    deskripsi: string | null;
+    durasiMenit: number;
+    totalWaktuMenit: number;
+    requireFullscreen: boolean;
+    navigationMode: string;
+    passingGrade: number;
+  };
+  proctorSettings?: {
+    allowedBrowsers?: string[];
+    blockMobile?: boolean;
+    maxCheatViolations?: number;
+    requireFullscreen?: boolean;
+    disableRightClick?: boolean;
+    preventAppSwitch?: boolean;
+    preventScreenCapture?: boolean;
+    requireCamera?: boolean;
+  };
+}
+
+interface CbtFinishResult {
+  success: boolean;
+  submittedAt: string;
+  objectiveScore: number;
+  finalScore: number;
+  rawScore?: number;
+  maxScore?: number;
+  scaledScore?: number;
+  passingGrade?: number;
+  isPassed: boolean;
+  resultVisibility: string;
+  showResultImmediate: boolean;
+  hasEssayQuestions?: boolean;
+  disclaimer?: string;
+}
+
+export default function CbtPortalExam() {
+  const navigate = useNavigate();
+  const { effectiveTheme, toggleTheme } = useTheme();
+
+  // State Utama
+  const [sessionData, setSessionData] = createSignal<CbtSessionData | null>(null);
+  const [isExamStarted, setIsExamStarted] = createSignal(false);
+  const [isSubmitting, setIsSubmitting] = createSignal(false);
+  const [isFinished, setIsFinished] = createSignal(false);
+  const [isLocked, setIsLocked] = createSignal(false);
+  const [lockReason, setLockReason] = createSignal('');
+
+  // Data Soal & Jawaban
+  const [questions, setQuestions] = createSignal<CbtQuestion[]>([]);
+  const [currentIndex, setCurrentIndex] = createSignal(0);
+  const [answersMap, setAnswersMap] = createSignal<Record<number, StudentAnswerState>>({});
+  const [attemptId, setAttemptId] = createSignal<number | null>(null);
+
+  // Timer & Security
+  const [remainingSeconds, setRemainingSeconds] = createSignal(0);
+  const [violationCount, setViolationCount] = createSignal(0);
+  const [maxViolations, setMaxViolations] = createSignal(3);
+  const [showFinishModal, setShowFinishModal] = createSignal(false);
+  const [finishResult, setFinishResult] = createSignal<CbtFinishResult | null>(null);
+  const [cheatWarning, setCheatWarning] = createSignal<{
+    eventType: string;
+    keterangan: string;
+    count: number;
+    max: number;
+  } | null>(null);
+  const [isCheckingLock, setIsCheckingLock] = createSignal(false);
+  const [startError, setStartError] = createSignal<string | null>(null);
+  const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
+  const [proctorSettings, setProctorSettings] = createSignal<CbtSessionData['proctorSettings']>(undefined);
+  const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
+  let webcamVideoRef: HTMLVideoElement | undefined;
+
+  // Sinkronisasi cameraStream ke elemen video jika video sudah terpasang di DOM
+  createEffect(() => {
+    const stream = cameraStream();
+    if (webcamVideoRef && stream) {
+      if (webcamVideoRef.srcObject !== stream) {
+        webcamVideoRef.srcObject = stream;
+        webcamVideoRef.play().catch(() => {});
+      }
+    }
+  });
+
+  const captureWebcamSnapshot = async (): Promise<string | null> => {
+    const stream = cameraStream();
+    if (!stream) return null;
+
+    // 1. Coba ImageCapture API (Chromium / Chrome / Edge) langsung dari MediaStreamTrack
+    try {
+      const tracks = stream.getVideoTracks();
+      if (tracks.length > 0 && tracks[0].readyState === 'live') {
+        // biome-ignore lint/suspicious/noExplicitAny: Standard ImageCapture API polyfill/check
+        const win = window as any;
+        if (typeof win !== 'undefined' && win.ImageCapture) {
+          const imageCapture = new win.ImageCapture(tracks[0]);
+          const bitmap = await imageCapture.grabFrame();
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 240;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(bitmap, 0, 0, 320, 240);
+            return canvas.toDataURL('image/jpeg', 0.6);
+          }
+        }
+      }
+    } catch {
+      // Fallback ke elemen video di bawah
+    }
+
+    // 2. Fallback via elemen video (Safari / Firefox / browser tanpa ImageCapture)
+    if (webcamVideoRef) {
+      try {
+        if (webcamVideoRef.videoWidth > 0 || webcamVideoRef.readyState >= 2) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 240;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(webcamVideoRef, 0, 0, 320, 240);
+            return canvas.toDataURL('image/jpeg', 0.6);
+          }
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    return null;
+  };
+
+  const stopCamera = () => {
+    const stream = cameraStream();
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      setCameraStream(null);
+    }
+  };
+
+  const clearClipboardAndBlock = () => {
+    // 1. Modern Async Clipboard API
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText('⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.')
+        .catch(() => {});
+    }
+
+    // 2. Synchronous execCommand copy fallback (efektif memotong clipboard OS saat keydown/blur)
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = '⚠️ DILARANG MENGAMBIL TANGKAPAN LAYAR. Sistem CBT SIMAK Vokasi terlindungi.';
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.top = '-9999px';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    } catch {
+      // abaikan jika tidak diizinkan browser
+    }
+  };
+
+  const obfuscateScreen = () => {
+    document.body.classList.add('cbt-screen-blur');
+    window.setTimeout(() => {
+      if (document.hasFocus()) {
+        document.body.classList.remove('cbt-screen-blur');
+      }
+    }, 1500);
+  };
+
+  const isPrintScreenKey = (e: KeyboardEvent) =>
+    e.key === 'PrintScreen' ||
+    e.key === 'Snapshot' ||
+    e.key === 'PrtScn' ||
+    e.key === 'Print' ||
+    e.code === 'PrintScreen' ||
+    e.keyCode === 44 ||
+    e.which === 44;
+
+  let timerInterval: number | undefined;
+  let heartbeatInterval: number | undefined;
+
+  onMount(() => {
+    initMathScale();
+    const rawData = sessionStorage.getItem('cbt_session_data');
+    if (!rawData) {
+      navigate('/cbt/login');
+      return;
+    }
+
+    try {
+      const data = JSON.parse(rawData);
+      setSessionData(data);
+      if (data.proctorSettings) {
+        setProctorSettings(data.proctorSettings);
+        if (data.proctorSettings.maxCheatViolations !== undefined) {
+          setMaxViolations(data.proctorSettings.maxCheatViolations);
+        }
+      }
+    } catch {
+      navigate('/cbt/login');
+      return;
+    }
+
+    // Periksa apakah sebelumnya terkunci
+    if (sessionStorage.getItem('cbt_is_locked') === 'true') {
+      setIsLocked(true);
+      setLockReason(
+        sessionStorage.getItem('cbt_lock_reason') ||
+          'Sesi ujian Anda sedang TERKUNCI karena pelanggaran integritas ujian. Harap hubungi Pengawas Ruang / Admin.',
+      );
+    }
+
+    // Pasang Security Listener (Prevent Context Menu, Copy, Shortcuts & PrintScreen)
+    const handleContextMenu = (e: MouseEvent) => {
+      if (proctorSettings()?.disableRightClick !== false) {
+        e.preventDefault();
+      }
+    };
+    const handleCopy = (e: ClipboardEvent) => {
+      if (proctorSettings()?.disableRightClick !== false || proctorSettings()?.preventScreenCapture !== false) {
+        e.preventDefault();
+        clearClipboardAndBlock();
+      }
+    };
+    const handleCut = (e: ClipboardEvent) => {
+      if (proctorSettings()?.disableRightClick !== false || proctorSettings()?.preventScreenCapture !== false) {
+        e.preventDefault();
+        clearClipboardAndBlock();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const ps = proctorSettings();
+
+      // Screen capture prevention
+      if (ps?.preventScreenCapture !== false) {
+        if (
+          isPrintScreenKey(e) ||
+          (e.ctrlKey && (e.key === 'p' || e.key === 'P')) ||
+          (e.metaKey && e.shiftKey && (e.key === '3' || e.key === '4' || e.key === 's' || e.key === 'S')) ||
+          (e.shiftKey && isPrintScreenKey(e)) ||
+          (e.altKey && isPrintScreenKey(e)) ||
+          (e.ctrlKey && isPrintScreenKey(e))
+        ) {
+          e.preventDefault();
+          clearClipboardAndBlock();
+          obfuscateScreen();
+          sendHeartbeat({
+            eventType: 'DEVTOOLS',
+            keterangan: 'Peserta mencoba mengambil tangkapan layar (PrintScreen / Shortcut Screenshot).',
+          });
+          return;
+        }
+      }
+
+      // DevTools & Shortcuts blocking
+      if (ps?.disableRightClick !== false) {
+        if (
+          e.key === 'F12' ||
+          (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J' || e.key === 'C')) ||
+          (e.metaKey && e.altKey && (e.key === 'i' || e.key === 'j' || e.key === 'c')) ||
+          (e.ctrlKey && (e.key === 'u' || e.key === 's'))
+        ) {
+          e.preventDefault();
+          sendHeartbeat({
+            eventType: 'DEVTOOLS',
+            keterangan: 'Peserta mencoba membuka Inspect Element / Developer Tools.',
+          });
+          return;
+        }
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const ps = proctorSettings();
+      if (ps?.preventScreenCapture !== false) {
+        if (isPrintScreenKey(e)) {
+          e.preventDefault();
+          clearClipboardAndBlock();
+          obfuscateScreen();
+          sendHeartbeat({
+            eventType: 'DEVTOOLS',
+            keterangan: 'Peserta mencoba mengambil tangkapan layar (Tombol PrintScreen / PrtScn).',
+          });
+        }
+      }
+    };
+
+    window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('copy', handleCopy);
+    window.addEventListener('cut', handleCut);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
+
+    onCleanup(() => {
+      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('copy', handleCopy);
+      window.removeEventListener('cut', handleCut);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+      stopCamera();
+      clearInterval(timerInterval);
+      clearInterval(heartbeatInterval);
+    });
+  });
+
+  // Mulai Ujian (Request Start Attempt & Fullscreen)
+  const handleStartExam = async () => {
+    const sess = sessionData();
+    if (!sess) return;
+
+    try {
+      // Masuk ke Mode Fullscreen
+      if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+      }
+
+      const res = await fetch(`${API_URL}/cbt/portal/session/start`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': sess.sessionToken,
+        },
+        body: JSON.stringify({
+          participantId: sess.participant.id,
+          scheduleId: sess.schedule.id,
+          sessionToken: sess.sessionToken,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memulai sesi ujian.');
+      }
+
+      setAttemptId(data.attemptId);
+      setQuestions(data.questions || []);
+      setRemainingSeconds(data.remainingSeconds);
+      setViolationCount(data.cheatViolationCount || 0);
+      setIsLocked(false);
+      setStartError(null);
+      sessionStorage.removeItem('cbt_is_locked');
+      sessionStorage.removeItem('cbt_lock_reason');
+
+      if (data.proctorSettings) {
+        setProctorSettings(data.proctorSettings);
+        if (data.proctorSettings.maxCheatViolations !== undefined) {
+          setMaxViolations(data.proctorSettings.maxCheatViolations);
+        }
+      }
+
+      // Aktifkan Webcam jika diwajibkan oleh aturan pengawas
+      const effectivePs = data.proctorSettings || proctorSettings();
+      if (effectivePs?.requireCamera) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 320, height: 240, facingMode: 'user' },
+            audio: false,
+          });
+          setCameraStream(stream);
+        } catch {
+          throw new Error(
+            'Kamera web pengawasan wajib diizinkan untuk memulai ujian ini. Mohon berikan izin kamera pada browser Anda.',
+          );
+        }
+      }
+
+      // Inisialisasi peta jawaban
+      const map: Record<number, StudentAnswerState> = {};
+      for (const q of data.questions || []) {
+        const saved = (
+          data.answers as Array<{
+            questionId: number;
+            selectedOptionIds?: number[];
+            answerText?: string;
+            isDoubtful?: boolean;
+          }>
+        )?.find((a) => a.questionId === q.id);
+        map[q.id] = {
+          selectedOptionIds: saved?.selectedOptionIds || [],
+          answerText: saved?.answerText || '',
+          isDoubtful: saved?.isDoubtful || false,
+          isSaved: true,
+        };
+      }
+      setAnswersMap(map);
+      setIsExamStarted(true);
+
+      // Jalankan Timer 1 Detik (Timer dibekukan otomatis jika layar terkunci/dijeda kendala teknis)
+      timerInterval = window.setInterval(() => {
+        if (isLocked()) return;
+        setRemainingSeconds((prev) => {
+          if (prev <= 1) {
+            if (timerInterval) clearInterval(timerInterval);
+            handleAutoSubmitOnTimeout();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+
+      // Jalankan Heartbeat 12 Detik & Snapshot Kamera
+      heartbeatInterval = window.setInterval(() => {
+        sendHeartbeat();
+      }, 12000);
+      window.setTimeout(() => {
+        sendHeartbeat();
+      }, 2500);
+
+      // Pasang Event Proctoring (Pindah Tab / Keluar Fullscreen)
+      setupProctoringListeners();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal memulai ujian.';
+      setStartError(msg);
+      if (msg.includes('TERKUNCI') || msg.toLowerCase().includes('terkunci')) {
+        setIsLocked(true);
+        setLockReason(msg);
+        sessionStorage.setItem('cbt_is_locked', 'true');
+        sessionStorage.setItem('cbt_lock_reason', msg);
+      }
+    }
+  };
+
+  const checkLockOrResume = async () => {
+    setIsCheckingLock(true);
+    try {
+      await handleStartExam();
+    } catch {
+      // status error akan mengupdate lockReason
+    } finally {
+      setIsCheckingLock(false);
+    }
+  };
+
+  const setupProctoringListeners = () => {
+    let filePickerTimer: number | undefined;
+
+    const handleFilePickerStart = () => {
+      setIsFilePickerActive(true);
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      // Timeout pengaman maksimal 60 detik jika browser tidak memicu focus / end
+      filePickerTimer = window.setTimeout(() => {
+        setIsFilePickerActive(false);
+      }, 60000);
+    };
+
+    const handleFilePickerEnd = () => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      // Grace period 2.5 detik agar pengguna kembali ke window dan fullscreen dapat dipulihkan
+      filePickerTimer = window.setTimeout(() => {
+        setIsFilePickerActive(false);
+        // Pulihkan fullscreen jika sempat keluar otomatis saat dialog file OS terbuka
+        if (
+          document.documentElement.requestFullscreen &&
+          !document.fullscreenElement &&
+          isExamStarted() &&
+          !isFinished()
+        ) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      }, 2500);
+    };
+
+    const handleWindowFocus = () => {
+      if (isFilePickerActive()) {
+        handleFilePickerEnd();
+      }
+      if (isExamStarted() && !isFinished()) {
+        clearClipboardAndBlock();
+        window.setTimeout(() => {
+          document.body.classList.remove('cbt-screen-blur');
+        }, 300);
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (isFilePickerActive()) return;
+      if (isExamStarted() && !isFinished()) {
+        clearClipboardAndBlock();
+        document.body.classList.add('cbt-screen-blur');
+        if (proctorSettings()?.preventAppSwitch !== false) {
+          sendHeartbeat({
+            eventType: 'WINDOW_BLUR',
+            keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
+          });
+        }
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
+      if (isFilePickerActive()) return;
+
+      if (isExamStarted() && !isFinished()) {
+        if (document.hidden) {
+          clearClipboardAndBlock();
+          document.body.classList.add('cbt-screen-blur');
+          sendHeartbeat({
+            eventType: 'TAB_SWITCH',
+            keterangan: 'Peserta beralih tab atau meminimumkan jendela ujian.',
+          });
+        } else {
+          clearClipboardAndBlock();
+          window.setTimeout(() => {
+            document.body.classList.remove('cbt-screen-blur');
+          }, 300);
+        }
+      }
+    };
+
+    const handleFullscreenChange = () => {
+      // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
+      if (isFilePickerActive()) return;
+
+      if (!document.fullscreenElement && isExamStarted() && !isFinished()) {
+        sendHeartbeat({
+          eventType: 'EXIT_FULLSCREEN',
+          keterangan: 'Peserta keluar dari mode layar penuh (fullscreen).',
+        });
+      }
+    };
+
+    window.addEventListener('cbt:file-picker-start', handleFilePickerStart);
+    window.addEventListener('cbt:file-picker-end', handleFilePickerEnd);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+    onCleanup(() => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
+      window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    });
+  };
+
+  // Kirim Heartbeat & Deteksi Keamanan
+  const sendHeartbeat = async (cheatEvent?: { eventType: string; keterangan: string }) => {
+    const attId = attemptId();
+    if (!attId || isFinished()) return;
+
+    const webcamSnapshot = await captureWebcamSnapshot();
+
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: attId,
+          cheatEvent,
+          webcamSnapshot: webcamSnapshot || undefined,
+        }),
+      });
+
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // ignore non-json
+      }
+
+      if (res.ok && data) {
+        if (data.isLocked) {
+          setIsLocked(true);
+          const reason =
+            (data.lockReason as string) ||
+            'Layar ujian terkunci otomatis karena melebihi batas toleransi pelanggaran integritas ujian.';
+          setLockReason(reason);
+          sessionStorage.setItem('cbt_is_locked', 'true');
+          sessionStorage.setItem('cbt_lock_reason', reason);
+          setCheatWarning(null);
+        } else {
+          sessionStorage.removeItem('cbt_is_locked');
+          sessionStorage.removeItem('cbt_lock_reason');
+          if (cheatEvent) {
+            setCheatWarning({
+              eventType: cheatEvent.eventType,
+              keterangan: cheatEvent.keterangan,
+              count: (data.violationCount as number) || violationCount() + 1,
+              max: (data.maxCheatViolations as number) || maxViolations(),
+            });
+          }
+        }
+        setViolationCount((data.violationCount as number) || 0);
+        setMaxViolations((data.maxCheatViolations as number) || 3);
+      }
+    } catch {
+      // Abaikan kendala jaringan sementara pada heartbeat
+    }
+  };
+
+  // Simpan Jawaban ke Server (Autosave)
+  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
+    const attId = attemptId();
+    const currAns = answersMap()[qId];
+    if (!attId) return;
+
+    const answerText = customText !== undefined ? customText : currAns?.answerText;
+
+    try {
+      await fetch(`${API_URL}/cbt/portal/session/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: attId,
+          questionId: qId,
+          selectedOptionIds: currAns?.selectedOptionIds || [],
+          answerText: answerText || '',
+          isDoubtful: currAns?.isDoubtful || false,
+        }),
+      });
+
+      setAnswersMap((prev) => ({
+        ...prev,
+        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: true },
+      }));
+    } catch {
+      // Tandai belum tersimpan
+      setAnswersMap((prev) => ({
+        ...prev,
+        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: false },
+      }));
+    }
+  };
+
+  const handleSelectOption = (optionId: number) => {
+    const q = currentQuestion();
+    if (!q || isFinished() || isLocked()) return;
+
+    setAnswersMap((prev) => {
+      const current = prev[q.id] || {
+        selectedOptionIds: [],
+        answerText: '',
+        isDoubtful: false,
+        isSaved: false,
+      };
+
+      let newSelected: number[];
+      if (q.tipeSoal === 'MULTIPLE_CHOICE') {
+        newSelected = current.selectedOptionIds.includes(optionId)
+          ? current.selectedOptionIds.filter((id) => id !== optionId)
+          : [...current.selectedOptionIds, optionId];
+      } else {
+        newSelected = [optionId];
+      }
+
+      return {
+        ...prev,
+        [q.id]: {
+          ...current,
+          selectedOptionIds: newSelected,
+          isSaved: false,
+        },
+      };
+    });
+
+    saveCurrentAnswerToServer(q.id);
+  };
+
+  const handleToggleDoubtful = () => {
+    const q = currentQuestion();
+    if (!q || isFinished() || isLocked()) return;
+
+    setAnswersMap((prev) => {
+      const current = prev[q.id] || {
+        selectedOptionIds: [],
+        answerText: '',
+        isDoubtful: false,
+        isSaved: false,
+      };
+      return {
+        ...prev,
+        [q.id]: {
+          ...current,
+          isDoubtful: !current.isDoubtful,
+        },
+      };
+    });
+
+    saveCurrentAnswerToServer(q.id);
+  };
+
+  const handleInputText = (text: string) => {
+    const q = currentQuestion();
+    if (!q || isFinished() || isLocked()) return;
+
+    setAnswersMap((prev) => {
+      const current = prev[q.id] || {
+        selectedOptionIds: [],
+        answerText: '',
+        isDoubtful: false,
+        isSaved: false,
+      };
+      return {
+        ...prev,
+        [q.id]: {
+          ...current,
+          answerText: text,
+          isSaved: false,
+        },
+      };
+    });
+
+    saveCurrentAnswerToServer(q.id);
+  };
+
+  const handleAutoSubmitOnTimeout = () => {
+    alert('Waktu ujian telah habis! Sistem akan mengumpulkan jawaban Anda secara otomatis.');
+    handleFinishExam();
+  };
+
+  const handleFinishExam = async () => {
+    const attId = attemptId();
+    if (!attId) return;
+
+    setIsSubmitting(true);
+    setShowFinishModal(false);
+
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attemptId: attId }),
+      });
+
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+
+      if (!res.ok) {
+        throw new Error(
+          (data?.error as string) ||
+            (data?.message as string) ||
+            `Gagal mengirimkan ujian (${res.status} ${res.statusText}).`,
+        );
+      }
+
+      clearInterval(timerInterval);
+      clearInterval(heartbeatInterval);
+      stopCamera();
+      setIsFinished(true);
+      setFinishResult(data as unknown as CbtFinishResult);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Terjadi kendala saat mengumpulkan ujian.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Helper Pertanyaan Aktif
+  const currentQuestion = () => questions()[currentIndex()];
+  const currentAnswer = () => (currentQuestion() ? answersMap()[currentQuestion().id] : null);
+
+  // Rekap Jawaban
+  const countAnswered = () => {
+    let count = 0;
+    for (const q of questions()) {
+      const ans = answersMap()[q.id];
+      if (ans && (ans.selectedOptionIds.length > 0 || ans.answerText.trim().length > 0)) {
+        count++;
+      }
+    }
+    return count;
+  };
+
+  const countDoubtful = () => {
+    let count = 0;
+    for (const q of questions()) {
+      if (answersMap()[q.id]?.isDoubtful) count++;
+    }
+    return count;
+  };
+
+  // Format Timer Jam:Menit:Detik
+  const formatTimer = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return `${h > 0 ? `${h.toString().padStart(2, '0')}:` : ''}${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  return (
+    <div class="min-h-screen bg-parchment dark:bg-secondary-950 text-secondary-900 dark:text-secondary-100 flex flex-col select-none">
+      <style>{`
+        @media print {
+          body, html {
+            display: none !important;
+            visibility: hidden !important;
+          }
+        }
+        .cbt-screen-blur {
+          filter: blur(40px) brightness(0.2) !important;
+          pointer-events: none !important;
+          user-select: none !important;
+        }
+      `}</style>
+
+      {/* 1. Layar Konfirmasi Awal (Sebelum Mulai) */}
+      <Show when={!isExamStarted() && !isFinished()}>
+        <div class="flex-1 flex flex-col items-center justify-center p-6 relative">
+          {/* Tombol Tema Mode Gelap/Terang */}
+          <div class="absolute top-4 right-4">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              class="px-3.5 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            >
+              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+              <span>{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+          </div>
+
+          <div class="max-w-xl w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-xl">
+            <div class="text-center mb-6">
+              <span class="inline-block px-3 py-1 rounded-full bg-action/10 text-action text-caption font-semibold uppercase tracking-wider mb-2">
+                Konfirmasi Peserta Ujian
+              </span>
+              <h2 class="text-title-2 font-bold text-secondary-900 dark:text-secondary-100">
+                {sessionData()?.exam.judul}
+              </h2>
+              <p class="text-caption text-secondary-500 mt-1">{sessionData()?.schedule.namaSesi}</p>
+            </div>
+
+            <div class="space-y-3 bg-secondary-50 dark:bg-secondary-800/50 p-5 rounded-2xl mb-6 text-body border border-secondary-200/50 dark:border-secondary-700/50">
+              <div class="flex justify-between">
+                <span class="text-secondary-500">Nama Peserta:</span>
+                <span class="font-semibold">{sessionData()?.participant.namaLengkap}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-secondary-500">Nomor Peserta:</span>
+                <span class="font-mono font-semibold">{sessionData()?.participant.nomorPeserta}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-secondary-500">Durasi Ujian:</span>
+                <span class="font-semibold text-action">{sessionData()?.exam.totalWaktuMenit} Menit</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-secondary-500">Nilai Ambang Batas:</span>
+                <span class="font-semibold">{sessionData()?.exam.passingGrade}</span>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption mb-6 space-y-1.5">
+              <p class="font-bold flex items-center gap-1.5">
+                <span>🛡️</span> Tata Tertib & Batasan Proctor Ujian:
+              </p>
+              <ul class="list-disc list-inside space-y-0.5 text-caption">
+                <li>Ujian wajib dijalankan dalam mode layar penuh (Fullscreen).</li>
+                <li>Dilarang berpindah tab peramban atau meminimumkan jendela ujian.</li>
+                <li>
+                  Toleransi pelanggaran pindah jendela: maksimal <strong>{maxViolations()} kali</strong> (layar otomatis
+                  terkunci jika terlampaui).
+                </li>
+                <Show when={proctorSettings()?.disableRightClick !== false}>
+                  <li>Klik kanan, salin teks, dan pintasan Developer Tools dinonaktifkan.</li>
+                </Show>
+                <Show when={proctorSettings()?.preventScreenCapture !== false}>
+                  <li>Tangkapan layar (PrintScreen / Shortcut) dilarang dan otomatis tercatat sebagai pelanggaran.</li>
+                </Show>
+                <Show when={proctorSettings()?.requireCamera}>
+                  <li class="font-semibold text-rose-700 dark:text-rose-400">
+                    📷 Kamera web wajib diaktifkan selama ujian berlangsung untuk verifikasi pengawas.
+                  </li>
+                </Show>
+              </ul>
+            </div>
+
+            <Show when={startError()}>
+              <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900 text-caption mb-5 space-y-2">
+                <div class="flex items-start gap-2.5">
+                  <span class="text-base">⚠️</span>
+                  <div>
+                    <p class="font-bold text-body">Pemberitahuan Sistem Ujian</p>
+                    <p class="mt-0.5">{startError()}</p>
+                  </div>
+                </div>
+                <div class="pt-2 border-t border-rose-200 dark:border-rose-900/60 text-[11px] text-rose-600 dark:text-rose-400">
+                  Jika Anda mengalami kendala teknis atau sesi terkunci, hubungi Pengawas Ruang untuk membuka kembali
+                  akses tanpa kehilangan jawaban.
+                </div>
+              </div>
+            </Show>
+
+            <div class="flex flex-col gap-3">
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                class="w-full py-4 rounded-full font-bold text-body"
+                onClick={handleStartExam}
+              >
+                Mulai Pengerjaan Ujian Sekarang
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      {/* 2. Layar Selesai Ujian */}
+      <Show when={isFinished()}>
+        <div class="flex-1 flex items-center justify-center p-6">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-xl text-center">
+            <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400 mx-auto flex items-center justify-center mb-4">
+              <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <h2 class="text-title-2 font-bold mb-2">Ujian Berhasil Dikumpulkan</h2>
+            <p class="text-caption text-secondary-500 mb-6">
+              Terima kasih telah mengikuti ujian ini. Seluruh respon jawaban Anda telah tersimpan secara aman di sistem.
+            </p>
+
+            <Show
+              when={finishResult()?.showResultImmediate}
+              fallback={
+                <div class="p-5 rounded-2xl bg-secondary-100/70 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 mb-6 text-caption text-secondary-600 dark:text-secondary-300 space-y-2">
+                  <div class="font-bold text-secondary-900 dark:text-secondary-100 text-body flex items-center justify-center gap-1.5">
+                    <span>📊</span>
+                    <span>Hasil Ujian Disembunyikan</span>
+                  </div>
+                  <p class="text-caption text-secondary-500 leading-relaxed">
+                    Sesuai kebijakan pengawas dan panitia ujian, perolehan nilai tidak ditampilkan secara langsung.
+                    Nilai resmi akan diumumkan setelah seluruh sesi dan proses penilaian selesai.
+                  </p>
+                  <p class="text-[11px] text-secondary-400 italic">
+                    Seluruh berkas jawaban dan naskah esai Anda telah tersimpan secara permanen.
+                  </p>
+                </div>
+              }
+            >
+              <div class="p-5 rounded-2xl bg-action/5 border border-action/20 mb-4 space-y-2">
+                <p class="text-caption font-semibold text-secondary-600 dark:text-secondary-400">
+                  Nilai Akhir Sementara:
+                </p>
+                <div class="flex items-baseline justify-center gap-1.5">
+                  <p class="text-title-1 font-bold text-action">
+                    {finishResult()?.scaledScore ?? finishResult()?.finalScore}
+                  </p>
+                  <span class="text-xs text-secondary-500 font-medium">(Skala 0 - 100)</span>
+                </div>
+                <Show when={finishResult()?.maxScore}>
+                  <p class="text-xs text-secondary-500 font-mono">
+                    Total Skor: {finishResult()?.finalScore?.toFixed(2)} / {finishResult()?.maxScore} Poin
+                  </p>
+                </Show>
+                <span
+                  class={`inline-block px-3 py-1 rounded-full text-caption font-semibold ${
+                    finishResult()?.isPassed
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                  }`}
+                >
+                  {finishResult()?.isPassed ? 'MEMENUHI AMBANG BATAS' : 'BELUM MEMENUHI AMBANG BATAS'}
+                </span>
+                <p class="text-[11px] text-secondary-400">
+                  Ambang Batas (Passing Grade):{' '}
+                  <span class="font-semibold text-secondary-700 dark:text-secondary-300">
+                    {finishResult()?.passingGrade ?? 60} Poin (Skala 0 - 100)
+                  </span>
+                </p>
+              </div>
+
+              {/* Catatan / Pernyataan Profesional */}
+              <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 mb-6 text-left">
+                <div class="flex items-start gap-2.5">
+                  <span class="text-amber-600 dark:text-amber-400 text-base leading-none mt-0.5">ℹ️</span>
+                  <div class="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    <strong class="font-semibold block mb-0.5 text-amber-900 dark:text-amber-200">
+                      Pernyataan Resmi Nilai:
+                    </strong>
+                    {finishResult()?.disclaimer ||
+                      'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'}
+                  </div>
+                </div>
+              </div>
+            </Show>
+
+            <Button
+              type="button"
+              variant="secondary"
+              class="w-full rounded-full"
+              onClick={() => {
+                sessionStorage.clear();
+                navigate('/cbt/login');
+              }}
+            >
+              Keluar ke Halaman Login
+            </Button>
+          </div>
+        </div>
+      </Show>
+
+      {/* 3. Layar Terkunci (Screen Lock Modal) */}
+      <Show when={isLocked() && !isFinished()}>
+        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6 text-center">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-rose-500 shadow-2xl">
+            <div class="w-16 h-16 rounded-full bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 mx-auto flex items-center justify-center mb-4 animate-pulse">
+              <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M12 15v2m0 0v2m0-2h2m-2 0H10m11-3.5V17a2 2 0 01-2 2H5a2 2 0 01-2-2v-5.5a2 2 0 012-2h14a2 2 0 012 2z"
+                />
+              </svg>
+            </div>
+            <h3 class="text-title-2 font-bold text-rose-600 mb-2">Layar Ujian Terkunci Sementara</h3>
+            <p class="text-caption text-secondary-600 dark:text-secondary-300 mb-4">{lockReason()}</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-900 text-caption text-left mb-6 space-y-1.5">
+              <p class="font-bold flex items-center gap-1.5 text-xs">
+                <span>🛡️</span>
+                <span>Integritas Ujian & Jawaban Anda Tersimpan Aman:</span>
+              </p>
+              <p class="text-[12px] leading-relaxed">
+                Layar ujian terkunci otomatis karena batas pelanggaran terlampaui.{' '}
+                <strong>Seluruh jawaban Anda sebelumnya tetap tersimpan utuh di server.</strong>
+              </p>
+              <p class="text-[12px] leading-relaxed">
+                Silakan laporkan kepada Pengawas Ruang ujian untuk diverifikasi. Pengawas akan membuka kunci dari meja
+                pengawasan, lalu tekan tombol di bawah untuk langsung melanjutkan pengerjaan soal.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              class="w-full rounded-full font-semibold shadow-sm"
+              disabled={isCheckingLock()}
+              onClick={checkLockOrResume}
+            >
+              {isCheckingLock() ? 'Memeriksa Izin Pengawas...' : 'Periksa Izin Pengawas / Lanjutkan Ujian'}
+            </Button>
+          </div>
+        </div>
+      </Show>
+
+      {/* Modal Peringatan Pelanggaran Real-Time */}
+      <Show when={cheatWarning() && !isLocked() && !isFinished()}>
+        <div class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border-2 border-amber-500 shadow-2xl">
+            <div class="w-14 h-14 rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400 mx-auto flex items-center justify-center mb-3">
+              <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                />
+              </svg>
+            </div>
+            <h3 class="text-headline font-bold text-amber-600 dark:text-amber-400 mb-1">
+              Peringatan Integritas Ujian!
+            </h3>
+            <p class="text-caption text-secondary-600 dark:text-secondary-300 mb-4">{cheatWarning()?.keterangan}</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 mb-5 text-caption text-left">
+              <span class="font-bold text-amber-800 dark:text-amber-300 block">
+                Pelanggaran ke-{cheatWarning()?.count} dari batas maksimal {cheatWarning()?.max}.
+              </span>
+              <p class="text-secondary-500 dark:text-secondary-400 mt-1">
+                Jika Anda kembali melakukan pelanggaran hingga batas maksimal, layar akan TERKUNCI permanen dan hanya
+                dapat dibuka oleh Pengawas Ruang.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              class="w-full rounded-full bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              onClick={async () => {
+                setCheatWarning(null);
+                if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+                  await document.documentElement.requestFullscreen().catch(() => {});
+                }
+              }}
+            >
+              Saya Mengerti dan Kembali ke Ujian
+            </Button>
+          </div>
+        </div>
+      </Show>
+
+      {/* 4. Layar Pengerjaan Soal (Header + Main + Sidebar Grid) */}
+      <Show when={isExamStarted() && !isFinished()}>
+        {/* Dynamic Security Anti-Screenshot Watermark */}
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(24).fill(0)}>
+            {() => (
+              <div class="whitespace-nowrap tracking-wider">
+                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              </div>
+            )}
+          </For>
+        </div>
+
+        {/* Dynamic Security Anti-Screenshot Watermark */}
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(24).fill(0)}>
+            {() => (
+              <div class="whitespace-nowrap tracking-wider">
+                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              </div>
+            )}
+          </For>
+        </div>
+
+        {/* Header Frosted Bar */}
+        <header class="sticky top-0 z-30 bg-pearl/80 dark:bg-secondary-900/80 backdrop-blur-md border-b border-secondary-200/80 dark:border-secondary-800 px-6 py-3 flex items-center justify-between">
+          <div>
+            <h3 class="text-subheadline font-bold tracking-tight text-secondary-900 dark:text-secondary-100">
+              {sessionData()?.exam.judul}
+            </h3>
+            <p class="text-caption text-secondary-500">
+              {sessionData()?.participant.namaLengkap} ({sessionData()?.participant.nomorPeserta})
+            </p>
+          </div>
+
+          <div class="flex items-center gap-3">
+            {/* KaTeX Math Scale Controls */}
+            <div class="hidden sm:flex items-center gap-1 bg-secondary-100 dark:bg-secondary-800 px-2.5 py-1 rounded-full border border-secondary-200 dark:border-secondary-700 text-xs text-secondary-700 dark:text-secondary-300">
+              <span class="font-mono font-bold text-action text-[11px] pl-0.5">∑</span>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
+                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                title="Perkecil Notasi Rumus KaTeX (-25%)"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={cycleMathScale}
+                class="font-mono font-bold text-[11px] min-w-[34px] text-center hover:underline cursor-pointer"
+                title="Klik untuk siklus ukuran rumus (100% - 200%)"
+              >
+                {Math.round(mathScale() * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
+                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                title="Perbesar Notasi Rumus KaTeX (+25%)"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Theme Toggle Button (Terang / Gelap) */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            >
+              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+              <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+
+            {/* Timer Badge */}
+            <div
+              class={`px-4 py-2 rounded-2xl font-mono text-subheadline font-bold flex items-center gap-2 ${
+                remainingSeconds() < 300
+                  ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400 animate-pulse border border-rose-300 dark:border-rose-800'
+                  : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-100'
+              }`}
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                />
+              </svg>
+              <span>{formatTimer(remainingSeconds())}</span>
+            </div>
+
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              class="rounded-full"
+              onClick={() => setShowFinishModal(true)}
+            >
+              Selesai Ujian
+            </Button>
+          </div>
+        </header>
+
+        {/* Content Area */}
+        <div class="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto p-4 md:p-6 gap-6">
+          {/* Main Question Box */}
+          <div class="flex-1 flex flex-col bg-pearl dark:bg-secondary-900 rounded-3xl p-6 md:p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
+            <Show when={currentQuestion()}>
+              {(q) => (
+                <div class="flex-1 flex flex-col">
+                  {/* Question Header */}
+                  <div class="flex items-center justify-between pb-4 mb-4 border-b border-secondary-200/60 dark:border-secondary-800">
+                    <span class="text-title-3 font-bold text-secondary-900 dark:text-secondary-100">
+                      Soal No. {currentIndex() + 1}
+                    </span>
+                    <span class="text-caption font-semibold px-2.5 py-1 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-600 dark:text-secondary-300">
+                      Bobot: {q().bobot} Poin
+                    </span>
+                  </div>
+
+                  {/* Wacana / Stimulus (Jika ada) */}
+                  <Show when={q().passage}>
+                    {(pas) => (
+                      <div class="p-4 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-800 mb-6">
+                        <h4 class="text-caption font-bold text-secondary-700 dark:text-secondary-300 mb-2">
+                          {pas().judul}
+                        </h4>
+                        <div class="prose dark:prose-invert max-w-none text-body">
+                          <MarkdownViewer content={pas().kontenMarkdown} />
+                        </div>
+                        <Show when={pas().audioUrl}>
+                          <div class="mt-3">
+                            <audio controls src={pas().audioUrl!} class="w-full" />
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
+
+                  {/* Pertanyaan */}
+                  <div class="prose dark:prose-invert max-w-none text-body mb-8">
+                    <MarkdownViewer content={q().pertanyaanMarkdown} />
+                  </div>
+
+                  {/* Opsi Jawaban (Pilihan Ganda) */}
+                  <Show
+                    when={['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE'].includes(q().tipeSoal)}
+                  >
+                    <div class="space-y-3 mb-8">
+                      <For each={q().opsi}>
+                        {(opt, idx) => {
+                          const isSelected = () => currentAnswer()?.selectedOptionIds.includes(opt.id) || false;
+                          const fixedLetter = () => String.fromCharCode(65 + idx());
+                          return (
+                            <div
+                              onClick={() => handleSelectOption(opt.id)}
+                              class={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-4 ${
+                                isSelected()
+                                  ? 'bg-action/5 border-action ring-2 ring-action/20 text-action-dark dark:text-action-ondark'
+                                  : 'bg-white dark:bg-secondary-800 border-secondary-200 dark:border-secondary-700 hover:border-secondary-300 dark:hover:border-secondary-600'
+                              }`}
+                            >
+                              <div
+                                class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-caption transition-colors ${
+                                  isSelected()
+                                    ? 'bg-action text-white'
+                                    : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
+                                }`}
+                              >
+                                {fixedLetter()}
+                              </div>
+                              <div class="flex-1 text-body">
+                                <MarkdownViewer content={opt.teksMarkdown} />
+                              </div>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+
+                  {/* Input Isian Singkat / Esai */}
+                  <Show when={q().tipeSoal === 'ESSAY'} keyed>
+                    <div class="mb-8">
+                      <CbtEssayEditor
+                        attemptId={attemptId() || 0}
+                        questionId={q().id}
+                        value={currentAnswer()?.answerText || ''}
+                        disabled={isFinished() || isLocked()}
+                        onSaveToServer={async (text) => {
+                          await saveCurrentAnswerToServer(q().id, text);
+                        }}
+                      />
+                    </div>
+                  </Show>
+
+                  <Show when={q().tipeSoal === 'SHORT_ANSWER'}>
+                    <div class="mb-8">
+                      <label class="block text-caption font-semibold text-secondary-600 dark:text-secondary-400 mb-2">
+                        Tulis Jawaban Singkat Anda:
+                      </label>
+                      <input
+                        type="text"
+                        value={currentAnswer()?.answerText || ''}
+                        onInput={(e) => handleInputText(e.currentTarget.value)}
+                        placeholder="Ketik jawaban singkat di sini..."
+                        disabled={isFinished() || isLocked()}
+                        class="w-full p-4 rounded-2xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-body focus:outline-none focus:ring-2 focus:ring-action/30 focus:border-action"
+                      />
+                    </div>
+                  </Show>
+
+                  {/* Navigasi Bawah */}
+                  <div class="mt-auto pt-6 border-t border-secondary-200/60 dark:border-secondary-800 flex items-center justify-between gap-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={currentIndex() === 0}
+                      onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+                      class="rounded-full"
+                    >
+                      ← Sebelumnya
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant={currentAnswer()?.isDoubtful ? 'warning' : 'secondary'}
+                      onClick={handleToggleDoubtful}
+                      class="rounded-full"
+                    >
+                      {currentAnswer()?.isDoubtful ? '★ Ragu-ragu (Ditandai)' : '☆ Ragu-ragu'}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={currentIndex() >= questions().length - 1}
+                      onClick={() => setCurrentIndex((prev) => Math.min(questions().length - 1, prev + 1))}
+                      class="rounded-full"
+                    >
+                      Selanjutnya →
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Show>
+          </div>
+
+          {/* Sidebar Drawer Grid Nomor Soal */}
+          <div class="w-full md:w-80 bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200/80 dark:border-secondary-800 shadow-sm flex flex-col">
+            <h4 class="text-subheadline font-bold mb-4 text-secondary-900 dark:text-secondary-100">
+              Navigasi Butir Soal
+            </h4>
+
+            {/* Grid 1..N */}
+            <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
+              <For each={questions()}>
+                {(q, idx) => {
+                  const getBtnClass = () => {
+                    const ans = answersMap()[q.id];
+                    const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
+                    const isDoubtful = ans?.isDoubtful;
+                    const isCurrent = idx() === currentIndex();
+
+                    let bg =
+                      'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
+                    if (isDoubtful) {
+                      bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
+                    } else if (isAnswered) {
+                      bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
+                    }
+
+                    const ring = isCurrent
+                      ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
+                      : 'border border-secondary-200 dark:border-secondary-700';
+
+                    return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
+                  };
+
+                  return (
+                    <button type="button" onClick={() => setCurrentIndex(idx())} class={getBtnClass()}>
+                      {idx() + 1}
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+
+            {/* Legend */}
+            <div class="space-y-2 text-caption text-secondary-600 dark:text-secondary-400 border-t border-secondary-200 dark:border-secondary-800 pt-4 mt-auto">
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded bg-emerald-600 dark:bg-emerald-500 shadow-sm" />
+                <span>Sudah dijawab ({countAnswered()})</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded bg-amber-400 dark:bg-amber-500 shadow-sm" />
+                <span>Ragu-ragu ({countDoubtful()})</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded bg-secondary-200 dark:bg-secondary-700" />
+                <span>Belum dijawab ({questions().length - countAnswered()})</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="w-3.5 h-3.5 rounded border-2 border-action bg-white dark:bg-secondary-800" />
+                <span>Sedang aktif / dipilih</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Floating Webcam Monitor Preview */}
+        <Show when={proctorSettings()?.requireCamera && cameraStream()}>
+          <div class="fixed bottom-4 right-4 z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col items-center gap-1.5 w-44 animate-fade-in pointer-events-none">
+            <div class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800">
+              <video
+                ref={(el) => {
+                  webcamVideoRef = el;
+                  if (el && cameraStream()) {
+                    el.srcObject = cameraStream();
+                    el.play().catch(() => {});
+                  }
+                }}
+                autoplay
+                playsinline
+                muted
+                class="w-full h-full object-cover -scale-x-100"
+              />
+              <div class="absolute top-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[9px] text-white font-mono font-bold">
+                <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                <span>LIVE</span>
+              </div>
+            </div>
+            <span class="text-[10px] text-slate-300 font-medium">📷 Pengawasan Kamera Aktif</span>
+          </div>
+        </Show>
+      </Show>
+
+      {/* Modal Konfirmasi Selesai Ujian */}
+      <Modal show={showFinishModal()} onClose={() => setShowFinishModal(false)} title="Konfirmasi Selesai Ujian">
+        <div class="space-y-4">
+          <p class="text-body text-secondary-700 dark:text-secondary-300">
+            Apakah Anda yakin ingin menyelesaikan dan mengumpulkan ujian ini sekarang? Setelah dikumpulkan, Anda tidak
+            dapat mengubah jawaban lagi.
+          </p>
+
+          <div class="p-4 rounded-2xl bg-secondary-50 dark:bg-secondary-800/50 space-y-2 text-caption">
+            <div class="flex justify-between">
+              <span>Total Butir Soal:</span>
+              <span class="font-bold">{questions().length}</span>
+            </div>
+            <div class="flex justify-between text-emerald-600 dark:text-emerald-400">
+              <span>Sudah Dijawab:</span>
+              <span class="font-bold">{countAnswered()}</span>
+            </div>
+            <div class="flex justify-between text-amber-600 dark:text-amber-400">
+              <span>Ditandai Ragu-ragu:</span>
+              <span class="font-bold">{countDoubtful()}</span>
+            </div>
+            <div class="flex justify-between text-rose-600 dark:text-rose-400">
+              <span>Belum Dijawab:</span>
+              <span class="font-bold">{questions().length - countAnswered()}</span>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-4">
+            <Button type="button" variant="secondary" class="rounded-full" onClick={() => setShowFinishModal(false)}>
+              Kembali Periksa
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              class="rounded-full"
+              disabled={isSubmitting()}
+              onClick={handleFinishExam}
+            >
+              {isSubmitting() ? 'Mengumpulkan...' : 'Ya, Selesaikan Ujian'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

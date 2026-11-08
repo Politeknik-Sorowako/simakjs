@@ -7,6 +7,7 @@ import {
   activateAccountSchema,
   clearRateLimitSchema,
   forgotPasswordSchema,
+  googleAuthUrlSchema,
   googleCallbackSchema,
   impersonateSchema,
   loginSchema,
@@ -50,9 +51,7 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
   .post('/reset-password', AuthController.resetPassword, resetPasswordSchema)
   .post('/reset-password/validate', AuthController.validateResetToken, validateResetTokenSchema)
   .post('/clear-rate-limit', AuthController.clearRateLimit, clearRateLimitSchema)
-  .get('/google/url', AuthController.googleAuthUrl, {
-    detail: { tags: ['Autentikasi'], summary: 'Dapatkan URL OAuth Google' },
-  })
+  .get('/google/url', AuthController.googleAuthUrl, googleAuthUrlSchema)
   .post('/google/callback', AuthController.googleCallback, googleCallbackSchema)
   .post('/activate', AuthController.activateAccount, activateAccountSchema)
   .post('/resend-activation', AuthController.resendActivation, resendActivationSchema)

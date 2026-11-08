@@ -9,6 +9,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authController } from '../controllers/authController';
 import { systemController } from '../controllers/systemController';
+import {
+  buildOAuthState,
+  clearStoredRedirectUrl,
+  getSafeRedirectUrl,
+  getStoredRedirectUrl,
+  setStoredRedirectUrl,
+} from '../utils/auth-redirect';
 import { RateLimitError } from '../utils/eden';
 
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
@@ -29,14 +36,6 @@ const registerSchema = loginSchema.extend({
   nama: z.string().min(3, { message: 'Nama minimal harus 3 karakter' }),
   role: z.enum(['admin', 'dosen', 'mahasiswa'], { message: 'Peran tidak valid' }),
 });
-
-const getSafeRedirectUrl = (url?: string): string | null => {
-  if (!url) return null;
-  if (url.startsWith('/') && !url.startsWith('//') && !url.includes('://')) {
-    return url;
-  }
-  return null;
-};
 
 export default function Login() {
   const auth = useAuth();
@@ -170,7 +169,8 @@ export default function Login() {
   // If already logged in, redirect
   createEffect(() => {
     if (auth.isAuthenticated()) {
-      const redirectUrl = getSafeRedirectUrl(searchParams.redirect);
+      const redirectUrl = getSafeRedirectUrl(searchParams.redirect) || getStoredRedirectUrl();
+      clearStoredRedirectUrl();
       navigate(redirectUrl || '/dashboard', { replace: true });
     }
   });
@@ -185,7 +185,11 @@ export default function Login() {
         resetSSOLoading();
       }, 10000);
 
-      const res = await authController.getGoogleAuthUrl();
+      const redirectUrl = getSafeRedirectUrl(searchParams.redirect) || getStoredRedirectUrl();
+      setStoredRedirectUrl(redirectUrl);
+      const state = buildOAuthState(redirectUrl);
+
+      const res = await authController.getGoogleAuthUrl(state);
       if (res?.url) {
         window.location.href = res.url;
       } else {
@@ -237,7 +241,8 @@ export default function Login() {
       if (response.token && response.user) {
         auth.login(response.user);
         toast.showToast('Login 2FA berhasil!', 'success');
-        const redirectUrl = getSafeRedirectUrl(searchParams.redirect);
+        const redirectUrl = getSafeRedirectUrl(searchParams.redirect) || getStoredRedirectUrl();
+        clearStoredRedirectUrl();
         if (redirectUrl) {
           navigate(redirectUrl, { replace: true });
         } else if (response.user.role === 'calon_mahasiswa') {
@@ -307,7 +312,8 @@ export default function Login() {
         } else if (response.token && response.user) {
           auth.login(response.user);
           toast.showToast('Login berhasil! Selamat datang.', 'success');
-          const redirectUrl = getSafeRedirectUrl(searchParams.redirect);
+          const redirectUrl = getSafeRedirectUrl(searchParams.redirect) || getStoredRedirectUrl();
+          clearStoredRedirectUrl();
           if (redirectUrl) {
             navigate(redirectUrl, { replace: true });
           } else if (response.user.role === 'calon_mahasiswa') {

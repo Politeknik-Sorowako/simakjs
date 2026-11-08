@@ -6,6 +6,12 @@ import { TurnstileWidget } from '../components/ui/TurnstileWidget';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authController } from '../controllers/authController';
+import {
+  clearStoredRedirectUrl,
+  getStoredRedirectUrl,
+  parseOAuthState,
+  setStoredRedirectUrl,
+} from '../utils/auth-redirect';
 import { AccountInactiveError } from '../utils/eden';
 
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
@@ -46,14 +52,27 @@ export default function GoogleCallback() {
       .googleCallback(code)
       .then((res) => {
         setStage('Menyiapkan sesi otentikasi SIMAK Vokasi...');
+        const stateResult = parseOAuthState(searchParams.state);
+        const storedRedirect = getStoredRedirectUrl();
+        clearStoredRedirectUrl();
+        const targetRedirect = stateResult.redirectUrl || storedRedirect;
+
         if (res.requires2FA && res.twoFactorToken) {
           sessionStorage.setItem('2fa_token', res.twoFactorToken);
+          if (targetRedirect) {
+            setStoredRedirectUrl(targetRedirect);
+          }
           toast.showToast('Login Google berhasil. Silakan masukkan kode 2FA.', 'info');
-          navigate('/login?step=2fa', { replace: true });
+          const redirectParam = targetRedirect ? `&redirect=${encodeURIComponent(targetRedirect)}` : '';
+          navigate(`/login?step=2fa${redirectParam}`, { replace: true });
         } else if (res.token && res.user) {
           auth.login(res.user);
           toast.showToast('Login Google SSO berhasil!', 'success');
-          if (res.user.role === 'calon_mahasiswa') {
+          if (stateResult.isCbt) {
+            navigate(stateResult.redirectUrl || '/cbt/login', { replace: true });
+          } else if (targetRedirect) {
+            navigate(targetRedirect, { replace: true });
+          } else if (res.user.role === 'calon_mahasiswa') {
             navigate('/admisi/dashboard', { replace: true });
           } else {
             navigate('/dashboard', { replace: true });

@@ -100,7 +100,7 @@ simakjs/
 - **@elysiajs/swagger**: Dokumentasi API (Swagger UI).
 - **@elysiajs/jwt & @elysiajs/cookie**: Autentikasi JWT via HttpOnly Cookie.
 - **@elysiajs/cors**: Middleware CORS.
-- **Resend**: Pengiriman email transaksional (aktivasi akun, reset password) dengan sender `EMAIL_FROM` (default `SIMAK <postman@politekniksorowako.ac.id>`).
+- **Google Workspace Gmail API v1 & Resend**: Pengiriman email transaksional terpusat via `MailService` menggunakan Service Account Domain-Wide Delegation (DWD JWT RS256, sender `GOOGLE_WORKSPACE_SENDER` default `simak@politekniksorowako.ac.id`), dengan fallback ke Resend (`EMAIL_FROM` default `SIMAK <postman@politekniksorowako.ac.id>`).
 - **qrcode**: Pembuatan QR untuk TTE (QR signed-hash).
 
 **Frontend (`apps/frontend`):**
@@ -120,7 +120,8 @@ simakjs/
 |-----|----------|
 | `DATABASE_URL` | Koneksi PostgreSQL |
 | `JWT_SECRET` | Penandatanganan token sesi |
-| `RESEND_API_KEY`, `EMAIL_FROM` | Pengiriman email transaksional |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, `GOOGLE_WORKSPACE_SENDER` | Pengiriman email utama via Google Workspace Gmail API v1 (DWD JWT RS256, default sender `simak@politekniksorowako.ac.id`) |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Fallback pengiriman email transaksional jika Google Workspace belum dikonfigurasi |
 | `SETTINGS_SECRET_KEY` | Enkripsi at-rest parameter rahasia (mis. `FEEDER_PASSWORD`). Bila kosong, penyimpanan jatuh ke plaintext dengan peringatan (tidak memblokir boot) |
 | `SIGN_HMAC_KEYS`, `SIGN_ACTIVE_KID`, `VERIFY_BASE_URL` | Kunci & domain verifikasi TTE |
 | `FEEDER_URL`, `FEEDER_USERNAME`, `FEEDER_PASSWORD` | Integrasi PDDIKTI Neo Feeder |
@@ -131,7 +132,7 @@ Semua env di atas bersifat **env-only**: penulisannya lewat `PUT /system/paramet
 
 Database menggunakan PostgreSQL dengan tabel-tabel utama:
 
-1. **`users`** — Kredensial sistem (email, password hashed, role: admin/dosen/mahasiswa)
+1. **`users`**, **`user_invitations`** — Kredensial sistem, status undangan aktivasi akun (`belum_dikirim`/`terkirim`/`teraktivasi`/`kedaluwarsa`/`gagal`), & token undangan
 2. **`program_studi`** — Data referensi prodi (kode, nama, jenjang, idPddikti)
 3. **`dosen`** — Biodata Dosen (nip, nama, email, programStudiId, nidn, nik)
 4. **`mahasiswa`** — Biodata Mahasiswa (nim, nama, email, status, namaIbuKandung, nik)
@@ -139,11 +140,11 @@ Database menggunakan PostgreSQL dengan tabel-tabel utama:
 6. **`mata_kuliah`** — Master mata kuliah
 7. **`kelas_kuliah`** — Kelas per semester dengan dosen pengajar
 8. **`krs`** — Kartu Rencana Studi mahasiswa
-9. **`bap`** — Berita Acara Perkuliahan
+9. **`bap`** — Berita Acara Perkuliahan (auto-init presensi `'hadir'` untuk mahasiswa KRS aktif)
 10. **`presensi`** — Kehadiran mahasiswa per sesi kuliah
 11. **`bimbingan`** — Diskusi bimbingan akademik Dosen PA & Mahasiswa
-12. **`pelanggaran`** — Catatan kedisiplinan
-13. **`tagihan`** — Keuangan/SPP mahasiswa
+12. **`pelanggaran`** — Catatan kedisiplinan (keterangan Rich Markdown hingga 50.000 karakter & lampiran bukti)
+13. **`tagihan`**, **`payment_transactions`**, **`finance_verifications`**, **`cash_flow_entries`** — Keuangan/SPP mahasiswa, pembayaran online realtime UKT/PMB, verifikasi keuangan, & laporan aliran kas
 14. **`khs`** — Kartu Hasil Studi
 15. **`yudisium`** — Evaluasi kelulusan
 16. **`komponen_nilai`** — Komponen penilaian per kelas
@@ -176,14 +177,16 @@ Database menggunakan PostgreSQL dengan tabel-tabel utama:
 - **[✅] Fase 11 (Tugas Akhir & SKPI):** Siklus proposal/judul TA, rubrik penilaian bertingkat, sidang kelulusan, berita acara, pengesahan, dan penerbitan SKPI mahasiswa.
 - **[✅] Fase 12 (Kedisiplinan & Tindak Lanjut Berjenjang BPA):** Sanksi TXLY, pembinaan coaching s.d. sidang etik kampus berjenjang (Kaprodi $\rightarrow$ Wadir $\rightarrow$ Direktur), Rich Markdown Editor, dan TTE QR verifikasi pembinaan.
 - **[✅] Fase 13 (KHS Nilai Sikap & Migrasi Legacy):** Sinkronisasi degradasi sikap semester BPA 2025 Pasal 20, backfill `periode_id`, dan impor nilai KHS legacy dengan chunked batching bebas timeout 504.
+- **[✅] Fase 14 (Keuangan Online, Aliran Kas & Analitik IP/IPK):** Pembayaran online realtime UKT/PMB, verifikasi keuangan, laporan aliran kas (`/laporan/aliran-kas`), pembersihan tagihan ganda & partial unique guard, laporan perolehan IP Semester & IPK (`/laporan/ip-semester-ipk`), perbandingan nilai mengulang (*retake*) & *auto-set best grades* KHS, serta grafik tren IPS/IPK dengan regresi linier di dashboard mahasiswa.
+- **[✅] Fase 15 (Impersonasi Pengguna, Antrean Undangan Google Workspace & Sinkronisasi Presensi BAP):** Mode impersonasi pengguna untuk Admin/Super Admin, antrean latar belakang undangan aktivasi akun massal via Google Workspace Gmail API (DWD JWT RS256), auto-inisialisasi presensi `'hadir'` saat pembuatan BAP & sinkronisasi rumus rekap kehadiran, serta dukungan Rich Markdown Editor (hingga 50.000 karakter) & lampiran bukti pada keterangan pelanggaran.
 
 ## Daftar API Endpoints
 
 Backend berjalan pada `http://localhost:3000`. Swagger docs: `http://localhost:3000/swagger`.
 
 ### Autentikasi & Pengguna
-- `/auth/*` — Register, Login, Forgot/Reset Password (JWT HttpOnly Cookie)
-- `/users/*` — CRUD pengguna, profil, update theme
+- `/auth/*` — Register, Login, Forgot/Reset Password, Impersonasi Pengguna (`POST /auth/impersonate/:userId`, `POST /auth/stop-impersonate`), dan Verifikasi/Aktivasi Undangan Akun (JWT HttpOnly Cookie)
+- `/users/*` — CRUD pengguna, profil, update theme, pengiriman undangan aktivasi akun tunggal & massal (`/users/invitations/*`)
 
 ### Master Data
 - `/prodi/*` — CRUD Program Studi
@@ -192,12 +195,14 @@ Backend berjalan pada `http://localhost:3000`. Swagger docs: `http://localhost:3
 - `/periode-akademik/*` — CRUD Periode Akademik
 - `/mata-kuliah/*` — CRUD Mata Kuliah
 - `/kelas-kuliah/*` — Kelas kuliah & plotting dosen
+- `/rombel-praktikum/*` — Pemecahan rombel praktikum, presensi kelompok praktikum, dan sinkronisasi ke kelas induk
+- `/rombel/enroll/:token` — Pendaftaran mandiri praktikum (self-enrollment) via link/QR dengan deteksi sesi login aktif, preservasi redirect aman pasca-login Google SSO / 2FA, dan navigasi kembali ke dashboard
 
 ### Akademik & Pembimbingan
 - `/krs/*` — Pengambilan mata kuliah & approval Dosen PA
-- `/bap/*` & `/presensi/*` — Berita Acara Perkuliahan & absensi
+- `/bap/*` & `/presensi/*` — Berita Acara Perkuliahan (auto-init presensi `'hadir'`) & rekapitulasi absensi tersinkronisasi
 - `/bimbingan/*` — Chat interaktif Dosen PA & Mahasiswa
-- `/pelanggaran/*` — Catatan kedisiplinan & rekapitulasi poin TXLY
+- `/pelanggaran/*` — Catatan kedisiplinan (keterangan Rich Markdown hingga 50.000 karakter & lampiran bukti) & rekapitulasi poin TXLY
 - `/pelanggaran-tindak-lanjut/*` — Form pembinaan (Coaching, Pemanggilan Ortu, Sidang Disiplin), approval berjenjang, dan QR verifikasi pembinaan
 - `/kurikulum/*` — Manajemen kurikulum
 - `/rps/*` — Rencana Pembelajaran Semester
@@ -211,8 +216,9 @@ Backend berjalan pada `http://localhost:3000`. Swagger docs: `http://localhost:3
 - `/document-signatures/*` — TTE QR signed-hash (KHS), termasuk `GET /verify/:uuid` **publik** (tanpa sesi)
 
 ### Evaluasi & Keuangan
-- `/tagihan/*` — SPP/UKT Mahasiswa
-- `/khs/*` — Kelayakan ujian, rekap KHS, dan cetak KHS dengan Nilai Sikap BPA Pasal 20
+- `/tagihan/*` — SPP/UKT Mahasiswa, pembersihan tagihan ganda, dan pembatalan tagihan massal
+- `/payment/*` — Pembayaran online realtime UKT/PMB, verifikasi keuangan, dan laporan aliran kas (`/laporan/aliran-kas`)
+- `/khs/*` — Kelayakan ujian, rekap KHS, perbandingan nilai mengulang (*retake*) & *auto-set best grades*, laporan IP Semester & IPK (`/laporan/ip-semester-ipk`), dan cetak KHS dengan Nilai Sikap BPA Pasal 20
 - `/yudisium/*` — Komponen nilai, input nilai, locking kelas, dan impor nilai KHS legacy (`POST /yudisium/import-nilai-legacy`)
 - `/pddikti/*` — Neo Feeder: `POST /test-connection`, `GET /pull/entities`, `GET /pull/preview`, `POST /pull/apply`, `POST /sync`
 
