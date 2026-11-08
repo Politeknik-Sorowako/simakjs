@@ -9,7 +9,7 @@ import { Pagination } from '../../components/ui/Pagination';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, type SafeAny } from '../../utils/api';
-import { initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
+import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtScheduleItem {
   id: number;
@@ -3190,20 +3190,25 @@ export default function CbtManagement() {
                             <span class="font-bold text-action font-mono">∑</span>
                             <button
                               type="button"
-                              onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.15) * 100) / 100))}
+                              onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
                               class="w-4 h-4 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-600 transition"
-                              title="Perkecil Notasi Rumus"
+                              title="Perkecil Notasi Rumus (-25%)"
                             >
                               -
                             </button>
-                            <span class="font-mono font-semibold text-secondary-700 dark:text-secondary-200">
-                              {Math.round(mathScale() * 100)}%
-                            </span>
                             <button
                               type="button"
-                              onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.15) * 100) / 100))}
+                              onClick={cycleMathScale}
+                              class="font-mono font-semibold text-secondary-700 dark:text-secondary-200 hover:underline cursor-pointer"
+                              title="Klik untuk siklus ukuran rumus"
+                            >
+                              {Math.round(mathScale() * 100)}%
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
                               class="w-4 h-4 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-600 transition"
-                              title="Perbesar Notasi Rumus"
+                              title="Perbesar Notasi Rumus (+25%)"
                             >
                               +
                             </button>

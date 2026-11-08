@@ -6,7 +6,7 @@ import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
-import { initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
+import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
   id: number;
@@ -1192,20 +1192,25 @@ export default function CbtPortalExam() {
               <span class="font-mono font-bold text-action text-[11px] pl-0.5">∑</span>
               <button
                 type="button"
-                onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.15) * 100) / 100))}
+                onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
                 class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
-                title="Perkecil Notasi Rumus KaTeX"
+                title="Perkecil Notasi Rumus KaTeX (-25%)"
               >
                 -
               </button>
-              <span class="font-mono font-bold text-[11px] min-w-[34px] text-center">
-                {Math.round(mathScale() * 100)}%
-              </span>
               <button
                 type="button"
-                onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.15) * 100) / 100))}
+                onClick={cycleMathScale}
+                class="font-mono font-bold text-[11px] min-w-[34px] text-center hover:underline cursor-pointer"
+                title="Klik untuk siklus ukuran rumus (100% - 200%)"
+              >
+                {Math.round(mathScale() * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
                 class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
-                title="Perbesar Notasi Rumus KaTeX"
+                title="Perbesar Notasi Rumus KaTeX (+25%)"
               >
                 +
               </button>

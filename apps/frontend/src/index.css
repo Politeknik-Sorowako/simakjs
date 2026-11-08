@@ -467,32 +467,35 @@
   border-top-color: #38383a;
 }
 
-/* KaTeX Math Equations Styling with User-Controlled Zoom */
+/* KaTeX Math Equations Styling with Dynamic Zoom */
 :root {
   --cbt-math-scale: 1.25;
 }
 
+.katex,
 .markdown-viewer .katex,
 .markdown-content .katex {
-  font-size: calc(1.05em * var(--cbt-math-scale, 1.25));
-  text-rendering: auto;
-  line-height: 1.2;
+  font-size: calc(1.22em * var(--cbt-math-scale, 1.25)) !important;
+  text-rendering: auto !important;
+  line-height: 1.25 !important;
 }
 
+.katex-display,
 .markdown-viewer .katex-display,
 .markdown-content .katex-display {
-  margin: 0.75rem 0;
-  padding: 0.5rem 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  text-align: center;
+  margin: 0.75rem 0 !important;
+  padding: 0.5rem 0 !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  text-align: center !important;
 }
 
+.katex-display > .katex,
 .markdown-viewer .katex-display > .katex,
 .markdown-content .katex-display > .katex {
-  font-size: calc(1.18em * var(--cbt-math-scale, 1.25));
-  text-align: center;
-  display: inline-block;
+  font-size: calc(1.45em * var(--cbt-math-scale, 1.25)) !important;
+  text-align: center !important;
+  display: inline-block !important;
 }
 
 @media print {

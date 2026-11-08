@@ -2,13 +2,11 @@ import { useNavigate } from '@solidjs/router';
 import { createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
 
 export default function CbtPortalLogin() {
   const navigate = useNavigate();
   const auth = useAuth();
-  const { effectiveTheme, toggleTheme } = useTheme();
 
   // Mode Login: 'simak' (Civitas Kampus) atau 'guest' (Tamu / Seleksi / PMB / Rekrutmen)
   const [loginMode, setLoginMode] = createSignal<'simak' | 'guest'>('simak');
@@ -133,19 +131,7 @@ export default function CbtPortalLogin() {
   };
 
   return (
-    <div class="min-h-screen flex flex-col items-center justify-center bg-parchment dark:bg-secondary-950 px-4 py-12 transition-colors relative">
-      {/* Theme Toggle (Terang / Gelap) */}
-      <div class="absolute top-4 right-4">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          class="px-3.5 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
-          title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
-        >
-          <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
-          <span>{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
-        </button>
-      </div>
+    <div class="min-h-screen flex items-center justify-center bg-parchment dark:bg-secondary-950 px-4 py-12 transition-colors">
       <div class="w-full max-w-md bg-pearl dark:bg-secondary-900 rounded-3xl shadow-xl border border-secondary-200/80 dark:border-secondary-800 p-8">
         {/* Header Logo & Title */}
         <div class="text-center mb-6">
