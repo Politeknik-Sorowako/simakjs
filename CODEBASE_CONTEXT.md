@@ -352,7 +352,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 
 ### X. Modul Ujian Online CBT & Live Proctoring Engine
 - **Skema & Database**:
-  - Skema database CBT terisolasi di `apps/backend/src/models/cbt-schema.ts` dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_engine.sql` dan `0106_cbt_attempt_webcam_snapshot.sql`).
+  - Skema database CBT terisolasi di `apps/backend/src/models/cbt-schema.ts` dengan pool koneksi `cbtDb` (`apps/backend/src/utils/cbt-db.ts`) dan migrasi terpisah (`0105_cbt_online_exam_module.sql`, `0106_cbt_attempt_webcam_snapshot.sql`, dan `0107_cbt_question_scoring_mode.sql`).
   - Mengelola entitas bank soal, butir soal, opsi jawaban berbobot, wacana stimulus bersama, jadwal sesi, pengawas, peserta, pengerjaan (attempt), jawaban, dan cheat logs.
 - **Generator & Parser Naskah Soal**:
   - `CbtTemplateImportService` mendukung pembuatan template naskah resmi (`.docx`, `.zip` markdown, `.csv`) dan penguraian naskah fleksibel bebas termasuk penomoran otomatis, deteksi gambar tersemat (*embedded images* base64), ekstraksi wacana stimulus bersama, topik/kelompok, dan parsing kunci jawaban.
@@ -383,6 +383,31 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.
+
+### Y. Admisi Tahapan Dinamis, Approval Pleno Berjenjang, & Biodata Terpusat (PMB)
+- **Skema & Migrasi**:
+  - Dikelola melalui migrasi `0108_dynamic_pmb_and_biodata.sql`, `0109_dynamic_report_grades.sql`, dan `0110_session_periode_semester.sql`.
+  - Tabel `admission_sessions` terhubung langsung dengan `periode_semester` (`periode_id`) untuk penataan angkatan dan kalender akademik yang sinkron.
+  - Tabel `dynamic_stages` dan `stage_submissions` mendukung alur seleksi fleksibel bertahap (administrasi berkas, ujian tulis/CBT, wawancara, hingga penetapan kelulusan).
+- **Alur Persetujuan Pleno Kelulusan Berjenjang**:
+  - Mendukung proses rekomendasi kelulusan dari tim penilai Program Studi hingga validasi final oleh Wakil Direktur 1 / Direktur.
+  - Antarmuka seleksi dilengkapi peringatan kapasitas daya tampung dan kuota per program studi untuk mencegah over-admission.
+- **Biodata Calon Mahasiswa Terpusat**:
+  - Calon mahasiswa cukup mengisi satu profil biodata terpusat (identitas diri, data orang tua/wali, data kontak) yang otomatis digunakan untuk berbagai gelombang seleksi yang didaftarkan.
+  - Komponen saran alamat terintegrasi dengan data resmi Kemendagri & Pos Indonesia (provinsi, kabupaten/kota, kecamatan, kelurahan, dan kode pos).
+  - Komponen pencarian sekolah Kemendikbud berdasarkan NPSN dengan verifikasi format NISN 10 digit.
+- **Keamanan Pendaftaran Publik**:
+  - Endpoint registrasi akun calon mahasiswa (`/daftar`) dilindungi verifikasi Cloudflare Turnstile anti-bot.
+
+### Z. Optimasi Performa CI/CD & GitHub Actions Workflow Concurrency
+- **Pinning Runtime Bun (`oven-sh/setup-bun@v2`)**:
+  - Menggunakan versi tetap `bun-version: '1.4.4'` pada `.github/workflows/ci.yml` untuk menghilangkan pemanggilan API dinamis ke `bun.sh/download/latest`, mencegah request timeout (5–10 menit hang) akibat throttling IP runner GitHub.
+  - Durasi linting terpangkas dari 11m menjadi ~22 detik, type-checking dari 11m menjadi ~30 detik.
+- **Workflow Concurrency**:
+  - `ci.yml` dikonfigurasi dengan `concurrency` (`cancel-in-progress: true`) untuk membatalkan build usang saat push beruntun.
+  - `deploy-staging.yml` dan `deploy-production.yml` dikonfigurasi dengan `cancel-in-progress: false` untuk menjamin proses deployment SSH ke VPS dieksekusi secara sekuensial dan aman dari race condition.
+- **Docker Layer Cache**:
+  - Job `docker-build-check` memanfaatkan cache GitHub Actions (`cache-from: type=gha`, `cache-to: type=gha,mode=max`).
 
 ---
 
