@@ -284,7 +284,7 @@ export default function CbtManagement() {
   const [editingQuestionId, setEditingQuestionId] = createSignal<number | null>(null);
   const [qTipe, setQTipe] = createSignal<'PILIHAN_GANDA' | 'ESAI' | 'ISIAN_SINGKAT'>('PILIHAN_GANDA');
   const [qPertanyaan, setQPertanyaan] = createSignal('');
-  const [qBobot, setQBobot] = createSignal<number>(2.5);
+  const [qBobot, setQBobot] = createSignal<number>(1.0);
   const [qKunci, setQKunci] = createSignal('A');
   const [qRubrik, setQRubrik] = createSignal('');
   const [qRubrikEditorTab, setQRubrikEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
@@ -298,6 +298,16 @@ export default function CbtManagement() {
     { label: 'E', text: '' },
   ]);
   const [isSavingQuestion, setIsSavingQuestion] = createSignal(false);
+
+  // ==================== STATE ATUR BOBOT MASSAL ====================
+  const [showBulkWeightModal, setShowBulkWeightModal] = createSignal(false);
+  const [bulkWeightMode, setBulkWeightMode] = createSignal<'UNIFORM' | 'DISTRIBUTE_TOTAL' | 'CUSTOM'>('UNIFORM');
+  const [bulkApplyScope, setBulkApplyScope] = createSignal<'ALL' | 'SELECTED'>('ALL');
+  const [bulkUniformWeight, setBulkUniformWeight] = createSignal<number>(1.0);
+  const [bulkTargetTotal, setBulkTargetTotal] = createSignal<number>(100);
+  const [selectedQuestionIdsForBulk, setSelectedQuestionIdsForBulk] = createSignal<number[]>([]);
+  const [customWeightsMap, setCustomWeightsMap] = createSignal<Record<number, number>>({});
+  const [isSavingBulkWeights, setIsSavingBulkWeights] = createSignal(false);
 
   // State Import Modal
   const [showImportModal, setShowImportModal] = createSignal(false);
@@ -1206,7 +1216,7 @@ export default function CbtManagement() {
     setEditingQuestionId(null);
     setQTipe('PILIHAN_GANDA');
     setQPertanyaan('');
-    setQBobot(2.5);
+    setQBobot(1.0);
     setQKunci('A');
     setQRubrik('');
     setQScoringMode('NORMAL');
@@ -1533,6 +1543,109 @@ export default function CbtManagement() {
   const handleOpenImportModalForExam = (bankId?: number | null) => {
     setImportBankId(bankId || undefined);
     setShowImportModal(true);
+  };
+
+  const handleOpenBulkWeightModal = () => {
+    const list = examQuestions() || [];
+    if (list.length === 0) return;
+
+    const map: Record<number, number> = {};
+    for (const q of list) {
+      map[q.id] = Number(q.bobot) || 1.0;
+    }
+    setCustomWeightsMap(map);
+
+    if (selectedQuestionIdsForBulk().length > 0) {
+      setBulkApplyScope('SELECTED');
+    } else {
+      setBulkApplyScope('ALL');
+    }
+
+    setBulkWeightMode('UNIFORM');
+    setBulkUniformWeight(1.0);
+    setBulkTargetTotal(100);
+    setShowBulkWeightModal(true);
+  };
+
+  const handleSaveBulkWeights = async () => {
+    const exam = selectedExamForQuestions();
+    if (!exam) return;
+
+    const targetIds =
+      bulkApplyScope() === 'SELECTED' && selectedQuestionIdsForBulk().length > 0
+        ? selectedQuestionIdsForBulk()
+        : undefined;
+
+    let payload: Record<string, unknown> = {};
+
+    if (bulkWeightMode() === 'UNIFORM') {
+      const w = Number(bulkUniformWeight());
+      if (Number.isNaN(w) || w <= 0) {
+        alert('Nilai bobot seragam harus lebih besar dari 0.');
+        return;
+      }
+      payload = {
+        mode: 'UNIFORM',
+        bobot: w,
+        questionIds: targetIds,
+      };
+    } else if (bulkWeightMode() === 'DISTRIBUTE_TOTAL') {
+      const total = Number(bulkTargetTotal());
+      if (Number.isNaN(total) || total <= 0) {
+        alert('Target total skor harus lebih besar dari 0.');
+        return;
+      }
+      payload = {
+        mode: 'DISTRIBUTE_TOTAL',
+        totalTargetScore: total,
+        questionIds: targetIds,
+      };
+    } else if (bulkWeightMode() === 'CUSTOM') {
+      const items = Object.entries(customWeightsMap()).map(([qId, val]) => ({
+        questionId: Number(qId),
+        bobot: Number(val) || 1.0,
+      }));
+      payload = {
+        mode: 'CUSTOM',
+        items,
+        questionIds: targetIds,
+      };
+    }
+
+    if (exam.isUsed) {
+      if (
+        !confirm(
+          'Paket soal ini sedang/sudah digunakan pada sesi ujian. Pembaruan bobot akan menghitung ulang nilai peserta (re-grading) secara otomatis. Lanjutkan?',
+        )
+      ) {
+        return;
+      }
+    }
+
+    setIsSavingBulkWeights(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-weights`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal memperbarui bobot soal secara massal.');
+
+      alert(json.message || 'Bobot butir soal berhasil diperbarui.');
+      setShowBulkWeightModal(false);
+      await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memperbarui bobot soal.');
+    } finally {
+      setIsSavingBulkWeights(false);
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -2486,9 +2599,9 @@ export default function CbtManagement() {
                 </div>
               </Show>
 
-              {/* Bar Tombol Aksi Tambah Soal & Impor */}
+              {/* Bar Tombol Aksi Tambah Soal, Impor, & Bobot Massal */}
               <div class="flex items-center justify-between gap-2 py-3 shrink-0 border-b border-secondary-100 dark:border-secondary-800">
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
                   <Button
                     disabled={selectedExamForQuestions()?.isUsed}
                     onClick={handleOpenCreateQuestionModal}
@@ -2514,18 +2627,73 @@ export default function CbtManagement() {
                   >
                     <span>📥</span> Impor dari Word / ZIP / CSV
                   </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={handleOpenBulkWeightModal}
+                    disabled={(examQuestions() || []).length === 0}
+                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 disabled:opacity-50"
+                    title="Kelola & atur bobot butir soal secara seragam atau massal"
+                  >
+                    <span>⚖️</span> Atur Bobot Massal
+                  </Button>
                 </div>
-                <span class="text-xs text-secondary-400 font-semibold">
-                  Total Bobot:{' '}
-                  {Array.isArray(examQuestions())
-                    ? examQuestions()
-                        .filter((q) => q.scoringMode !== 'VOID')
-                        .reduce((sum, q) => sum + (Number(q.bobot) || 0), 0)
-                        .toFixed(1)
-                    : '0.0'}{' '}
-                  Poin
-                </span>
+                <div class="flex items-center gap-3">
+                  <Show when={selectedQuestionIdsForBulk().length > 0}>
+                    <span class="text-xs bg-action/10 text-action dark:text-action-light px-2.5 py-0.5 rounded-full font-bold">
+                      {selectedQuestionIdsForBulk().length} butir dipilih
+                    </span>
+                  </Show>
+                  <span class="text-xs text-secondary-500 font-semibold">
+                    Total Bobot:{' '}
+                    <strong class="text-secondary-900 dark:text-secondary-100 font-bold">
+                      {Array.isArray(examQuestions())
+                        ? examQuestions()
+                            .filter((q) => q.scoringMode !== 'VOID')
+                            .reduce((sum, q) => sum + (Number(q.bobot) || 0), 0)
+                            .toFixed(1)
+                        : '0.0'}{' '}
+                      Poin
+                    </strong>
+                  </span>
+                </div>
               </div>
+
+              {/* Sub-bar Pilihan Seleksi Soal */}
+              <Show when={(examQuestions() || []).length > 0}>
+                <div class="flex items-center justify-between text-xs py-1.5 px-1 text-secondary-500 border-b border-secondary-100 dark:border-secondary-800/60">
+                  <label class="flex items-center gap-2 cursor-pointer select-none hover:text-secondary-700">
+                    <input
+                      type="checkbox"
+                      checked={
+                        (examQuestions() || []).length > 0 &&
+                        selectedQuestionIdsForBulk().length === (examQuestions() || []).length
+                      }
+                      onChange={(e) => {
+                        if (e.currentTarget.checked) {
+                          setSelectedQuestionIdsForBulk((examQuestions() || []).map((q) => q.id));
+                        } else {
+                          setSelectedQuestionIdsForBulk([]);
+                        }
+                      }}
+                      class="w-3.5 h-3.5 text-action rounded border-secondary-300 focus:ring-action"
+                    />
+                    <span>
+                      {selectedQuestionIdsForBulk().length === (examQuestions() || []).length
+                        ? 'Batal Pilih Semua'
+                        : 'Pilih Semua Butir Soal'}
+                    </span>
+                  </label>
+                  <Show when={selectedQuestionIdsForBulk().length > 0}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedQuestionIdsForBulk([])}
+                      class="text-xs text-secondary-400 hover:text-secondary-600 underline"
+                    >
+                      Reset Seleksi
+                    </button>
+                  </Show>
+                </div>
+              </Show>
 
               {/* Daftar Butir Soal */}
               <div class="flex-1 overflow-y-auto space-y-3 py-3 pr-1">
@@ -2549,6 +2717,22 @@ export default function CbtManagement() {
                         <div class="p-4 rounded-2xl bg-white dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700/80 space-y-2 shadow-sm">
                           <div class="flex items-center justify-between">
                             <div class="flex items-center gap-2 flex-wrap">
+                              <input
+                                type="checkbox"
+                                checked={selectedQuestionIdsForBulk().includes(q.id)}
+                                onChange={(e) => {
+                                  const checked = e.currentTarget.checked;
+                                  if (checked) {
+                                    setSelectedQuestionIdsForBulk([...selectedQuestionIdsForBulk(), q.id]);
+                                  } else {
+                                    setSelectedQuestionIdsForBulk(
+                                      selectedQuestionIdsForBulk().filter((id) => id !== q.id),
+                                    );
+                                  }
+                                }}
+                                class="w-4 h-4 text-action rounded border-secondary-300 focus:ring-action cursor-pointer"
+                                title="Pilih butir soal ini untuk pengaturan bobot massal"
+                              />
                               <span class="w-6 h-6 rounded-full bg-secondary-100 dark:bg-secondary-700 text-secondary-800 dark:text-secondary-200 flex items-center justify-center font-bold text-xs shrink-0">
                                 {idx() + 1}
                               </span>
@@ -2654,6 +2838,312 @@ export default function CbtManagement() {
               <div class="flex justify-end pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">
                 <Button variant="secondary" onClick={() => setShowQuestionsModal(false)} class="rounded-full text-xs">
                   Selesai
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* ======================================================== */}
+        {/* MODAL: ATUR BOBOT BUTIR SOAL SECARA MASSAL               */}
+        {/* ======================================================== */}
+        <Show when={showBulkWeightModal() && selectedExamForQuestions()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-2xl w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
+                <div>
+                  <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                    <span>⚖️</span> Atur Bobot Soal Massal
+                  </h3>
+                  <p class="text-xs text-secondary-500">
+                    Paket: {selectedExamForQuestions()?.judul} • Total {(examQuestions() || []).length} butir terdaftar
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkWeightModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="flex-1 overflow-y-auto space-y-4 py-4 pr-1 text-xs">
+                {/* 1. Pemilihan Cakupan Target Butir Soal */}
+                <div class="p-3 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/80 space-y-2">
+                  <div class="font-bold text-secondary-800 dark:text-secondary-200">Terapkan Pengaturan Bobot Ke:</div>
+                  <div class="flex items-center gap-4">
+                    <label class="flex items-center gap-2 cursor-pointer font-medium">
+                      <input
+                        type="radio"
+                        name="bulk_scope"
+                        checked={bulkApplyScope() === 'ALL'}
+                        onChange={() => setBulkApplyScope('ALL')}
+                        class="text-action focus:ring-action"
+                      />
+                      <span>Semua Butir Soal ({(examQuestions() || []).length} butir)</span>
+                    </label>
+                    <label
+                      class={`flex items-center gap-2 cursor-pointer font-medium ${selectedQuestionIdsForBulk().length === 0 ? 'opacity-40 cursor-not-allowed' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="bulk_scope"
+                        disabled={selectedQuestionIdsForBulk().length === 0}
+                        checked={bulkApplyScope() === 'SELECTED'}
+                        onChange={() => setBulkApplyScope('SELECTED')}
+                        class="text-action focus:ring-action"
+                      />
+                      <span>Hanya Butir Terpilih ({selectedQuestionIdsForBulk().length} butir)</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* 2. Pilihan Strategi / Mode */}
+                <div class="space-y-1.5">
+                  <label class="font-bold text-secondary-800 dark:text-secondary-200">
+                    Pilih Metode Pengaturan Bobot:
+                  </label>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkWeightMode('UNIFORM')}
+                      class={`p-2.5 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkWeightMode() === 'UNIFORM'
+                          ? 'border-action bg-action/5 text-action dark:text-action-light dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50'
+                      }`}
+                    >
+                      <span class="text-sm">📏</span>
+                      <span>Bobot Seragam</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkWeightMode('DISTRIBUTE_TOTAL')}
+                      class={`p-2.5 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkWeightMode() === 'DISTRIBUTE_TOTAL'
+                          ? 'border-action bg-action/5 text-action dark:text-action-light dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50'
+                      }`}
+                    >
+                      <span class="text-sm">🎯</span>
+                      <span>Bagi Rata Target Total</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkWeightMode('CUSTOM')}
+                      class={`p-2.5 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkWeightMode() === 'CUSTOM'
+                          ? 'border-action bg-action/5 text-action dark:text-action-light dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50'
+                      }`}
+                    >
+                      <span class="text-sm">📝</span>
+                      <span>Tabel Edit Cepat</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. Form Input Sesuai Mode */}
+                {/* MODE 1: UNIFORM */}
+                <Show when={bulkWeightMode() === 'UNIFORM'}>
+                  <div class="p-4 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800/50 space-y-3">
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Nilai Bobot per Butir Soal (Poin):
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        max="1000"
+                        value={bulkUniformWeight()}
+                        onInput={(e) => setBulkUniformWeight(Number(e.currentTarget.value) || 1)}
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 font-bold text-sm focus:ring-2 focus:ring-action"
+                      />
+                    </div>
+
+                    {/* Preset Chips */}
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-[11px] text-secondary-400 font-semibold">Preset Cepat:</span>
+                      {[1.0, 2.0, 2.5, 4.0, 5.0, 10.0].map((val) => (
+                        <button
+                          type="button"
+                          onClick={() => setBulkUniformWeight(val)}
+                          class={`px-2.5 py-0.5 rounded-full text-xs font-semibold border transition ${
+                            bulkUniformWeight() === val
+                              ? 'bg-action text-white border-action'
+                              : 'bg-secondary-50 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200 border-secondary-200 hover:bg-secondary-100'
+                          }`}
+                        >
+                          {val} Poin
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Ringkasan Simulasi */}
+                    <div class="p-3 rounded-xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-200 text-xs">
+                      📊 <strong>Simulasi Hasil:</strong>{' '}
+                      {bulkApplyScope() === 'ALL'
+                        ? (examQuestions() || []).length
+                        : selectedQuestionIdsForBulk().length}{' '}
+                      butir soal × {bulkUniformWeight()} poin ={' '}
+                      <strong>
+                        {(
+                          (bulkApplyScope() === 'ALL'
+                            ? (examQuestions() || []).length
+                            : selectedQuestionIdsForBulk().length) * bulkUniformWeight()
+                        ).toFixed(1)}{' '}
+                        Poin Total
+                      </strong>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* MODE 2: DISTRIBUTE TOTAL */}
+                <Show when={bulkWeightMode() === 'DISTRIBUTE_TOTAL'}>
+                  <div class="p-4 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800/50 space-y-3">
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Target Total Skor Paket Ujian (Poin):
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="1"
+                        max="10000"
+                        value={bulkTargetTotal()}
+                        onInput={(e) => setBulkTargetTotal(Number(e.currentTarget.value) || 100)}
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 font-bold text-sm focus:ring-2 focus:ring-action"
+                      />
+                    </div>
+
+                    {/* Preset Chips */}
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-[11px] text-secondary-400 font-semibold">Preset Cepat:</span>
+                      {[10, 50, 100, 200, 500].map((val) => (
+                        <button
+                          type="button"
+                          onClick={() => setBulkTargetTotal(val)}
+                          class={`px-2.5 py-0.5 rounded-full text-xs font-semibold border transition ${
+                            bulkTargetTotal() === val
+                              ? 'bg-action text-white border-action'
+                              : 'bg-secondary-50 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200 border-secondary-200 hover:bg-secondary-100'
+                          }`}
+                        >
+                          {val} Poin
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Ringkasan Simulasi */}
+                    <div class="p-3 rounded-xl bg-purple-50/80 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 text-purple-900 dark:text-purple-200 text-xs">
+                      🎯 <strong>Simulasi Pembagian Rata:</strong> Target {bulkTargetTotal()} poin ÷{' '}
+                      {bulkApplyScope() === 'ALL'
+                        ? (examQuestions() || []).length
+                        : selectedQuestionIdsForBulk().length}{' '}
+                      butir ={' '}
+                      <strong>
+                        {(
+                          bulkTargetTotal() /
+                          Math.max(
+                            1,
+                            bulkApplyScope() === 'ALL'
+                              ? (examQuestions() || []).length
+                              : selectedQuestionIdsForBulk().length,
+                          )
+                        ).toFixed(2)}{' '}
+                        Poin per butir soal
+                      </strong>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* MODE 3: CUSTOM TABLE */}
+                <Show when={bulkWeightMode() === 'CUSTOM'}>
+                  <div class="border border-secondary-200 dark:border-secondary-700 rounded-2xl overflow-hidden bg-white dark:bg-secondary-800/40">
+                    <div class="max-h-60 overflow-y-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="bg-secondary-50 dark:bg-secondary-800 text-secondary-600 dark:text-secondary-400 sticky top-0 border-b border-secondary-200 dark:border-secondary-700">
+                          <tr>
+                            <th class="py-2 px-3 w-12 text-center">#</th>
+                            <th class="py-2 px-3">Cuplikan Pertanyaan</th>
+                            <th class="py-2 px-3 w-28">Tipe Soal</th>
+                            <th class="py-2 px-3 w-28 text-right">Bobot (Poin)</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-secondary-100 dark:divide-secondary-800">
+                          <For
+                            each={
+                              bulkApplyScope() === 'ALL'
+                                ? examQuestions() || []
+                                : (examQuestions() || []).filter((q) => selectedQuestionIdsForBulk().includes(q.id))
+                            }
+                          >
+                            {(q, idx) => (
+                              <tr class="hover:bg-secondary-50/50 dark:hover:bg-secondary-800/20">
+                                <td class="py-2 px-3 text-center font-bold text-secondary-500">{idx() + 1}</td>
+                                <td class="py-2 px-3 text-secondary-900 dark:text-secondary-100 font-medium truncate max-w-[200px]">
+                                  {q.pertanyaan || '-'}
+                                </td>
+                                <td class="py-2 px-3 text-secondary-500 text-[11px]">{q.tipeSoal}</td>
+                                <td class="py-2 px-3 text-right">
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    min="0.1"
+                                    max="1000"
+                                    value={customWeightsMap()[q.id] ?? Number(q.bobot) ?? 1.0}
+                                    onInput={(e) => {
+                                      const val = Number(e.currentTarget.value) || 0;
+                                      setCustomWeightsMap({
+                                        ...customWeightsMap(),
+                                        [q.id]: val,
+                                      });
+                                    }}
+                                    class="w-20 px-2 py-1 rounded-lg border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-700 text-right font-bold text-secondary-900 dark:text-secondary-100 focus:ring-1 focus:ring-action"
+                                  />
+                                </td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* Banner Peringatan Auto Re-grading jika paket sudah terpakai di sesi */}
+                <Show when={selectedExamForQuestions()?.isUsed}>
+                  <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-center gap-2.5">
+                    <span class="text-base">ℹ️</span>
+                    <span>
+                      <strong>Pemberitahuan Re-Grading Otomatis:</strong> Paket ini sedang/sudah digunakan pada sesi
+                      ujian. Pembaruan bobot akan secara otomatis menghitung ulang nilai peserta (re-grading) agar
+                      akumulasi nilai sesuai dengan bobot baru.
+                    </span>
+                  </div>
+                </Show>
+              </div>
+
+              {/* Footer Tombol Aksi */}
+              <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">
+                <Button
+                  variant="secondary"
+                  disabled={isSavingBulkWeights()}
+                  onClick={() => setShowBulkWeightModal(false)}
+                  class="rounded-full text-xs"
+                >
+                  Batal
+                </Button>
+                <Button
+                  onClick={handleSaveBulkWeights}
+                  disabled={isSavingBulkWeights()}
+                  class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-4 flex items-center gap-1.5"
+                >
+                  <Show when={isSavingBulkWeights()} fallback={<span>Terapkan Bobot Baru</span>}>
+                    <span>Menyimpan & Menghitung Ulang...</span>
+                  </Show>
                 </Button>
               </div>
             </div>
@@ -4624,7 +5114,7 @@ export default function CbtManagement() {
                   <div class="text-secondary-500">
                     #Pembahasan: Daya listrik P = V x I dinyatakan dalam Watt. (Opsional)
                   </div>
-                  <div class="text-secondary-500">#Opsi: SEDANG, BOBOT=2.5 (Opsional)</div>
+                  <div class="text-secondary-500">#Opsi: SEDANG, BOBOT=1.0 (Opsional)</div>
                 </div>
 
                 <div class="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-200 text-[11px] space-y-1">
