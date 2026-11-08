@@ -1098,4 +1098,121 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     await CbtProctorService.deleteSchedule(schedule.id, user);
     await CbtProctorService.deleteExam(exam.id, user);
   });
+
+  it('harus mendukung pembaruan bobot soal secara massal (bulk weights management)', async () => {
+    const timestamp = Date.now();
+    const user = { id: 1, nama: 'Admin CBT', email: 'admin@simak.id' };
+
+    // 1. Buat Paket Soal Baru
+    const createExamRes = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EXAM_BULK_W_${timestamp}`,
+        judul: `Paket Ujian Bulk Weights ${timestamp}`,
+        deskripsi: 'Pengujian pembaruan bobot massal',
+        durasiMenit: 60,
+        passingGrade: 70,
+      },
+      user,
+    );
+    expect(createExamRes.success).toBe(true);
+    const examId = createExamRes.data.id;
+
+    // 2. Tambah 4 butir soal dengan bobot awal 1.0
+    const q1 = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal 1',
+        bobot: 1.0,
+        opsi: [{ label: 'A', teksMarkdown: 'A', isCorrect: true }],
+      },
+      user.id,
+    );
+    const q2 = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal 2',
+        bobot: 1.0,
+        opsi: [{ label: 'A', teksMarkdown: 'A', isCorrect: true }],
+      },
+      user.id,
+    );
+    const q3 = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal 3',
+        bobot: 1.0,
+        opsi: [{ label: 'A', teksMarkdown: 'A', isCorrect: true }],
+      },
+      user.id,
+    );
+    const q4 = await CbtProctorService.saveExamQuestion(
+      examId,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal 4',
+        bobot: 1.0,
+        opsi: [{ label: 'A', teksMarkdown: 'A', isCorrect: true }],
+      },
+      user.id,
+    );
+
+    // 3. Test Mode UNIFORM: Set semua bobot menjadi 2.5
+    const uniformRes = await CbtProctorService.bulkUpdateQuestionWeights(
+      examId,
+      {
+        mode: 'UNIFORM',
+        bobot: 2.5,
+      },
+      user,
+    );
+    expect(uniformRes.success).toBe(true);
+    expect(uniformRes.updatedCount).toBe(4);
+    expect(uniformRes.totalBobot).toBe(10);
+
+    const questionsAfterUniform = await CbtProctorService.getExamQuestions(examId, user);
+    for (const q of questionsAfterUniform.questions) {
+      expect(Number(q.bobot)).toBe(2.5);
+    }
+
+    // 4. Test Mode DISTRIBUTE_TOTAL: Bagi rata target 100 poin ke 4 soal (masing-masing 25 poin)
+    const distRes = await CbtProctorService.bulkUpdateQuestionWeights(
+      examId,
+      {
+        mode: 'DISTRIBUTE_TOTAL',
+        totalTargetScore: 100,
+      },
+      user,
+    );
+    expect(distRes.success).toBe(true);
+    expect(distRes.updatedCount).toBe(4);
+    expect(distRes.totalBobot).toBe(100);
+
+    const questionsAfterDist = await CbtProctorService.getExamQuestions(examId, user);
+    const sumPoints = questionsAfterDist.questions.reduce((acc, q) => acc + Number(q.bobot), 0);
+    expect(Math.round(sumPoints)).toBe(100);
+
+    // 5. Test Mode UNIFORM dengan subset questionIds
+    const firstQId = questionsAfterDist.questions[0].id;
+    const subsetRes = await CbtProctorService.bulkUpdateQuestionWeights(
+      examId,
+      {
+        mode: 'UNIFORM',
+        bobot: 40.0,
+        questionIds: [firstQId],
+      },
+      user,
+    );
+    expect(subsetRes.success).toBe(true);
+    expect(subsetRes.updatedCount).toBe(1);
+
+    const questionsAfterSubset = await CbtProctorService.getExamQuestions(examId, user);
+    const updatedFirstQ = questionsAfterSubset.questions.find((q) => q.id === firstQId);
+    expect(Number(updatedFirstQ?.bobot)).toBe(40.0);
+
+    // Cleanup
+    await CbtProctorService.deleteExam(examId, user);
+  });
 });

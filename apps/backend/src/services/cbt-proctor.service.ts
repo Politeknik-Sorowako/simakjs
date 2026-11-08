@@ -1781,6 +1781,157 @@ export class CbtProctorService {
   }
 
   /**
+   * Mengelola bobot butir soal secara massal pada suatu paket ujian
+   */
+  static async bulkUpdateQuestionWeights(
+    examId: number,
+    params: {
+      mode: 'UNIFORM' | 'DISTRIBUTE_TOTAL' | 'CUSTOM';
+      bobot?: number;
+      totalTargetScore?: number;
+      questionIds?: number[];
+      items?: Array<{ questionId: number; bobot: number }>;
+    },
+    user?: UserPayload,
+  ) {
+    const exam = await CbtProctorService.verifyExamAccess(examId, user);
+
+    // Ambil seluruh relasi butir soal di paket ini
+    const examQuestionsList = await cbtDb
+      .select({
+        id: cbtExamQuestions.id,
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        urutan: cbtExamQuestions.urutan,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId))
+      .orderBy(cbtExamQuestions.urutan, cbtExamQuestions.id);
+
+    if (examQuestionsList.length === 0) {
+      throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
+    }
+
+    // Filter target questions
+    const targetQuestionIdSet =
+      params.questionIds && params.questionIds.length > 0 ? new Set(params.questionIds.map((id) => Number(id))) : null;
+
+    const targetList = targetQuestionIdSet
+      ? examQuestionsList.filter((eqRow) => targetQuestionIdSet.has(eqRow.questionId))
+      : examQuestionsList;
+
+    if (targetList.length === 0) {
+      throw new Error('Tidak ada butir soal yang cocok dengan filter yang dipilih.');
+    }
+
+    const updates: Array<{ examQuestionId: number; questionId: number; newBobot: string }> = [];
+
+    if (params.mode === 'UNIFORM') {
+      const uniformWeight = Number(params.bobot);
+      if (Number.isNaN(uniformWeight) || uniformWeight <= 0) {
+        throw new Error('Nilai bobot seragam harus lebih besar dari 0.');
+      }
+      const weightStr = uniformWeight.toFixed(2);
+      for (const eqRow of targetList) {
+        updates.push({
+          examQuestionId: eqRow.id,
+          questionId: eqRow.questionId,
+          newBobot: weightStr,
+        });
+      }
+    } else if (params.mode === 'DISTRIBUTE_TOTAL') {
+      const targetTotal = Number(params.totalTargetScore);
+      if (Number.isNaN(targetTotal) || targetTotal <= 0) {
+        throw new Error('Target total skor harus lebih besar dari 0.');
+      }
+
+      const count = targetList.length;
+      const baseWeight = Math.floor((targetTotal / count) * 100) / 100;
+      let allocatedTotal = 0;
+
+      for (let i = 0; i < count; i++) {
+        const eqRow = targetList[i];
+        let weight = baseWeight;
+        // Pada item terakhir, sesuaikan sisa selisih pembulatan agar total persis sama
+        if (i === count - 1) {
+          weight = Math.round((targetTotal - allocatedTotal) * 100) / 100;
+        } else {
+          allocatedTotal += weight;
+        }
+        updates.push({
+          examQuestionId: eqRow.id,
+          questionId: eqRow.questionId,
+          newBobot: Math.max(0.01, weight).toFixed(2),
+        });
+      }
+    } else if (params.mode === 'CUSTOM') {
+      if (!params.items || !Array.isArray(params.items) || params.items.length === 0) {
+        throw new Error('Daftar bobot butir soal (items) wajib disertakan untuk mode kustom.');
+      }
+      const itemMap = new Map(params.items.map((it) => [Number(it.questionId), Number(it.bobot)]));
+      for (const eqRow of targetList) {
+        if (itemMap.has(eqRow.questionId)) {
+          const w = itemMap.get(eqRow.questionId)!;
+          if (w > 0) {
+            updates.push({
+              examQuestionId: eqRow.id,
+              questionId: eqRow.questionId,
+              newBobot: w.toFixed(2),
+            });
+          }
+        }
+      }
+    } else {
+      throw new Error(`Mode pengaturan bobot '${params.mode}' tidak dikenali.`);
+    }
+
+    if (updates.length === 0) {
+      throw new Error('Tidak ada pembaruan bobot yang diproses.');
+    }
+
+    // Jalankan update database
+    for (const u of updates) {
+      await cbtDb.update(cbtExamQuestions).set({ bobot: u.newBobot }).where(eq(cbtExamQuestions.id, u.examQuestionId));
+
+      // Juga sinkronkan bobotDefault di cbtQuestions
+      await cbtDb.update(cbtQuestions).set({ bobotDefault: u.newBobot }).where(eq(cbtQuestions.id, u.questionId));
+    }
+
+    // Hitung total bobot paket saat ini (kecualikan VOID)
+    const [totalRow] = await cbtDb
+      .select({
+        total: sql<number>`coalesce(sum(case when ${cbtExamQuestions.scoringMode} != 'VOID' then ${cbtExamQuestions.bobot}::numeric else 0 end), 0)::float`,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId));
+
+    // Lakukan otomatis re-grading jika ada attempt ujian yang telah dikerjakan
+    let regradeSummary: { totalRegraded: number; totalScoreChanged: number } | null = null;
+    try {
+      const regradeRes = await CbtGradingService.regradeExamAttempts(examId);
+      regradeSummary = {
+        totalRegraded: regradeRes.totalRegraded,
+        totalScoreChanged: regradeRes.totalScoreChanged,
+      };
+    } catch (err) {
+      console.error('Auto-regrade after bulk question weight update error:', err);
+    }
+
+    return {
+      success: true,
+      message: `Bobot ${updates.length} butir soal berhasil diperbarui.${
+        regradeSummary && regradeSummary.totalRegraded > 0
+          ? ` (${regradeSummary.totalRegraded} nilai peserta dihitung ulang secara otomatis)`
+          : ''
+      }`,
+      updatedCount: updates.length,
+      totalBobot: totalRow?.total || 0,
+      regradeSummary,
+    };
+  }
+
+  /**
    * Mengambil topik soal untuk sebuah ujian/bank soal
    */
   static async getExamTopics(examId: number, user?: UserPayload) {
