@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main, development]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     name: Lint Code
@@ -15,9 +19,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.4'
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4
@@ -46,9 +50,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.4'
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4
@@ -79,9 +83,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.4'
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4
@@ -122,6 +126,8 @@ jobs:
           push: false
           tags: simak-backend:ci-check
           build-args: GIT_COMMIT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Build frontend image
         uses: docker/build-push-action@v5
@@ -130,3 +136,5 @@ jobs:
           file: ./apps/frontend/Dockerfile
           push: false
           tags: simak-frontend:ci-check
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
