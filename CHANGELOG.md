@@ -9,6 +9,22 @@ Nilai versi dibaca otomatis dari `package.json`.
 ## [Unreleased]
 
 ### Added
+- **Penyempurnaan Editor Rubrik Esai, Filter & Paginasi, PIN Non-SIMAK, Cetak Kartu Ujian, Zoom KaTeX & Tema Gelap CBT**:
+  - **Rich Markdown & Formula KaTeX pada Pedoman Penskoran Esai**:
+    - Integrasi `RichMarkdownEditor` pada formulir penambahan dan pengeditan butir soal esai di manajemen CBT (`CbtManagement.tsx`), memungkinkan dosen menyusun rubrik penilaian lengkap dengan pemformatan teks, daftar, dan notasi rumus matematika LaTeX/KaTeX (`$f(x) = ...$`).
+    - Penayangan rubrik pedoman penskoran secara terformat menggunakan `MarkdownViewer` berdampingan dengan lembar jawaban peserta di panel koreksi ujian (`CbtGradingView.tsx`).
+  - **Filter Pencarian & Paginasi Daftar Sesi CBT & Paket Soal**:
+    - Menambahkan input pencarian real-time dan kontrol paginasi pada tab *Jadwal & Sesi Ujian* maupun tab *Paket & Bank Soal* di `CbtManagement.tsx` untuk kemudahan navigasi saat daftar sesi dan naskah bertambah banyak.
+  - **Generator PIN Otomatis Peserta Non-SIMAK & Ekspor Kredensial CSV**:
+    - Fitur pembangkitan PIN acak 6-karakter otomatis (`POST /cbt/schedules/:scheduleId/participants/generate-pins`) dengan filter karakter mudah dibaca (menghindari karakter ambigu seperti `0, O, 1, I, L`) khusus untuk peserta seleksi PMB atau ujian eksternal tanpa akun SIMAK.
+    - Opsi unduh daftar kredensial peserta (NIM/Nomor Ujian, Nama, Sesi, PIN Akses) ke dalam berkas CSV terstruktur (`GET /cbt/schedules/:scheduleId/participants/export-pins`).
+  - **Halaman Khusus Cetak Kartu Peserta Ujian A4 (`/cbt/cards/:scheduleId`)**:
+    - Halaman cetak terisolasi (`CbtParticipantCardsCetak.tsx`) dengan tata letak kisi 2 kolom standar A4 (`@media print`), menampilkan kartu peserta resmi (Nomor Ujian, Nama, Informasi Jadwal/Ruangan, PIN Akses Masuk Portal, dan catatan token ruang) bersih dari elemen navigasi web manajemen.
+  - **Kontrol Pembesaran Rumus Matematika (KaTeX Math Zoom) Dinamis**:
+    - Penambahan kontrol zoom ukuran rumus KaTeX (100% hingga 200%) dengan tombol cepat `A-`, persentase, `A+`, serta tombol siklus `🔍 Ukuran Rumus` pada portal ujian peserta (`CbtPortalExam.tsx`) dan lembar koreksi dosen (`CbtGradingView.tsx`).
+    - Injeksi gaya terpusat via utilitas `cbtMathScale.ts` yang memperbarui tag `<style id="cbt-katex-dynamic-scale">` di `document.head` secara reaktif dan otomatis terinisialisasi saat perenderan `MarkdownViewer`.
+  - **Penyesuaian Tema Tampilan (Mode Terang / Gelap) Peserta CBT**:
+    - Tombol pemilihan tema (*Light / Dark mode toggle*) yang intuitif pada halaman login portal CBT (`CbtPortalLogin.tsx`), layar konfirmasi petunjuk ujian, dan bilah atas (*header*) pengerjaan ujian.
 - **Penyempurnaan Pengelolaan Sesi CBT, Koreksi Jawaban, & Bonus Scoring**:
   - **Dropdown Action Button Sesi Ujian**: Mengelompokkan deretan tombol aksi horizontal menjadi menu dropdown ringkas `⚙️ Opsi Sesi ▾` (Kelola Pengawas, Sesi Susulan, Edit Sesi, Unduh Rekap CSV Ringkas, Unduh Matriks Butir Soal CSV, Hapus Sesi) berdampingan dengan tombol aksi cepat `📡 Pengawas`, `📝 Nilai & KHS`, dan status toggle sesi (`🚀 Buka Sesi` / `🏁 Selesai Sesi`).
   - **Rincian Komposisi & Proteksi Paket Soal**:
