@@ -1,4 +1,4 @@
-import { useParams } from '@solidjs/router';
+import { A, useParams } from '@solidjs/router';
 import { createResource, createSignal, Match, Show, Switch } from 'solid-js';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -15,6 +15,7 @@ export default function RombelEnroll() {
   const [error, setError] = createSignal('');
 
   const token = () => params.token;
+  const dashboardHref = () => (auth.user()?.role === 'calon_mahasiswa' ? '/admisi/dashboard' : '/dashboard');
 
   const [info] = createResource(token, async (tok) => {
     if (!tok) return null;
@@ -53,9 +54,9 @@ export default function RombelEnroll() {
               <p class="text-danger-600 dark:text-danger-400 font-semibold mb-4">
                 Link pendaftaran tidak valid atau telah dinonaktifkan.
               </p>
-              <a href="/login" class="text-action underline text-sm">
-                Kembali ke aplikasi
-              </a>
+              <A href={auth.user() ? dashboardHref() : '/login'} class="text-action underline text-sm">
+                {auth.user() ? 'Kembali ke Dashboard' : 'Kembali ke aplikasi'}
+              </A>
             </div>
           </Match>
           <Match when={info()}>
@@ -97,9 +98,19 @@ export default function RombelEnroll() {
                 </div>
 
                 <Switch>
+                  <Match when={!auth.bootstrapped()}>
+                    <div class="text-center text-secondary-500 dark:text-secondary-300 text-sm py-4">
+                      Memeriksa sesi akun...
+                    </div>
+                  </Match>
                   <Match when={enrolled()}>
-                    <div class="text-center text-success-600 dark:text-success-400 font-semibold py-4">
-                      Berhasil! Anda telah terdaftar pada rombel ini.
+                    <div class="text-center space-y-4 py-4">
+                      <p class="text-success-600 dark:text-success-400 font-semibold">
+                        Berhasil! Anda telah terdaftar pada rombel ini.
+                      </p>
+                      <A href={dashboardHref()} class="inline-block">
+                        <Button variant="secondary">Kembali ke Dashboard</Button>
+                      </A>
                     </div>
                   </Match>
                   <Match when={!auth.user()}>
@@ -107,16 +118,19 @@ export default function RombelEnroll() {
                       <p class="text-sm text-secondary-500 dark:text-secondary-300 mb-4">
                         Silakan masuk sebagai mahasiswa terlebih dahulu untuk mendaftar.
                       </p>
-                      <a href={`/login?redirect=${encodeURIComponent(`/rombel/enroll/${token()}`)}`}>
+                      <A href={`/login?redirect=${encodeURIComponent(`/rombel/enroll/${token()}`)}`}>
                         <Button>Masuk / Login</Button>
-                      </a>
+                      </A>
                     </div>
                   </Match>
                   <Match when={auth.user()?.role !== 'mahasiswa'}>
-                    <div class="text-center">
+                    <div class="text-center space-y-4">
                       <p class="text-sm text-warning-600 dark:text-warning-400 font-semibold">
                         Hanya akun mahasiswa yang dapat mendaftar mandiri.
                       </p>
+                      <A href={dashboardHref()} class="inline-block">
+                        <Button variant="secondary">Kembali ke Dashboard</Button>
+                      </A>
                     </div>
                   </Match>
                   <Match when={auth.user()?.role === 'mahasiswa'}>
@@ -133,6 +147,11 @@ export default function RombelEnroll() {
                       >
                         {enrolling() ? 'Mendaftar...' : 'Daftar / Join Rombel'}
                       </Button>
+                      <div class="text-center pt-1">
+                        <A href={dashboardHref()} class="text-sm text-action hover:underline">
+                          Kembali ke Dashboard
+                        </A>
+                      </div>
                     </div>
                   </Match>
                 </Switch>

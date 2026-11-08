@@ -296,9 +296,10 @@ export class AuthController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async googleAuthUrl({ set }: AuthContext): Promise<any> {
+  static async googleAuthUrl({ query, set }: AuthContext & { query?: { state?: string } }): Promise<any> {
     try {
-      const url = SsoService.getGoogleAuthUrl();
+      const state = query?.state || 'sso';
+      const url = SsoService.getGoogleAuthUrl(state);
       set.status = 200;
       return { url };
     } catch (e: unknown) {

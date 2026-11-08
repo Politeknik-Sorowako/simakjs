@@ -51,8 +51,10 @@ export const authController = {
     );
   },
 
-  async getGoogleAuthUrl(): Promise<{ url: string }> {
-    return unwrap<{ url: string }>(eden.auth.google.url.get() as unknown as GenericEden<{ url: string }>);
+  async getGoogleAuthUrl(state?: string): Promise<{ url: string }> {
+    return unwrap<{ url: string }>(
+      eden.auth.google.url.get({ $query: state ? { state } : {} }) as unknown as GenericEden<{ url: string }>,
+    );
   },
 
   async googleCallback(code: string): Promise<AuthResponse> {
