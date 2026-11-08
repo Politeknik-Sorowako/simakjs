@@ -1,4 +1,4 @@
-import { Elysia } from 'elysia';
+import { Elysia, t } from 'elysia';
 import { CbtProctorGradingController } from '../controllers/cbt-proctor-grading.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
@@ -95,7 +95,14 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
 
   // 2. Mahasiswa & Target Akademik
   .get('/student/sessions', CbtProctorGradingController.getStudentSessions)
-  .get('/academic-targets', CbtProctorGradingController.getAcademicTargets)
+  .get('/academic-targets', CbtProctorGradingController.getAcademicTargets, {
+    query: t.Optional(
+      t.Object({
+        periodeId: t.Optional(t.String()),
+        includeKelasId: t.Optional(t.Union([t.String(), t.Number()])),
+      }),
+    ),
+  })
 
   // 3. Proctor Dashboard & Real-Time Monitoring
   .get('/schedules/:scheduleId/proctor', CbtProctorGradingController.getProctorRoom)

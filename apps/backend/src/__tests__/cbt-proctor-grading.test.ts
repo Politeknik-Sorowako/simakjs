@@ -554,9 +554,92 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     });
     expect(updateSchedRes.success).toBe(true);
 
-    // 5. Cek Target Akademik
+    // 5. Cek Target Akademik terfilter otomatis ke periode semester aktif
+    let [activePeriodeRecord] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.aktif, true)).limit(1);
+    if (!activePeriodeRecord) {
+      const activeId = `20261_${timestamp}`.slice(0, 5);
+      [activePeriodeRecord] = await db
+        .insert(periodeAkademik)
+        .values({
+          id: activeId,
+          nama: `2026/2027 Ganjil ${timestamp}`,
+          aktif: true,
+        })
+        .onConflictDoUpdate({
+          target: periodeAkademik.id,
+          set: { aktif: true },
+        })
+        .returning();
+    }
+    const targetPeriodeIdAktif = activePeriodeRecord.id;
+    const targetPeriodeIdNonAktif = `20252_${timestamp}`.slice(0, 5);
+
+    await db
+      .insert(periodeAkademik)
+      .values({
+        id: targetPeriodeIdNonAktif,
+        nama: `2025/2026 Genap ${timestamp}`,
+        aktif: false,
+      })
+      .onConflictDoUpdate({
+        target: periodeAkademik.id,
+        set: { aktif: false },
+      });
+
+    const [testProdi] = await db
+      .insert(programStudi)
+      .values({
+        kode: `PR_TRG_${timestamp}`,
+        nama: 'Prodi Target CBT',
+        jenjang: 'D3',
+      })
+      .returning();
+
+    const [testMk] = await db
+      .insert(mataKuliah)
+      .values({
+        kode: `MK_TRG_${timestamp}`,
+        nama: 'Mata Kuliah Target CBT',
+        sksTotal: 2,
+        sksTatapMuka: 2,
+        programStudiId: testProdi.id,
+      })
+      .returning();
+
+    const [kelasAktif] = await db
+      .insert(kelasKuliah)
+      .values({
+        mataKuliahId: testMk.id,
+        periodeId: targetPeriodeIdAktif,
+        namaKelas: 'Kelas Aktif A',
+      })
+      .returning();
+
+    const [kelasNonAktif] = await db
+      .insert(kelasKuliah)
+      .values({
+        mataKuliahId: testMk.id,
+        periodeId: targetPeriodeIdNonAktif,
+        namaKelas: 'Kelas Legacy Non-Aktif',
+      })
+      .returning();
+
     const academicTargets = await CbtSyncService.getAcademicSyncTargets();
     expect(Array.isArray(academicTargets)).toBe(true);
+
+    // Kelas aktif harus ditemukan
+    const foundAktif = academicTargets.find((t) => t.kelasId === kelasAktif.id);
+    expect(foundAktif).toBeDefined();
+    expect(foundAktif?.isPeriodeAktif).toBe(true);
+
+    // Kelas non-aktif dari semester lampau tidak boleh muncul di default query
+    const foundNonAktif = academicTargets.find((t) => t.kelasId === kelasNonAktif.id);
+    expect(foundNonAktif).toBeUndefined();
+
+    // Jika includeKelasId disertakan, kelas tetap bisa dimuat untuk edit sesi lampau
+    const targetsWithInclude = await CbtSyncService.getAcademicSyncTargets(undefined, kelasNonAktif.id);
+    const foundIncluded = targetsWithInclude.find((t) => t.kelasId === kelasNonAktif.id);
+    expect(foundIncluded).toBeDefined();
 
     // 6. Cek Student Sessions (Token tidak boleh dibocorkan ke mahasiswa)
     const studentSessions = await CbtProctorService.getStudentSessions({ id: 1, email: 'admin@simak.id' });

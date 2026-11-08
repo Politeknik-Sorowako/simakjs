@@ -123,10 +123,20 @@ interface AcademicTargetItem {
   namaKelas?: string;
   kodeMk: string;
   namaMk: string;
+  periodeId?: string;
   semester?: string;
   tahunAjaran?: string;
+  isPeriodeAktif?: boolean;
   prodiNama: string;
 }
+
+const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
+  const rawKelas = (target.namaKelas || target.nama || '').trim();
+  const kelasDisplay = rawKelas ? (rawKelas.toLowerCase().startsWith('kelas') ? rawKelas : `Kelas ${rawKelas}`) : '';
+  const prodiDisplay = target.prodiNama ? ` (${target.prodiNama})` : '';
+  const periodeDisplay = target.tahunAjaran ? ` • ${target.tahunAjaran}` : '';
+  return `[${target.kodeMk}] ${target.namaMk}${kelasDisplay ? ` - ${kelasDisplay}` : ''}${prodiDisplay}${periodeDisplay}`;
+};
 
 export default function CbtManagement() {
   const auth = useAuth();
@@ -4874,18 +4884,25 @@ export default function CbtManagement() {
                   {/* 3. Searchable Textbox: Tautan Kelas Kuliah */}
                   <div>
                     <SearchableSelect
-                      label="Tautkan ke Kelas Perkuliahan (SIMAK)"
+                      label={`Tautkan ke Kelas Perkuliahan (SIMAK${academicTargets()?.[0]?.tahunAjaran ? ` - Periode ${academicTargets()?.[0]?.tahunAjaran}` : ''})`}
                       options={[
                         { value: '', label: '-- Tanpa Kelas Khusus / Ujian Terbuka --' },
                         ...(academicTargets() || []).map((target) => ({
                           value: target.id ?? target.kelasId ?? '',
-                          label: `[${target.kodeMk}] ${target.namaMk} - ${target.nama || target.namaKelas || ''} (${target.prodiNama})`,
+                          label: formatAcademicTargetLabel(target),
                         })),
                       ]}
                       value={formKelasKuliahId() ?? ''}
                       onChange={(val) => setFormKelasKuliahId(val ? Number(val) : null)}
-                      placeholder="Ketik kode MK, nama mata kuliah, atau kelas..."
+                      placeholder="Cari kelas mata kuliah periode aktif..."
                     />
+                    <Show when={(academicTargets()?.length ?? 0) > 0}>
+                      <p class="text-[11px] text-secondary-500 dark:text-secondary-400 mt-1">
+                        Menampilkan kelas perkuliahan pada semester aktif (
+                        {academicTargets()?.[0]?.tahunAjaran || 'Aktif'}
+                        ). Mahasiswa terdaftar pada KRS kelas ini dapat di-enroll otomatis.
+                      </p>
+                    </Show>
                   </div>
 
                   <Show when={!isEditingSchedule() && formKelasKuliahId()}>
