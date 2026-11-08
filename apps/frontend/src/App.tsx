@@ -130,8 +130,6 @@ const CbtManagement = lazy(() => import('./routes/cbt/CbtManagement'));
 const CbtStudentDashboard = lazy(() => import('./routes/cbt/CbtStudentDashboard'));
 const CbtParticipantCardsCetak = lazy(() => import('./routes/cbt/CbtParticipantCardsCetak'));
 
-import { isCbtDomain } from './utils/host';
-
 import { queryClient } from './utils/queryClient';
 
 export function RouteLoadingFallback() {

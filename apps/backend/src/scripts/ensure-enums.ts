@@ -393,7 +393,6 @@ async function ensureEnums() {
   } catch (cbtErr: unknown) {
     console.log(`[ENSURE ENUMS] CBT table check skipped: ${(cbtErr as Error).message || String(cbtErr)}`);
   }
-  }
 
   await pool.end();
   console.log('[ENSURE ENUMS] Done.');
