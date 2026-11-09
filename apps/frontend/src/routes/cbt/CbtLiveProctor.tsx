@@ -633,6 +633,10 @@ export default function CbtLiveProctor() {
   // Helper Hitung Sisa Waktu Detik per Peserta secara Real-Time
   const getRemainingSeconds = (att: ProctorData['participants'][0]['attempt']) => {
     if (!att || !att.expiresAt) return 0;
+    // Jika timer attempt dijeda/dibekukan oleh pengawas, pertahankan remainingSeconds statis/dibekukan
+    if (att.isPaused) {
+      return att.remainingSeconds ?? 0;
+    }
     const exp = new Date(att.expiresAt).getTime();
     return Math.max(0, Math.floor((exp - nowTime()) / 1000));
   };
@@ -1830,22 +1834,38 @@ export default function CbtLiveProctor() {
                                         {(att?.idleSeconds || 0) % 60}s)
                                       </span>
                                     </Show>
+                                    <Show when={att?.isPaused}>
+                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-300">
+                                        ⏸️ Timer Dijeda
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.isIdle && !att?.isPaused}>
+                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
+                                        <span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-ping" />
+                                        ⚠️ Idle ({Math.floor((att?.idleSeconds || 0) / 60)}m{' '}
+                                        {(att?.idleSeconds || 0) % 60}s)
+                                      </span>
+                                    </Show>
                                   </div>
                                   <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
                                     <span
                                       class={`text-xs font-mono font-medium flex items-center gap-1 ${
-                                        getRemainingSeconds(att) <= 180
-                                          ? 'text-rose-600 font-bold animate-pulse'
-                                          : getRemainingSeconds(att) <= 600
-                                            ? 'text-amber-600 font-semibold'
-                                            : 'text-slate-600'
+                                        att?.isPaused
+                                          ? 'text-blue-700 dark:text-blue-300 font-bold'
+                                          : getRemainingSeconds(att) <= 180
+                                            ? 'text-rose-600 font-bold animate-pulse'
+                                            : getRemainingSeconds(att) <= 600
+                                              ? 'text-amber-600 font-semibold'
+                                              : 'text-slate-600'
                                       }`}
                                     >
                                       <span>⏱️</span>
                                       <span>
-                                        {getRemainingSeconds(att) <= 0
-                                          ? 'Waktu Habis'
-                                          : `Sisa: ${formatTimer(getRemainingSeconds(att))}`}
+                                        {att?.isPaused
+                                          ? `Sisa: ${formatTimer(getRemainingSeconds(att))} (Dijeda)`
+                                          : getRemainingSeconds(att) <= 0
+                                            ? 'Waktu Habis'
+                                            : `Sisa: ${formatTimer(getRemainingSeconds(att))}`}
                                       </span>
                                     </span>
                                   </Show>
@@ -1915,20 +1935,6 @@ export default function CbtLiveProctor() {
                                 </Show>
 
                                 <Show when={att}>
-                                  {/* Tombol Jeda (Jika In Progress) */}
-                                  <Show when={att?.status === 'IN_PROGRESS'}>
-                                    <Button
-                                      size="sm"
-                                      variant="secondary"
-                                      onClick={() => att && handlePauseExam(att.id, p.namaLengkap)}
-                                      disabled={isSubmittingAction()}
-                                      class="rounded-full text-xs px-2.5 text-amber-700 border-amber-200 hover:bg-amber-50"
-                                      title="Jeda ujian peserta ini"
-                                    >
-                                      ⏸️ Jeda
-                                    </Button>
-                                  </Show>
-
                                   {/* Tombol Buka Kunci / Lanjutkan (Jika Locked) */}
                                   <Show when={att?.status === 'LOCKED'}>
                                     <Button
@@ -2139,9 +2145,14 @@ export default function CbtLiveProctor() {
                             </Show>
 
                             {/* Sisa Waktu di Pojok Kanan Bawah */}
-                            <Show when={isInProgress && att}>
-                              <div class="absolute bottom-2 right-2 text-[10px] font-mono bg-black/70 px-2 py-0.5 rounded text-slate-200">
+                            <Show when={(isInProgress || isLocked) && att}>
+                              <div
+                                class={`absolute bottom-2 right-2 text-[10px] font-mono px-2 py-0.5 rounded ${
+                                  att?.isPaused ? 'bg-blue-900/80 text-blue-200' : 'bg-black/70 text-slate-200'
+                                }`}
+                              >
                                 ⏱️ {formatTimer(getRemainingSeconds(att))}
+                                <Show when={att?.isPaused}> (Dijeda)</Show>
                               </div>
                             </Show>
                           </div>
@@ -2987,6 +2998,47 @@ export default function CbtLiveProctor() {
                         class="w-4 h-4 rounded text-amber-600 mt-1"
                       />
                     </label>
+
+                    {/* Auto-Freeze Idle Timer */}
+                    <div class="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
+                      <label class="flex items-start justify-between cursor-pointer">
+                        <div class="space-y-0.5 pr-4">
+                          <div class="font-semibold text-blue-950 dark:text-blue-200 text-xs flex items-center gap-1.5">
+                            <span>⏸️</span>
+                            <span>Auto-Freeze Timer Peserta Terputus / Idle</span>
+                          </div>
+                          <p class="text-[11px] text-blue-700/80 dark:text-blue-300/70">
+                            Otomatis membekukan sisa durasi ujian peserta jika tidak ada sinyal aktivitas (heartbeat
+                            terputus akibat kendala jaringan/laptop mati), sehingga sisa waktu tidak terbuang sia-sia.
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={secAutoFreezeIdleTimer()}
+                          onChange={(e) => setSecAutoFreezeIdleTimer(e.currentTarget.checked)}
+                          class="w-4 h-4 rounded text-blue-600 mt-1"
+                        />
+                      </label>
+                      <Show when={secAutoFreezeIdleTimer()}>
+                        <div class="pt-2 border-t border-blue-100 dark:border-blue-900/40 flex items-center justify-between text-xs">
+                          <span class="text-blue-900 dark:text-blue-300 font-medium">Batas Waktu Tanpa Aktivitas:</span>
+                          <div class="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min="30"
+                              max="600"
+                              step="15"
+                              value={secIdleThresholdSeconds()}
+                              onInput={(e) => setSecIdleThresholdSeconds(Number(e.currentTarget.value) || 120)}
+                              class="w-20 px-2.5 py-1 text-center font-bold text-xs rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            />
+                            <span class="text-slate-500 text-[11px]">
+                              detik (~{(secIdleThresholdSeconds() / 60).toFixed(1)} menit)
+                            </span>
+                          </div>
+                        </div>
+                      </Show>
+                    </div>
 
                     {/* Auto-Freeze Idle Timer */}
                     <div class="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
