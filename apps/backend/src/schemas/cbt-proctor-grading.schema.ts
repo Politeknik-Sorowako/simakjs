@@ -22,6 +22,13 @@ export const cbtPauseExamSchema = t.Object({
   freezeTimer: t.Optional(t.Boolean()),
 });
 
+export const cbtPauseIdleSchema = t.Optional(
+  t.Object({
+    idleThresholdSeconds: t.Optional(t.Integer({ minimum: 15, maximum: 600 })),
+    reason: t.Optional(t.String()),
+  }),
+);
+
 export const cbtResumeExamSchema = t.Object({
   attemptId: t.Optional(t.Numeric()),
   reason: t.Optional(t.String()),
@@ -111,6 +118,8 @@ export const cbtProctorSettingsSchema = t.Optional(
     isAssignmentMode: t.Optional(t.Boolean()),
     deadlineOnly: t.Optional(t.Boolean()),
     proctorPasscode: t.Optional(t.String()),
+    autoFreezeIdleTimer: t.Optional(t.Boolean()),
+    idleThresholdSeconds: t.Optional(t.Integer({ minimum: 15, maximum: 600 })),
   }),
 );
 

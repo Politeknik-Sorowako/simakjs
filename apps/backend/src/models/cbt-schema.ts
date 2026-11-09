@@ -94,6 +94,9 @@ export interface CbtProctorSettings {
   sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN';
   // Dispensasi Batasan Proctor per Peserta (key: participantId)
   participantOverrides?: Record<number, CbtParticipantProctorOverride>;
+  // Kontrol Jeda Otomatis Peserta Idle / Putus Koneksi
+  autoFreezeIdleTimer?: boolean; // default false
+  idleThresholdSeconds?: number; // default 45 - 60 detik
 }
 
 // 1. Bank Soal

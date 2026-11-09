@@ -17,6 +17,7 @@ import {
   cbtJoinProctorSchema,
   cbtParticipantProctorOverrideSchema,
   cbtPauseExamSchema,
+  cbtPauseIdleSchema,
   cbtRegenerateTokenSchema,
   cbtRegradeSchema,
   cbtResetAttemptSchema,
@@ -93,6 +94,7 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .post('/exams/:examId/passages', CbtProctorGradingController.createExamPassage, {
     body: cbtCreatePassageSchema,
   })
+  .get('/exams/:examId/print-data', CbtProctorGradingController.getExamPrintPackage)
 
   // 2. Mahasiswa & Target Akademik
   .get('/student/sessions', CbtProctorGradingController.getStudentSessions)
@@ -115,6 +117,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   })
   .post('/schedules/:scheduleId/proctor/pause', CbtProctorGradingController.pauseExam, {
     body: cbtPauseExamSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/pause-idle', CbtProctorGradingController.pauseIdleParticipants, {
+    body: cbtPauseIdleSchema,
   })
   .post('/schedules/:scheduleId/proctor/resume', CbtProctorGradingController.resumeExam, {
     body: cbtResumeExamSchema,
@@ -148,13 +153,6 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
       body: cbtParticipantProctorOverrideSchema,
     },
   )
-  .post(
-    '/schedules/:scheduleId/participants/proctor-override',
-    CbtProctorGradingController.setParticipantProctorOverride,
-    {
-      body: cbtParticipantProctorOverrideSchema,
-    },
-  )
 
   // 4. Grading & Essay Assessment
   .get('/schedules/:scheduleId/grading', CbtProctorGradingController.getGradingOverview)
@@ -162,6 +160,8 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .post('/schedules/:scheduleId/grading/essays', CbtProctorGradingController.gradeEssay, {
     body: cbtGradeEssaySchema,
   })
+  .get('/schedules/:scheduleId/attempts/:attemptId/review', CbtProctorGradingController.getAttemptReview)
+  .get('/schedules/:scheduleId/item-analysis', CbtProctorGradingController.getItemAnalysis)
 
   // 5. Score Synchronization & Export
   .post('/schedules/:scheduleId/sync-scores', CbtProctorGradingController.syncScores, {
