@@ -1834,18 +1834,6 @@ export default function CbtLiveProctor() {
                                         {(att?.idleSeconds || 0) % 60}s)
                                       </span>
                                     </Show>
-                                    <Show when={att?.isPaused}>
-                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-300">
-                                        ⏸️ Timer Dijeda
-                                      </span>
-                                    </Show>
-                                    <Show when={att?.isIdle && !att?.isPaused}>
-                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
-                                        <span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-ping" />
-                                        ⚠️ Idle ({Math.floor((att?.idleSeconds || 0) / 60)}m{' '}
-                                        {(att?.idleSeconds || 0) % 60}s)
-                                      </span>
-                                    </Show>
                                   </div>
                                   <Show when={att?.status === 'IN_PROGRESS' || att?.status === 'LOCKED'}>
                                     <span
