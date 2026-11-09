@@ -152,16 +152,60 @@ export class CbtGradingService {
       simakScaleMax = 100;
     }
 
+    // Deteksi Sesi Lanjutan (Remedial / Susulan) & Ambil Nilai Sesi Induk
+    const parentScheduleId = schedule.proctorSettings?.parentScheduleId;
+    const sessionType =
+      schedule.proctorSettings?.sessionType ||
+      (schedule.namaSesi.toLowerCase().includes('remedial')
+        ? 'REMEDIAL'
+        : schedule.namaSesi.toLowerCase().includes('susulan')
+          ? 'SUSULAN'
+          : 'REGULAR');
+
+    const prevScoreMap = new Map<string, number>();
+    if (parentScheduleId) {
+      const parentParticipants = await cbtDb
+        .select({
+          participant: cbtParticipants,
+          attempt: cbtAttempts,
+        })
+        .from(cbtParticipants)
+        .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+        .where(eq(cbtParticipants.scheduleId, parentScheduleId));
+
+      for (const pa of parentParticipants) {
+        if (pa.attempt && pa.attempt.finalScore !== null) {
+          const raw = Number.parseFloat(pa.attempt.finalScore);
+          const scaled = defaultMaxScore > 0 ? Number(Math.min(100, (raw / defaultMaxScore) * 100).toFixed(2)) : raw;
+          if (pa.participant.nomorPeserta) prevScoreMap.set(pa.participant.nomorPeserta, scaled);
+          if (pa.participant.email) prevScoreMap.set(pa.participant.email, scaled);
+          if (pa.participant.userId) prevScoreMap.set(`user_${pa.participant.userId}`, scaled);
+        }
+      }
+    }
+
     let totalScaledScore = 0;
     let gradedCount = 0;
     let passCount = 0;
     let failCount = 0;
     let highestScore = 0;
     let lowestScore = 100;
+    let improvedCount = 0;
+    let declinedCount = 0;
+    let unchangedCount = 0;
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60;
 
     const results = participants.map((p) => {
       const att = attemptMap.get(p.id);
+
+      let previousScaledScore: number | null = null;
+      if (parentScheduleId) {
+        previousScaledScore =
+          prevScoreMap.get(p.nomorPeserta) ??
+          (p.email ? prevScoreMap.get(p.email) : null) ??
+          (p.userId ? prevScoreMap.get(`user_${p.userId}`) : null) ??
+          null;
+      }
 
       if (!att) {
         return {
@@ -178,6 +222,9 @@ export class CbtGradingService {
           rawScore: null,
           maxScore: defaultMaxScore,
           scaledScore: null,
+          previousScaledScore,
+          scoreDelta: null,
+          scoreTrend: null,
           isPassed: null,
           pendingEssayCount: 0,
           submittedAt: null,
@@ -206,6 +253,22 @@ export class CbtGradingService {
 
       const isPassed = scaled !== null ? scaled >= passingGrade : att.isPassed;
 
+      let scoreDelta: number | null = null;
+      let scoreTrend: 'UP' | 'DOWN' | 'SAME' | null = null;
+      if (scaled !== null && previousScaledScore !== null) {
+        scoreDelta = Number((scaled - previousScaledScore).toFixed(2));
+        if (scoreDelta > 0) {
+          scoreTrend = 'UP';
+          improvedCount++;
+        } else if (scoreDelta < 0) {
+          scoreTrend = 'DOWN';
+          declinedCount++;
+        } else {
+          scoreTrend = 'SAME';
+          unchangedCount++;
+        }
+      }
+
       if (scaled !== null && (att.status === 'SUBMITTED' || att.status === 'GRADED')) {
         totalScaledScore += scaled;
         gradedCount++;
@@ -229,6 +292,9 @@ export class CbtGradingService {
         rawScore: rawFinal,
         maxScore: participantMaxScore,
         scaledScore: scaled,
+        previousScaledScore,
+        scoreDelta,
+        scoreTrend,
         isPassed,
         pendingEssayCount: pendingEssays,
         submittedAt: att.submittedAt?.toISOString() || null,
@@ -248,6 +314,9 @@ export class CbtGradingService {
         contextType: exam.contextType,
         maxScore: defaultMaxScore,
         simakScaleMax,
+        parentScheduleId: parentScheduleId || null,
+        parentScheduleName: schedule.proctorSettings?.parentScheduleName || null,
+        sessionType,
       },
       statistics: {
         totalParticipants: participants.length,
@@ -258,6 +327,15 @@ export class CbtGradingService {
         passCount,
         failCount,
         passRate,
+        isRemedial: sessionType === 'REMEDIAL',
+        remedialStats:
+          parentScheduleId || sessionType === 'REMEDIAL'
+            ? {
+                improvedCount,
+                declinedCount,
+                unchangedCount,
+              }
+            : null,
       },
       results,
     };

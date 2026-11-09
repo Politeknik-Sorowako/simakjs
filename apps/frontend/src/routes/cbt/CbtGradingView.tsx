@@ -17,6 +17,9 @@ interface GradingOverviewData {
     kelasKuliahId?: number | null;
     maxScore?: number;
     simakScaleMax?: number;
+    parentScheduleId?: number | null;
+    parentScheduleName?: string | null;
+    sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN';
   };
   statistics: {
     totalParticipants: number;
@@ -27,6 +30,12 @@ interface GradingOverviewData {
     passCount: number;
     failCount: number;
     passRate: number;
+    isRemedial?: boolean;
+    remedialStats?: {
+      improvedCount: number;
+      declinedCount: number;
+      unchangedCount: number;
+    } | null;
   };
   results: Array<{
     participantId: number;
@@ -42,6 +51,9 @@ interface GradingOverviewData {
     rawScore?: number | null;
     maxScore?: number;
     scaledScore?: number | null;
+    previousScaledScore?: number | null;
+    scoreDelta?: number | null;
+    scoreTrend?: 'UP' | 'DOWN' | 'SAME' | null;
     isPassed: boolean | null;
     pendingEssayCount: number;
     submittedAt: string | null;
@@ -606,6 +618,48 @@ export default function CbtGradingView() {
           when={!loading()}
           fallback={<div class="p-8 text-center text-slate-500">Memuat rekapitulasi nilai...</div>}
         >
+          {/* Kartu Evaluasi Khusus Sesi Remedial */}
+          <Show when={data()?.statistics.isRemedial || data()?.schedule.sessionType === 'REMEDIAL'}>
+            <div class="p-4 rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 dark:border-emerald-900 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-600 text-white shadow-2xs">
+                  <span>📈</span>
+                  <span>Evaluasi Sesi Remedial</span>
+                </span>
+                <h4 class="text-subheadline font-bold text-secondary-900 mt-1.5">
+                  Perbandingan Nilai Terhadap Sesi Induk{' '}
+                  <Show when={data()?.schedule.parentScheduleName}>
+                    <span class="text-secondary-600 font-normal">({data()?.schedule.parentScheduleName})</span>
+                  </Show>
+                </h4>
+                <p class="text-caption text-secondary-600">
+                  Sistem melacak selisih peningkatan atau penurunan skor peserta dibanding sesi ujian awal.
+                </p>
+              </div>
+
+              <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+                <div class="px-3.5 py-2 rounded-xl bg-white/90 border border-emerald-200 shadow-2xs text-center min-w-[90px]">
+                  <div class="text-[11px] font-semibold text-emerald-700">↑ Meningkat</div>
+                  <div class="text-lg font-bold text-emerald-600">
+                    {data()?.statistics.remedialStats?.improvedCount ?? 0}
+                  </div>
+                </div>
+                <div class="px-3.5 py-2 rounded-xl bg-white/90 border border-rose-200 shadow-2xs text-center min-w-[90px]">
+                  <div class="text-[11px] font-semibold text-rose-700">↓ Menurun</div>
+                  <div class="text-lg font-bold text-rose-600">
+                    {data()?.statistics.remedialStats?.declinedCount ?? 0}
+                  </div>
+                </div>
+                <div class="px-3.5 py-2 rounded-xl bg-white/90 border border-secondary-200 shadow-2xs text-center min-w-[90px]">
+                  <div class="text-[11px] font-semibold text-secondary-700">= Tetap</div>
+                  <div class="text-lg font-bold text-secondary-800">
+                    {data()?.statistics.remedialStats?.unchangedCount ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Show>
+
           {/* Kartu Statistik Hasil Ujian */}
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
@@ -747,9 +801,30 @@ export default function CbtGradingView() {
                               when={r.scaledScore !== null && r.scaledScore !== undefined}
                               fallback={<span class="font-mono text-slate-400">-</span>}
                             >
-                              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200">
-                                {r.scaledScore?.toFixed(2)}
-                              </span>
+                              <div class="flex flex-col items-center gap-1">
+                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200">
+                                  {r.scaledScore?.toFixed(2)}
+                                </span>
+                                <Show when={r.scoreTrend}>
+                                  <span
+                                    class={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      r.scoreTrend === 'UP'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : r.scoreTrend === 'DOWN'
+                                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                          : 'bg-secondary-100 text-secondary-600 border border-secondary-200'
+                                    }`}
+                                    title={`Nilai Sesi Induk: ${r.previousScaledScore ?? '-'}`}
+                                  >
+                                    <span>{r.scoreTrend === 'UP' ? '↑' : r.scoreTrend === 'DOWN' ? '↓' : '='}</span>
+                                    <span>
+                                      {typeof r.scoreDelta === 'number' && r.scoreDelta > 0
+                                        ? `+${r.scoreDelta}`
+                                        : (r.scoreDelta ?? '0')}
+                                    </span>
+                                  </span>
+                                </Show>
+                              </div>
                             </Show>
                           </td>
 
