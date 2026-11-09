@@ -53,6 +53,9 @@ interface CbtScheduleItem {
     isAssignmentMode?: boolean;
     deadlineOnly?: boolean;
     proctorPasscode?: string;
+    parentScheduleId?: number;
+    parentScheduleName?: string;
+    sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN';
   };
 }
 
@@ -222,6 +225,7 @@ export default function CbtManagement() {
 
   // Follow-Up Make-Up Schedule Modal
   const [followUpSchedule, setFollowUpSchedule] = createSignal<CbtScheduleItem | null>(null);
+  const [followUpSessionType, setFollowUpSessionType] = createSignal<'REMEDIAL' | 'SUSULAN'>('SUSULAN');
   const [followUpNamaSesi, setFollowUpNamaSesi] = createSignal('');
   const [followUpWaktuMulai, setFollowUpWaktuMulai] = createSignal('');
   const [followUpWaktuSelesai, setFollowUpWaktuSelesai] = createSignal('');
@@ -652,9 +656,11 @@ export default function CbtManagement() {
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Passcode tidak valid.');
+      const targetScheduleId = resJson?.data?.scheduleId ?? resJson?.scheduleId;
+      if (!targetScheduleId) throw new Error('ID sesi tidak ditemukan dalam respons.');
       setShowPasscodeModal(false);
       setPasscodeJoinInput('');
-      window.location.href = `/cbt/proctor/${resJson.data.scheduleId}`;
+      window.location.href = `/cbt/proctor/${targetScheduleId}`;
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.');
     } finally {
@@ -713,24 +719,26 @@ export default function CbtManagement() {
     }
   };
 
-  // 4. Buka Modal Sesi Susulan
-  const handleOpenFollowUpModal = (item: CbtScheduleItem) => {
+  // 4. Buka Modal Sesi Remedial / Susulan
+  const handleOpenFollowUpModal = (item: CbtScheduleItem, initialType: 'REMEDIAL' | 'SUSULAN' = 'SUSULAN') => {
     setFollowUpSchedule(item);
-    setFollowUpNamaSesi(`${item.namaSesi} (Susulan)`);
+    setFollowUpSessionType(initialType);
+    const suffix = initialType === 'REMEDIAL' ? '(Remedial)' : '(Susulan)';
+    setFollowUpNamaSesi(`${item.namaSesi} ${suffix}`);
     const now = new Date();
     setFollowUpWaktuMulai(toLocalDatetime(now.toISOString()));
     const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
     setFollowUpWaktuSelesai(toLocalDatetime(tomorrow.toISOString()));
-    setFollowUpTargetFilter('UNATTEMPTED_ONLY');
+    setFollowUpTargetFilter(initialType === 'REMEDIAL' ? 'FAILED_ONLY' : 'UNATTEMPTED_ONLY');
   };
 
-  // 5. Buat Sesi Susulan
+  // 5. Buat Sesi Remedial / Susulan
   const handleCreateFollowUp = async (e: Event) => {
     e.preventDefault();
     const item = followUpSchedule();
     if (!item) return;
     if (!followUpNamaSesi().trim() || !followUpWaktuMulai()) {
-      alert('Nama sesi dan waktu mulai susulan wajib diisi.');
+      alert('Nama sesi dan waktu mulai wajib diisi.');
       return;
     }
     setIsCreatingFollowUp(true);
@@ -745,14 +753,17 @@ export default function CbtManagement() {
         },
         body: JSON.stringify({
           namaSesi: followUpNamaSesi().trim(),
+          sessionType: followUpSessionType(),
           waktuMulai: new Date(followUpWaktuMulai()).toISOString(),
           waktuSelesai: followUpWaktuSelesai() ? new Date(followUpWaktuSelesai()).toISOString() : undefined,
           targetFilter: followUpTargetFilter(),
         }),
       });
       const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal membuat sesi susulan.');
-      alert(`Sesi susulan berhasil dibuat dengan ${resJson.data.enrolledCount} peserta terpilih!`);
+      if (!res.ok) throw new Error(resJson.error || 'Gagal membuat sesi remedial / susulan.');
+      const count = resJson.data?.enrolledCount ?? resJson.enrolledCount ?? 0;
+      const typeLabel = followUpSessionType() === 'REMEDIAL' ? 'Remedial' : 'Susulan';
+      alert(`Sesi ${typeLabel} berhasil dibuat dengan ${count} peserta terpilih!`);
       setFollowUpSchedule(null);
       refetchSchedules();
     } catch (err: unknown) {
@@ -2042,6 +2053,22 @@ export default function CbtManagement() {
                                 <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
                                   {item.contextType}
                                 </span>
+                                <Show when={item.proctorSettings?.sessionType === 'REMEDIAL'}>
+                                  <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px] font-bold border border-emerald-200">
+                                    📈 Remedial{' '}
+                                    {item.proctorSettings?.parentScheduleName
+                                      ? `(${item.proctorSettings.parentScheduleName})`
+                                      : ''}
+                                  </span>
+                                </Show>
+                                <Show when={item.proctorSettings?.sessionType === 'SUSULAN'}>
+                                  <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 text-[11px] font-bold border border-blue-200">
+                                    🔄 Susulan{' '}
+                                    {item.proctorSettings?.parentScheduleName
+                                      ? `(${item.proctorSettings.parentScheduleName})`
+                                      : ''}
+                                  </span>
+                                </Show>
                                 <Show when={item.proctorSettings?.isAssignmentMode}>
                                   <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-[11px] font-semibold border border-amber-200">
                                     📋 Penugasan
@@ -2262,11 +2289,19 @@ export default function CbtManagement() {
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => handleOpenFollowUpModal(item)}
+                                          onClick={() => handleOpenFollowUpModal(item, 'SUSULAN')}
                                           class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
                                         >
                                           <span>🔄</span>
                                           <span>Buat Sesi Susulan</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenFollowUpModal(item, 'REMEDIAL')}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                        >
+                                          <span>📈</span>
+                                          <span>Buat Sesi Remedial</span>
                                         </button>
                                         <button
                                           type="button"
@@ -5853,23 +5888,66 @@ export default function CbtManagement() {
           </div>
         </Modal>
 
-        {/* Modal Buat Sesi Susulan */}
+        {/* Modal Buat Sesi Remedial / Susulan */}
         <Modal
           show={Boolean(followUpSchedule())}
           onClose={() => setFollowUpSchedule(null)}
-          title="🔄 Buat Sesi Susulan CBT"
+          title={followUpSessionType() === 'REMEDIAL' ? '📈 Buat Sesi Remedial CBT' : '🔄 Buat Sesi Susulan CBT'}
         >
           <form onSubmit={handleCreateFollowUp} class="space-y-4">
+            {/* Segmented Control: Pilihan Jenis Sesi */}
+            <div class="flex items-center p-1 rounded-2xl bg-secondary-100 dark:bg-secondary-800 border border-secondary-200 dark:border-secondary-700">
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowUpSessionType('REMEDIAL');
+                  if (followUpSchedule()) {
+                    setFollowUpNamaSesi(`${followUpSchedule()!.namaSesi} (Remedial)`);
+                  }
+                  setFollowUpTargetFilter('FAILED_ONLY');
+                }}
+                class={`flex-1 py-1.5 rounded-xl text-caption font-bold transition flex items-center justify-center gap-1.5 ${
+                  followUpSessionType() === 'REMEDIAL'
+                    ? 'bg-white dark:bg-secondary-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                    : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                }`}
+              >
+                <span>📈</span>
+                <span>Sesi Remedial</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowUpSessionType('SUSULAN');
+                  if (followUpSchedule()) {
+                    setFollowUpNamaSesi(`${followUpSchedule()!.namaSesi} (Susulan)`);
+                  }
+                  setFollowUpTargetFilter('UNATTEMPTED_ONLY');
+                }}
+                class={`flex-1 py-1.5 rounded-xl text-caption font-bold transition flex items-center justify-center gap-1.5 ${
+                  followUpSessionType() === 'SUSULAN'
+                    ? 'bg-white dark:bg-secondary-900 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                }`}
+              >
+                <span>🔄</span>
+                <span>Sesi Susulan</span>
+              </button>
+            </div>
+
             <div class="p-3.5 bg-amber-50 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900 text-caption text-amber-900 dark:text-amber-200 space-y-1">
               <p class="font-bold">Sesi Induk: {followUpSchedule()?.namaSesi}</p>
               <p class="text-xs">
-                Sistem akan otomatis mendaftarkan peserta yang berhak mengikuti susulan sesuai filter yang Anda
-                tentukan.
+                {followUpSessionType() === 'REMEDIAL'
+                  ? 'Sesi remedial akan membandingkan nilai baru peserta dengan nilai sesi induk untuk melihat tren peningkatan atau penurunan nilai.'
+                  : 'Sesi susulan disiapkan untuk peserta yang belum mengerjakan atau berhalangan hadir pada sesi awal.'}
               </p>
             </div>
 
             <div>
-              <label class="block text-caption font-semibold mb-1">Nama Sesi Susulan:</label>
+              <label class="block text-caption font-semibold mb-1">
+                {followUpSessionType() === 'REMEDIAL' ? 'Nama Sesi Remedial:' : 'Nama Sesi Susulan:'}
+              </label>
               <input
                 type="text"
                 value={followUpNamaSesi()}
@@ -5902,23 +5980,8 @@ export default function CbtManagement() {
             </div>
 
             <div>
-              <label class="block text-caption font-semibold mb-2">Pilih Kriteria Peserta Susulan:</label>
+              <label class="block text-caption font-semibold mb-2">Pilih Kriteria Peserta:</label>
               <div class="space-y-2">
-                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="targetFilter"
-                    checked={followUpTargetFilter() === 'UNATTEMPTED_ONLY'}
-                    onChange={() => setFollowUpTargetFilter('UNATTEMPTED_ONLY')}
-                    class="mt-0.5 text-action"
-                  />
-                  <div>
-                    <span class="text-caption font-bold block">Belum Mengerjakan (Absen / Terlewat)</span>
-                    <span class="text-[11px] text-secondary-500">
-                      Hanya peserta yang belum pernah memulai ujian sama sekali pada sesi induk.
-                    </span>
-                  </div>
-                </label>
                 <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
                   <input
                     type="radio"
@@ -5929,7 +5992,7 @@ export default function CbtManagement() {
                   />
                   <div>
                     <span class="text-caption font-bold block">
-                      Nilai Belum Lulus (Remedial / Di Bawah Passing Grade)
+                      Nilai Belum Lulus (Di Bawah Passing Grade &lt; {followUpSchedule()?.passingGrade ?? 60})
                     </span>
                     <span class="text-[11px] text-secondary-500">
                       Hanya peserta yang sudah mengumpulkan namun nilainya belum mencapai passing grade.
@@ -5947,7 +6010,22 @@ export default function CbtManagement() {
                   <div>
                     <span class="text-caption font-bold block">Seluruh Peserta Sesi Induk</span>
                     <span class="text-[11px] text-secondary-500">
-                      Salin seluruh peserta sesi induk ke dalam sesi susulan baru ini.
+                      Salin seluruh peserta sesi induk ke dalam sesi ini.
+                    </span>
+                  </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="targetFilter"
+                    checked={followUpTargetFilter() === 'UNATTEMPTED_ONLY'}
+                    onChange={() => setFollowUpTargetFilter('UNATTEMPTED_ONLY')}
+                    class="mt-0.5 text-action"
+                  />
+                  <div>
+                    <span class="text-caption font-bold block">Belum Mengerjakan (Absen / Terlewat)</span>
+                    <span class="text-[11px] text-secondary-500">
+                      Hanya peserta yang belum pernah memulai ujian sama sekali pada sesi induk.
                     </span>
                   </div>
                 </label>
@@ -5966,10 +6044,18 @@ export default function CbtManagement() {
               <Button
                 type="submit"
                 variant="primary"
-                class="rounded-full text-caption bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                class={`rounded-full text-caption text-white font-bold ${
+                  followUpSessionType() === 'REMEDIAL'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
                 disabled={isCreatingFollowUp()}
               >
-                {isCreatingFollowUp() ? 'Memproses...' : 'Buat Sesi Susulan'}
+                {isCreatingFollowUp()
+                  ? 'Memproses...'
+                  : followUpSessionType() === 'REMEDIAL'
+                    ? 'Buat Sesi Remedial'
+                    : 'Buat Sesi Susulan'}
               </Button>
             </div>
           </form>

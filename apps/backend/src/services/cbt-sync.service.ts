@@ -734,6 +734,30 @@ export class CbtSyncService {
     }
     if (defaultMaxScore <= 0) defaultMaxScore = 100;
 
+    // Ambil data nilai sesi induk jika sesi ini merupakan Remedial / Susulan
+    const parentScheduleId = schedule.proctorSettings?.parentScheduleId;
+    const prevScoreMap = new Map<string, number>();
+    if (parentScheduleId) {
+      const parentParticipants = await cbtDb
+        .select({
+          participant: cbtParticipants,
+          attempt: cbtAttempts,
+        })
+        .from(cbtParticipants)
+        .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
+        .where(eq(cbtParticipants.scheduleId, parentScheduleId));
+
+      for (const pa of parentParticipants) {
+        if (pa.attempt && pa.attempt.finalScore !== null) {
+          const raw = Number.parseFloat(pa.attempt.finalScore);
+          const scaled = defaultMaxScore > 0 ? Number(Math.min(100, (raw / defaultMaxScore) * 100).toFixed(2)) : raw;
+          if (pa.participant.nomorPeserta) prevScoreMap.set(pa.participant.nomorPeserta, scaled);
+          if (pa.participant.email) prevScoreMap.set(pa.participant.email, scaled);
+          if (pa.participant.userId) prevScoreMap.set(`user_${pa.participant.userId}`, scaled);
+        }
+      }
+    }
+
     const escapeCsv = (str: string | number | null | undefined) => {
       if (str === null || str === undefined) return '""';
       const clean = String(str).replace(/"/g, '""');
@@ -832,6 +856,10 @@ export class CbtSyncService {
       'Durasi Kerja (Menit)',
     ];
 
+    if (parentScheduleId) {
+      headers.push('Nilai Awal (Induk)', 'Selisih Nilai', 'Tren Nilai');
+    }
+
     if (mode === 'detailed') {
       examQuestionsList.forEach((q, idx) => {
         headers.push(`Q${idx + 1} (${q.tipeSoal}) - Jawaban`);
@@ -889,6 +917,27 @@ export class CbtSyncService {
         escapeCsv(formatDateWita(a?.submittedAt)),
         escapeCsv(durasiMenitStr),
       ];
+
+      if (parentScheduleId) {
+        const prevScore =
+          prevScoreMap.get(p.nomorPeserta) ??
+          (p.email ? prevScoreMap.get(p.email) : null) ??
+          (p.userId ? prevScoreMap.get(`user_${p.userId}`) : null) ??
+          null;
+
+        let deltaStr = '-';
+        let trendStr = '-';
+        if (scaledScoreStr !== '-' && prevScore !== null) {
+          const delta = Number((Number.parseFloat(scaledScoreStr) - prevScore).toFixed(2));
+          deltaStr = delta > 0 ? `+${delta}` : `${delta}`;
+          trendStr = delta > 0 ? 'MENINGKAT' : delta < 0 ? 'MENURUN' : 'TETAP';
+        }
+        baseRow.push(
+          escapeCsv(prevScore !== null ? prevScore.toFixed(2) : '-'),
+          escapeCsv(deltaStr),
+          escapeCsv(trendStr),
+        );
+      }
 
       if (mode === 'detailed') {
         examQuestionsList.forEach((q) => {

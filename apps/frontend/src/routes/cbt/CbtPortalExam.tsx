@@ -99,6 +99,7 @@ export default function CbtPortalExam() {
   // State Utama
   const [sessionData, setSessionData] = createSignal<CbtSessionData | null>(null);
   const [isExamStarted, setIsExamStarted] = createSignal(false);
+  const [isHeaderExpanded, setIsHeaderExpanded] = createSignal(false);
   const [isSubmitting, setIsSubmitting] = createSignal(false);
   const [isFinished, setIsFinished] = createSignal(false);
   const [isLocked, setIsLocked] = createSignal(false);
@@ -1163,105 +1164,159 @@ export default function CbtPortalExam() {
           </For>
         </div>
 
-        {/* Dynamic Security Anti-Screenshot Watermark */}
-        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
-          <For each={Array(24).fill(0)}>
-            {() => (
-              <div class="whitespace-nowrap tracking-wider">
-                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
-                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
-              </div>
-            )}
-          </For>
-        </div>
-
-        {/* Header Frosted Bar */}
-        <header class="sticky top-0 z-30 bg-pearl/80 dark:bg-secondary-900/80 backdrop-blur-md border-b border-secondary-200/80 dark:border-secondary-800 px-6 py-3 flex items-center justify-between">
-          <div>
-            <h3 class="text-subheadline font-bold tracking-tight text-secondary-900 dark:text-secondary-100">
-              {sessionData()?.exam.judul}
-            </h3>
-            <p class="text-caption text-secondary-500">
-              {sessionData()?.participant.namaLengkap} ({sessionData()?.participant.nomorPeserta})
-            </p>
-          </div>
-
-          <div class="flex items-center gap-3">
-            {/* KaTeX Math Scale Controls */}
-            <div class="hidden sm:flex items-center gap-1 bg-secondary-100 dark:bg-secondary-800 px-2.5 py-1 rounded-full border border-secondary-200 dark:border-secondary-700 text-xs text-secondary-700 dark:text-secondary-300">
-              <span class="font-mono font-bold text-action text-[11px] pl-0.5">∑</span>
-              <button
-                type="button"
-                onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
-                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
-                title="Perkecil Notasi Rumus KaTeX (-25%)"
-              >
-                -
-              </button>
-              <button
-                type="button"
-                onClick={cycleMathScale}
-                class="font-mono font-bold text-[11px] min-w-[34px] text-center hover:underline cursor-pointer"
-                title="Klik untuk siklus ukuran rumus (100% - 200%)"
-              >
-                {Math.round(mathScale() * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
-                class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
-                title="Perbesar Notasi Rumus KaTeX (+25%)"
-              >
-                +
-              </button>
-            </div>
-
-            {/* Theme Toggle Button (Terang / Gelap) */}
+        {/* Pull-down pill handle when header is collapsed (Default) */}
+        <Show when={!isHeaderExpanded()}>
+          <div class="sticky top-0 z-30 flex justify-center pt-1.5 pb-1 px-4 pointer-events-none">
             <button
               type="button"
-              onClick={toggleTheme}
-              class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
-              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+              onClick={() => setIsHeaderExpanded(true)}
+              class="pointer-events-auto px-4 py-1 rounded-full bg-pearl/95 dark:bg-secondary-900/95 backdrop-blur-md border border-secondary-200/80 dark:border-secondary-700 shadow-sm flex items-center gap-2 text-xs font-semibold hover:border-action active:scale-95 transition"
+              title="Tampilkan panel atas (Timer & Selesai Ujian)"
             >
-              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
-              <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+              <div
+                class={`flex items-center gap-1 font-mono font-bold ${
+                  remainingSeconds() < 300
+                    ? 'text-rose-600 dark:text-rose-400 animate-pulse'
+                    : 'text-action dark:text-action-light'
+                }`}
+              >
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                  />
+                </svg>
+                <span>{formatTimer(remainingSeconds())}</span>
+              </div>
+              <span class="text-secondary-400">•</span>
+              <span class="text-secondary-600 dark:text-secondary-300 flex items-center gap-1">
+                <span>Panel & Submit</span>
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </span>
             </button>
+          </div>
+        </Show>
 
-            {/* Timer Badge */}
-            <div
-              class={`px-4 py-2 rounded-2xl font-mono text-subheadline font-bold flex items-center gap-2 ${
-                remainingSeconds() < 300
-                  ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400 animate-pulse border border-rose-300 dark:border-rose-800'
-                  : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-100'
-              }`}
-            >
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                />
-              </svg>
-              <span>{formatTimer(remainingSeconds())}</span>
+        {/* Header Frosted Bar (Expanded) */}
+        <Show when={isHeaderExpanded()}>
+          <header class="sticky top-0 z-30 bg-pearl/95 dark:bg-secondary-900/95 backdrop-blur-md border-b border-secondary-200/80 dark:border-secondary-800 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 transition-all">
+            {/* Left: 1-Line Exam Title & 1-Line Participant ID */}
+            <div class="min-w-0 flex-1 pr-1 sm:pr-3">
+              <h3
+                class="text-xs sm:text-subheadline font-bold tracking-tight text-secondary-900 dark:text-secondary-100 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+                title={sessionData()?.exam.judul}
+              >
+                {sessionData()?.exam.judul}
+              </h3>
+              <p
+                class="text-[11px] sm:text-caption text-secondary-500 truncate whitespace-nowrap overflow-hidden text-ellipsis"
+                title={`${sessionData()?.participant.namaLengkap} (${sessionData()?.participant.nomorPeserta})`}
+              >
+                {sessionData()?.participant.namaLengkap} ({sessionData()?.participant.nomorPeserta})
+              </p>
             </div>
 
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              class="rounded-full"
-              onClick={() => setShowFinishModal(true)}
-            >
-              Selesai Ujian
-            </Button>
-          </div>
-        </header>
+            <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
+              {/* KaTeX Math Scale Controls */}
+              <div class="hidden sm:flex items-center gap-1 bg-secondary-100 dark:bg-secondary-800 px-2 py-1 rounded-full border border-secondary-200 dark:border-secondary-700 text-xs text-secondary-700 dark:text-secondary-300">
+                <span class="font-mono font-bold text-action text-[11px] pl-0.5">∑</span>
+                <button
+                  type="button"
+                  onClick={() => setMathScale(Math.max(0.9, Math.round((mathScale() - 0.25) * 100) / 100))}
+                  class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                  title="Perkecil Notasi Rumus KaTeX (-25%)"
+                >
+                  -
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleMathScale}
+                  class="font-mono font-bold text-[11px] min-w-[34px] text-center hover:underline cursor-pointer"
+                  title="Klik untuk siklus ukuran rumus (100% - 200%)"
+                >
+                  {Math.round(mathScale() * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMathScale(Math.min(2.0, Math.round((mathScale() + 0.25) * 100) / 100))}
+                  class="w-5 h-5 rounded-full flex items-center justify-center font-bold hover:bg-white dark:hover:bg-secondary-700 active:scale-95 transition"
+                  title="Perbesar Notasi Rumus KaTeX (+25%)"
+                >
+                  +
+                </button>
+              </div>
+
+              {/* Theme Toggle Button (Terang / Gelap) */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                class="w-8 h-8 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+                title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+              >
+                <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+                <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+              </button>
+
+              {/* Timer Badge */}
+              <div
+                class={`px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-xs sm:text-subheadline font-bold flex items-center gap-1.5 whitespace-nowrap ${
+                  remainingSeconds() < 300
+                    ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400 animate-pulse border border-rose-300 dark:border-rose-800'
+                    : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-100'
+                }`}
+              >
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                  />
+                </svg>
+                <span>{formatTimer(remainingSeconds())}</span>
+              </div>
+
+              {/* Submit Button (Icon on mobile, Icon+Text on desktop) */}
+              <button
+                type="button"
+                onClick={() => setShowFinishModal(true)}
+                class="h-8 sm:h-9 px-2.5 sm:px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition shrink-0"
+                title="Selesai & Kumpulkan Ujian"
+              >
+                <svg
+                  class="w-3.5 h-3.5 shrink-0"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+                <span class="hidden sm:inline whitespace-nowrap">Selesai Ujian</span>
+              </button>
+
+              {/* Button to collapse header up */}
+              <button
+                type="button"
+                onClick={() => setIsHeaderExpanded(false)}
+                class="w-8 h-8 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-600 dark:text-secondary-300 hover:text-secondary-900 flex items-center justify-center active:scale-95 transition shrink-0"
+                title="Sembunyikan Header ke Atas"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+          </header>
+        </Show>
 
         {/* Content Area */}
-        <div class="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto p-4 md:p-6 gap-6">
+        <div class="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto p-3 sm:p-4 md:p-6 gap-4 sm:gap-6">
           {/* Main Question Box */}
-          <div class="flex-1 flex flex-col bg-pearl dark:bg-secondary-900 rounded-3xl p-6 md:p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
+          <div class="flex-1 flex flex-col bg-pearl dark:bg-secondary-900 rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
             <Show when={currentQuestion()}>
               {(q) => (
                 <div class="flex-1 flex flex-col">
@@ -1368,24 +1423,30 @@ export default function CbtPortalExam() {
                   </Show>
 
                   {/* Navigasi Bawah */}
-                  <div class="mt-auto pt-6 border-t border-secondary-200/60 dark:border-secondary-800 flex items-center justify-between gap-4">
+                  <div class="mt-auto pt-6 border-t border-secondary-200/60 dark:border-secondary-800 flex items-center justify-between gap-2 sm:gap-4">
                     <Button
                       type="button"
                       variant="secondary"
                       disabled={currentIndex() === 0}
                       onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
-                      class="rounded-full"
+                      class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
+                      title="Soal Sebelumnya"
                     >
-                      ← Sebelumnya
+                      <span class="text-base leading-none">←</span>
+                      <span class="hidden sm:inline">Sebelumnya</span>
                     </Button>
 
                     <Button
                       type="button"
                       variant={currentAnswer()?.isDoubtful ? 'warning' : 'secondary'}
                       onClick={handleToggleDoubtful}
-                      class="rounded-full"
+                      class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
+                      title={currentAnswer()?.isDoubtful ? 'Tandai Yakin' : 'Tandai Ragu-ragu'}
                     >
-                      {currentAnswer()?.isDoubtful ? '★ Ragu-ragu (Ditandai)' : '☆ Ragu-ragu'}
+                      <span class="text-base leading-none">{currentAnswer()?.isDoubtful ? '★' : '☆'}</span>
+                      <span class="hidden sm:inline">
+                        {currentAnswer()?.isDoubtful ? 'Ragu-ragu (Ditandai)' : 'Ragu-ragu'}
+                      </span>
                     </Button>
 
                     <Button
@@ -1393,9 +1454,11 @@ export default function CbtPortalExam() {
                       variant="primary"
                       disabled={currentIndex() >= questions().length - 1}
                       onClick={() => setCurrentIndex((prev) => Math.min(questions().length - 1, prev + 1))}
-                      class="rounded-full"
+                      class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
+                      title="Soal Selanjutnya"
                     >
-                      Selanjutnya →
+                      <span class="hidden sm:inline">Selanjutnya</span>
+                      <span class="text-base leading-none">→</span>
                     </Button>
                   </div>
                 </div>

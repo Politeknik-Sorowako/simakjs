@@ -54,6 +54,16 @@ interface ProctorData {
     email: string | null;
     instansiAtauProdi: string | null;
     accessPin?: string | null;
+    isEligibleOverride?: boolean;
+    overrideReason?: string | null;
+    proctorOverride?: {
+      bypassCamera?: boolean;
+      bypassBrowser?: boolean;
+      bypassDevice?: boolean;
+      reason?: string;
+      grantedByName?: string;
+      grantedAt?: string;
+    } | null;
     attempt: {
       id: number;
       status: string;
@@ -143,6 +153,77 @@ export default function CbtLiveProctor() {
   // Tampilan Pengawas (Tabel vs Galeri Kamera) & Modal Inspeksi
   const [proctorViewMode, setProctorViewMode] = createSignal<'table' | 'camera'>('table');
   const [inspectParticipant, setInspectParticipant] = createSignal<ProctorData['participants'][0] | null>(null);
+
+  // Modal Dispensasi Batasan Proctor per Peserta
+  const [showOverrideModal, setShowOverrideModal] = createSignal(false);
+  const [overrideParticipantIds, setOverrideParticipantIds] = createSignal<number[]>([]);
+  const [overrideBypassCamera, setOverrideBypassCamera] = createSignal(true);
+  const [overrideBypassBrowser, setOverrideBypassBrowser] = createSignal(true);
+  const [overrideBypassDevice, setOverrideBypassDevice] = createSignal(false);
+  const [overrideReasonInput, setOverrideReasonInput] = createSignal('Kamera / browser terkendala teknis');
+  const [isSavingOverride, setIsSavingOverride] = createSignal(false);
+
+  const handleOpenOverrideModal = (participantId?: number) => {
+    if (participantId) {
+      setOverrideParticipantIds([participantId]);
+      const p = data()?.participants.find((item) => item.participantId === participantId);
+      if (p?.proctorOverride) {
+        setOverrideBypassCamera(p.proctorOverride.bypassCamera !== false);
+        setOverrideBypassBrowser(p.proctorOverride.bypassBrowser !== false);
+        setOverrideBypassDevice(Boolean(p.proctorOverride.bypassDevice));
+        setOverrideReasonInput(p.proctorOverride.reason || p.overrideReason || 'Kamera / browser terkendala teknis');
+      } else {
+        setOverrideBypassCamera(true);
+        setOverrideBypassBrowser(true);
+        setOverrideBypassDevice(false);
+        setOverrideReasonInput('Kamera / browser terkendala teknis');
+      }
+    } else {
+      setOverrideParticipantIds([]);
+      setOverrideBypassCamera(true);
+      setOverrideBypassBrowser(true);
+      setOverrideBypassDevice(false);
+      setOverrideReasonInput('Dispensasi teknis pengawas');
+    }
+    setShowOverrideModal(true);
+  };
+
+  const handleSaveProctorOverride = async (enabled = true) => {
+    const ids = overrideParticipantIds();
+    if (ids.length === 0) {
+      alert('Pilih minimal 1 peserta untuk dispensasi.');
+      return;
+    }
+    setIsSavingOverride(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/proctor-override`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          participantIds: ids,
+          bypassCamera: overrideBypassCamera(),
+          bypassBrowser: overrideBypassBrowser(),
+          bypassDevice: overrideBypassDevice(),
+          enabled,
+          reason: overrideReasonInput().trim() || undefined,
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan dispensasi.');
+      alert(resJson.message || 'Status dispensasi proctor peserta berhasil diperbarui!');
+      setShowOverrideModal(false);
+      fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memperbarui dispensasi.');
+    } finally {
+      setIsSavingOverride(false);
+    }
+  };
 
   const handleOpenSecurityModal = () => {
     const cur = data()?.schedule?.proctorSettings;
@@ -1479,7 +1560,7 @@ export default function CbtLiveProctor() {
                           class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-white transition font-medium"
                         >
                           <span class="w-6 h-6 rounded-lg bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 flex items-center justify-center text-xs font-bold">
-                            🛡️
+                            ⚙️
                           </span>
                           <div class="flex-1 min-w-0">
                             <div class="font-semibold flex items-center justify-between">
@@ -1490,6 +1571,30 @@ export default function CbtLiveProctor() {
                             </div>
                             <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               Browser, kamera, anti-curang
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handleOpenOverrideModal();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300 transition font-medium mt-1"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center justify-center text-xs font-bold">
+                            🛡️
+                          </span>
+                          <div class="flex-1 min-w-0">
+                            <div class="font-semibold flex items-center justify-between">
+                              <span>Dispensasi Akses</span>
+                              <span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-50 dark:bg-emerald-950/50 px-1.5 py-0.5 rounded">
+                                Bypass
+                              </span>
+                            </div>
+                            <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              Bebaskan kamera / browser peserta
                             </div>
                           </div>
                         </button>
@@ -1543,6 +1648,15 @@ export default function CbtLiveProctor() {
                                     title="PIN Akses Masuk Portal CBT"
                                   >
                                     PIN: {p.accessPin}
+                                  </span>
+                                </Show>
+                                <Show when={p.isEligibleOverride || p.proctorOverride}>
+                                  <span>•</span>
+                                  <span
+                                    class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 text-[11px] font-bold border border-emerald-200 dark:border-emerald-800"
+                                    title={`Dispensasi Aktif: ${p.overrideReason || p.proctorOverride?.reason || 'Kamera/Browser'}`}
+                                  >
+                                    🛡️ Dispensasi
                                   </span>
                                 </Show>
                               </div>
@@ -1725,6 +1839,25 @@ export default function CbtLiveProctor() {
                                     🔄
                                   </button>
                                 </Show>
+
+                                {/* Tombol Dispensasi Proctor */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenOverrideModal(p.participantId)}
+                                  class={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition ${
+                                    p.isEligibleOverride || p.proctorOverride
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 font-bold'
+                                      : 'text-slate-600 hover:bg-slate-100 border border-slate-200 dark:text-slate-300 dark:border-slate-700'
+                                  }`}
+                                  title={
+                                    p.isEligibleOverride || p.proctorOverride
+                                      ? `Dispensasi Aktif: ${p.overrideReason || p.proctorOverride?.reason || 'Kamera/Browser'}`
+                                      : 'Berikan dispensasi batasan kamera / browser'
+                                  }
+                                >
+                                  <span>🛡️</span>
+                                  <span>Dispensasi</span>
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2943,6 +3076,192 @@ export default function CbtLiveProctor() {
               </div>
             );
           }}
+        </Show>
+
+        {/* Modal Dispensasi Batasan Proctor Peserta */}
+        <Show when={showOverrideModal()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
+            <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-200/80 dark:border-slate-800 space-y-4">
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                <div class="flex items-center gap-2">
+                  <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 flex items-center justify-center font-bold text-sm">
+                    🛡️
+                  </span>
+                  <h3 class="text-base font-bold text-slate-900 dark:text-white">Dispensasi Batasan Proctor</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowOverrideModal(false)}
+                  class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-lg"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="p-3.5 bg-blue-50 dark:bg-blue-950/30 rounded-2xl border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 space-y-1">
+                <p class="font-bold">Izin Khusus / Bypass Keamanan untuk Peserta Terkendala</p>
+                <p class="text-[11px] leading-relaxed">
+                  Gunakan fitur ini jika peserta mengalami kendala teknis (kamera laptop rusak/tidak terdeteksi, browser
+                  tidak kompatibel, atau keterbatasan perangkat) agar tetap dapat masuk dan mengerjakan ujian.
+                </p>
+              </div>
+
+              <Show when={overrideParticipantIds().length === 1}>
+                {(() => {
+                  const p = data()?.participants.find((item) => item.participantId === overrideParticipantIds()[0]);
+                  return (
+                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-between">
+                      <div>
+                        <div class="font-bold text-slate-900 dark:text-white">{p?.namaLengkap}</div>
+                        <div class="text-[11px] text-slate-500 font-mono">{p?.nomorPeserta}</div>
+                      </div>
+                      <Show when={p?.isEligibleOverride || p?.proctorOverride}>
+                        <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                          Dispensasi Aktif
+                        </span>
+                      </Show>
+                    </div>
+                  );
+                })()}
+              </Show>
+
+              <Show when={overrideParticipantIds().length === 0}>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Pilih Peserta yang Memerlukan Dispensasi:
+                  </label>
+                  <div class="max-h-40 overflow-y-auto space-y-1.5 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30">
+                    <For each={data()?.participants}>
+                      {(p) => {
+                        const isChecked = () => overrideParticipantIds().includes(p.participantId);
+                        return (
+                          <label class="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-xs cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isChecked()}
+                              onChange={(e) => {
+                                if (e.currentTarget.checked) {
+                                  setOverrideParticipantIds([...overrideParticipantIds(), p.participantId]);
+                                } else {
+                                  setOverrideParticipantIds(
+                                    overrideParticipantIds().filter((id) => id !== p.participantId),
+                                  );
+                                }
+                              }}
+                              class="rounded text-blue-600"
+                            />
+                            <span class="font-medium truncate flex-1">{p.namaLengkap}</span>
+                            <span class="font-mono text-slate-400 text-[11px]">{p.nomorPeserta}</span>
+                          </label>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+
+              <div class="space-y-2">
+                <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Cakupan Dispensasi:
+                </label>
+
+                <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={overrideBypassCamera()}
+                    onChange={(e) => setOverrideBypassCamera(e.currentTarget.checked)}
+                    class="rounded text-blue-600"
+                  />
+                  <div>
+                    <span class="text-xs font-semibold block text-slate-800 dark:text-slate-200">
+                      Bebaskan Wajib Kamera (Bypass Webcam)
+                    </span>
+                    <span class="text-[11px] text-slate-500">Peserta dapat masuk ujian tanpa webcam aktif</span>
+                  </div>
+                </label>
+
+                <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={overrideBypassBrowser()}
+                    onChange={(e) => setOverrideBypassBrowser(e.currentTarget.checked)}
+                    class="rounded text-blue-600"
+                  />
+                  <div>
+                    <span class="text-xs font-semibold block text-slate-800 dark:text-slate-200">
+                      Bebaskan Batasan Browser / SEB
+                    </span>
+                    <span class="text-[11px] text-slate-500">
+                      Peserta diizinkan login melalui browser standar (Chrome, Edge, Firefox, dll)
+                    </span>
+                  </div>
+                </label>
+
+                <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={overrideBypassDevice()}
+                    onChange={(e) => setOverrideBypassDevice(e.currentTarget.checked)}
+                    class="rounded text-blue-600"
+                  />
+                  <div>
+                    <span class="text-xs font-semibold block text-slate-800 dark:text-slate-200">
+                      Bebaskan Batasan Perangkat / Fullscreen
+                    </span>
+                    <span class="text-[11px] text-slate-500">
+                      Bolehkan pengerjaan darurat di smartphone tanpa wajib layar penuh
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Alasan / Catatan Pengawas:
+                </label>
+                <input
+                  type="text"
+                  value={overrideReasonInput()}
+                  onInput={(e) => setOverrideReasonInput(e.currentTarget.value)}
+                  placeholder="Contoh: Kamera laptop peserta rusak / browser terkendala"
+                  class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div class="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  class="rounded-full text-xs"
+                  disabled={isSavingOverride()}
+                  onClick={() => handleSaveProctorOverride(false)}
+                  title="Cabut status dispensasi agar batasan pengawasan berlaku penuh kembali"
+                >
+                  Cabut Dispensasi
+                </Button>
+
+                <div class="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    class="rounded-full text-xs"
+                    onClick={() => setShowOverrideModal(false)}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    class="rounded-full text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                    disabled={isSavingOverride()}
+                    onClick={() => handleSaveProctorOverride(true)}
+                  >
+                    {isSavingOverride() ? 'Menyimpan...' : 'Berikan Dispensasi'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
         </Show>
       </div>
     </MainLayout>
