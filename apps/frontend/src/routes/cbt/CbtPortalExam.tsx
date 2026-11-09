@@ -641,6 +641,12 @@ export default function CbtPortalExam() {
         } else {
           sessionStorage.removeItem('cbt_is_locked');
           sessionStorage.removeItem('cbt_lock_reason');
+          if (isLocked()) {
+            setIsLocked(false);
+          }
+          if (typeof data.remainingSeconds === 'number') {
+            setRemainingSeconds(data.remainingSeconds);
+          }
           if (cheatEvent) {
             setCheatWarning({
               eventType: cheatEvent.eventType,
