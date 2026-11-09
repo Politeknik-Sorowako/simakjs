@@ -2,6 +2,7 @@ import { useNavigate } from '@solidjs/router';
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
 
@@ -52,6 +53,11 @@ export default function CbtStudentDashboard() {
   const [error, setError] = createSignal('');
   const [tokenInputs, setTokenInputs] = createSignal<Record<number, string>>({});
   const [enteringScheduleId, setEnteringScheduleId] = createSignal<number | null>(null);
+  const [alertModal, setAlertModal] = createSignal<{
+    title: string;
+    message: string;
+    type?: 'warning' | 'error';
+  } | null>(null);
 
   const fetchStudentSessions = async () => {
     setLoading(true);
@@ -84,7 +90,11 @@ export default function CbtStudentDashboard() {
   const handleEnterExam = async (schedule: StudentSessionItem) => {
     const inputToken = (schedule.tokenRuang || tokenInputs()[schedule.scheduleId] || '').trim().toUpperCase();
     if (!inputToken) {
-      alert('Silakan masukkan Token Ruang Ujian yang diberikan oleh Pengawas di tempat ujian.');
+      setAlertModal({
+        title: 'Token Ruangan Diperlukan',
+        message: 'Silakan masukkan Token Ruang Ujian yang diberikan oleh Pengawas di tempat ujian.',
+        type: 'warning',
+      });
       return;
     }
 
@@ -116,7 +126,11 @@ export default function CbtStudentDashboard() {
 
       navigate('/cbt/exam');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengakses ruang ujian.');
+      setAlertModal({
+        title: 'Gagal Masuk Ruang Ujian',
+        message: err instanceof Error ? err.message : 'Gagal mengakses ruang ujian.',
+        type: 'error',
+      });
     } finally {
       setEnteringScheduleId(null);
     }
@@ -431,6 +445,33 @@ export default function CbtStudentDashboard() {
           </Show>
         </Show>
       </div>
+
+      {/* Modal Peringatan / Kendala */}
+      <Modal
+        show={Boolean(alertModal())}
+        onClose={() => setAlertModal(null)}
+        title={alertModal()?.title || 'Pemberitahuan'}
+        maxWidth="sm"
+      >
+        <div class="space-y-4">
+          <div
+            class={`flex items-start gap-3 p-4 rounded-2xl border text-caption ${
+              alertModal()?.type === 'error'
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-900'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-900'
+            }`}
+          >
+            <span class="text-xl leading-none">{alertModal()?.type === 'error' ? '⚠️' : 'ℹ️'}</span>
+            <p class="leading-relaxed">{alertModal()?.message}</p>
+          </div>
+
+          <div class="flex items-center justify-end pt-2 border-t border-secondary-200 dark:border-secondary-800">
+            <Button type="button" variant="primary" class="rounded-full px-5 py-2" onClick={() => setAlertModal(null)}>
+              Mengerti
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </MainLayout>
   );
 }

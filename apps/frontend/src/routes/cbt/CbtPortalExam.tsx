@@ -116,6 +116,9 @@ export default function CbtPortalExam() {
   const [violationCount, setViolationCount] = createSignal(0);
   const [maxViolations, setMaxViolations] = createSignal(3);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
+  const [showTimeoutModal, setShowTimeoutModal] = createSignal(false);
+  const [isTimeoutSubmitted, setIsTimeoutSubmitted] = createSignal(false);
+  const [submitError, setSubmitError] = createSignal<string | null>(null);
   const [finishResult, setFinishResult] = createSignal<CbtFinishResult | null>(null);
   const [cheatWarning, setCheatWarning] = createSignal<{
     eventType: string;
@@ -780,7 +783,9 @@ export default function CbtPortalExam() {
   };
 
   const handleAutoSubmitOnTimeout = () => {
-    alert('Waktu ujian telah habis! Sistem akan mengumpulkan jawaban Anda secara otomatis.');
+    setIsTimeoutSubmitted(true);
+    setShowFinishModal(false);
+    setShowTimeoutModal(true);
     handleFinishExam();
   };
 
@@ -790,6 +795,7 @@ export default function CbtPortalExam() {
 
     setIsSubmitting(true);
     setShowFinishModal(false);
+    setSubmitError(null);
 
     try {
       const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
@@ -816,10 +822,11 @@ export default function CbtPortalExam() {
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
       stopCamera();
+      setShowTimeoutModal(false);
       setIsFinished(true);
       setFinishResult(data as unknown as CbtFinishResult);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kendala saat mengumpulkan ujian.');
+      setSubmitError(err instanceof Error ? err.message : 'Terjadi kendala saat mengumpulkan ujian.');
     } finally {
       setIsSubmitting(false);
     }
@@ -984,6 +991,12 @@ export default function CbtPortalExam() {
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
               </svg>
             </div>
+            <Show when={isTimeoutSubmitted()}>
+              <div class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 text-xs font-semibold mb-3">
+                <span>⏱️</span>
+                <span>Dikumpulkan otomatis (Batas Waktu Telah Berakhir)</span>
+              </div>
+            </Show>
             <h2 class="text-title-2 font-bold mb-2">Ujian Berhasil Dikumpulkan</h2>
             <p class="text-caption text-secondary-500 mb-6">
               Terima kasih telah mengikuti ujian ini. Seluruh respon jawaban Anda telah tersimpan secara aman di sistem.
@@ -1600,6 +1613,68 @@ export default function CbtPortalExam() {
               onClick={handleFinishExam}
             >
               {isSubmitting() ? 'Mengumpulkan...' : 'Ya, Selesaikan Ujian'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Notifikasi Waktu Habis & Auto Submit */}
+      <Modal show={showTimeoutModal()} title="Waktu Ujian Berakhir" maxWidth="sm">
+        <div class="space-y-5 text-center py-2">
+          <div class="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 mx-auto flex items-center justify-center text-3xl shadow-xs animate-pulse">
+            ⏱️
+          </div>
+          <div>
+            <h4 class="text-headline font-bold text-secondary-900 dark:text-secondary-100">Waktu Pengerjaan Selesai</h4>
+            <p class="text-caption text-secondary-600 dark:text-secondary-400 mt-1 leading-relaxed">
+              Waktu ujian Anda telah habis. Sistem sedang mengumpulkan seluruh respon jawaban Anda secara otomatis.
+            </p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200/80 dark:border-secondary-700/80 flex items-center justify-center gap-3">
+            <span class="w-4 h-4 rounded-full border-2 border-action border-t-transparent animate-spin" />
+            <span class="text-caption font-medium text-secondary-700 dark:text-secondary-300">
+              Mengamankan lembar jawaban ke server...
+            </span>
+          </div>
+
+          <p class="text-[11px] text-secondary-400 italic">
+            Mohon jangan menutup jendela peramban hingga proses pengumpulan selesai.
+          </p>
+        </div>
+      </Modal>
+
+      {/* Modal Kendala Pengumpulan Jawaban */}
+      <Modal show={Boolean(submitError())} onClose={() => setSubmitError(null)} title="Kendala Pengumpulan Ujian">
+        <div class="space-y-4">
+          <div class="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-900">
+            <span class="text-2xl leading-none">⚠️</span>
+            <div class="text-caption space-y-1">
+              <p class="font-bold text-body">Gagal Mengumpulkan Ujian</p>
+              <p>{submitError()}</p>
+            </div>
+          </div>
+
+          <p class="text-caption text-secondary-600 dark:text-secondary-400 leading-relaxed">
+            Jawaban butir soal yang telah tersimpan di server tetap aman. Silakan pastikan koneksi internet Anda stabil,
+            lalu tekan tombol di bawah untuk mencoba mengumpulkan kembali.
+          </p>
+
+          <div class="flex items-center justify-end gap-3 pt-2 border-t border-secondary-200 dark:border-secondary-800">
+            <Button type="button" variant="secondary" class="rounded-full" onClick={() => setSubmitError(null)}>
+              Tutup
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              class="rounded-full flex items-center gap-2"
+              disabled={isSubmitting()}
+              onClick={handleFinishExam}
+            >
+              <Show when={isSubmitting()}>
+                <span class="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+              </Show>
+              <span>{isSubmitting() ? 'Mengumpulkan Ulang...' : 'Coba Kumpulkan Lagi'}</span>
             </Button>
           </div>
         </div>
