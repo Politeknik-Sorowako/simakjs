@@ -66,6 +66,16 @@ export const cbtCheatEventTypeEnum = pgEnum('cbt_cheat_event_type', [
   'PROCTOR_FORCE_SUBMIT',
 ]);
 
+export interface CbtParticipantProctorOverride {
+  bypassCamera?: boolean;
+  bypassBrowser?: boolean;
+  bypassDevice?: boolean;
+  reason?: string;
+  grantedByUserId?: number;
+  grantedByName?: string;
+  grantedAt?: string;
+}
+
 export interface CbtProctorSettings {
   allowedBrowsers?: string[]; // e.g. ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI', 'SEB'] or ['ALL']
   blockMobile?: boolean; // default true
@@ -78,6 +88,15 @@ export interface CbtProctorSettings {
   isAssignmentMode?: boolean; // mode penugasan tanpa pengawasan
   deadlineOnly?: boolean; // durasi bebas sampai waktu pengumpulan
   proctorPasscode?: string; // password akses pengawas darurat
+  // Metadata Sesi Lanjutan (Remedial / Susulan)
+  parentScheduleId?: number;
+  parentScheduleName?: string;
+  sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN';
+  // Dispensasi Batasan Proctor per Peserta (key: participantId)
+  participantOverrides?: Record<number, CbtParticipantProctorOverride>;
+  // Kontrol Jeda Otomatis Peserta Idle / Putus Koneksi
+  autoFreezeIdleTimer?: boolean; // default false
+  idleThresholdSeconds?: number; // default 45 - 60 detik
 }
 
 // 1. Bank Soal

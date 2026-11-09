@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import { MarkdownViewer } from '../ui/MarkdownViewer';
+import { CbtDialogModal, createCbtDialog } from './CbtDialogModal';
 
 export interface CbtEssayEditorProps {
   attemptId: number;
@@ -17,6 +18,7 @@ const TOOLBAR_BTN =
   'px-2.5 py-1.5 rounded-lg text-caption font-semibold text-secondary-700 dark:text-secondary-200 hover:bg-secondary-200/70 dark:hover:bg-secondary-700/80 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5 shrink-0 whitespace-nowrap';
 
 export function CbtEssayEditor(props: CbtEssayEditorProps) {
+  const cbtDialog = createCbtDialog();
   const [content, setContent] = createSignal(props.value || '');
   const [viewMode, setViewMode] = createSignal<'write' | 'preview' | 'split'>('write');
   const [saveStatus, setSaveStatus] = createSignal<SaveState>('SAVED_SERVER');
@@ -164,7 +166,11 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
         insertText(`\n[📎 Unduh Lampiran: ${json.fileName}](${absUrl})\n`, '');
       }
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : 'Gagal mengunggah berkas.');
+      cbtDialog.alert({
+        title: 'Gagal Mengunggah Berkas',
+        message: e instanceof Error ? e.message : 'Gagal mengunggah berkas.',
+        variant: 'danger',
+      });
     } finally {
       setIsUploading(false);
       window.dispatchEvent(new CustomEvent('cbt:file-picker-end'));
@@ -606,6 +612,9 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
           </div>
         </div>
       </Show>
+
+      {/* CBT Dialog Modal */}
+      <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { A, useSearchParams } from '@solidjs/router';
 import { createMemo, createResource, createSignal, For, Index, onMount, Show } from 'solid-js';
+import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
@@ -53,6 +54,9 @@ interface CbtScheduleItem {
     isAssignmentMode?: boolean;
     deadlineOnly?: boolean;
     proctorPasscode?: string;
+    parentScheduleId?: number;
+    parentScheduleName?: string;
+    sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN';
   };
 }
 
@@ -141,10 +145,10 @@ const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
 export default function CbtManagement() {
   const auth = useAuth();
   const isAdmin = () => auth.hasRole(['admin', 'super_admin']);
+  const cbtDialog = createCbtDialog();
 
   const [activeTab, setActiveTab] = createSignal<'schedules' | 'exams'>('schedules');
   const [copiedToken, setCopiedToken] = createSignal<string | null>(null);
-  const [showGuideModal, setShowGuideModal] = createSignal(false);
 
   // ==================== STATE SESI UJIAN ====================
   const [showResetModal, setShowResetModal] = createSignal(false);
@@ -223,6 +227,7 @@ export default function CbtManagement() {
 
   // Follow-Up Make-Up Schedule Modal
   const [followUpSchedule, setFollowUpSchedule] = createSignal<CbtScheduleItem | null>(null);
+  const [followUpSessionType, setFollowUpSessionType] = createSignal<'REMEDIAL' | 'SUSULAN'>('SUSULAN');
   const [followUpNamaSesi, setFollowUpNamaSesi] = createSignal('');
   const [followUpWaktuMulai, setFollowUpWaktuMulai] = createSignal('');
   const [followUpWaktuSelesai, setFollowUpWaktuSelesai] = createSignal('');
@@ -333,6 +338,59 @@ export default function CbtManagement() {
   // State Import Modal
   const [showImportModal, setShowImportModal] = createSignal(false);
   const [importBankId, setImportBankId] = createSignal<number | undefined>(undefined);
+  const [importModalInitialTab, setImportModalInitialTab] = createSignal<'upload' | 'guide'>('upload');
+
+  // ==================== STATE CETAK NASKAH SOAL (PBT FALLBACK) ====================
+  interface PrintExamPackageData {
+    exam: {
+      id: number;
+      kodeUjian: string;
+      judul: string;
+      deskripsi?: string | null;
+      durasiMenit: number;
+      passingGrade: number;
+      contextType: string;
+      totalQuestions: number;
+      totalPoints: number;
+      mataKuliahNama?: string | null;
+      ownerNamaSnapshot?: string | null;
+    };
+    questions: Array<{
+      urutan: number;
+      questionId: number;
+      tipeSoal: string;
+      tingkatKesulitan: string;
+      pertanyaanMarkdown: string;
+      mediaUrl?: string | null;
+      bobot: number;
+      scoringMode: string;
+      passage?: {
+        judul?: string | null;
+        kontenMarkdown?: string | null;
+        audioUrl?: string | null;
+      } | null;
+      kunciIsianSingkat?: string | null;
+      pedomanPenskoranMarkdown?: string | null;
+      options: Array<{
+        id: number;
+        label: string;
+        teksMarkdown: string;
+        mediaUrl?: string | null;
+        isCorrect: boolean;
+        scoreWeight: number;
+      }>;
+    }>;
+  }
+
+  const [showPrintModal, setShowPrintModal] = createSignal(false);
+  const [printExamData, setPrintExamData] = createSignal<PrintExamPackageData | null>(null);
+  const [isLoadingPrintData, setIsLoadingPrintData] = createSignal(false);
+  const [printMode, setPrintMode] = createSignal<'QUESTIONS_ONLY' | 'QUESTIONS_WITH_LJK' | 'QUESTIONS_WITH_KEYS'>(
+    'QUESTIONS_ONLY',
+  );
+  const [printIncludeStudentBox, setPrintIncludeStudentBox] = createSignal(true);
+  const [printIncludePoints, setPrintIncludePoints] = createSignal(true);
+  const [printFontSize, setPrintFontSize] = createSignal<'sm' | 'md' | 'lg'>('md');
 
   const toLocalDatetime = (dateStr?: string) => {
     if (!dateStr) return '';
@@ -571,7 +629,11 @@ export default function CbtManagement() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV.',
+        variant: 'danger',
+      });
     }
   };
 
@@ -594,7 +656,11 @@ export default function CbtManagement() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN.');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN.',
+        variant: 'danger',
+      });
     }
   };
 
@@ -603,33 +669,569 @@ export default function CbtManagement() {
     window.open(`/cbt/cards/${scheduleId}`, '_blank');
   };
 
-  // Generate PIN acak untuk peserta non-SIMAK
-  const handleGeneratePinsForSchedule = async (scheduleId: number, namaSesi: string) => {
-    if (
-      !confirm(
-        `Generate PIN acak otomatis untuk semua peserta Non-SIMAK pada sesi "${namaSesi}" yang belum memiliki PIN?`,
-      )
-    ) {
-      return;
-    }
+  // Buka Modal Cetak Naskah Soal (PBT Fallback)
+  const handleOpenPrintModal = async (examId: number) => {
+    setIsLoadingPrintData(true);
+    setShowPrintModal(true);
+    setPrintExamData(null);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
-        method: 'POST',
+      const res = await fetch(`${API_URL}/cbt/exams/${examId}/print-data`, {
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN');
-      alert(resJson.message || 'PIN berhasil digenerate.');
-      refetchSchedules();
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat naskah soal');
+      setPrintExamData(data);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
+      cbtDialog.alert({
+        title: 'Gagal Memuat Naskah Soal',
+        message: err instanceof Error ? err.message : 'Gagal mengambil naskah soal',
+        variant: 'danger',
+      });
+      setShowPrintModal(false);
+    } finally {
+      setIsLoadingPrintData(false);
     }
+  };
+
+  // Eksekusi Cetak Naskah Ujian ke Jendela Print Preview
+  const handleExecutePrintExam = () => {
+    const data = printExamData();
+    if (!data || !data.exam) return;
+
+    const exam = data.exam;
+    const questions = data.questions || [];
+    const mode = printMode();
+    const includeStudentBox = printIncludeStudentBox();
+    const includePoints = printIncludePoints();
+    const fontSize = printFontSize() === 'sm' ? '12px' : printFontSize() === 'lg' ? '15px' : '13.5px';
+
+    const escapeHtml = (str: string) =>
+      (str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
+    const formatText = (str: string) => {
+      if (!str) return '';
+      return escapeHtml(str)
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em>$1</em>')
+        .replace(
+          /`([^`]+)`/g,
+          '<code style="background:#f1f5f9;padding:1px 4px;border-radius:3px;font-size:12px;">$1</code>',
+        )
+        .replace(/\n/g, '<br/>');
+    };
+
+    let questionsHtml = '';
+    questions.forEach((q, index: number) => {
+      let optionsHtml = '';
+      if (q.options && q.options.length > 0) {
+        optionsHtml = `
+          <div class="options-grid">
+            ${q.options
+              .map((opt) => {
+                const isKey = mode === 'QUESTIONS_WITH_KEYS' && opt.isCorrect;
+                return `
+                <div class="option-item ${isKey ? 'correct-key' : ''}">
+                  <span class="option-bubble">${isKey ? '●' : '○'}</span>
+                  <strong class="option-label">${opt.label}.</strong>
+                  <span class="option-text">${formatText(opt.teksMarkdown)}</span>
+                  ${isKey ? '<span class="key-badge">✓ KUNCI</span>' : ''}
+                </div>
+              `;
+              })
+              .join('')}
+          </div>
+        `;
+      } else if (q.tipeSoal === 'ESAI') {
+        optionsHtml = `
+          <div class="essay-box">
+            <div class="essay-lines">
+              <div class="line"></div>
+              <div class="line"></div>
+              <div class="line"></div>
+              <div class="line"></div>
+            </div>
+            ${
+              mode === 'QUESTIONS_WITH_KEYS' && q.pedomanPenskoranMarkdown
+                ? `<div class="rubric-box"><strong>Pedoman Penskoran:</strong><br/>${formatText(q.pedomanPenskoranMarkdown)}</div>`
+                : ''
+            }
+          </div>
+        `;
+      } else if (q.tipeSoal === 'ISIAN_SINGKAT') {
+        optionsHtml = `
+          <div class="fill-blank-box">
+            Jawaban: __________________________________________________________________
+            ${
+              mode === 'QUESTIONS_WITH_KEYS' && q.kunciIsianSingkat
+                ? `<div class="rubric-box"><strong>Kunci Jawaban:</strong> ${escapeHtml(q.kunciIsianSingkat)}</div>`
+                : ''
+            }
+          </div>
+        `;
+      }
+
+      let passageHtml = '';
+      if (q.passage) {
+        passageHtml = `
+          <div class="passage-box">
+            ${q.passage.judul ? `<div class="passage-title">${escapeHtml(q.passage.judul)}</div>` : ''}
+            <div class="passage-content">${formatText(q.passage.kontenMarkdown || '')}</div>
+          </div>
+        `;
+      }
+
+      questionsHtml += `
+        <div class="question-item">
+          ${passageHtml}
+          <div class="question-header">
+            <span class="q-num">${index + 1}.</span>
+            <div class="q-content">
+              <span class="q-text">${formatText(q.pertanyaanMarkdown)}</span>
+              ${includePoints ? `<span class="q-points">[${q.bobot} Poin]</span>` : ''}
+            </div>
+          </div>
+          ${optionsHtml}
+        </div>
+      `;
+    });
+
+    let ljkHtml = '';
+    if (mode === 'QUESTIONS_WITH_LJK') {
+      const bubbleItems = questions
+        .map(
+          (_q, idx: number) => `
+        <div class="ljk-row">
+          <span class="ljk-num">${idx + 1}.</span>
+          <div class="ljk-bubbles">
+            <span>( A )</span>
+            <span>( B )</span>
+            <span>( C )</span>
+            <span>( D )</span>
+            <span>( E )</span>
+          </div>
+        </div>
+      `,
+        )
+        .join('');
+
+      ljkHtml = `
+        <div class="page-break"></div>
+        <div class="ljk-container">
+          <div class="kop">
+            <h2>POLITEKNIK SOROWAKO</h2>
+            <h3>LEMBAR JAWAB KOMPUTER / FORMULIR JAWABAN UJIAN</h3>
+          </div>
+          <div class="student-info-box" style="margin-bottom: 15px;">
+            <table class="meta-table">
+              <tr>
+                <td><strong>Mata Kuliah</strong></td>
+                <td>: ${escapeHtml(exam.mataKuliahNama || exam.judul)}</td>
+                <td><strong>Nama Peserta</strong></td>
+                <td>: ________________________________________</td>
+              </tr>
+              <tr>
+                <td><strong>Kode Naskah</strong></td>
+                <td>: ${escapeHtml(exam.kodeUjian)}</td>
+                <td><strong>NIM / No. Peserta</strong></td>
+                <td>: ________________________________________</td>
+              </tr>
+              <tr>
+                <td><strong>Tanggal Ujian</strong></td>
+                <td>: ____________________</td>
+                <td><strong>Tanda Tangan</strong></td>
+                <td>: ____________________</td>
+              </tr>
+            </table>
+          </div>
+          <p style="font-size: 11px; margin-bottom: 12px; color: #475569;">
+            * Hitamkan atau silang (X) salah satu lingkaran pilihan jawaban yang paling tepat.
+          </p>
+          <div class="ljk-grid">
+            ${bubbleItems}
+          </div>
+        </div>
+      `;
+    }
+
+    let keySheetHtml = '';
+    if (mode === 'QUESTIONS_WITH_KEYS') {
+      keySheetHtml = `
+        <div class="page-break"></div>
+        <div class="key-container">
+          <div class="kop">
+            <h2>POLITEKNIK SOROWAKO</h2>
+            <h3>KUNCI JAWABAN & RUBRIK PENSKORAN (ARSIP DOSEN)</h3>
+          </div>
+          <table class="key-table">
+            <thead>
+              <tr>
+                <th style="width: 45px;">No.</th>
+                <th style="width: 100px;">Tipe Soal</th>
+                <th style="width: 70px;">Bobot</th>
+                <th>Kunci Jawaban / Pedoman</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${questions
+                .map((q, idx: number) => {
+                  let ansKey = '-';
+                  if (q.options && q.options.length > 0) {
+                    const corrects = q.options.filter((o) => o.isCorrect);
+                    ansKey = corrects.map((c) => `${c.label}. ${formatText(c.teksMarkdown)}`).join(' ; ');
+                  } else if (q.kunciIsianSingkat) {
+                    ansKey = escapeHtml(q.kunciIsianSingkat);
+                  } else if (q.pedomanPenskoranMarkdown) {
+                    ansKey = formatText(q.pedomanPenskoranMarkdown);
+                  }
+                  return `
+                  <tr>
+                    <td style="text-align: center; font-weight: bold;">${idx + 1}</td>
+                    <td style="font-size: 11px;">${q.tipeSoal}</td>
+                    <td style="text-align: center; font-weight: bold;">${q.bobot}</td>
+                    <td>${ansKey}</td>
+                  </tr>
+                `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    const fullHtml = `
+      <!DOCTYPE html>
+      <html lang="id">
+      <head>
+        <meta charset="UTF-8">
+        <title>Naskah Ujian - ${escapeHtml(exam.judul)}</title>
+        <style>
+          @page {
+            size: A4;
+            margin: 12mm 15mm 15mm 15mm;
+          }
+          * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            font-size: ${fontSize};
+            line-height: 1.5;
+            color: #0f172a;
+            background: #fff;
+            margin: 0;
+            padding: 0;
+          }
+          .kop {
+            text-align: center;
+            margin-bottom: 8px;
+          }
+          .kop h2 {
+            margin: 0;
+            font-size: 17px;
+            letter-spacing: 0.5px;
+            font-weight: 800;
+            color: #0f172a;
+          }
+          .kop h3 {
+            margin: 3px 0 0;
+            font-size: 13px;
+            font-weight: 700;
+            color: #334155;
+            text-transform: uppercase;
+          }
+          .kop-divider {
+            border: 0;
+            border-top: 2px solid #0f172a;
+            border-bottom: 0.5px solid #64748b;
+            height: 3px;
+            margin: 6px 0 10px;
+          }
+          .meta-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            margin-bottom: 8px;
+          }
+          .meta-table td {
+            padding: 2px 4px;
+            vertical-align: top;
+          }
+          .student-box {
+            border: 1.5px solid #0f172a;
+            border-radius: 4px;
+            padding: 8px 12px;
+            margin-bottom: 12px;
+            background: #fafafc;
+          }
+          .instructions-box {
+            border: 1px dashed #64748b;
+            border-radius: 4px;
+            padding: 6px 10px;
+            margin-bottom: 12px;
+            font-size: 11px;
+            color: #334155;
+            background: #f8fafc;
+          }
+          .question-item {
+            margin-bottom: 14px;
+            page-break-inside: avoid;
+          }
+          .passage-box {
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            border-radius: 4px;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            font-size: 12px;
+          }
+          .passage-title {
+            font-weight: bold;
+            margin-bottom: 4px;
+            color: #1e293b;
+          }
+          .question-header {
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            font-weight: 500;
+          }
+          .q-num {
+            font-weight: bold;
+            min-width: 22px;
+          }
+          .q-content {
+            flex: 1;
+          }
+          .q-points {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: bold;
+            color: #475569;
+            margin-left: 6px;
+          }
+          .options-grid {
+            margin-left: 28px;
+            margin-top: 5px;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+          }
+          .option-item {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+          }
+          .option-bubble {
+            font-size: 12px;
+            color: #64748b;
+          }
+          .option-label {
+            min-width: 16px;
+          }
+          .option-item.correct-key {
+            color: #166534;
+            font-weight: 600;
+          }
+          .key-badge {
+            background: #dcfce7;
+            color: #166534;
+            font-size: 10px;
+            padding: 1px 4px;
+            border-radius: 3px;
+            margin-left: 6px;
+            font-weight: bold;
+          }
+          .essay-box {
+            margin-left: 28px;
+            margin-top: 6px;
+          }
+          .essay-lines .line {
+            border-bottom: 1px dotted #94a3b8;
+            height: 22px;
+          }
+          .fill-blank-box {
+            margin-left: 28px;
+            margin-top: 6px;
+            color: #334155;
+          }
+          .rubric-box {
+            margin-top: 6px;
+            padding: 6px 8px;
+            background: #f0fdf4;
+            border: 1px solid #bbf7d0;
+            border-radius: 4px;
+            font-size: 11px;
+            color: #166534;
+          }
+          .page-break {
+            page-break-before: always;
+          }
+          .ljk-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px 14px;
+          }
+          .ljk-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 11px;
+            border-bottom: 1px dotted #e2e8f0;
+            padding: 2px 0;
+          }
+          .ljk-num {
+            font-weight: bold;
+            min-width: 22px;
+          }
+          .ljk-bubbles {
+            display: flex;
+            gap: 4px;
+            font-family: monospace;
+          }
+          .key-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            margin-top: 10px;
+          }
+          .key-table th, .key-table td {
+            border: 1px solid #cbd5e1;
+            padding: 6px 8px;
+            vertical-align: top;
+          }
+          .key-table th {
+            background: #f1f5f9;
+            font-weight: 700;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="kop">
+          <h2>POLITEKNIK SOROWAKO</h2>
+          <p style="margin: 2px 0 0; font-size: 11px; color: #475569;">Pendidikan Vokasi Industri Berbasis Kompetensi</p>
+          <h3>NASKAH SOAL UJIAN (PAPER-BASED TEST FALLBACK)</h3>
+        </div>
+        <hr class="kop-divider"/>
+
+        <table class="meta-table">
+          <tr>
+            <td style="width: 18%;"><strong>Mata Kuliah</strong></td>
+            <td style="width: 42%;">: ${escapeHtml(exam.mataKuliahNama || exam.judul)}</td>
+            <td style="width: 18%;"><strong>Waktu / Durasi</strong></td>
+            <td style="width: 22%;">: ${exam.durasiMenit} Menit</td>
+          </tr>
+          <tr>
+            <td><strong>Kode Naskah</strong></td>
+            <td>: ${escapeHtml(exam.kodeUjian)}</td>
+            <td><strong>Jumlah Soal</strong></td>
+            <td>: ${exam.totalQuestions} Butir (${exam.totalPoints} Poin)</td>
+          </tr>
+          <tr>
+            <td><strong>Penyusun / Dosen</strong></td>
+            <td>: ${escapeHtml(exam.ownerNamaSnapshot || '-')}</td>
+            <td><strong>Passing Grade</strong></td>
+            <td>: ${exam.passingGrade}</td>
+          </tr>
+        </table>
+
+        ${
+          includeStudentBox
+            ? `
+          <div class="student-box">
+            <table class="meta-table" style="margin-bottom: 0;">
+              <tr>
+                <td style="width: 20%;"><strong>Nama Mahasiswa</strong></td>
+                <td style="width: 45%;">: _________________________________________</td>
+                <td style="width: 15%;"><strong>Program Studi</strong></td>
+                <td style="width: 20%;">: _________________</td>
+              </tr>
+              <tr>
+                <td><strong>NIM / No. Peserta</strong></td>
+                <td>: _________________________________________</td>
+                <td><strong>Tanda Tangan</strong></td>
+                <td>: _________________</td>
+              </tr>
+            </table>
+          </div>
+        `
+            : ''
+        }
+
+        <div class="instructions-box">
+          <strong>PETUNJUK UMUM:</strong> 
+          1. Bacalah basmalah / do'a sebelum mulai mengerjakan soal. 
+          2. Periksa dan laporkan kepada pengawas jika terdapat tulisan yang kurang jelas, rusak, atau halaman yang kurang. 
+          3. Dahulukan menjawab soal-soal yang Anda anggap mudah. 
+          4. Dilarang bekerja sama atau menggunakan alat komunikasi / catatan tanpa izin pengawas.
+        </div>
+
+        <div class="questions-container">
+          ${questionsHtml}
+        </div>
+
+        ${ljkHtml}
+        ${keySheetHtml}
+      </body>
+      </html>
+    `;
+
+    const printWin = window.open('', '_blank', 'width=900,height=800');
+    if (printWin) {
+      printWin.document.write(fullHtml);
+      printWin.document.close();
+      printWin.focus();
+      setTimeout(() => {
+        printWin.print();
+      }, 500);
+    }
+  };
+
+  // Generate PIN acak untuk peserta non-SIMAK
+  const handleGeneratePinsForSchedule = (scheduleId: number, namaSesi: string) => {
+    cbtDialog.confirm({
+      title: 'Generate PIN Peserta Non-SIMAK',
+      message: `Generate PIN acak otomatis untuk semua peserta Non-SIMAK pada sesi "${namaSesi}" yang belum memiliki PIN?`,
+      variant: 'primary',
+      confirmText: 'Generate PIN',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+          });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN');
+          cbtDialog.alert({
+            title: 'PIN Berhasil Digenerate',
+            message: resJson.message || 'PIN berhasil digenerate.',
+            variant: 'success',
+          });
+          refetchSchedules();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Men-generate PIN',
+            message: err instanceof Error ? err.message : 'Gagal men-generate PIN',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // 1. Join Ruang Pengawas via Passcode
@@ -652,11 +1254,17 @@ export default function CbtManagement() {
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Passcode tidak valid.');
+      const targetScheduleId = resJson?.data?.scheduleId ?? resJson?.scheduleId;
+      if (!targetScheduleId) throw new Error('ID sesi tidak ditemukan dalam respons.');
       setShowPasscodeModal(false);
       setPasscodeJoinInput('');
-      window.location.href = `/cbt/proctor/${resJson.data.scheduleId}`;
+      window.location.href = `/cbt/proctor/${targetScheduleId}`;
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.');
+      cbtDialog.alert({
+        title: 'Akses Passcode Gagal',
+        message: err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.',
+        variant: 'danger',
+      });
     } finally {
       setIsJoiningPasscode(false);
     }
@@ -703,34 +1311,48 @@ export default function CbtManagement() {
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan data pengawas.');
-      alert('Daftar pengawas dan passcode sesi berhasil disimpan!');
+      cbtDialog.alert({
+        title: 'Pengawas Disimpan',
+        message: 'Daftar pengawas dan passcode sesi berhasil disimpan!',
+        variant: 'success',
+      });
       setProctorModalSchedule(null);
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan penugasan pengawas.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Pengawas',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan penugasan pengawas.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingProctors(false);
     }
   };
 
-  // 4. Buka Modal Sesi Susulan
-  const handleOpenFollowUpModal = (item: CbtScheduleItem) => {
+  // 4. Buka Modal Sesi Remedial / Susulan
+  const handleOpenFollowUpModal = (item: CbtScheduleItem, initialType: 'REMEDIAL' | 'SUSULAN' = 'SUSULAN') => {
     setFollowUpSchedule(item);
-    setFollowUpNamaSesi(`${item.namaSesi} (Susulan)`);
+    setFollowUpSessionType(initialType);
+    const suffix = initialType === 'REMEDIAL' ? '(Remedial)' : '(Susulan)';
+    setFollowUpNamaSesi(`${item.namaSesi} ${suffix}`);
     const now = new Date();
     setFollowUpWaktuMulai(toLocalDatetime(now.toISOString()));
     const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
     setFollowUpWaktuSelesai(toLocalDatetime(tomorrow.toISOString()));
-    setFollowUpTargetFilter('UNATTEMPTED_ONLY');
+    setFollowUpTargetFilter(initialType === 'REMEDIAL' ? 'FAILED_ONLY' : 'UNATTEMPTED_ONLY');
   };
 
-  // 5. Buat Sesi Susulan
+  // 5. Buat Sesi Remedial / Susulan
   const handleCreateFollowUp = async (e: Event) => {
     e.preventDefault();
     const item = followUpSchedule();
     if (!item) return;
     if (!followUpNamaSesi().trim() || !followUpWaktuMulai()) {
-      alert('Nama sesi dan waktu mulai susulan wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Nama sesi dan waktu mulai wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
     setIsCreatingFollowUp(true);
@@ -745,18 +1367,29 @@ export default function CbtManagement() {
         },
         body: JSON.stringify({
           namaSesi: followUpNamaSesi().trim(),
+          sessionType: followUpSessionType(),
           waktuMulai: new Date(followUpWaktuMulai()).toISOString(),
           waktuSelesai: followUpWaktuSelesai() ? new Date(followUpWaktuSelesai()).toISOString() : undefined,
           targetFilter: followUpTargetFilter(),
         }),
       });
       const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal membuat sesi susulan.');
-      alert(`Sesi susulan berhasil dibuat dengan ${resJson.data.enrolledCount} peserta terpilih!`);
+      if (!res.ok) throw new Error(resJson.error || 'Gagal membuat sesi remedial / susulan.');
+      const count = resJson.data?.enrolledCount ?? resJson.enrolledCount ?? 0;
+      const typeLabel = followUpSessionType() === 'REMEDIAL' ? 'Remedial' : 'Susulan';
+      cbtDialog.alert({
+        title: `Sesi ${typeLabel} Dibuat`,
+        message: `Sesi ${typeLabel} berhasil dibuat dengan ${count} peserta terpilih!`,
+        variant: 'success',
+      });
       setFollowUpSchedule(null);
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      cbtDialog.alert({
+        title: 'Terjadi Kesalahan',
+        message: err instanceof Error ? err.message : 'Terjadi kesalahan sistem.',
+        variant: 'danger',
+      });
     } finally {
       setIsCreatingFollowUp(false);
     }
@@ -860,12 +1493,20 @@ export default function CbtManagement() {
   const handleSaveSchedule = async (e: Event) => {
     e.preventDefault();
     if (!formNamaSesi().trim()) {
-      alert('Nama sesi ujian wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Nama sesi ujian wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
     if (formModePelaksanaan() === 'MANDIRI' && !formWaktuSelesai()) {
-      alert('Waktu selesai wajib diisi untuk mode pengerjaan mandiri sebagai batas akhir pengumpulan.');
+      cbtDialog.alert({
+        title: 'Batas Waktu Diperlukan',
+        message: 'Waktu selesai wajib diisi untuk mode pengerjaan mandiri sebagai batas akhir pengumpulan.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -909,7 +1550,11 @@ export default function CbtManagement() {
         payload.statusSesi = formStatusSesi();
       } else {
         if (!formExamId()) {
-          alert('Pilih paket soal terlebih dahulu.');
+          cbtDialog.alert({
+            title: 'Pilih Paket Soal',
+            message: 'Pilih paket soal terlebih dahulu sebelum menyimpan sesi.',
+            variant: 'warning',
+          });
           setIsSavingSchedule(false);
           return;
         }
@@ -930,66 +1575,100 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan sesi ujian.');
 
-      alert(json.message || 'Sesi ujian berhasil disimpan.');
+      cbtDialog.alert({
+        title: 'Sesi Ujian Disimpan',
+        message: json.message || 'Sesi ujian berhasil disimpan.',
+        variant: 'success',
+      });
       setShowScheduleModal(false);
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan sesi ujian.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Sesi',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan sesi ujian.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingSchedule(false);
     }
   };
 
-  const handleDeleteSchedule = async (scheduleId: number, namaSesi: string) => {
-    if (!confirm(`Apakah Anda yakin ingin menghapus sesi ujian "${namaSesi}" beserta seluruh data peserta terkait?`)) {
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menghapus sesi ujian.');
-      alert('Sesi ujian berhasil dihapus.');
-      refetchSchedules();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus sesi ujian.');
-    }
+  const handleDeleteSchedule = (scheduleId: number, namaSesi: string) => {
+    cbtDialog.confirm({
+      title: 'Hapus Sesi Ujian',
+      message: `Apakah Anda yakin ingin menghapus sesi ujian "${namaSesi}" beserta seluruh data peserta terkait?`,
+      submessage: 'Seluruh riwayat attempt dan data proctoring sesi ini akan dihapus secara permanen.',
+      variant: 'danger',
+      confirmText: 'Ya, Hapus Sesi',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus sesi ujian.');
+          cbtDialog.alert({
+            title: 'Sesi Ujian Dihapus',
+            message: 'Sesi ujian berhasil dihapus.',
+            variant: 'success',
+          });
+          refetchSchedules();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Sesi',
+            message: err instanceof Error ? err.message : 'Gagal menghapus sesi ujian.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // Cepat Buka / Selesaikan Sesi Ujian Langsung dari Kartu
-  const handleQuickToggleSessionStatus = async (scheduleId: number, currentStatus: string, namaSesi: string) => {
+  const handleQuickToggleSessionStatus = (scheduleId: number, currentStatus: string, namaSesi: string) => {
     const newStatus = currentStatus === 'TERJADWAL' ? 'BERLANGSUNG' : 'SELESAI';
     const actionText =
       newStatus === 'BERLANGSUNG'
         ? 'Membuka Sesi Ujian (peserta dapat langsung login)'
         : 'Menyelesaikan / Menutup Sesi Ujian';
-    if (!confirm(`Konfirmasi: Apakah Anda yakin ingin ${actionText} untuk "${namaSesi}" sekarang?`)) {
-      return;
-    }
 
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ statusSesi: newStatus }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal mengubah status sesi ujian.');
-      alert(json.message || `Status sesi ujian berhasil diubah menjadi ${newStatus}!`);
-      refetchSchedules();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengubah status sesi.');
-    }
+    cbtDialog.confirm({
+      title: newStatus === 'BERLANGSUNG' ? 'Buka Sesi Ujian' : 'Selesaikan Sesi Ujian',
+      message: `Konfirmasi: Apakah Anda yakin ingin ${actionText} untuk "${namaSesi}" sekarang?`,
+      variant: newStatus === 'BERLANGSUNG' ? 'primary' : 'warning',
+      confirmText: newStatus === 'BERLANGSUNG' ? 'Buka Sesi' : 'Selesaikan Sesi',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+            method: 'PUT',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ statusSesi: newStatus }),
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal mengubah status sesi ujian.');
+          cbtDialog.alert({
+            title: 'Status Diperbarui',
+            message: json.message || `Status sesi ujian berhasil diubah menjadi ${newStatus}!`,
+            variant: 'success',
+          });
+          refetchSchedules();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Mengubah Status',
+            message: err instanceof Error ? err.message : 'Gagal mengubah status sesi.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // Reset Akses Peserta
@@ -1007,7 +1686,11 @@ export default function CbtManagement() {
     const sId = resetScheduleId();
     const nomor = resetNomorPeserta().trim();
     if (!sId || !nomor) {
-      alert('Pilih jadwal sesi dan masukkan NIM / Nomor Peserta / Email.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Pilih jadwal sesi dan masukkan NIM / Nomor Peserta / Email.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -1030,13 +1713,21 @@ export default function CbtManagement() {
 
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal me-reset sesi peserta.');
-      alert(json.message || 'Akses ujian peserta berhasil dibuka kembali!');
+      cbtDialog.alert({
+        title: 'Akses Peserta Dibuka',
+        message: json.message || 'Akses ujian peserta berhasil dibuka kembali!',
+        variant: 'success',
+      });
       setShowResetModal(false);
       setResetNomorPeserta('');
       setResetReason('');
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.');
+      cbtDialog.alert({
+        title: 'Gagal Membuka Akses',
+        message: err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.',
+        variant: 'danger',
+      });
     } finally {
       setIsResetting(false);
     }
@@ -1074,7 +1765,11 @@ export default function CbtManagement() {
   const handleSaveExam = async (e: Event) => {
     e.preventDefault();
     if (!formExamJudul().trim()) {
-      alert('Judul paket soal wajib diisi.');
+      cbtDialog.alert({
+        title: 'Judul Wajib Diisi',
+        message: 'Judul paket soal wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -1110,35 +1805,56 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan paket soal.');
 
-      alert(json.message || 'Paket soal berhasil disimpan.');
+      cbtDialog.alert({
+        title: 'Paket Soal Disimpan',
+        message: json.message || 'Paket soal berhasil disimpan.',
+        variant: 'success',
+      });
       setShowExamModal(false);
       refetchExams();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan paket soal.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Paket',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan paket soal.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingExam(false);
     }
   };
 
-  const handleDeleteExam = async (examId: number, judul: string) => {
-    if (!confirm(`Apakah Anda yakin ingin menghapus paket soal "${judul}"?`)) {
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${examId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menghapus paket soal.');
-      alert('Paket soal berhasil dihapus.');
-      refetchExams();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus paket soal.');
-    }
+  const handleDeleteExam = (examId: number, judul: string) => {
+    cbtDialog.confirm({
+      title: 'Hapus Paket Soal',
+      message: `Apakah Anda yakin ingin menghapus paket soal "${judul}"?`,
+      submessage: 'Seluruh butir soal, wacana stimulus, dan topik di dalam paket ini akan ikut terhapus.',
+      variant: 'danger',
+      confirmText: 'Ya, Hapus Paket',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${examId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus paket soal.');
+          cbtDialog.alert({
+            title: 'Paket Soal Dihapus',
+            message: 'Paket soal berhasil dihapus.',
+            variant: 'success',
+          });
+          refetchExams();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Paket',
+            message: err instanceof Error ? err.message : 'Gagal menghapus paket soal.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // ==================== KELOLA BUTIR SOAL ====================
@@ -1389,7 +2105,11 @@ export default function CbtManagement() {
       setIsAddingTopic(false);
       setNewTopicName('');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuat topik');
+      cbtDialog.alert({
+        title: 'Gagal Membuat Topik',
+        message: err instanceof Error ? err.message : 'Gagal membuat topik',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingTopic(false);
     }
@@ -1399,7 +2119,11 @@ export default function CbtManagement() {
     const exam = selectedExamForQuestions();
     if (!exam) return;
     if (!newPassageJudul().trim() || !newPassageKonten().trim()) {
-      alert('Judul dan isi wacana bacaan wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Judul dan isi wacana bacaan wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
     setIsSavingPassage(true);
@@ -1425,7 +2149,11 @@ export default function CbtManagement() {
       setNewPassageJudul('');
       setNewPassageKonten('');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuat wacana stimulus');
+      cbtDialog.alert({
+        title: 'Gagal Membuat Wacana',
+        message: err instanceof Error ? err.message : 'Gagal membuat wacana stimulus',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingPassage(false);
     }
@@ -1437,7 +2165,11 @@ export default function CbtManagement() {
     if (!exam) return;
 
     if (!qPertanyaan().trim()) {
-      alert('Isi pertanyaan wajib diisi.');
+      cbtDialog.alert({
+        title: 'Pertanyaan Wajib Diisi',
+        message: 'Isi pertanyaan wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -1496,73 +2228,100 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan butir soal.');
 
-      alert('Butir soal berhasil disimpan.');
+      cbtDialog.alert({
+        title: 'Butir Soal Disimpan',
+        message: 'Butir soal berhasil disimpan.',
+        variant: 'success',
+      });
       setShowUpsertQuestionModal(false);
       await fetchExamQuestions(exam.id);
       refetchExams();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan butir soal.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Soal',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan butir soal.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingQuestion(false);
     }
   };
 
-  const handleDuplicateExam = async (exam: CbtExamItem) => {
-    if (
-      !confirm(
-        `Duplikasi paket soal "${exam.judul}"?\n\nPaket baru akan dibuat berisi butir-butir soal yang sama dan belum terikat ke sesi ujian manapun.`,
-      )
-    ) {
-      return;
-    }
-    setIsDuplicatingExamId(exam.id);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/duplicate`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menduplikasi paket soal.');
-      alert(json.message || 'Paket soal berhasil diduplikasi.');
-      refetchExams();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menduplikasi paket soal.');
-    } finally {
-      setIsDuplicatingExamId(null);
-    }
+  const handleDuplicateExam = (exam: CbtExamItem) => {
+    cbtDialog.confirm({
+      title: 'Duplikasi Paket Soal',
+      message: `Duplikasi paket soal "${exam.judul}"?`,
+      submessage: 'Paket baru akan dibuat berisi butir-butir soal yang sama dan belum terikat ke sesi ujian manapun.',
+      variant: 'primary',
+      confirmText: 'Duplikasi Paket',
+      onConfirm: async () => {
+        setIsDuplicatingExamId(exam.id);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/duplicate`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menduplikasi paket soal.');
+          cbtDialog.alert({
+            title: 'Paket Berhasil Diduplikasi',
+            message: json.message || 'Paket soal berhasil diduplikasi.',
+            variant: 'success',
+          });
+          refetchExams();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menduplikasi',
+            message: err instanceof Error ? err.message : 'Gagal menduplikasi paket soal.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsDuplicatingExamId(null);
+        }
+      },
+    });
   };
 
-  const handleDeleteQuestion = async (questionId: number) => {
+  const handleDeleteQuestion = (questionId: number) => {
     const exam = selectedExamForQuestions();
     if (!exam) return;
 
-    if (!confirm('Apakah Anda yakin ingin menghapus butir soal ini dari paket ujian?')) {
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/${questionId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal.');
-      await fetchExamQuestions(exam.id);
-      refetchExams();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus butir soal.');
-    }
+    cbtDialog.confirm({
+      title: 'Hapus Butir Soal',
+      message: 'Apakah Anda yakin ingin menghapus butir soal ini dari paket ujian?',
+      variant: 'danger',
+      confirmText: 'Ya, Hapus Soal',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/${questionId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal.');
+          await fetchExamQuestions(exam.id);
+          refetchExams();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Soal',
+            message: err instanceof Error ? err.message : 'Gagal menghapus butir soal.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
-  const handleOpenImportModalForExam = (bankId?: number | null) => {
+  const handleOpenImportModalForExam = (bankId?: number | null, tab: 'upload' | 'guide' = 'upload') => {
     setImportBankId(bankId || undefined);
+    setImportModalInitialTab(tab);
     setShowImportModal(true);
   };
 
@@ -1602,7 +2361,11 @@ export default function CbtManagement() {
     if (bulkWeightMode() === 'UNIFORM') {
       const w = Number(bulkUniformWeight());
       if (Number.isNaN(w) || w <= 0) {
-        alert('Nilai bobot seragam harus lebih besar dari 0.');
+        cbtDialog.alert({
+          title: 'Bobot Tidak Valid',
+          message: 'Nilai bobot seragam harus lebih besar dari 0.',
+          variant: 'warning',
+        });
         return;
       }
       payload = {
@@ -1613,7 +2376,11 @@ export default function CbtManagement() {
     } else if (bulkWeightMode() === 'DISTRIBUTE_TOTAL') {
       const total = Number(bulkTargetTotal());
       if (Number.isNaN(total) || total <= 0) {
-        alert('Target total skor harus lebih besar dari 0.');
+        cbtDialog.alert({
+          title: 'Target Skor Tidak Valid',
+          message: 'Target total skor harus lebih besar dari 0.',
+          variant: 'warning',
+        });
         return;
       }
       payload = {
@@ -1633,40 +2400,54 @@ export default function CbtManagement() {
       };
     }
 
-    if (exam.isUsed) {
-      if (
-        !confirm(
-          'Paket soal ini sedang/sudah digunakan pada sesi ujian. Pembaruan bobot akan menghitung ulang nilai peserta (re-grading) secara otomatis. Lanjutkan?',
-        )
-      ) {
-        return;
+    const executeSave = async () => {
+      setIsSavingBulkWeights(true);
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-weights`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Gagal memperbarui bobot soal secara massal.');
+
+        cbtDialog.alert({
+          title: 'Bobot Diperbarui',
+          message: json.message || 'Bobot butir soal berhasil diperbarui.',
+          variant: 'success',
+        });
+        setShowBulkWeightModal(false);
+        await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+      } catch (err: unknown) {
+        cbtDialog.alert({
+          title: 'Gagal Memperbarui Bobot',
+          message: err instanceof Error ? err.message : 'Gagal memperbarui bobot soal.',
+          variant: 'danger',
+        });
+      } finally {
+        setIsSavingBulkWeights(false);
       }
-    }
+    };
 
-    setIsSavingBulkWeights(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-weights`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
+    if (exam.isUsed) {
+      cbtDialog.confirm({
+        title: 'Paket Sedang Digunakan',
+        message:
+          'Paket soal ini sedang/sudah digunakan pada sesi ujian. Pembaruan bobot akan menghitung ulang nilai peserta (re-grading) secara otomatis. Lanjutkan?',
+        variant: 'warning',
+        confirmText: 'Lanjutkan Pembaruan',
+        onConfirm: executeSave,
       });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal memperbarui bobot soal secara massal.');
-
-      alert(json.message || 'Bobot butir soal berhasil diperbarui.');
-      setShowBulkWeightModal(false);
-      await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memperbarui bobot soal.');
-    } finally {
-      setIsSavingBulkWeights(false);
+      return;
     }
+
+    await executeSave();
   };
 
   const handleOpenExamPreview = async (exam: CbtExamItem) => {
@@ -1792,9 +2573,6 @@ export default function CbtManagement() {
             >
               🔓 Buka Akses Peserta
             </Button>
-            <Button variant="secondary" class="rounded-full text-caption" onClick={() => setShowGuideModal(true)}>
-              📖 Panduan Naskah Soal
-            </Button>
             <A
               href="/cbt"
               target="_blank"
@@ -1810,59 +2588,6 @@ export default function CbtManagement() {
               </svg>
               Buka Portal Peserta
             </A>
-          </div>
-        </div>
-
-        {/* Overview Stats */}
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
-            <span class="text-caption text-secondary-500 font-medium">Total Sesi Ujian</span>
-            <div class="text-title-2 font-bold text-secondary-900 dark:text-secondary-100 mt-1">
-              {schedules()?.length || 0}
-            </div>
-            <span class="text-caption text-secondary-400 text-[11px] mt-0.5 block">Jadwal tercatat</span>
-          </div>
-
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
-            <span class="text-caption text-secondary-500 font-medium">Total Paket Soal</span>
-            <div class="text-title-2 font-bold text-blue-600 dark:text-blue-400 mt-1">{exams()?.length || 0}</div>
-            <span class="text-caption text-secondary-400 text-[11px] mt-0.5 block">Naskah & Bank Soal</span>
-          </div>
-
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm">
-            <span class="text-caption text-secondary-500 font-medium">Total Peserta Terdaftar</span>
-            <div class="text-title-2 font-bold text-action mt-1">
-              {schedules()?.reduce((acc, curr) => acc + (curr.totalPeserta || 0), 0) || 0}
-            </div>
-            <span class="text-caption text-secondary-400 text-[11px] mt-0.5 block">Civitas & Calon Mahasiswa</span>
-          </div>
-
-          <div class="p-5 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm flex flex-col justify-between">
-            <span class="text-caption text-secondary-500 font-medium">Unduh Template Soal</span>
-            <div class="flex items-center gap-1.5 mt-2">
-              <a
-                href={`${API_URL}/cbt/templates/docx`}
-                download="template-soal-cbt.docx"
-                class="flex-1 py-1 px-2 text-center rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-[11px] font-semibold transition"
-              >
-                Word (.docx)
-              </a>
-              <a
-                href={`${API_URL}/cbt/templates/md`}
-                download="template-soal-cbt.zip"
-                class="flex-1 py-1 px-2 text-center rounded-xl bg-secondary-100 text-secondary-700 hover:bg-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 text-[11px] font-semibold transition"
-              >
-                Markdown
-              </a>
-              <a
-                href={`${API_URL}/cbt/templates/csv`}
-                download="template-soal-cbt.csv"
-                class="flex-1 py-1 px-2 text-center rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px] font-semibold transition"
-              >
-                CSV
-              </a>
-            </div>
-            <span class="text-secondary-400 text-[11px] mt-1 block">Format dinamis & fleksibel</span>
           </div>
         </div>
 
@@ -2097,6 +2822,22 @@ export default function CbtManagement() {
                                 <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
                                   {item.contextType}
                                 </span>
+                                <Show when={item.proctorSettings?.sessionType === 'REMEDIAL'}>
+                                  <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px] font-bold border border-emerald-200">
+                                    📈 Remedial{' '}
+                                    {item.proctorSettings?.parentScheduleName
+                                      ? `(${item.proctorSettings.parentScheduleName})`
+                                      : ''}
+                                  </span>
+                                </Show>
+                                <Show when={item.proctorSettings?.sessionType === 'SUSULAN'}>
+                                  <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 text-[11px] font-bold border border-blue-200">
+                                    🔄 Susulan{' '}
+                                    {item.proctorSettings?.parentScheduleName
+                                      ? `(${item.proctorSettings.parentScheduleName})`
+                                      : ''}
+                                  </span>
+                                </Show>
                                 <Show when={item.proctorSettings?.isAssignmentMode}>
                                   <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-[11px] font-semibold border border-amber-200">
                                     📋 Penugasan
@@ -2317,11 +3058,19 @@ export default function CbtManagement() {
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => handleOpenFollowUpModal(item)}
+                                          onClick={() => handleOpenFollowUpModal(item, 'SUSULAN')}
                                           class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
                                         >
                                           <span>🔄</span>
                                           <span>Buat Sesi Susulan</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenFollowUpModal(item, 'REMEDIAL')}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                        >
+                                          <span>📈</span>
+                                          <span>Buat Sesi Remedial</span>
                                         </button>
                                         <button
                                           type="button"
@@ -2351,6 +3100,15 @@ export default function CbtManagement() {
                                         >
                                           <span>🖨️</span>
                                           <span>Cetak Kartu Peserta</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenPrintModal(item.examId)}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                                          title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
+                                        >
+                                          <span>📄</span>
+                                          <span>Cetak Naskah Soal (PBT)</span>
                                         </button>
                                         <button
                                           type="button"
@@ -2725,6 +3483,15 @@ export default function CbtManagement() {
                                       <span>✏️</span>
                                       <span>Edit Pengaturan Paket</span>
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenPrintModal(exam.id)}
+                                      class="w-full text-left px-3.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                                      title="Cetak paket soal ke format kertas ujian (PBT Fallback / Lembar Soal / Kunci)"
+                                    >
+                                      <span>📄</span>
+                                      <span>Cetak Naskah Soal (PBT)</span>
+                                    </button>
                                   </div>
 
                                   <div class="py-1">
@@ -2861,6 +3628,19 @@ export default function CbtManagement() {
                     title="Pratinjau & simulasikan lembar pengerjaan soal ujian peserta"
                   >
                     <span>👁️</span> Pratinjau / Simulasi Ujian
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      if (selectedExamForQuestions()) {
+                        handleOpenPrintModal(selectedExamForQuestions()!.id);
+                      }
+                    }}
+                    disabled={(examQuestions() || []).length === 0}
+                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 disabled:opacity-50"
+                    title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
+                  >
+                    <span>📄</span> Cetak Naskah (PBT)
                   </Button>
                 </div>
                 <div class="flex items-center gap-3">
@@ -5658,6 +6438,7 @@ export default function CbtManagement() {
         <Show when={showImportModal()}>
           <CbtImportModal
             bankId={importBankId()}
+            initialTab={importModalInitialTab()}
             onSuccess={() => {
               setShowImportModal(false);
               refetchExams();
@@ -5762,60 +6543,6 @@ export default function CbtManagement() {
                   </Button>
                 </div>
               </form>
-            </div>
-          </div>
-        </Show>
-
-        {/* Modal Panduan Naskah Bebas & Fleksibel */}
-        <Show when={showGuideModal()}>
-          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-2xl w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3">
-                <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
-                  <span>📖</span> Panduan Format Naskah Soal Fleksibel CBT
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowGuideModal(false)}
-                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div class="text-caption text-secondary-700 dark:text-secondary-300 space-y-3">
-                <p>
-                  Sistem SIMAK CBT Politeknik Sorowako kini mendukung format naskah bebas (Word / Markdown / CSV) yang
-                  sangat fleksibel tanpa mewajibkan tabel kaku:
-                </p>
-
-                <div class="p-4 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 font-mono text-caption space-y-1.5 border border-secondary-200 dark:border-secondary-700">
-                  <div class="text-action font-semibold">// Contoh Format Naskah Fleksibel:</div>
-                  <div>1. Perhatikan diagram berikut. Satuan SI untuk daya listrik adalah:</div>
-                  <div class="pl-4">a. Watt</div>
-                  <div class="pl-4">b. Joule</div>
-                  <div class="pl-4">c. Volt</div>
-                  <div class="pl-4">d. Ampere</div>
-                  <div class="pt-1 text-emerald-600 dark:text-emerald-400 font-semibold">#Kunci: A</div>
-                  <div class="text-secondary-500">
-                    #Pembahasan: Daya listrik P = V x I dinyatakan dalam Watt. (Opsional)
-                  </div>
-                  <div class="text-secondary-500">#Opsi: SEDANG, BOBOT=1.0 (Opsional)</div>
-                </div>
-
-                <div class="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-200 text-[11px] space-y-1">
-                  <p class="font-bold">Keunggulan Format Bebas:</p>
-                  <p>• Dosen dapat menuliskan soal langsung di Microsoft Word atau Markdown biasa.</p>
-                  <p>• Mendukung gambar tersemat (inline embedded image di Word dan ZIP).</p>
-                  <p>• Kunci jawaban otomatis dideteksi dari tag #Kunci: atau teks berhuruf tebal (bold).</p>
-                </div>
-              </div>
-
-              <div class="flex justify-end pt-2 border-t border-secondary-100 dark:border-secondary-800">
-                <Button variant="secondary" class="rounded-full text-caption" onClick={() => setShowGuideModal(false)}>
-                  Tutup Panduan
-                </Button>
-              </div>
             </div>
           </div>
         </Show>
@@ -5961,23 +6688,66 @@ export default function CbtManagement() {
           </div>
         </Modal>
 
-        {/* Modal Buat Sesi Susulan */}
+        {/* Modal Buat Sesi Remedial / Susulan */}
         <Modal
           show={Boolean(followUpSchedule())}
           onClose={() => setFollowUpSchedule(null)}
-          title="🔄 Buat Sesi Susulan CBT"
+          title={followUpSessionType() === 'REMEDIAL' ? '📈 Buat Sesi Remedial CBT' : '🔄 Buat Sesi Susulan CBT'}
         >
           <form onSubmit={handleCreateFollowUp} class="space-y-4">
+            {/* Segmented Control: Pilihan Jenis Sesi */}
+            <div class="flex items-center p-1 rounded-2xl bg-secondary-100 dark:bg-secondary-800 border border-secondary-200 dark:border-secondary-700">
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowUpSessionType('REMEDIAL');
+                  if (followUpSchedule()) {
+                    setFollowUpNamaSesi(`${followUpSchedule()!.namaSesi} (Remedial)`);
+                  }
+                  setFollowUpTargetFilter('FAILED_ONLY');
+                }}
+                class={`flex-1 py-1.5 rounded-xl text-caption font-bold transition flex items-center justify-center gap-1.5 ${
+                  followUpSessionType() === 'REMEDIAL'
+                    ? 'bg-white dark:bg-secondary-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                    : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                }`}
+              >
+                <span>📈</span>
+                <span>Sesi Remedial</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowUpSessionType('SUSULAN');
+                  if (followUpSchedule()) {
+                    setFollowUpNamaSesi(`${followUpSchedule()!.namaSesi} (Susulan)`);
+                  }
+                  setFollowUpTargetFilter('UNATTEMPTED_ONLY');
+                }}
+                class={`flex-1 py-1.5 rounded-xl text-caption font-bold transition flex items-center justify-center gap-1.5 ${
+                  followUpSessionType() === 'SUSULAN'
+                    ? 'bg-white dark:bg-secondary-900 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                }`}
+              >
+                <span>🔄</span>
+                <span>Sesi Susulan</span>
+              </button>
+            </div>
+
             <div class="p-3.5 bg-amber-50 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900 text-caption text-amber-900 dark:text-amber-200 space-y-1">
               <p class="font-bold">Sesi Induk: {followUpSchedule()?.namaSesi}</p>
               <p class="text-xs">
-                Sistem akan otomatis mendaftarkan peserta yang berhak mengikuti susulan sesuai filter yang Anda
-                tentukan.
+                {followUpSessionType() === 'REMEDIAL'
+                  ? 'Sesi remedial akan membandingkan nilai baru peserta dengan nilai sesi induk untuk melihat tren peningkatan atau penurunan nilai.'
+                  : 'Sesi susulan disiapkan untuk peserta yang belum mengerjakan atau berhalangan hadir pada sesi awal.'}
               </p>
             </div>
 
             <div>
-              <label class="block text-caption font-semibold mb-1">Nama Sesi Susulan:</label>
+              <label class="block text-caption font-semibold mb-1">
+                {followUpSessionType() === 'REMEDIAL' ? 'Nama Sesi Remedial:' : 'Nama Sesi Susulan:'}
+              </label>
               <input
                 type="text"
                 value={followUpNamaSesi()}
@@ -6010,23 +6780,8 @@ export default function CbtManagement() {
             </div>
 
             <div>
-              <label class="block text-caption font-semibold mb-2">Pilih Kriteria Peserta Susulan:</label>
+              <label class="block text-caption font-semibold mb-2">Pilih Kriteria Peserta:</label>
               <div class="space-y-2">
-                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="targetFilter"
-                    checked={followUpTargetFilter() === 'UNATTEMPTED_ONLY'}
-                    onChange={() => setFollowUpTargetFilter('UNATTEMPTED_ONLY')}
-                    class="mt-0.5 text-action"
-                  />
-                  <div>
-                    <span class="text-caption font-bold block">Belum Mengerjakan (Absen / Terlewat)</span>
-                    <span class="text-[11px] text-secondary-500">
-                      Hanya peserta yang belum pernah memulai ujian sama sekali pada sesi induk.
-                    </span>
-                  </div>
-                </label>
                 <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
                   <input
                     type="radio"
@@ -6037,7 +6792,7 @@ export default function CbtManagement() {
                   />
                   <div>
                     <span class="text-caption font-bold block">
-                      Nilai Belum Lulus (Remedial / Di Bawah Passing Grade)
+                      Nilai Belum Lulus (Di Bawah Passing Grade &lt; {followUpSchedule()?.passingGrade ?? 60})
                     </span>
                     <span class="text-[11px] text-secondary-500">
                       Hanya peserta yang sudah mengumpulkan namun nilainya belum mencapai passing grade.
@@ -6055,7 +6810,22 @@ export default function CbtManagement() {
                   <div>
                     <span class="text-caption font-bold block">Seluruh Peserta Sesi Induk</span>
                     <span class="text-[11px] text-secondary-500">
-                      Salin seluruh peserta sesi induk ke dalam sesi susulan baru ini.
+                      Salin seluruh peserta sesi induk ke dalam sesi ini.
+                    </span>
+                  </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="targetFilter"
+                    checked={followUpTargetFilter() === 'UNATTEMPTED_ONLY'}
+                    onChange={() => setFollowUpTargetFilter('UNATTEMPTED_ONLY')}
+                    class="mt-0.5 text-action"
+                  />
+                  <div>
+                    <span class="text-caption font-bold block">Belum Mengerjakan (Absen / Terlewat)</span>
+                    <span class="text-[11px] text-secondary-500">
+                      Hanya peserta yang belum pernah memulai ujian sama sekali pada sesi induk.
                     </span>
                   </div>
                 </label>
@@ -6074,14 +6844,218 @@ export default function CbtManagement() {
               <Button
                 type="submit"
                 variant="primary"
-                class="rounded-full text-caption bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                class={`rounded-full text-caption text-white font-bold ${
+                  followUpSessionType() === 'REMEDIAL'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
                 disabled={isCreatingFollowUp()}
               >
-                {isCreatingFollowUp() ? 'Memproses...' : 'Buat Sesi Susulan'}
+                {isCreatingFollowUp()
+                  ? 'Memproses...'
+                  : followUpSessionType() === 'REMEDIAL'
+                    ? 'Buat Sesi Remedial'
+                    : 'Buat Sesi Susulan'}
               </Button>
             </div>
           </form>
         </Modal>
+
+        {/* ==================== MODAL CETAK NASKAH SOAL (PBT FALLBACK) ==================== */}
+        <Modal
+          isOpen={showPrintModal()}
+          onClose={() => setShowPrintModal(false)}
+          title="🖨️ Cetak Naskah Soal Ujian (PBT Fallback)"
+          maxWidth="2xl"
+        >
+          <div class="space-y-4 py-2 text-caption">
+            <Show when={isLoadingPrintData()}>
+              <div class="text-center py-8 text-secondary-500">
+                <div class="inline-block animate-spin rounded-full h-8 w-8 border-4 border-secondary-300 border-t-action mb-2" />
+                <p>Memuat naskah soal dan komponen ujian...</p>
+              </div>
+            </Show>
+
+            <Show when={!isLoadingPrintData() && printExamData()}>
+              {(() => {
+                const exam = printExamData()?.exam;
+                const questions = printExamData()?.questions || [];
+                return (
+                  <div class="space-y-4">
+                    {/* Ringkasan Naskah */}
+                    <div class="p-4 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div class="text-xs font-mono font-bold text-action dark:text-action-light">
+                          {exam?.kodeUjian}
+                        </div>
+                        <h4 class="text-body font-bold text-secondary-900 dark:text-white">{exam?.judul}</h4>
+                        <div class="text-[11px] text-secondary-500 mt-0.5">
+                          {exam?.mataKuliahNama || 'Mata Kuliah Umum'} • Dosen: {exam?.ownerNamaSnapshot || '-'}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-3 text-right">
+                        <div class="bg-white dark:bg-secondary-900 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 text-xs">
+                          <div class="text-[10px] text-secondary-400 font-semibold uppercase">Total Soal</div>
+                          <div class="font-bold text-secondary-900 dark:text-white">{questions.length} Butir</div>
+                        </div>
+                        <div class="bg-white dark:bg-secondary-900 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 text-xs">
+                          <div class="text-[10px] text-secondary-400 font-semibold uppercase">Total Bobot</div>
+                          <div class="font-bold text-secondary-900 dark:text-white">{exam?.totalPoints} Poin</div>
+                        </div>
+                        <div class="bg-white dark:bg-secondary-900 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 text-xs">
+                          <div class="text-[10px] text-secondary-400 font-semibold uppercase">Durasi</div>
+                          <div class="font-bold text-secondary-900 dark:text-white">{exam?.durasiMenit} Menit</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Pilihan Format Cetak */}
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1.5">
+                        Pilih Format Cetak:
+                      </label>
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <label
+                          class={`p-3 rounded-2xl border cursor-pointer transition flex flex-col justify-between ${
+                            printMode() === 'QUESTIONS_ONLY'
+                              ? 'border-action bg-action/5 dark:bg-action/10 text-secondary-900 dark:text-white shadow-sm'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between mb-1">
+                            <span class="font-bold text-xs flex items-center gap-1.5">
+                              <span>📄</span> Naskah Soal Saja
+                            </span>
+                            <input
+                              type="radio"
+                              name="printMode"
+                              checked={printMode() === 'QUESTIONS_ONLY'}
+                              onChange={() => setPrintMode('QUESTIONS_ONLY')}
+                              class="text-action"
+                            />
+                          </div>
+                          <p class="text-[11px] text-secondary-500">Lembar soal siap dibagikan ke mahasiswa.</p>
+                        </label>
+
+                        <label
+                          class={`p-3 rounded-2xl border cursor-pointer transition flex flex-col justify-between ${
+                            printMode() === 'QUESTIONS_WITH_LJK'
+                              ? 'border-action bg-action/5 dark:bg-action/10 text-secondary-900 dark:text-white shadow-sm'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between mb-1">
+                            <span class="font-bold text-xs flex items-center gap-1.5">
+                              <span>📝</span> Soal + Formulir LJK
+                            </span>
+                            <input
+                              type="radio"
+                              name="printMode"
+                              checked={printMode() === 'QUESTIONS_WITH_LJK'}
+                              onChange={() => setPrintMode('QUESTIONS_WITH_LJK')}
+                              class="text-action"
+                            />
+                          </div>
+                          <p class="text-[11px] text-secondary-500">
+                            Termasuk lembar jawab komputer (LJK bubble) terpisah.
+                          </p>
+                        </label>
+
+                        <label
+                          class={`p-3 rounded-2xl border cursor-pointer transition flex flex-col justify-between ${
+                            printMode() === 'QUESTIONS_WITH_KEYS'
+                              ? 'border-action bg-action/5 dark:bg-action/10 text-secondary-900 dark:text-white shadow-sm'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between mb-1">
+                            <span class="font-bold text-xs flex items-center gap-1.5">
+                              <span>🔑</span> Soal + Kunci & Rubrik
+                            </span>
+                            <input
+                              type="radio"
+                              name="printMode"
+                              checked={printMode() === 'QUESTIONS_WITH_KEYS'}
+                              onChange={() => setPrintMode('QUESTIONS_WITH_KEYS')}
+                              class="text-action"
+                            />
+                          </div>
+                          <p class="text-[11px] text-secondary-500">
+                            Lengkap kunci jawaban & rubrik esai (Arsip Dosen).
+                          </p>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Pengaturan Ekstra */}
+                    <div class="p-3.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 space-y-2.5">
+                      <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                        Pengaturan Tampilan Cetak:
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label class="flex items-center gap-2 cursor-pointer text-xs">
+                          <input
+                            type="checkbox"
+                            checked={printIncludeStudentBox()}
+                            onChange={(e) => setPrintIncludeStudentBox(e.currentTarget.checked)}
+                            class="rounded text-action"
+                          />
+                          <span>Kotak Identitas Mahasiswa</span>
+                        </label>
+
+                        <label class="flex items-center gap-2 cursor-pointer text-xs">
+                          <input
+                            type="checkbox"
+                            checked={printIncludePoints()}
+                            onChange={(e) => setPrintIncludePoints(e.currentTarget.checked)}
+                            class="rounded text-action"
+                          />
+                          <span>Tampilkan Bobot Poin Soal</span>
+                        </label>
+
+                        <div class="flex items-center gap-2 text-xs">
+                          <span class="text-secondary-500">Ukuran Teks:</span>
+                          <select
+                            value={printFontSize()}
+                            onChange={(e) => setPrintFontSize(e.currentTarget.value as 'sm' | 'md' | 'lg')}
+                            class="px-2 py-1 rounded-lg border border-secondary-200 dark:border-secondary-700 text-xs bg-white dark:bg-secondary-800"
+                          >
+                            <option value="sm">Kecil (Hemat Kertas)</option>
+                            <option value="md">Standar (13.5px)</option>
+                            <option value="lg">Besar (Nyaman Baca)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Modal Footer */}
+                    <div class="flex justify-end gap-2 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        class="rounded-full text-caption"
+                        onClick={() => setShowPrintModal(false)}
+                      >
+                        Tutup
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        class="rounded-full text-caption text-white font-bold bg-emerald-600 hover:bg-emerald-700 flex items-center gap-1.5"
+                        onClick={handleExecutePrintExam}
+                      >
+                        <span>🖨️</span> Buka Lembar Cetak (PDF / Print)
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </Show>
+          </div>
+        </Modal>
+
+        {/* Modal Dialog In-App */}
+        <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />
       </div>
     </MainLayout>
   );

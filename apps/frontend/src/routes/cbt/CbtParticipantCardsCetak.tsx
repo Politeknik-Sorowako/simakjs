@@ -1,6 +1,7 @@
 import { useParams } from '@solidjs/router';
 import { createEffect, createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import logoPoliteknik from '../../assets/logo.png';
+import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { Button } from '../../components/ui/Button';
 import { API_URL } from '../../utils/api';
 
@@ -38,6 +39,7 @@ export interface CardsData {
 export default function CbtParticipantCardsCetak() {
   const params = useParams();
   const scheduleId = () => Number(params.scheduleId);
+  const cbtDialog = createCbtDialog();
 
   const [searchQuery, setSearchQuery] = createSignal('');
   const [filterMode, setFilterMode] = createSignal<'ALL' | 'NON_SIMAK' | 'WITH_PIN'>('ALL');
@@ -60,39 +62,49 @@ export default function CbtParticipantCardsCetak() {
 
   const data = () => cardsResource();
 
-  const handleGeneratePins = async () => {
+  const handleGeneratePins = () => {
     const id = scheduleId();
     if (!id) return;
-    if (
-      !confirm(
+
+    cbtDialog.confirm({
+      title: 'Generate PIN Peserta',
+      message:
         'Generate PIN acak otomatis untuk semua peserta Non-SIMAK yang belum memiliki PIN? PIN dibuat 6 karakter acak.',
-      )
-    ) {
-      return;
-    }
+      variant: 'primary',
+      confirmText: 'Generate PIN',
+      onConfirm: async () => {
+        setIsGenerating(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${id}/participants/generate-pins`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+          });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN.');
 
-    setIsGenerating(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${id}/participants/generate-pins`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
-      });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN.');
-
-      alert(resJson.message || 'PIN berhasil digenerate.');
-      await refetch();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
-    } finally {
-      setIsGenerating(false);
-    }
+          cbtDialog.alert({
+            title: 'PIN Berhasil Digenerate',
+            message: resJson.message || 'PIN berhasil digenerate.',
+            variant: 'success',
+          });
+          await refetch();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Men-generate PIN',
+            message: err instanceof Error ? err.message : 'Gagal men-generate PIN',
+            variant: 'danger',
+          });
+        } finally {
+          setIsGenerating(false);
+        }
+      },
+    });
   };
 
   const handleDownloadCsv = async () => {
@@ -115,7 +127,11 @@ export default function CbtParticipantCardsCetak() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN',
+        variant: 'danger',
+      });
     }
   };
 
@@ -490,6 +506,9 @@ export default function CbtParticipantCardsCetak() {
           </Show>
         </Show>
       </div>
+
+      {/* Modal Dialog In-App */}
+      <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />
     </div>
   );
 }

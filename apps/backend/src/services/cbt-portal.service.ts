@@ -354,8 +354,13 @@ export class CbtExamPortalService {
       }
     }
 
-    // Resolusi Kebijakan Proctoring & Browser
-    const activeProctorSettings: CbtProctorSettings = s.proctorSettings || {
+    // Resolusi Kebijakan Proctoring & Browser dengan dukungan Dispensasi per Peserta
+    const pOverride = s.proctorSettings?.participantOverrides?.[p.id];
+    const bypassBrowser = Boolean(pOverride?.bypassBrowser ?? p.isEligibleOverride);
+    const bypassCamera = Boolean(pOverride?.bypassCamera ?? p.isEligibleOverride);
+    const bypassDevice = Boolean(pOverride?.bypassDevice ?? p.isEligibleOverride);
+
+    const baseProctorSettings: CbtProctorSettings = s.proctorSettings || {
       allowedBrowsers: e.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
       blockMobile: true,
       maxCheatViolations: e.maxCheatViolations ?? 3,
@@ -364,6 +369,14 @@ export class CbtExamPortalService {
       preventAppSwitch: true,
       preventScreenCapture: true,
       requireCamera: false,
+    };
+
+    const activeProctorSettings: CbtProctorSettings = {
+      ...baseProctorSettings,
+      blockMobile: bypassDevice ? false : (baseProctorSettings.blockMobile ?? true),
+      requireFullscreen: bypassDevice ? false : (baseProctorSettings.requireFullscreen ?? true),
+      requireCamera: bypassCamera ? false : (baseProctorSettings.requireCamera ?? false),
+      allowedBrowsers: bypassBrowser ? ['ALL'] : baseProctorSettings.allowedBrowsers || ['ALL'],
     };
 
     // Validasi Perangkat Seluler (Mobile Device Detection)
@@ -634,6 +647,30 @@ export class CbtExamPortalService {
     const now = new Date();
     const remainingSeconds = Math.max(0, Math.floor((attempt.expiresAt.getTime() - now.getTime()) / 1000));
 
+    const pOverride = scheduleRow.schedule.proctorSettings?.participantOverrides?.[participant.id];
+    const bypassBrowser = Boolean(pOverride?.bypassBrowser ?? participant.isEligibleOverride);
+    const bypassCamera = Boolean(pOverride?.bypassCamera ?? participant.isEligibleOverride);
+    const bypassDevice = Boolean(pOverride?.bypassDevice ?? participant.isEligibleOverride);
+
+    const baseProctorSettings = scheduleRow.schedule.proctorSettings || {
+      allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+      blockMobile: true,
+      maxCheatViolations: exam.maxCheatViolations ?? 3,
+      requireFullscreen: exam.requireFullscreen ?? true,
+      disableRightClick: true,
+      preventAppSwitch: true,
+      preventScreenCapture: true,
+      requireCamera: false,
+    };
+
+    const effectiveProctorSettings: CbtProctorSettings = {
+      ...baseProctorSettings,
+      blockMobile: bypassDevice ? false : (baseProctorSettings.blockMobile ?? true),
+      requireFullscreen: bypassDevice ? false : (baseProctorSettings.requireFullscreen ?? true),
+      requireCamera: bypassCamera ? false : (baseProctorSettings.requireCamera ?? false),
+      allowedBrowsers: bypassBrowser ? ['ALL'] : baseProctorSettings.allowedBrowsers || ['ALL'],
+    };
+
     return {
       attemptId: attempt.id,
       status: attempt.status,
@@ -652,16 +689,7 @@ export class CbtExamPortalService {
       })),
       cheatViolationCount: attempt.cheatViolationCount,
       lockReason: attempt.lockReason,
-      proctorSettings: scheduleRow.schedule.proctorSettings || {
-        allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-        blockMobile: true,
-        maxCheatViolations: exam.maxCheatViolations ?? 3,
-        requireFullscreen: exam.requireFullscreen ?? true,
-        disableRightClick: true,
-        preventAppSwitch: true,
-        preventScreenCapture: true,
-        requireCamera: false,
-      },
+      proctorSettings: effectiveProctorSettings,
     };
   }
 
@@ -788,11 +816,24 @@ export class CbtExamPortalService {
       }
     }
 
+    let expiresAt = attempt.expiresAt;
+    if (schedule?.proctorSettings?.autoFreezeIdleTimer && attempt.status === 'IN_PROGRESS' && attempt.lastHeartbeatAt) {
+      const gapSeconds = Math.floor((now.getTime() - attempt.lastHeartbeatAt.getTime()) / 1000);
+      const idleThresh = schedule.proctorSettings.idleThresholdSeconds || 45;
+      if (gapSeconds > idleThresh) {
+        const compMs = (gapSeconds - 10) * 1000;
+        if (compMs > 0) {
+          expiresAt = new Date(attempt.expiresAt.getTime() + compMs);
+        }
+      }
+    }
+
     const updatePayload: {
       lastHeartbeatAt: Date;
       cheatViolationCount: number;
       status: typeof newStatus;
       lockReason: string | null;
+      expiresAt?: Date;
       lastWebcamSnapshot?: string;
       lastWebcamCapturedAt?: Date;
     } = {
@@ -800,6 +841,7 @@ export class CbtExamPortalService {
       cheatViolationCount: violationCount,
       status: newStatus,
       lockReason,
+      ...(expiresAt.getTime() !== attempt.expiresAt.getTime() ? { expiresAt } : {}),
     };
 
     if (webcamSnapshot && typeof webcamSnapshot === 'string' && webcamSnapshot.startsWith('data:image/')) {
@@ -809,7 +851,7 @@ export class CbtExamPortalService {
 
     await cbtDb.update(cbtAttempts).set(updatePayload).where(eq(cbtAttempts.id, attemptId));
 
-    const remainingSeconds = Math.max(0, Math.floor((attempt.expiresAt.getTime() - now.getTime()) / 1000));
+    const remainingSeconds = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
 
     return {
       success: true,

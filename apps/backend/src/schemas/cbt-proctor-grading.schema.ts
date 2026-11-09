@@ -22,6 +22,13 @@ export const cbtPauseExamSchema = t.Object({
   freezeTimer: t.Optional(t.Boolean()),
 });
 
+export const cbtPauseIdleSchema = t.Optional(
+  t.Object({
+    idleThresholdSeconds: t.Optional(t.Integer({ minimum: 15, maximum: 600 })),
+    reason: t.Optional(t.String()),
+  }),
+);
+
 export const cbtResumeExamSchema = t.Object({
   attemptId: t.Optional(t.Numeric()),
   reason: t.Optional(t.String()),
@@ -111,6 +118,8 @@ export const cbtProctorSettingsSchema = t.Optional(
     isAssignmentMode: t.Optional(t.Boolean()),
     deadlineOnly: t.Optional(t.Boolean()),
     proctorPasscode: t.Optional(t.String()),
+    autoFreezeIdleTimer: t.Optional(t.Boolean()),
+    idleThresholdSeconds: t.Optional(t.Integer({ minimum: 15, maximum: 600 })),
   }),
 );
 
@@ -264,21 +273,34 @@ export const cbtJoinProctorSchema = t.Object({
 
 export const cbtCreateFollowUpScheduleSchema = t.Object({
   namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
+  sessionType: t.Optional(t.Union([t.Literal('REGULAR'), t.Literal('REMEDIAL'), t.Literal('SUSULAN')])),
   waktuMulai: t.String(),
-  waktuSelesai: t.String(),
+  waktuSelesai: t.Optional(t.String()),
   ruangan: t.Optional(t.String()),
   modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
   participantFilter: t.Optional(
     t.Union([
       t.Literal('NOT_ATTEMPTED'),
+      t.Literal('UNATTEMPTED_ONLY'),
       t.Literal('FAILED_ONLY'),
       t.Literal('NOT_ATTEMPTED_OR_FAILED'),
+      t.Literal('ALL_PARTICIPANTS'),
       t.Literal('CUSTOM'),
     ]),
   ),
+  targetFilter: t.Optional(t.String()),
   customParticipantIds: t.Optional(t.Array(t.Numeric())),
   proctorUserIds: t.Optional(t.Array(t.Numeric())),
   proctorPasscode: t.Optional(t.String()),
+});
+
+export const cbtParticipantProctorOverrideSchema = t.Object({
+  participantIds: t.Array(t.Numeric()),
+  bypassCamera: t.Optional(t.Boolean()),
+  bypassBrowser: t.Optional(t.Boolean()),
+  bypassDevice: t.Optional(t.Boolean()),
+  enabled: t.Optional(t.Boolean()),
+  reason: t.Optional(t.String()),
 });
 
 export const cbtRegradeSchema = t.Optional(
