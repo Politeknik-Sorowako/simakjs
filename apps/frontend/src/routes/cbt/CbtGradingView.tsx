@@ -1,5 +1,6 @@
 import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onMount, Show } from 'solid-js';
+import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
@@ -283,6 +284,7 @@ interface ItemAnalysisData {
 export default function CbtGradingView() {
   const params = useParams();
   const scheduleId = params.scheduleId;
+  const cbtDialog = createCbtDialog();
 
   const [activeTab, setActiveTab] = createSignal<'overview' | 'essays' | 'analysis'>('overview');
   const [data, setData] = createSignal<GradingOverviewData | null>(null);
@@ -425,7 +427,11 @@ export default function CbtGradingView() {
       setEssayScores(initialScores);
       setEssayFeedbacks(initialFeedbacks);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memuat daftar esai.');
+      cbtDialog.alert({
+        title: 'Gagal Memuat Esai',
+        message: err instanceof Error ? err.message : 'Gagal memuat daftar esai.',
+        variant: 'danger',
+      });
     } finally {
       setLoadingEssays(false);
     }
@@ -457,7 +463,11 @@ export default function CbtGradingView() {
       if (!res.ok) throw new Error(resJson.error || 'Gagal memuat analisis butir soal.');
       setItemAnalysisData(resJson.data);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memuat analisis kualitas butir soal.');
+      cbtDialog.alert({
+        title: 'Gagal Memuat Analisis',
+        message: err instanceof Error ? err.message : 'Gagal memuat analisis kualitas butir soal.',
+        variant: 'danger',
+      });
     } finally {
       setLoadingItemAnalysis(false);
     }
@@ -491,7 +501,11 @@ export default function CbtGradingView() {
       setReviewScoreInputs(sMap);
       setReviewFeedbackInputs(fMap);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memuat lembar jawaban peserta.');
+      cbtDialog.alert({
+        title: 'Gagal Memuat Lembar Jawaban',
+        message: err instanceof Error ? err.message : 'Gagal memuat lembar jawaban peserta.',
+        variant: 'danger',
+      });
       setShowReviewModal(false);
     } finally {
       setLoadingReview(false);
@@ -501,7 +515,11 @@ export default function CbtGradingView() {
   const handleSaveReviewGrade = async (answerId: number, maxBobot: number) => {
     const score = reviewScoreInputs()[answerId] ?? 0;
     if (score < 0 || score > maxBobot) {
-      alert(`Skor harus berada di antara 0 dan ${maxBobot}`);
+      cbtDialog.alert({
+        title: 'Skor Tidak Valid',
+        message: `Skor harus berada di antara 0 dan ${maxBobot}`,
+        variant: 'warning',
+      });
       return;
     }
 
@@ -525,13 +543,21 @@ export default function CbtGradingView() {
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan nilai.');
 
-      alert('Nilai butir soal berhasil diperbarui!');
+      cbtDialog.alert({
+        title: 'Nilai Diperbarui',
+        message: 'Nilai butir soal berhasil diperbarui!',
+        variant: 'success',
+      });
       if (reviewData()?.attempt.id) {
         await handleOpenReviewModal(reviewData()!.attempt.id);
       }
       await fetchOverview();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan nilai.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Nilai',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan nilai.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingReviewId(null);
     }
@@ -540,7 +566,11 @@ export default function CbtGradingView() {
   const handleExportAnalysisCsv = () => {
     const d = itemAnalysisData();
     if (!d || d.items.length === 0) {
-      alert('Belum ada data analisis butir soal untuk diekspor.');
+      cbtDialog.alert({
+        title: 'Data Belum Tersedia',
+        message: 'Belum ada data analisis butir soal untuk diekspor.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -595,7 +625,11 @@ export default function CbtGradingView() {
   const handleSaveEssayGrade = async (answerId: number, maxBobot: number) => {
     const score = essayScores()[answerId] ?? 0;
     if (score < 0 || score > maxBobot) {
-      alert(`Skor harus berada di antara 0 dan ${maxBobot}`);
+      cbtDialog.alert({
+        title: 'Skor Tidak Valid',
+        message: `Skor harus berada di antara 0 dan ${maxBobot}`,
+        variant: 'warning',
+      });
       return;
     }
 
@@ -627,9 +661,17 @@ export default function CbtGradingView() {
       // Refresh list esai dan data overview
       await fetchEssays();
       await fetchOverview();
-      alert('Nilai esai berhasil disimpan dan nilai akhir peserta diperbarui!');
+      cbtDialog.alert({
+        title: 'Nilai Esai Disimpan',
+        message: 'Nilai esai berhasil disimpan dan nilai akhir peserta diperbarui!',
+        variant: 'success',
+      });
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan nilai esai.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Nilai',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan nilai esai.',
+        variant: 'danger',
+      });
     } finally {
       setSavingEssayId(null);
     }
@@ -656,39 +698,55 @@ export default function CbtGradingView() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV.',
+        variant: 'danger',
+      });
     }
   };
 
   // Hitung Ulang Nilai Objektif (Re-grading)
-  const handleRegrade = async () => {
-    if (
-      !confirm(
-        'Apakah Anda yakin ingin menghitung ulang seluruh skor objektif peserta? Gunakan ini jika terdapat revisi kunci jawaban atau opsi soal.',
-      )
-    )
-      return;
-    setIsRegrading(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/regrade`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({}),
-      });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal menghitung ulang nilai.');
-      alert(resJson.message || 'Perhitungan ulang nilai objektif berhasil!');
-      await fetchOverview();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan saat menghitung ulang.');
-    } finally {
-      setIsRegrading(false);
-    }
+  const handleRegrade = () => {
+    cbtDialog.confirm({
+      title: 'Hitung Ulang Nilai Objektif',
+      message:
+        'Apakah Anda yakin ingin menghitung ulang seluruh skor objektif peserta? Gunakan ini jika terdapat revisi kunci jawaban atau pembobotan butir soal.',
+      submessage: 'Seluruh skor objektif dan nilai akhir peserta akan dihitung kembali secara otomatis.',
+      variant: 'warning',
+      confirmText: 'Hitung Ulang Sekarang',
+      onConfirm: async () => {
+        setIsRegrading(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/regrade`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({}),
+          });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal menghitung ulang nilai.');
+          cbtDialog.alert({
+            title: 'Perhitungan Ulang Berhasil',
+            message: resJson.message || 'Perhitungan ulang nilai objektif berhasil!',
+            variant: 'success',
+          });
+          await fetchOverview();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghitung Ulang',
+            message: err instanceof Error ? err.message : 'Terjadi kesalahan saat menghitung ulang.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsRegrading(false);
+        }
+      },
+    });
   };
 
   // Eksekusi Sinkronisasi Nilai ke SIMAK
@@ -751,7 +809,11 @@ export default function CbtGradingView() {
 
       setSyncResult(resJson?.data as unknown as SyncModalResult);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal sinkronisasi nilai.');
+      cbtDialog.alert({
+        title: 'Sinkronisasi Gagal',
+        message: err instanceof Error ? err.message : 'Gagal sinkronisasi nilai.',
+        variant: 'danger',
+      });
     } finally {
       setIsSyncing(false);
     }
@@ -2783,6 +2845,9 @@ export default function CbtGradingView() {
             </div>
           </div>
         </Show>
+
+        {/* Modal Dialog In-App */}
+        <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />
       </div>
     </MainLayout>
   );
