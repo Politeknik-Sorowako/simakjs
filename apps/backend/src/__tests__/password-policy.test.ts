@@ -17,7 +17,7 @@ describe('password-policy', () => {
 
   it('menerima password valid (min length + kapital + angka)', () => {
     expect(validatePassword('Password123')).toBeNull();
-    expect(validatePassword('X'.repeat(PASSWORD_MIN_LENGTH) + '1')).toBeNull();
+    expect(validatePassword(`${'X'.repeat(PASSWORD_MIN_LENGTH)}1`)).toBeNull();
   });
 
   it('pesan error menjelaskan aturan kompleksitas', () => {

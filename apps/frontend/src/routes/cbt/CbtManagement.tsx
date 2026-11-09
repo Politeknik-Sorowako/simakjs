@@ -338,6 +338,58 @@ export default function CbtManagement() {
   const [importBankId, setImportBankId] = createSignal<number | undefined>(undefined);
   const [importModalInitialTab, setImportModalInitialTab] = createSignal<'upload' | 'guide'>('upload');
 
+  // ==================== STATE CETAK NASKAH SOAL (PBT FALLBACK) ====================
+  interface PrintExamPackageData {
+    exam: {
+      id: number;
+      kodeUjian: string;
+      judul: string;
+      deskripsi?: string | null;
+      durasiMenit: number;
+      passingGrade: number;
+      contextType: string;
+      totalQuestions: number;
+      totalPoints: number;
+      mataKuliahNama?: string | null;
+      ownerNamaSnapshot?: string | null;
+    };
+    questions: Array<{
+      urutan: number;
+      questionId: number;
+      tipeSoal: string;
+      tingkatKesulitan: string;
+      pertanyaanMarkdown: string;
+      mediaUrl?: string | null;
+      bobot: number;
+      scoringMode: string;
+      passage?: {
+        judul?: string | null;
+        kontenMarkdown?: string | null;
+        audioUrl?: string | null;
+      } | null;
+      kunciIsianSingkat?: string | null;
+      pedomanPenskoranMarkdown?: string | null;
+      options: Array<{
+        id: number;
+        label: string;
+        teksMarkdown: string;
+        mediaUrl?: string | null;
+        isCorrect: boolean;
+        scoreWeight: number;
+      }>;
+    }>;
+  }
+
+  const [showPrintModal, setShowPrintModal] = createSignal(false);
+  const [printExamData, setPrintExamData] = createSignal<PrintExamPackageData | null>(null);
+  const [isLoadingPrintData, setIsLoadingPrintData] = createSignal(false);
+  const [printMode, setPrintMode] = createSignal<'QUESTIONS_ONLY' | 'QUESTIONS_WITH_LJK' | 'QUESTIONS_WITH_KEYS'>(
+    'QUESTIONS_ONLY',
+  );
+  const [printIncludeStudentBox, setPrintIncludeStudentBox] = createSignal(true);
+  const [printIncludePoints, setPrintIncludePoints] = createSignal(true);
+  const [printFontSize, setPrintFontSize] = createSignal<'sm' | 'md' | 'lg'>('md');
+
   const toLocalDatetime = (dateStr?: string) => {
     if (!dateStr) return '';
     const d = new Date(dateStr);
@@ -605,6 +657,529 @@ export default function CbtManagement() {
   // Buka Halaman Cetak Kartu Peserta
   const handleOpenCardsModal = (scheduleId: number) => {
     window.open(`/cbt/cards/${scheduleId}`, '_blank');
+  };
+
+  // Buka Modal Cetak Naskah Soal (PBT Fallback)
+  const handleOpenPrintModal = async (examId: number) => {
+    setIsLoadingPrintData(true);
+    setShowPrintModal(true);
+    setPrintExamData(null);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/exams/${examId}/print-data`, {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat naskah soal');
+      setPrintExamData(data);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal mengambil naskah soal');
+      setShowPrintModal(false);
+    } finally {
+      setIsLoadingPrintData(false);
+    }
+  };
+
+  // Eksekusi Cetak Naskah Ujian ke Jendela Print Preview
+  const handleExecutePrintExam = () => {
+    const data = printExamData();
+    if (!data || !data.exam) return;
+
+    const exam = data.exam;
+    const questions = data.questions || [];
+    const mode = printMode();
+    const includeStudentBox = printIncludeStudentBox();
+    const includePoints = printIncludePoints();
+    const fontSize = printFontSize() === 'sm' ? '12px' : printFontSize() === 'lg' ? '15px' : '13.5px';
+
+    const escapeHtml = (str: string) =>
+      (str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
+    const formatText = (str: string) => {
+      if (!str) return '';
+      return escapeHtml(str)
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em>$1</em>')
+        .replace(
+          /`([^`]+)`/g,
+          '<code style="background:#f1f5f9;padding:1px 4px;border-radius:3px;font-size:12px;">$1</code>',
+        )
+        .replace(/\n/g, '<br/>');
+    };
+
+    let questionsHtml = '';
+    questions.forEach((q, index: number) => {
+      let optionsHtml = '';
+      if (q.options && q.options.length > 0) {
+        optionsHtml = `
+          <div class="options-grid">
+            ${q.options
+              .map((opt) => {
+                const isKey = mode === 'QUESTIONS_WITH_KEYS' && opt.isCorrect;
+                return `
+                <div class="option-item ${isKey ? 'correct-key' : ''}">
+                  <span class="option-bubble">${isKey ? '●' : '○'}</span>
+                  <strong class="option-label">${opt.label}.</strong>
+                  <span class="option-text">${formatText(opt.teksMarkdown)}</span>
+                  ${isKey ? '<span class="key-badge">✓ KUNCI</span>' : ''}
+                </div>
+              `;
+              })
+              .join('')}
+          </div>
+        `;
+      } else if (q.tipeSoal === 'ESAI') {
+        optionsHtml = `
+          <div class="essay-box">
+            <div class="essay-lines">
+              <div class="line"></div>
+              <div class="line"></div>
+              <div class="line"></div>
+              <div class="line"></div>
+            </div>
+            ${
+              mode === 'QUESTIONS_WITH_KEYS' && q.pedomanPenskoranMarkdown
+                ? `<div class="rubric-box"><strong>Pedoman Penskoran:</strong><br/>${formatText(q.pedomanPenskoranMarkdown)}</div>`
+                : ''
+            }
+          </div>
+        `;
+      } else if (q.tipeSoal === 'ISIAN_SINGKAT') {
+        optionsHtml = `
+          <div class="fill-blank-box">
+            Jawaban: __________________________________________________________________
+            ${
+              mode === 'QUESTIONS_WITH_KEYS' && q.kunciIsianSingkat
+                ? `<div class="rubric-box"><strong>Kunci Jawaban:</strong> ${escapeHtml(q.kunciIsianSingkat)}</div>`
+                : ''
+            }
+          </div>
+        `;
+      }
+
+      let passageHtml = '';
+      if (q.passage) {
+        passageHtml = `
+          <div class="passage-box">
+            ${q.passage.judul ? `<div class="passage-title">${escapeHtml(q.passage.judul)}</div>` : ''}
+            <div class="passage-content">${formatText(q.passage.kontenMarkdown || '')}</div>
+          </div>
+        `;
+      }
+
+      questionsHtml += `
+        <div class="question-item">
+          ${passageHtml}
+          <div class="question-header">
+            <span class="q-num">${index + 1}.</span>
+            <div class="q-content">
+              <span class="q-text">${formatText(q.pertanyaanMarkdown)}</span>
+              ${includePoints ? `<span class="q-points">[${q.bobot} Poin]</span>` : ''}
+            </div>
+          </div>
+          ${optionsHtml}
+        </div>
+      `;
+    });
+
+    let ljkHtml = '';
+    if (mode === 'QUESTIONS_WITH_LJK') {
+      const bubbleItems = questions
+        .map(
+          (_q, idx: number) => `
+        <div class="ljk-row">
+          <span class="ljk-num">${idx + 1}.</span>
+          <div class="ljk-bubbles">
+            <span>( A )</span>
+            <span>( B )</span>
+            <span>( C )</span>
+            <span>( D )</span>
+            <span>( E )</span>
+          </div>
+        </div>
+      `,
+        )
+        .join('');
+
+      ljkHtml = `
+        <div class="page-break"></div>
+        <div class="ljk-container">
+          <div class="kop">
+            <h2>POLITEKNIK SOROWAKO</h2>
+            <h3>LEMBAR JAWAB KOMPUTER / FORMULIR JAWABAN UJIAN</h3>
+          </div>
+          <div class="student-info-box" style="margin-bottom: 15px;">
+            <table class="meta-table">
+              <tr>
+                <td><strong>Mata Kuliah</strong></td>
+                <td>: ${escapeHtml(exam.mataKuliahNama || exam.judul)}</td>
+                <td><strong>Nama Peserta</strong></td>
+                <td>: ________________________________________</td>
+              </tr>
+              <tr>
+                <td><strong>Kode Naskah</strong></td>
+                <td>: ${escapeHtml(exam.kodeUjian)}</td>
+                <td><strong>NIM / No. Peserta</strong></td>
+                <td>: ________________________________________</td>
+              </tr>
+              <tr>
+                <td><strong>Tanggal Ujian</strong></td>
+                <td>: ____________________</td>
+                <td><strong>Tanda Tangan</strong></td>
+                <td>: ____________________</td>
+              </tr>
+            </table>
+          </div>
+          <p style="font-size: 11px; margin-bottom: 12px; color: #475569;">
+            * Hitamkan atau silang (X) salah satu lingkaran pilihan jawaban yang paling tepat.
+          </p>
+          <div class="ljk-grid">
+            ${bubbleItems}
+          </div>
+        </div>
+      `;
+    }
+
+    let keySheetHtml = '';
+    if (mode === 'QUESTIONS_WITH_KEYS') {
+      keySheetHtml = `
+        <div class="page-break"></div>
+        <div class="key-container">
+          <div class="kop">
+            <h2>POLITEKNIK SOROWAKO</h2>
+            <h3>KUNCI JAWABAN & RUBRIK PENSKORAN (ARSIP DOSEN)</h3>
+          </div>
+          <table class="key-table">
+            <thead>
+              <tr>
+                <th style="width: 45px;">No.</th>
+                <th style="width: 100px;">Tipe Soal</th>
+                <th style="width: 70px;">Bobot</th>
+                <th>Kunci Jawaban / Pedoman</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${questions
+                .map((q, idx: number) => {
+                  let ansKey = '-';
+                  if (q.options && q.options.length > 0) {
+                    const corrects = q.options.filter((o) => o.isCorrect);
+                    ansKey = corrects.map((c) => `${c.label}. ${formatText(c.teksMarkdown)}`).join(' ; ');
+                  } else if (q.kunciIsianSingkat) {
+                    ansKey = escapeHtml(q.kunciIsianSingkat);
+                  } else if (q.pedomanPenskoranMarkdown) {
+                    ansKey = formatText(q.pedomanPenskoranMarkdown);
+                  }
+                  return `
+                  <tr>
+                    <td style="text-align: center; font-weight: bold;">${idx + 1}</td>
+                    <td style="font-size: 11px;">${q.tipeSoal}</td>
+                    <td style="text-align: center; font-weight: bold;">${q.bobot}</td>
+                    <td>${ansKey}</td>
+                  </tr>
+                `;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    const fullHtml = `
+      <!DOCTYPE html>
+      <html lang="id">
+      <head>
+        <meta charset="UTF-8">
+        <title>Naskah Ujian - ${escapeHtml(exam.judul)}</title>
+        <style>
+          @page {
+            size: A4;
+            margin: 12mm 15mm 15mm 15mm;
+          }
+          * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            font-size: ${fontSize};
+            line-height: 1.5;
+            color: #0f172a;
+            background: #fff;
+            margin: 0;
+            padding: 0;
+          }
+          .kop {
+            text-align: center;
+            margin-bottom: 8px;
+          }
+          .kop h2 {
+            margin: 0;
+            font-size: 17px;
+            letter-spacing: 0.5px;
+            font-weight: 800;
+            color: #0f172a;
+          }
+          .kop h3 {
+            margin: 3px 0 0;
+            font-size: 13px;
+            font-weight: 700;
+            color: #334155;
+            text-transform: uppercase;
+          }
+          .kop-divider {
+            border: 0;
+            border-top: 2px solid #0f172a;
+            border-bottom: 0.5px solid #64748b;
+            height: 3px;
+            margin: 6px 0 10px;
+          }
+          .meta-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            margin-bottom: 8px;
+          }
+          .meta-table td {
+            padding: 2px 4px;
+            vertical-align: top;
+          }
+          .student-box {
+            border: 1.5px solid #0f172a;
+            border-radius: 4px;
+            padding: 8px 12px;
+            margin-bottom: 12px;
+            background: #fafafc;
+          }
+          .instructions-box {
+            border: 1px dashed #64748b;
+            border-radius: 4px;
+            padding: 6px 10px;
+            margin-bottom: 12px;
+            font-size: 11px;
+            color: #334155;
+            background: #f8fafc;
+          }
+          .question-item {
+            margin-bottom: 14px;
+            page-break-inside: avoid;
+          }
+          .passage-box {
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            border-radius: 4px;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            font-size: 12px;
+          }
+          .passage-title {
+            font-weight: bold;
+            margin-bottom: 4px;
+            color: #1e293b;
+          }
+          .question-header {
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            font-weight: 500;
+          }
+          .q-num {
+            font-weight: bold;
+            min-width: 22px;
+          }
+          .q-content {
+            flex: 1;
+          }
+          .q-points {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: bold;
+            color: #475569;
+            margin-left: 6px;
+          }
+          .options-grid {
+            margin-left: 28px;
+            margin-top: 5px;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+          }
+          .option-item {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+          }
+          .option-bubble {
+            font-size: 12px;
+            color: #64748b;
+          }
+          .option-label {
+            min-width: 16px;
+          }
+          .option-item.correct-key {
+            color: #166534;
+            font-weight: 600;
+          }
+          .key-badge {
+            background: #dcfce7;
+            color: #166534;
+            font-size: 10px;
+            padding: 1px 4px;
+            border-radius: 3px;
+            margin-left: 6px;
+            font-weight: bold;
+          }
+          .essay-box {
+            margin-left: 28px;
+            margin-top: 6px;
+          }
+          .essay-lines .line {
+            border-bottom: 1px dotted #94a3b8;
+            height: 22px;
+          }
+          .fill-blank-box {
+            margin-left: 28px;
+            margin-top: 6px;
+            color: #334155;
+          }
+          .rubric-box {
+            margin-top: 6px;
+            padding: 6px 8px;
+            background: #f0fdf4;
+            border: 1px solid #bbf7d0;
+            border-radius: 4px;
+            font-size: 11px;
+            color: #166534;
+          }
+          .page-break {
+            page-break-before: always;
+          }
+          .ljk-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px 14px;
+          }
+          .ljk-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 11px;
+            border-bottom: 1px dotted #e2e8f0;
+            padding: 2px 0;
+          }
+          .ljk-num {
+            font-weight: bold;
+            min-width: 22px;
+          }
+          .ljk-bubbles {
+            display: flex;
+            gap: 4px;
+            font-family: monospace;
+          }
+          .key-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            margin-top: 10px;
+          }
+          .key-table th, .key-table td {
+            border: 1px solid #cbd5e1;
+            padding: 6px 8px;
+            vertical-align: top;
+          }
+          .key-table th {
+            background: #f1f5f9;
+            font-weight: 700;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="kop">
+          <h2>POLITEKNIK SOROWAKO</h2>
+          <p style="margin: 2px 0 0; font-size: 11px; color: #475569;">Pendidikan Vokasi Industri Berbasis Kompetensi</p>
+          <h3>NASKAH SOAL UJIAN (PAPER-BASED TEST FALLBACK)</h3>
+        </div>
+        <hr class="kop-divider"/>
+
+        <table class="meta-table">
+          <tr>
+            <td style="width: 18%;"><strong>Mata Kuliah</strong></td>
+            <td style="width: 42%;">: ${escapeHtml(exam.mataKuliahNama || exam.judul)}</td>
+            <td style="width: 18%;"><strong>Waktu / Durasi</strong></td>
+            <td style="width: 22%;">: ${exam.durasiMenit} Menit</td>
+          </tr>
+          <tr>
+            <td><strong>Kode Naskah</strong></td>
+            <td>: ${escapeHtml(exam.kodeUjian)}</td>
+            <td><strong>Jumlah Soal</strong></td>
+            <td>: ${exam.totalQuestions} Butir (${exam.totalPoints} Poin)</td>
+          </tr>
+          <tr>
+            <td><strong>Penyusun / Dosen</strong></td>
+            <td>: ${escapeHtml(exam.ownerNamaSnapshot || '-')}</td>
+            <td><strong>Passing Grade</strong></td>
+            <td>: ${exam.passingGrade}</td>
+          </tr>
+        </table>
+
+        ${
+          includeStudentBox
+            ? `
+          <div class="student-box">
+            <table class="meta-table" style="margin-bottom: 0;">
+              <tr>
+                <td style="width: 20%;"><strong>Nama Mahasiswa</strong></td>
+                <td style="width: 45%;">: _________________________________________</td>
+                <td style="width: 15%;"><strong>Program Studi</strong></td>
+                <td style="width: 20%;">: _________________</td>
+              </tr>
+              <tr>
+                <td><strong>NIM / No. Peserta</strong></td>
+                <td>: _________________________________________</td>
+                <td><strong>Tanda Tangan</strong></td>
+                <td>: _________________</td>
+              </tr>
+            </table>
+          </div>
+        `
+            : ''
+        }
+
+        <div class="instructions-box">
+          <strong>PETUNJUK UMUM:</strong> 
+          1. Bacalah basmalah / do'a sebelum mulai mengerjakan soal. 
+          2. Periksa dan laporkan kepada pengawas jika terdapat tulisan yang kurang jelas, rusak, atau halaman yang kurang. 
+          3. Dahulukan menjawab soal-soal yang Anda anggap mudah. 
+          4. Dilarang bekerja sama atau menggunakan alat komunikasi / catatan tanpa izin pengawas.
+        </div>
+
+        <div class="questions-container">
+          ${questionsHtml}
+        </div>
+
+        ${ljkHtml}
+        ${keySheetHtml}
+      </body>
+      </html>
+    `;
+
+    const printWin = window.open('', '_blank', 'width=900,height=800');
+    if (printWin) {
+      printWin.document.write(fullHtml);
+      printWin.document.close();
+      printWin.focus();
+      setTimeout(() => {
+        printWin.print();
+      }, 500);
+    }
   };
 
   // Generate PIN acak untuk peserta non-SIMAK
@@ -2334,6 +2909,15 @@ export default function CbtManagement() {
                                         </button>
                                         <button
                                           type="button"
+                                          onClick={() => handleOpenPrintModal(item.examId)}
+                                          class="w-full text-left px-3.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                                          title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
+                                        >
+                                          <span>📄</span>
+                                          <span>Cetak Naskah Soal (PBT)</span>
+                                        </button>
+                                        <button
+                                          type="button"
                                           onClick={() => handleDownloadPinsCsv(item.id)}
                                           class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
                                           title="Unduh daftar nomor peserta, nama, dan PIN akses (CSV)"
@@ -2705,6 +3289,15 @@ export default function CbtManagement() {
                                       <span>✏️</span>
                                       <span>Edit Pengaturan Paket</span>
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenPrintModal(exam.id)}
+                                      class="w-full text-left px-3.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                                      title="Cetak paket soal ke format kertas ujian (PBT Fallback / Lembar Soal / Kunci)"
+                                    >
+                                      <span>📄</span>
+                                      <span>Cetak Naskah Soal (PBT)</span>
+                                    </button>
                                   </div>
 
                                   <div class="py-1">
@@ -2841,6 +3434,19 @@ export default function CbtManagement() {
                     title="Pratinjau & simulasikan lembar pengerjaan soal ujian peserta"
                   >
                     <span>👁️</span> Pratinjau / Simulasi Ujian
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      if (selectedExamForQuestions()) {
+                        handleOpenPrintModal(selectedExamForQuestions()!.id);
+                      }
+                    }}
+                    disabled={(examQuestions() || []).length === 0}
+                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 disabled:opacity-50"
+                    title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
+                  >
+                    <span>📄</span> Cetak Naskah (PBT)
                   </Button>
                 </div>
                 <div class="flex items-center gap-3">
@@ -6059,6 +6665,199 @@ export default function CbtManagement() {
               </Button>
             </div>
           </form>
+        </Modal>
+
+        {/* ==================== MODAL CETAK NASKAH SOAL (PBT FALLBACK) ==================== */}
+        <Modal
+          isOpen={showPrintModal()}
+          onClose={() => setShowPrintModal(false)}
+          title="🖨️ Cetak Naskah Soal Ujian (PBT Fallback)"
+          maxWidth="2xl"
+        >
+          <div class="space-y-4 py-2 text-caption">
+            <Show when={isLoadingPrintData()}>
+              <div class="text-center py-8 text-secondary-500">
+                <div class="inline-block animate-spin rounded-full h-8 w-8 border-4 border-secondary-300 border-t-action mb-2" />
+                <p>Memuat naskah soal dan komponen ujian...</p>
+              </div>
+            </Show>
+
+            <Show when={!isLoadingPrintData() && printExamData()}>
+              {(() => {
+                const exam = printExamData()?.exam;
+                const questions = printExamData()?.questions || [];
+                return (
+                  <div class="space-y-4">
+                    {/* Ringkasan Naskah */}
+                    <div class="p-4 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div class="text-xs font-mono font-bold text-action dark:text-action-light">
+                          {exam?.kodeUjian}
+                        </div>
+                        <h4 class="text-body font-bold text-secondary-900 dark:text-white">{exam?.judul}</h4>
+                        <div class="text-[11px] text-secondary-500 mt-0.5">
+                          {exam?.mataKuliahNama || 'Mata Kuliah Umum'} • Dosen: {exam?.ownerNamaSnapshot || '-'}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-3 text-right">
+                        <div class="bg-white dark:bg-secondary-900 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 text-xs">
+                          <div class="text-[10px] text-secondary-400 font-semibold uppercase">Total Soal</div>
+                          <div class="font-bold text-secondary-900 dark:text-white">{questions.length} Butir</div>
+                        </div>
+                        <div class="bg-white dark:bg-secondary-900 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 text-xs">
+                          <div class="text-[10px] text-secondary-400 font-semibold uppercase">Total Bobot</div>
+                          <div class="font-bold text-secondary-900 dark:text-white">{exam?.totalPoints} Poin</div>
+                        </div>
+                        <div class="bg-white dark:bg-secondary-900 px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 text-xs">
+                          <div class="text-[10px] text-secondary-400 font-semibold uppercase">Durasi</div>
+                          <div class="font-bold text-secondary-900 dark:text-white">{exam?.durasiMenit} Menit</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Pilihan Format Cetak */}
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1.5">
+                        Pilih Format Cetak:
+                      </label>
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <label
+                          class={`p-3 rounded-2xl border cursor-pointer transition flex flex-col justify-between ${
+                            printMode() === 'QUESTIONS_ONLY'
+                              ? 'border-action bg-action/5 dark:bg-action/10 text-secondary-900 dark:text-white shadow-sm'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between mb-1">
+                            <span class="font-bold text-xs flex items-center gap-1.5">
+                              <span>📄</span> Naskah Soal Saja
+                            </span>
+                            <input
+                              type="radio"
+                              name="printMode"
+                              checked={printMode() === 'QUESTIONS_ONLY'}
+                              onChange={() => setPrintMode('QUESTIONS_ONLY')}
+                              class="text-action"
+                            />
+                          </div>
+                          <p class="text-[11px] text-secondary-500">Lembar soal siap dibagikan ke mahasiswa.</p>
+                        </label>
+
+                        <label
+                          class={`p-3 rounded-2xl border cursor-pointer transition flex flex-col justify-between ${
+                            printMode() === 'QUESTIONS_WITH_LJK'
+                              ? 'border-action bg-action/5 dark:bg-action/10 text-secondary-900 dark:text-white shadow-sm'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between mb-1">
+                            <span class="font-bold text-xs flex items-center gap-1.5">
+                              <span>📝</span> Soal + Formulir LJK
+                            </span>
+                            <input
+                              type="radio"
+                              name="printMode"
+                              checked={printMode() === 'QUESTIONS_WITH_LJK'}
+                              onChange={() => setPrintMode('QUESTIONS_WITH_LJK')}
+                              class="text-action"
+                            />
+                          </div>
+                          <p class="text-[11px] text-secondary-500">
+                            Termasuk lembar jawab komputer (LJK bubble) terpisah.
+                          </p>
+                        </label>
+
+                        <label
+                          class={`p-3 rounded-2xl border cursor-pointer transition flex flex-col justify-between ${
+                            printMode() === 'QUESTIONS_WITH_KEYS'
+                              ? 'border-action bg-action/5 dark:bg-action/10 text-secondary-900 dark:text-white shadow-sm'
+                              : 'border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between mb-1">
+                            <span class="font-bold text-xs flex items-center gap-1.5">
+                              <span>🔑</span> Soal + Kunci & Rubrik
+                            </span>
+                            <input
+                              type="radio"
+                              name="printMode"
+                              checked={printMode() === 'QUESTIONS_WITH_KEYS'}
+                              onChange={() => setPrintMode('QUESTIONS_WITH_KEYS')}
+                              class="text-action"
+                            />
+                          </div>
+                          <p class="text-[11px] text-secondary-500">
+                            Lengkap kunci jawaban & rubrik esai (Arsip Dosen).
+                          </p>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Pengaturan Ekstra */}
+                    <div class="p-3.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 space-y-2.5">
+                      <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                        Pengaturan Tampilan Cetak:
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label class="flex items-center gap-2 cursor-pointer text-xs">
+                          <input
+                            type="checkbox"
+                            checked={printIncludeStudentBox()}
+                            onChange={(e) => setPrintIncludeStudentBox(e.currentTarget.checked)}
+                            class="rounded text-action"
+                          />
+                          <span>Kotak Identitas Mahasiswa</span>
+                        </label>
+
+                        <label class="flex items-center gap-2 cursor-pointer text-xs">
+                          <input
+                            type="checkbox"
+                            checked={printIncludePoints()}
+                            onChange={(e) => setPrintIncludePoints(e.currentTarget.checked)}
+                            class="rounded text-action"
+                          />
+                          <span>Tampilkan Bobot Poin Soal</span>
+                        </label>
+
+                        <div class="flex items-center gap-2 text-xs">
+                          <span class="text-secondary-500">Ukuran Teks:</span>
+                          <select
+                            value={printFontSize()}
+                            onChange={(e) => setPrintFontSize(e.currentTarget.value as 'sm' | 'md' | 'lg')}
+                            class="px-2 py-1 rounded-lg border border-secondary-200 dark:border-secondary-700 text-xs bg-white dark:bg-secondary-800"
+                          >
+                            <option value="sm">Kecil (Hemat Kertas)</option>
+                            <option value="md">Standar (13.5px)</option>
+                            <option value="lg">Besar (Nyaman Baca)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Modal Footer */}
+                    <div class="flex justify-end gap-2 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        class="rounded-full text-caption"
+                        onClick={() => setShowPrintModal(false)}
+                      >
+                        Tutup
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        class="rounded-full text-caption text-white font-bold bg-emerald-600 hover:bg-emerald-700 flex items-center gap-1.5"
+                        onClick={handleExecutePrintExam}
+                      >
+                        <span>🖨️</span> Buka Lembar Cetak (PDF / Print)
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </Show>
+          </div>
         </Modal>
       </div>
     </MainLayout>

@@ -136,17 +136,178 @@ interface AcademicTargetItem {
   }>;
 }
 
+interface ReviewData {
+  participant: {
+    id: number;
+    nomorPeserta: string;
+    namaLengkap: string;
+    tipePeserta: string;
+    email: string | null;
+    instansiAtauProdi: string | null;
+  };
+  attempt: {
+    id: number;
+    status: string;
+    startedAt: string;
+    expiresAt: string;
+    submittedAt: string | null;
+    objectiveScore: number;
+    essayScore: number;
+    finalScore: number;
+    rawScore: number;
+    maxScore: number;
+    scaledScore: number;
+    isPassed: boolean;
+    cheatViolationCount: number;
+    ipAddress: string | null;
+    deviceFingerprint: string | null;
+  };
+  exam: {
+    id: number;
+    judul: string;
+    kodeUjian: string;
+    durasiMenit: number;
+    passingGrade: number;
+  };
+  schedule: {
+    id: number;
+    namaSesi: string;
+    ruangan: string | null;
+  };
+  summary: {
+    totalQuestions: number;
+    correctCount: number;
+    incorrectCount: number;
+    unansweredCount: number;
+    doubtfulCount: number;
+  };
+  questions: Array<{
+    urutan: number;
+    questionId: number;
+    tipeSoal: string;
+    tingkatKesulitan: string;
+    pertanyaanMarkdown: string;
+    mediaUrl: string | null;
+    bobot: number;
+    scoringMode: string;
+    passage: {
+      judul: string;
+      kontenMarkdown: string;
+      audioUrl?: string | null;
+    } | null;
+    kunciIsianSingkat: unknown;
+    pedomanPenskoranMarkdown: string | null;
+    options: Array<{
+      id: number;
+      label: string;
+      teksMarkdown: string;
+      mediaUrl: string | null;
+      isCorrect: boolean;
+      scoreWeight: number;
+      isSelected: boolean;
+    }>;
+    studentAnswer: {
+      answerId: number;
+      selectedOptionIds: number[] | null;
+      answerText: string | null;
+      attachmentUrl: string | null;
+      isDoubtful: boolean;
+      isCorrect: boolean;
+      scoreEarned: number;
+      graderUserId: number | null;
+      graderFeedback: string | null;
+      clientUpdatedAt: string | null;
+    } | null;
+  }>;
+}
+
+interface ItemAnalysisData {
+  schedule: {
+    id: number;
+    namaSesi: string;
+    ruangan: string | null;
+  };
+  exam: {
+    id: number;
+    judul: string;
+    kodeUjian: string;
+    durasiMenit: number;
+    passingGrade: number;
+  };
+  summary: {
+    totalQuestions: number;
+    totalParticipants: number;
+    scoredCount: number;
+    goodCount: number;
+    reviewCount: number;
+    reviseCount: number;
+    averageDifficulty: number;
+    averageDiscrimination: number;
+  };
+  items: Array<{
+    urutan: number;
+    questionId: number;
+    tipeSoal: string;
+    tingkatKesulitan: string;
+    bobot: number;
+    scoringMode: string;
+    pertanyaanSnippet: string;
+    pertanyaanMarkdown: string;
+    totalParticipants: number;
+    totalAnswered: number;
+    totalCorrect: number;
+    correctPercentage: number;
+    unansweredCount: number;
+    unansweredPercentage: number;
+    doubtfulCount: number;
+    difficultyIndex: number;
+    difficultyCategory: 'MUDAH' | 'SEDANG' | 'SUKAR';
+    discriminationIndex: number;
+    discriminationCategory: 'SANGAT_BAIK' | 'BAIK' | 'CUKUP' | 'BURUK' | 'NEGATIF';
+    recommendation: 'PERTAHANKAN' | 'TINJAU' | 'REVISI';
+    recommendationReason: string;
+    optionStats: Array<{
+      id: number;
+      label: string;
+      teksMarkdown: string;
+      isCorrect: boolean;
+      scoreWeight: number;
+      count: number;
+      percentage: number;
+      upperCount: number;
+      lowerCount: number;
+    }>;
+  }>;
+}
+
 export default function CbtGradingView() {
   const params = useParams();
   const scheduleId = params.scheduleId;
 
-  const [activeTab, setActiveTab] = createSignal<'overview' | 'essays'>('overview');
+  const [activeTab, setActiveTab] = createSignal<'overview' | 'essays' | 'analysis'>('overview');
   const [data, setData] = createSignal<GradingOverviewData | null>(null);
   const [essays, setEssays] = createSignal<PendingEssayItem[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [loadingEssays, setLoadingEssays] = createSignal(false);
   const [error, setError] = createSignal('');
   const [searchQuery, setSearchQuery] = createSignal('');
+
+  // Review Modal State
+  const [showReviewModal, setShowReviewModal] = createSignal(false);
+  const [loadingReview, setLoadingReview] = createSignal(false);
+  const [reviewData, setReviewData] = createSignal<ReviewData | null>(null);
+  const [reviewFilter, setReviewFilter] = createSignal<'ALL' | 'CORRECT' | 'INCORRECT' | 'UNANSWERED' | 'DOUBTFUL'>(
+    'ALL',
+  );
+  const [reviewScoreInputs, setReviewScoreInputs] = createSignal<Record<number, number>>({});
+  const [reviewFeedbackInputs, setReviewFeedbackInputs] = createSignal<Record<number, string>>({});
+  const [isSavingReviewId, setIsSavingReviewId] = createSignal<number | null>(null);
+
+  // Item Analysis State
+  const [itemAnalysisData, setItemAnalysisData] = createSignal<ItemAnalysisData | null>(null);
+  const [loadingItemAnalysis, setLoadingItemAnalysis] = createSignal(false);
+  const [analysisFilter, setAnalysisFilter] = createSignal<'ALL' | 'GOOD' | 'REVIEW' | 'REVISE'>('ALL');
+  const [analysisSearch, setAnalysisSearch] = createSignal('');
 
   // Sync Modal State
   const [showSyncModal, setShowSyncModal] = createSignal(false);
@@ -275,11 +436,159 @@ export default function CbtGradingView() {
     fetchOverview();
   });
 
-  const handleTabChange = (tab: 'overview' | 'essays') => {
+  const handleTabChange = (tab: 'overview' | 'essays' | 'analysis') => {
     setActiveTab(tab);
     if (tab === 'essays' && essays().length === 0) {
       fetchEssays();
+    } else if (tab === 'analysis' && !itemAnalysisData()) {
+      fetchItemAnalysis();
     }
+  };
+
+  const fetchItemAnalysis = async () => {
+    setLoadingItemAnalysis(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/item-analysis`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal memuat analisis butir soal.');
+      setItemAnalysisData(resJson.data);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memuat analisis kualitas butir soal.');
+    } finally {
+      setLoadingItemAnalysis(false);
+    }
+  };
+
+  const handleOpenReviewModal = async (attemptId: number) => {
+    setShowReviewModal(true);
+    setLoadingReview(true);
+    setReviewFilter('ALL');
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/attempts/${attemptId}/review`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal memuat lembar jawaban peserta.');
+      const d: ReviewData = resJson.data;
+      setReviewData(d);
+
+      const sMap: Record<number, number> = {};
+      const fMap: Record<number, string> = {};
+      for (const q of d.questions) {
+        if (q.studentAnswer) {
+          sMap[q.studentAnswer.answerId] = q.studentAnswer.scoreEarned;
+          if (q.studentAnswer.graderFeedback) {
+            fMap[q.studentAnswer.answerId] = q.studentAnswer.graderFeedback;
+          }
+        }
+      }
+      setReviewScoreInputs(sMap);
+      setReviewFeedbackInputs(fMap);
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal memuat lembar jawaban peserta.');
+      setShowReviewModal(false);
+    } finally {
+      setLoadingReview(false);
+    }
+  };
+
+  const handleSaveReviewGrade = async (answerId: number, maxBobot: number) => {
+    const score = reviewScoreInputs()[answerId] ?? 0;
+    if (score < 0 || score > maxBobot) {
+      alert(`Skor harus berada di antara 0 dan ${maxBobot}`);
+      return;
+    }
+
+    setIsSavingReviewId(answerId);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          attemptAnswerId: answerId,
+          score,
+          feedback: reviewFeedbackInputs()[answerId] || undefined,
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan nilai.');
+
+      alert('Nilai butir soal berhasil diperbarui!');
+      if (reviewData()?.attempt.id) {
+        await handleOpenReviewModal(reviewData()!.attempt.id);
+      }
+      await fetchOverview();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menyimpan nilai.');
+    } finally {
+      setIsSavingReviewId(null);
+    }
+  };
+
+  const handleExportAnalysisCsv = () => {
+    const d = itemAnalysisData();
+    if (!d || d.items.length === 0) {
+      alert('Belum ada data analisis butir soal untuk diekspor.');
+      return;
+    }
+
+    const headers = [
+      'No',
+      'ID Soal',
+      'Tipe Soal',
+      'Tingkat Kesulitan',
+      'Bobot',
+      'Indeks Kesukaran (P)',
+      'Kategori Kesukaran',
+      'Daya Pembeda (D)',
+      'Kategori Daya Pembeda',
+      'Rekomendasi',
+      'Alasan Rekomendasi',
+      'Penjawab Benar (%)',
+      'Tidak Menjawab (%)',
+      'Tandai Ragu-ragu',
+      'Cuplikan Soal',
+    ];
+
+    const rows = d.items.map((item) => [
+      item.urutan,
+      item.questionId,
+      item.tipeSoal,
+      item.tingkatKesulitan,
+      item.bobot,
+      item.difficultyIndex,
+      item.difficultyCategory,
+      item.discriminationIndex,
+      item.discriminationCategory,
+      item.recommendation,
+      `"${item.recommendationReason.replace(/"/g, '""')}"`,
+      `${item.correctPercentage}%`,
+      `${item.unansweredPercentage}%`,
+      item.doubtfulCount,
+      `"${item.pertanyaanSnippet.replace(/"/g, '""')}"`,
+    ]);
+
+    const csvContent = `\uFEFF${[headers.join(','), ...rows.map((r) => r.join(','))].join('\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `analisis-butir-soal-${d.schedule.namaSesi.replace(/[^a-zA-Z0-9]/g, '_')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   // Simpan Penilaian Esai
@@ -716,6 +1025,17 @@ export default function CbtGradingView() {
                 <span class="h-2 w-2 rounded-full bg-amber-500" />
               </Show>
             </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('analysis')}
+              class={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+                activeTab() === 'analysis'
+                  ? 'border-blue-600 text-blue-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>📊 Analisis Kualitas Butir Soal</span>
+            </button>
           </div>
 
           {/* TAB 1: REKAP NILAI PESERTA */}
@@ -841,15 +1161,27 @@ export default function CbtGradingView() {
                           </td>
 
                           <td class="py-3.5 px-4 text-right">
-                            <Show when={r.pendingEssayCount > 0}>
-                              <button
-                                type="button"
-                                onClick={() => handleTabChange('essays')}
-                                class="inline-flex items-center gap-1 text-xs font-bold text-amber-600 hover:underline"
-                              >
-                                <span>✍️ {r.pendingEssayCount} belum dinilai</span>
-                              </button>
-                            </Show>
+                            <div class="flex items-center justify-end gap-2 flex-wrap">
+                              <Show when={r.pendingEssayCount > 0}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleTabChange('essays')}
+                                  class="inline-flex items-center gap-1 text-xs font-bold text-amber-600 hover:underline"
+                                >
+                                  <span>✍️ {r.pendingEssayCount} esai</span>
+                                </button>
+                              </Show>
+                              <Show when={r.attemptId}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenReviewModal(r.attemptId!)}
+                                  class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold border border-blue-200 transition active:scale-95 shadow-2xs"
+                                  title="Review lembar pengerjaan jawaban peserta per butir soal"
+                                >
+                                  <span>🔍 Review</span>
+                                </button>
+                              </Show>
+                            </div>
                           </td>
                         </tr>
                       )}
@@ -1335,6 +1667,709 @@ export default function CbtGradingView() {
               </Show>
             </div>
           </Show>
+
+          {/* TAB 3: ANALISIS KUALITAS BUTIR SOAL (CLASSICAL TEST THEORY) */}
+          <Show when={activeTab() === 'analysis'}>
+            <div class="space-y-6">
+              <Show
+                when={!loadingItemAnalysis()}
+                fallback={
+                  <div class="p-12 text-center text-slate-500 text-sm">
+                    Menghitung analisis psikometrik butir soal...
+                  </div>
+                }
+              >
+                {/* Ringkasan Kualitas Naskah Soal */}
+                <div class="p-6 rounded-3xl bg-pearl dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm space-y-5">
+                  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                        <span>📊</span>
+                        <span>Item Analysis (Classical Test Theory)</span>
+                      </span>
+                      <h3 class="text-xl font-bold text-secondary-900 dark:text-secondary-100 mt-2">
+                        Analisis Mutu & Daya Pembeda Butir Soal
+                      </h3>
+                      <p class="text-caption text-secondary-500">
+                        Evaluasi psikometrik untuk mengukur tingkat kesukaran ($P$), daya pembeda ($D$), dan fungsi
+                        pengecoh setiap butir soal.
+                      </p>
+                    </div>
+
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <Button
+                        variant="secondary"
+                        onClick={fetchItemAnalysis}
+                        class="rounded-full text-xs flex items-center gap-1.5"
+                      >
+                        <span>🔄</span>
+                        <span>Segarkan Data</span>
+                      </Button>
+                      <Button
+                        onClick={handleExportAnalysisCsv}
+                        disabled={!itemAnalysisData() || itemAnalysisData()?.items.length === 0}
+                        class="rounded-full text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5"
+                      >
+                        <span>📥</span>
+                        <span>Ekspor Analisis (CSV)</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Metrik Statistik Naskah */}
+                  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <div class="p-3.5 rounded-2xl bg-white dark:bg-secondary-800/80 border border-secondary-200/70 dark:border-secondary-700/70 text-center">
+                      <div class="text-[11px] font-semibold text-secondary-500">Total Butir Soal</div>
+                      <div class="text-xl font-bold text-secondary-900 dark:text-secondary-100 mt-1">
+                        {itemAnalysisData()?.summary.totalQuestions ?? 0}
+                      </div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-white dark:bg-secondary-800/80 border border-secondary-200/70 dark:border-secondary-700/70 text-center">
+                      <div class="text-[11px] font-semibold text-secondary-500">Peserta Teruji</div>
+                      <div class="text-xl font-bold text-secondary-900 dark:text-secondary-100 mt-1">
+                        {itemAnalysisData()?.summary.totalParticipants ?? 0}
+                      </div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-white dark:bg-secondary-800/80 border border-secondary-200/70 dark:border-secondary-700/70 text-center">
+                      <div class="text-[11px] font-semibold text-secondary-500">Rata-rata Kesukaran ($P$)</div>
+                      <div class="text-xl font-bold text-blue-600 mt-1">
+                        {itemAnalysisData()?.summary.averageDifficulty ?? 0}
+                      </div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-center">
+                      <div class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">🟢 Pertahankan</div>
+                      <div class="text-xl font-bold text-emerald-600 mt-1">
+                        {itemAnalysisData()?.summary.goodCount ?? 0}
+                      </div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-center">
+                      <div class="text-[11px] font-bold text-amber-700 dark:text-amber-300">🟡 Perlu Ditinjau</div>
+                      <div class="text-xl font-bold text-amber-600 mt-1">
+                        {itemAnalysisData()?.summary.reviewCount ?? 0}
+                      </div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-center">
+                      <div class="text-[11px] font-bold text-rose-700 dark:text-rose-300">🔴 Perlu Revisi</div>
+                      <div class="text-xl font-bold text-rose-600 mt-1">
+                        {itemAnalysisData()?.summary.reviseCount ?? 0}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Filter Rekomendasi & Pencarian Soal */}
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setAnalysisFilter('ALL')}
+                      class={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition active:scale-95 ${
+                        analysisFilter() === 'ALL'
+                          ? 'bg-secondary-900 text-white dark:bg-white dark:text-secondary-900'
+                          : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:text-secondary-300'
+                      }`}
+                    >
+                      Semua ({itemAnalysisData()?.items.length ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnalysisFilter('GOOD')}
+                      class={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition active:scale-95 ${
+                        analysisFilter() === 'GOOD'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      }`}
+                    >
+                      🟢 Pertahankan ({itemAnalysisData()?.summary.goodCount ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnalysisFilter('REVIEW')}
+                      class={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition active:scale-95 ${
+                        analysisFilter() === 'REVIEW'
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300'
+                      }`}
+                    >
+                      🟡 Perlu Ditinjau ({itemAnalysisData()?.summary.reviewCount ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnalysisFilter('REVISE')}
+                      class={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition active:scale-95 ${
+                        analysisFilter() === 'REVISE'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300'
+                      }`}
+                    >
+                      🔴 Perlu Revisi ({itemAnalysisData()?.summary.reviseCount ?? 0})
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Cari butir soal berdasarkan kata kunci..."
+                    value={analysisSearch()}
+                    onInput={(e) => setAnalysisSearch(e.currentTarget.value)}
+                    class="px-4 py-1.5 text-xs rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 w-full sm:w-72 focus:outline-none focus:ring-2 focus:ring-action/30"
+                  />
+                </div>
+
+                {/* List Butir Soal Teranalisis */}
+                <div class="space-y-4">
+                  <For
+                    each={(itemAnalysisData()?.items || []).filter((it) => {
+                      if (analysisFilter() === 'GOOD' && it.recommendation !== 'PERTAHANKAN') return false;
+                      if (analysisFilter() === 'REVIEW' && it.recommendation !== 'TINJAU') return false;
+                      if (analysisFilter() === 'REVISE' && it.recommendation !== 'REVISI') return false;
+                      if (analysisSearch().trim()) {
+                        const q = analysisSearch().toLowerCase();
+                        return it.pertanyaanMarkdown.toLowerCase().includes(q) || String(it.urutan).includes(q);
+                      }
+                      return true;
+                    })}
+                  >
+                    {(item) => (
+                      <div class="p-5 rounded-3xl bg-white dark:bg-secondary-900 border border-secondary-200/80 dark:border-secondary-800 shadow-sm space-y-4">
+                        {/* Header Soal & Rekomendasi Badge */}
+                        <div class="flex items-center justify-between gap-3 flex-wrap border-b border-secondary-100 dark:border-secondary-800 pb-3">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="w-7 h-7 rounded-full bg-secondary-100 dark:bg-secondary-800 font-bold text-xs flex items-center justify-center text-secondary-800 dark:text-secondary-200">
+                              {item.urutan}
+                            </span>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200">
+                              {item.tipeSoal}
+                            </span>
+                            <span class="text-xs text-secondary-500 font-semibold">Bobot: {item.bobot} Poin</span>
+                            <Show when={item.doubtfulCount > 0}>
+                              <span class="text-[11px] font-semibold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                                ★ {item.doubtfulCount} peserta ragu
+                              </span>
+                            </Show>
+                          </div>
+
+                          <div class="flex items-center gap-2">
+                            <span
+                              class={`px-3 py-1 rounded-full text-xs font-bold border ${
+                                item.recommendation === 'PERTAHANKAN'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                  : item.recommendation === 'TINJAU'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300'
+                                    : 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/40 dark:text-rose-300'
+                              }`}
+                            >
+                              {item.recommendation === 'PERTAHANKAN'
+                                ? '🟢 Pertahankan'
+                                : item.recommendation === 'TINJAU'
+                                  ? '🟡 Perlu Ditinjau'
+                                  : '🔴 Perlu Revisi / Cek Kunci'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Kartu Evaluasi 2 Kolom (Kesukaran P & Daya Pembeda D) */}
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200/60 dark:border-secondary-700/60 space-y-1.5">
+                            <div class="flex items-center justify-between text-xs">
+                              <span class="font-bold text-secondary-700 dark:text-secondary-300">
+                                Tingkat Kesukaran ($P$):
+                              </span>
+                              <span
+                                class={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                  item.difficultyCategory === 'MUDAH'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : item.difficultyCategory === 'SEDANG'
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : 'bg-purple-100 text-purple-800'
+                                }`}
+                              >
+                                {item.difficultyIndex} ({item.difficultyCategory})
+                              </span>
+                            </div>
+                            <div class="w-full bg-secondary-200 dark:bg-secondary-700 h-2 rounded-full overflow-hidden">
+                              <div
+                                class="bg-blue-600 h-full rounded-full transition-all"
+                                style={{ width: `${Math.round(item.difficultyIndex * 100)}%` }}
+                              />
+                            </div>
+                            <div class="text-[11px] text-secondary-500">
+                              Penjawab Benar: <strong>{item.correctPercentage}%</strong> ({item.totalCorrect} dari{' '}
+                              {item.totalParticipants} peserta)
+                            </div>
+                          </div>
+
+                          <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200/60 dark:border-secondary-700/60 space-y-1.5">
+                            <div class="flex items-center justify-between text-xs">
+                              <span class="font-bold text-secondary-700 dark:text-secondary-300">
+                                Daya Pembeda ($D$):
+                              </span>
+                              <span
+                                class={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                  item.discriminationIndex >= 0.3
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : item.discriminationIndex >= 0.2
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : item.discriminationIndex >= 0.0
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {item.discriminationIndex > 0
+                                  ? `+${item.discriminationIndex}`
+                                  : item.discriminationIndex}{' '}
+                                ({item.discriminationCategory})
+                              </span>
+                            </div>
+                            <div class="text-[11px] text-secondary-600 dark:text-secondary-400">
+                              {item.recommendationReason}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Pertanyaan Markdown */}
+                        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-secondary-800/50 border border-secondary-200/60 dark:border-secondary-800 text-sm leading-relaxed">
+                          <MarkdownViewer content={item.pertanyaanMarkdown} />
+                        </div>
+
+                        {/* Distribusi Opsi & Pengecoh */}
+                        <Show when={item.optionStats && item.optionStats.length > 0}>
+                          <div class="space-y-2 pt-1">
+                            <div class="text-xs font-bold text-secondary-700 dark:text-secondary-300">
+                              Distribusi Pilihan & Efektivitas Pengecoh:
+                            </div>
+                            <div class="space-y-1.5">
+                              <For each={item.optionStats}>
+                                {(opt) => (
+                                  <div
+                                    class={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                                      opt.isCorrect
+                                        ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800/80 font-semibold'
+                                        : 'bg-white dark:bg-secondary-800 border-secondary-200/80 dark:border-secondary-700/60'
+                                    }`}
+                                  >
+                                    <div class="flex items-center gap-2 flex-1 min-w-0">
+                                      <span
+                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                                          opt.isCorrect
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </span>
+                                      <div class="truncate">
+                                        <MarkdownViewer content={opt.teksMarkdown} class="inline text-xs" />
+                                      </div>
+                                      <Show when={opt.isCorrect}>
+                                        <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full shrink-0">
+                                          ★ Kunci
+                                        </span>
+                                      </Show>
+                                    </div>
+
+                                    <div class="flex items-center gap-3 shrink-0">
+                                      <div class="w-24 sm:w-32 bg-secondary-100 dark:bg-secondary-700 h-2 rounded-full overflow-hidden">
+                                        <div
+                                          class={`h-full rounded-full ${
+                                            opt.isCorrect ? 'bg-emerald-500' : 'bg-blue-500'
+                                          }`}
+                                          style={{ width: `${opt.percentage}%` }}
+                                        />
+                                      </div>
+                                      <span class="font-mono font-bold text-xs min-w-[50px] text-right">
+                                        {opt.count} ({opt.percentage}%)
+                                      </span>
+                                    </div>
+                                  </div>
+                                )}
+                              </For>
+                            </div>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+          </Show>
+        </Show>
+
+        {/* Modal Review Lembar Jawaban Peserta */}
+        <Show when={showReviewModal()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
+            <div class="w-full max-w-4xl bg-white dark:bg-secondary-900 rounded-3xl p-4 sm:p-6 shadow-2xl border border-secondary-200 dark:border-secondary-700 space-y-4 max-h-[94vh] flex flex-col">
+              {/* Header Modal */}
+              <div class="flex items-center justify-between border-b border-secondary-200/80 dark:border-secondary-800 pb-3 shrink-0">
+                <div>
+                  <h3 class="text-base sm:text-lg font-bold text-secondary-900 dark:text-white flex items-center gap-2">
+                    <span>🔍 Review Lembar Jawaban Peserta</span>
+                  </h3>
+                  <p class="text-xs text-secondary-500 mt-0.5">
+                    <strong>{reviewData()?.participant.namaLengkap}</strong> ({reviewData()?.participant.nomorPeserta})
+                    • {reviewData()?.schedule.namaSesi}
+                  </p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800 hover:bg-secondary-100 text-xs font-semibold text-secondary-700 dark:text-secondary-300 flex items-center gap-1 active:scale-95"
+                    title="Cetak lembar jawaban peserta ini"
+                  >
+                    <span>🖨️ Cetak</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowReviewModal(false)}
+                    class="w-8 h-8 rounded-full border border-secondary-200 dark:border-secondary-700 flex items-center justify-center text-secondary-500 hover:text-secondary-800 active:scale-95"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              <Show
+                when={!loadingReview()}
+                fallback={<div class="p-12 text-center text-slate-500 text-xs">Memuat lembar pengerjaan...</div>}
+              >
+                {/* Ringkasan Skor & Filter Butir Soal */}
+                <div class="p-4 rounded-2xl bg-pearl dark:bg-secondary-800/60 border border-secondary-200/80 dark:border-secondary-700 space-y-3 shrink-0">
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                    <div class="p-2.5 rounded-xl bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700">
+                      <div class="text-[11px] text-secondary-500 font-semibold">Skor Akhir (Terskalakan)</div>
+                      <div class="text-xl font-bold text-blue-600 mt-0.5">
+                        {reviewData()?.attempt.scaledScore ?? 0}{' '}
+                        <span class="text-xs font-normal text-secondary-400">/ 100</span>
+                      </div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700">
+                      <div class="text-[11px] text-secondary-500 font-semibold">Skor Mentah Diperoleh</div>
+                      <div class="text-xl font-bold text-secondary-800 dark:text-secondary-100 mt-0.5">
+                        {reviewData()?.attempt.finalScore ?? 0}{' '}
+                        <span class="text-xs font-normal text-secondary-400">
+                          / {reviewData()?.attempt.maxScore ?? 0}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700">
+                      <div class="text-[11px] text-secondary-500 font-semibold">Status Kelulusan</div>
+                      <div class="mt-0.5">
+                        <span
+                          class={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            reviewData()?.attempt.isPassed
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {reviewData()?.attempt.isPassed ? 'LULUS' : 'TIDAK LULUS'}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700">
+                      <div class="text-[11px] text-secondary-500 font-semibold">Waktu Mulai / Selesai</div>
+                      <div class="text-xs font-medium text-secondary-700 dark:text-secondary-300 mt-1">
+                        {reviewData()?.attempt.startedAt
+                          ? new Date(reviewData()!.attempt.startedAt).toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '-'}{' '}
+                        s.d.{' '}
+                        {reviewData()?.attempt.submittedAt
+                          ? new Date(reviewData()!.attempt.submittedAt!).toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '-'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Filter Pill Seleksi Soal */}
+                  <div class="flex items-center gap-1.5 overflow-x-auto pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('ALL')}
+                      class={`px-3 py-1 rounded-full text-xs font-semibold transition active:scale-95 ${
+                        reviewFilter() === 'ALL'
+                          ? 'bg-secondary-900 text-white dark:bg-white dark:text-secondary-900'
+                          : 'bg-white dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
+                      }`}
+                    >
+                      Semua ({reviewData()?.summary.totalQuestions ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('CORRECT')}
+                      class={`px-3 py-1 rounded-full text-xs font-semibold transition active:scale-95 ${
+                        reviewFilter() === 'CORRECT'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      ✓ Benar ({reviewData()?.summary.correctCount ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('INCORRECT')}
+                      class={`px-3 py-1 rounded-full text-xs font-semibold transition active:scale-95 ${
+                        reviewFilter() === 'INCORRECT'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-rose-50 text-rose-800 border border-rose-200'
+                      }`}
+                    >
+                      ✕ Salah ({reviewData()?.summary.incorrectCount ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('UNANSWERED')}
+                      class={`px-3 py-1 rounded-full text-xs font-semibold transition active:scale-95 ${
+                        reviewFilter() === 'UNANSWERED'
+                          ? 'bg-secondary-600 text-white'
+                          : 'bg-secondary-100 text-secondary-700'
+                      }`}
+                    >
+                      - Kosong ({reviewData()?.summary.unansweredCount ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('DOUBTFUL')}
+                      class={`px-3 py-1 rounded-full text-xs font-semibold transition active:scale-95 ${
+                        reviewFilter() === 'DOUBTFUL'
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                      }`}
+                    >
+                      ★ Ragu-ragu ({reviewData()?.summary.doubtfulCount ?? 0})
+                    </button>
+                  </div>
+                </div>
+
+                {/* Konten Daftar Butir Soal & Jawaban */}
+                <div class="flex-1 overflow-y-auto space-y-4 pr-1">
+                  <For
+                    each={(reviewData()?.questions || []).filter((q) => {
+                      const hasAns =
+                        (q.studentAnswer?.selectedOptionIds && q.studentAnswer.selectedOptionIds.length > 0) ||
+                        Boolean(q.studentAnswer?.answerText?.trim());
+                      if (reviewFilter() === 'CORRECT') return q.studentAnswer?.isCorrect === true;
+                      if (reviewFilter() === 'INCORRECT') return hasAns && q.studentAnswer?.isCorrect === false;
+                      if (reviewFilter() === 'UNANSWERED') return !hasAns;
+                      if (reviewFilter() === 'DOUBTFUL') return q.studentAnswer?.isDoubtful === true;
+                      return true;
+                    })}
+                  >
+                    {(q) => (
+                      <div class="p-4 sm:p-5 rounded-2xl bg-white dark:bg-secondary-800/80 border border-secondary-200/80 dark:border-secondary-700 space-y-3 shadow-2xs">
+                        <div class="flex items-center justify-between gap-2 border-b border-secondary-100 dark:border-secondary-700/60 pb-2.5">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="w-6 h-6 rounded-full bg-secondary-100 dark:bg-secondary-700 text-secondary-800 dark:text-secondary-200 text-xs font-bold flex items-center justify-center">
+                              {q.urutan}
+                            </span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                              {q.tipeSoal}
+                            </span>
+                            <span class="text-xs text-secondary-500">Bobot: {q.bobot} Poin</span>
+                            <Show when={q.studentAnswer?.isDoubtful}>
+                              <span class="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                                ★ Ditandai Ragu-ragu
+                              </span>
+                            </Show>
+                          </div>
+
+                          <div class="flex items-center gap-2">
+                            <span
+                              class={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                q.studentAnswer?.isCorrect
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : q.studentAnswer?.scoreEarned && q.studentAnswer.scoreEarned > 0
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              Skor: {q.studentAnswer?.scoreEarned ?? 0} / {q.bobot}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Wacana / Stimulus Soal jika ada */}
+                        <Show when={q.passage}>
+                          <div class="p-3.5 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40 text-xs space-y-1.5">
+                            <div class="font-bold text-blue-900 dark:text-blue-300">📖 {q.passage?.judul}</div>
+                            <MarkdownViewer content={q.passage?.kontenMarkdown || ''} />
+                          </div>
+                        </Show>
+
+                        {/* Pertanyaan */}
+                        <div class="text-sm text-secondary-900 dark:text-secondary-100 leading-relaxed">
+                          <MarkdownViewer content={q.pertanyaanMarkdown} />
+                        </div>
+
+                        {/* Pilihan Opsi Ganda */}
+                        <Show when={q.options && q.options.length > 0}>
+                          <div class="space-y-1.5 pt-1">
+                            <For each={q.options}>
+                              {(opt) => {
+                                const isSelected = opt.isSelected;
+                                const isKey = opt.isCorrect;
+                                let borderClass = 'border-secondary-200 dark:border-secondary-700';
+                                let bgClass = 'bg-white dark:bg-secondary-800';
+
+                                if (isSelected && isKey) {
+                                  bgClass = 'bg-emerald-50 dark:bg-emerald-950/30';
+                                  borderClass = 'border-emerald-300 dark:border-emerald-800 ring-1 ring-emerald-500';
+                                } else if (isSelected && !isKey) {
+                                  bgClass = 'bg-rose-50 dark:bg-rose-950/30';
+                                  borderClass = 'border-rose-300 dark:border-rose-800 ring-1 ring-rose-500';
+                                } else if (isKey) {
+                                  bgClass = 'bg-emerald-50/50 dark:bg-emerald-950/10';
+                                  borderClass = 'border-emerald-300/80 dark:border-emerald-800/60';
+                                }
+
+                                return (
+                                  <div
+                                    class={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${bgClass} ${borderClass}`}
+                                  >
+                                    <div class="flex items-center gap-2 flex-1 min-w-0">
+                                      <span
+                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                                          isSelected
+                                            ? isKey
+                                              ? 'bg-emerald-600 text-white'
+                                              : 'bg-rose-600 text-white'
+                                            : isKey
+                                              ? 'bg-emerald-600/80 text-white'
+                                              : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </span>
+                                      <div class="truncate">
+                                        <MarkdownViewer content={opt.teksMarkdown} class="inline text-xs" />
+                                      </div>
+                                    </div>
+
+                                    <div class="flex items-center gap-2 shrink-0">
+                                      <Show when={isSelected}>
+                                        <span
+                                          class={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                            isKey ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                                          }`}
+                                        >
+                                          {isKey ? '✓ Jawaban Peserta' : '✕ Jawaban Peserta'}
+                                        </span>
+                                      </Show>
+                                      <Show when={isKey && !isSelected}>
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                          ★ Kunci Benar
+                                        </span>
+                                      </Show>
+                                    </div>
+                                  </div>
+                                );
+                              }}
+                            </For>
+                          </div>
+                        </Show>
+
+                        {/* Jawaban Teks / Esai / Isian Singkat */}
+                        <Show when={q.tipeSoal === 'ESSAY' || q.tipeSoal === 'SHORT_ANSWER'}>
+                          <div class="p-3.5 rounded-xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 space-y-3">
+                            <div>
+                              <div class="text-[11px] font-bold text-secondary-600 dark:text-secondary-400">
+                                Jawaban Tertulis Peserta:
+                              </div>
+                              <div class="p-3 rounded-lg bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 text-xs text-secondary-900 dark:text-secondary-100 whitespace-pre-wrap font-sans mt-1">
+                                {q.studentAnswer?.answerText || (
+                                  <span class="italic text-secondary-400">Peserta tidak mengisi jawaban</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <Show when={q.kunciIsianSingkat}>
+                              <div class="text-[11px] text-secondary-600">
+                                <strong>Kunci Jawaban Alternatif:</strong>{' '}
+                                <code class="px-1.5 py-0.5 rounded bg-secondary-200 dark:bg-secondary-700 font-mono text-[11px]">
+                                  {JSON.stringify(q.kunciIsianSingkat)}
+                                </code>
+                              </div>
+                            </Show>
+
+                            <Show when={q.pedomanPenskoranMarkdown}>
+                              <div class="text-[11px] text-secondary-600 pt-1 border-t border-secondary-200 dark:border-secondary-700">
+                                <strong>Pedoman / Rubrik Penskoran:</strong>
+                                <MarkdownViewer content={q.pedomanPenskoranMarkdown!} class="inline text-xs ml-1" />
+                              </div>
+                            </Show>
+
+                            {/* Form Input Koreksi / Override Skor Langsung di Review */}
+                            <Show when={q.studentAnswer?.answerId}>
+                              <div class="flex items-center gap-2 pt-2 border-t border-secondary-200 dark:border-secondary-700">
+                                <div class="w-28 shrink-0">
+                                  <label class="block text-[11px] font-bold text-secondary-700 dark:text-secondary-300 mb-0.5">
+                                    Skor (Maks {q.bobot})
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max={q.bobot}
+                                    step="0.5"
+                                    value={
+                                      reviewScoreInputs()[q.studentAnswer!.answerId] ??
+                                      q.studentAnswer?.scoreEarned ??
+                                      0
+                                    }
+                                    onInput={(e) => {
+                                      const val = Number.parseFloat(e.currentTarget.value) || 0;
+                                      setReviewScoreInputs({
+                                        ...reviewScoreInputs(),
+                                        [q.studentAnswer!.answerId]: val,
+                                      });
+                                    }}
+                                    class="w-full px-2.5 py-1 text-xs font-mono font-bold rounded-lg border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-900"
+                                  />
+                                </div>
+                                <div class="flex-1">
+                                  <label class="block text-[11px] font-bold text-secondary-700 dark:text-secondary-300 mb-0.5">
+                                    Catatan Korektor / Feedback
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="Catatan apresiasi / koreksi..."
+                                    value={
+                                      reviewFeedbackInputs()[q.studentAnswer!.answerId] ??
+                                      q.studentAnswer?.graderFeedback ??
+                                      ''
+                                    }
+                                    onInput={(e) => {
+                                      setReviewFeedbackInputs({
+                                        ...reviewFeedbackInputs(),
+                                        [q.studentAnswer!.answerId]: e.currentTarget.value,
+                                      });
+                                    }}
+                                    class="w-full px-2.5 py-1 text-xs rounded-lg border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-900"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveReviewGrade(q.studentAnswer!.answerId, q.bobot)}
+                                  disabled={isSavingReviewId() === q.studentAnswer!.answerId}
+                                  class="mt-4 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0"
+                                >
+                                  {isSavingReviewId() === q.studentAnswer!.answerId ? 'Menyimpan...' : 'Simpan'}
+                                </button>
+                              </div>
+                            </Show>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+          </div>
         </Show>
 
         {/* Modal Sinkronisasi Nilai ke SIMAK / PMB */}

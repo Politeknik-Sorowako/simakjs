@@ -6,6 +6,7 @@ import {
   cbtExams,
   cbtParticipants,
   cbtQuestionOptions,
+  cbtQuestionPassages,
   cbtQuestions,
   cbtSchedules,
 } from '../models/cbt-schema';
@@ -820,6 +821,553 @@ export class CbtGradingService {
       totalRegraded,
       totalScoreChanged,
       message: `Berhasil menghitung ulang nilai pada ${schedules.length} sesi ujian (${totalRegraded} peserta dievaluasi, ${totalScoreChanged} peserta mengalami perubahan nilai).`,
+    };
+  }
+
+  /**
+   * Mengambil detail lengkap lembar review jawaban peserta per butir soal
+   */
+  static async getAttemptReviewDetail(scheduleId: number, attemptId: number) {
+    const [row] = await cbtDb
+      .select({
+        attempt: cbtAttempts,
+        participant: cbtParticipants,
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtAttempts)
+      .innerJoin(cbtParticipants, eq(cbtAttempts.participantId, cbtParticipants.id))
+      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(and(eq(cbtAttempts.id, attemptId), eq(cbtAttempts.scheduleId, scheduleId)))
+      .limit(1);
+
+    if (!row) {
+      throw new Error('Sesi pengerjaan peserta tidak ditemukan.');
+    }
+
+    const { attempt, participant, schedule, exam } = row;
+    const questionIds = (attempt.questionOrderJson as number[]) || [];
+
+    if (questionIds.length === 0) {
+      return {
+        participant,
+        attempt,
+        exam,
+        schedule,
+        summary: {
+          totalQuestions: 0,
+          correctCount: 0,
+          incorrectCount: 0,
+          unansweredCount: 0,
+          doubtfulCount: 0,
+        },
+        questions: [],
+      };
+    }
+
+    // Ambil butir soal & wacana
+    const questionsData = await cbtDb
+      .select({
+        q: cbtQuestions,
+        passage: cbtQuestionPassages,
+      })
+      .from(cbtQuestions)
+      .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
+      .where(inArray(cbtQuestions.id, questionIds));
+
+    // Ambil bobot paket & scoringMode dari cbtExamQuestions
+    const examQuestions = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+    const eqMap = new Map(examQuestions.map((eqRow) => [eqRow.questionId, eqRow]));
+
+    // Ambil seluruh opsi
+    const optionsData = await cbtDb
+      .select()
+      .from(cbtQuestionOptions)
+      .where(inArray(cbtQuestionOptions.questionId, questionIds))
+      .orderBy(cbtQuestionOptions.urutan);
+
+    // Ambil jawaban yang tersimpan di cbtAttemptAnswers
+    const attemptAnswers = await cbtDb
+      .select()
+      .from(cbtAttemptAnswers)
+      .where(eq(cbtAttemptAnswers.attemptId, attempt.id));
+
+    const questionMap = new Map(questionsData.map((r) => [r.q.id, r]));
+    const optionsByQ = new Map<number, typeof optionsData>();
+    for (const opt of optionsData) {
+      const list = optionsByQ.get(opt.questionId) || [];
+      list.push(opt);
+      optionsByQ.set(opt.questionId, list);
+    }
+    const answerMap = new Map(attemptAnswers.map((a) => [a.questionId, a]));
+
+    const reviewQuestions = [];
+    let correctCount = 0;
+    let incorrectCount = 0;
+    let unansweredCount = 0;
+    let doubtfulCount = 0;
+
+    for (let i = 0; i < questionIds.length; i++) {
+      const qId = questionIds[i];
+      const qRow = questionMap.get(qId);
+      if (!qRow) continue;
+
+      const ans = answerMap.get(qId);
+      const eqMeta = eqMap.get(qId);
+      const bobot = Number.parseFloat(eqMeta?.bobot || qRow.q.bobotDefault) || 1.0;
+      const scoringMode = eqMeta?.scoringMode || qRow.q.scoringMode || 'NORMAL';
+
+      const opts = optionsByQ.get(qId) || [];
+      const selectedOptionIds = (ans?.selectedOptionIds as number[]) || [];
+      const answerText = ans?.answerText || null;
+      const hasAnswer = selectedOptionIds.length > 0 || Boolean(answerText?.trim());
+
+      const isCorrect = ans?.isCorrect ?? false;
+      const scoreEarned = ans?.scoreEarned ? Number.parseFloat(ans.scoreEarned) : 0;
+
+      if (!hasAnswer) {
+        unansweredCount++;
+      } else if (isCorrect) {
+        correctCount++;
+      } else {
+        incorrectCount++;
+      }
+
+      if (ans?.isDoubtful) {
+        doubtfulCount++;
+      }
+
+      reviewQuestions.push({
+        urutan: i + 1,
+        questionId: qRow.q.id,
+        tipeSoal: qRow.q.tipeSoal,
+        tingkatKesulitan: qRow.q.tingkatKesulitan,
+        pertanyaanMarkdown: qRow.q.pertanyaanMarkdown,
+        mediaUrl: qRow.q.mediaUrl,
+        bobot,
+        scoringMode,
+        passage: qRow.passage
+          ? {
+              judul: qRow.passage.judul,
+              kontenMarkdown: qRow.passage.kontenMarkdown,
+              audioUrl: qRow.passage.audioUrl,
+            }
+          : null,
+        kunciIsianSingkat: qRow.q.kunciIsianSingkat,
+        pedomanPenskoranMarkdown: qRow.q.pedomanPenskoranMarkdown,
+        options: opts.map((opt) => ({
+          id: opt.id,
+          label: opt.label,
+          teksMarkdown: opt.teksMarkdown,
+          mediaUrl: opt.mediaUrl,
+          isCorrect: opt.isCorrect,
+          scoreWeight: Number.parseFloat(opt.scoreWeight) || 0,
+          isSelected: selectedOptionIds.includes(opt.id),
+        })),
+        studentAnswer: ans
+          ? {
+              answerId: ans.id,
+              selectedOptionIds,
+              answerText,
+              attachmentUrl: ans.attachmentUrl,
+              isDoubtful: ans.isDoubtful,
+              isCorrect: ans.isCorrect,
+              scoreEarned,
+              graderUserId: ans.graderUserId,
+              graderFeedback: ans.graderFeedback,
+              clientUpdatedAt: ans.clientUpdatedAt?.toISOString() || null,
+            }
+          : null,
+      });
+    }
+
+    const examMaxScore = await CbtGradingService.getExamMaxScore(exam.id, questionIds);
+    const rawFinal = attempt.finalScore ? Number.parseFloat(attempt.finalScore) : 0;
+    const scaledScore = examMaxScore > 0 ? Number(Math.min(100, (rawFinal / examMaxScore) * 100).toFixed(2)) : 0;
+    const passingGrade = Number.parseFloat(exam.passingGrade) || 60;
+
+    return {
+      participant: {
+        id: participant.id,
+        nomorPeserta: participant.nomorPeserta,
+        namaLengkap: participant.namaLengkap,
+        tipePeserta: participant.participantType,
+        email: participant.email,
+        instansiAtauProdi: participant.instansiAtauProdi,
+      },
+      attempt: {
+        id: attempt.id,
+        status: attempt.status,
+        startedAt: attempt.startedAt.toISOString(),
+        expiresAt: attempt.expiresAt.toISOString(),
+        submittedAt: attempt.submittedAt?.toISOString() || null,
+        objectiveScore: attempt.objectiveScore ? Number.parseFloat(attempt.objectiveScore) : 0,
+        essayScore: attempt.essayScore ? Number.parseFloat(attempt.essayScore) : 0,
+        finalScore: rawFinal,
+        rawScore: rawFinal,
+        maxScore: examMaxScore,
+        scaledScore,
+        isPassed: scaledScore >= passingGrade,
+        cheatViolationCount: attempt.cheatViolationCount,
+        ipAddress: attempt.ipAddress,
+        deviceFingerprint: attempt.deviceFingerprint,
+      },
+      exam: {
+        id: exam.id,
+        judul: exam.judul,
+        kodeUjian: exam.kodeUjian,
+        durasiMenit: exam.durasiMenit,
+        passingGrade,
+      },
+      schedule: {
+        id: schedule.id,
+        namaSesi: schedule.namaSesi,
+        ruangan: schedule.ruangan,
+      },
+      summary: {
+        totalQuestions: questionIds.length,
+        correctCount,
+        incorrectCount,
+        unansweredCount,
+        doubtfulCount,
+      },
+      questions: reviewQuestions,
+    };
+  }
+
+  /**
+   * Menghitung Analisis Kualitas Butir Soal (Classical Test Theory - CTT)
+   * Menyajikan Indeks Kesukaran (P), Daya Pembeda (D), Distribusi Opsi/Pengecoh, dan Rekomendasi
+   */
+  static async getScheduleItemAnalysis(scheduleId: number) {
+    const [scheduleRow] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!scheduleRow) {
+      throw new Error('Jadwal ujian tidak ditemukan.');
+    }
+
+    const { schedule, exam } = scheduleRow;
+
+    // Ambil semua attempt yang telah berpartisipasi
+    const attempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+
+    // Ambil seluruh butir soal paket ujian
+    const examQuestionRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        urutan: cbtExamQuestions.urutan,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id))
+      .orderBy(cbtExamQuestions.urutan);
+
+    if (examQuestionRows.length === 0) {
+      return {
+        schedule: { id: schedule.id, namaSesi: schedule.namaSesi },
+        exam: { id: exam.id, judul: exam.judul },
+        summary: {
+          totalQuestions: 0,
+          totalParticipants: attempts.length,
+          goodCount: 0,
+          reviewCount: 0,
+          reviseCount: 0,
+          averageDifficulty: 0,
+          averageDiscrimination: 0,
+        },
+        items: [],
+      };
+    }
+
+    const questionIds = examQuestionRows.map((r) => r.questionId);
+
+    // Ambil data soal
+    const questions = await cbtDb
+      .select({
+        q: cbtQuestions,
+        passage: cbtQuestionPassages,
+      })
+      .from(cbtQuestions)
+      .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
+      .where(inArray(cbtQuestions.id, questionIds));
+
+    // Ambil seluruh opsi
+    const options = await cbtDb
+      .select()
+      .from(cbtQuestionOptions)
+      .where(inArray(cbtQuestionOptions.questionId, questionIds))
+      .orderBy(cbtQuestionOptions.urutan);
+
+    const questionMap = new Map(questions.map((r) => [r.q.id, r]));
+    const optionsMap = new Map<number, typeof options>();
+    for (const opt of options) {
+      const list = optionsMap.get(opt.questionId) || [];
+      list.push(opt);
+      optionsMap.set(opt.questionId, list);
+    }
+
+    // Ambil semua jawaban untuk seluruh attempt
+    const attemptIds = attempts.map((a) => a.id);
+    const allAnswers =
+      attemptIds.length > 0
+        ? await cbtDb.select().from(cbtAttemptAnswers).where(inArray(cbtAttemptAnswers.attemptId, attemptIds))
+        : [];
+
+    // Map jawaban berdasarkan questionId -> Map(attemptId, answer)
+    const answersByQ = new Map<number, Map<number, (typeof allAnswers)[0]>>();
+    for (const ans of allAnswers) {
+      let qMap = answersByQ.get(ans.questionId);
+      if (!qMap) {
+        qMap = new Map();
+        answersByQ.set(ans.questionId, qMap);
+      }
+      qMap.set(ans.attemptId, ans);
+    }
+
+    // Pilah kelompok Atas & Bawah berdasarkan finalScore
+    // Prioritaskan attempt submitted/graded
+    const scoredAttempts = attempts
+      .filter((a) => a.status === 'SUBMITTED' || a.status === 'GRADED' || a.finalScore !== null)
+      .map((a) => ({ id: a.id, score: Number.parseFloat(a.finalScore || '0') }))
+      .sort((a, b) => b.score - a.score);
+
+    const nScored = scoredAttempts.length;
+    let upperGroupAttempts = new Set<number>();
+    let lowerGroupAttempts = new Set<number>();
+
+    if (nScored >= 2) {
+      // Standar Kelley 27% untuk N besar, atau 50% jika N < 10
+      const sliceSize = nScored >= 10 ? Math.max(1, Math.round(nScored * 0.27)) : Math.floor(nScored / 2);
+      for (let i = 0; i < sliceSize; i++) {
+        upperGroupAttempts.add(scoredAttempts[i].id);
+      }
+      for (let i = nScored - sliceSize; i < nScored; i++) {
+        lowerGroupAttempts.add(scoredAttempts[i].id);
+      }
+    }
+
+    const nUpper = upperGroupAttempts.size;
+    const nLower = lowerGroupAttempts.size;
+
+    let sumDiff = 0;
+    let sumDisc = 0;
+    let countGood = 0;
+    let countReview = 0;
+    let countRevise = 0;
+
+    const items = [];
+
+    for (let i = 0; i < examQuestionRows.length; i++) {
+      const eqMeta = examQuestionRows[i];
+      const qRow = questionMap.get(eqMeta.questionId);
+      if (!qRow) continue;
+
+      const qOpts = optionsMap.get(eqMeta.questionId) || [];
+      const qAnswers = answersByQ.get(eqMeta.questionId) || new Map();
+      const maxBobot = Number.parseFloat(eqMeta.bobot || qRow.q.bobotDefault) || 1.0;
+
+      let totalParticipants = attempts.length;
+      let totalAnswered = 0;
+      let totalCorrect = 0;
+      let totalScoreEarned = 0;
+      let doubtfulCount = 0;
+
+      // Option distribution
+      const optionChoiceCounts = new Map<number, { total: number; upper: number; lower: number }>();
+      for (const opt of qOpts) {
+        optionChoiceCounts.set(opt.id, { total: 0, upper: 0, lower: 0 });
+      }
+
+      let upperScoreSum = 0;
+      let lowerScoreSum = 0;
+
+      for (const att of attempts) {
+        const ans = qAnswers.get(att.id);
+        if (!ans) continue;
+
+        const selIds = (ans.selectedOptionIds as number[]) || [];
+        const hasText = Boolean(ans.answerText?.trim());
+        const isAnswered = selIds.length > 0 || hasText;
+
+        if (isAnswered) totalAnswered++;
+        if (ans.isDoubtful) doubtfulCount++;
+
+        const earned = ans.scoreEarned ? Number.parseFloat(ans.scoreEarned) : 0;
+        totalScoreEarned += earned;
+
+        if (ans.isCorrect) totalCorrect++;
+
+        const isUpper = upperGroupAttempts.has(att.id);
+        const isLower = lowerGroupAttempts.has(att.id);
+
+        if (isUpper) upperScoreSum += earned;
+        if (isLower) lowerScoreSum += earned;
+
+        for (const optId of selIds) {
+          const c = optionChoiceCounts.get(optId);
+          if (c) {
+            c.total++;
+            if (isUpper) c.upper++;
+            if (isLower) c.lower++;
+          }
+        }
+      }
+
+      const totalResponses = totalParticipants > 0 ? totalParticipants : 1;
+
+      // 1. Indeks Kesukaran (P): Nilai perolehan rata-rata dibagi skor maksimum
+      const difficultyIndex =
+        maxBobot > 0
+          ? Number(Math.min(1.0, Math.max(0.0, totalScoreEarned / (maxBobot * totalResponses))).toFixed(2))
+          : 0;
+
+      let difficultyCategory: 'MUDAH' | 'SEDANG' | 'SUKAR' = 'SEDANG';
+      if (difficultyIndex > 0.7) {
+        difficultyCategory = 'MUDAH';
+      } else if (difficultyIndex < 0.3) {
+        difficultyCategory = 'SUKAR';
+      }
+
+      // 2. Daya Pembeda (D): Perbedaan proporsi skor kelompok atas dan kelompok bawah
+      let discriminationIndex = 0;
+      if (nUpper > 0 && nLower > 0 && maxBobot > 0) {
+        const pUpper = upperScoreSum / (maxBobot * nUpper);
+        const pLower = lowerScoreSum / (maxBobot * nLower);
+        discriminationIndex = Number((pUpper - pLower).toFixed(2));
+      }
+
+      let discriminationCategory: 'SANGAT_BAIK' | 'BAIK' | 'CUKUP' | 'BURUK' | 'NEGATIF' = 'CUKUP';
+      if (discriminationIndex >= 0.4) {
+        discriminationCategory = 'SANGAT_BAIK';
+      } else if (discriminationIndex >= 0.3) {
+        discriminationCategory = 'BAIK';
+      } else if (discriminationIndex >= 0.2) {
+        discriminationCategory = 'CUKUP';
+      } else if (discriminationIndex >= 0.0) {
+        discriminationCategory = 'BURUK';
+      } else {
+        discriminationCategory = 'NEGATIF';
+      }
+
+      // 3. Rekomendasi Kualitas
+      let recommendation: 'PERTAHANKAN' | 'TINJAU' | 'REVISI' = 'PERTAHANKAN';
+      let recommendationReason = 'Soal memiliki daya pembeda yang baik dan indeks kesukaran seimbang.';
+
+      if (discriminationIndex < 0.1) {
+        recommendation = 'REVISI';
+        recommendationReason =
+          discriminationIndex < 0
+            ? 'Daya pembeda negatif (kelompok bawah menjawab lebih benar daripada kelompok atas, periksa kunci jawaban).'
+            : 'Daya pembeda sangat rendah (tidak mampu membedakan kemampuan peserta).';
+        countRevise++;
+      } else if (difficultyIndex > 0.85 || difficultyIndex < 0.15 || discriminationIndex < 0.2) {
+        recommendation = 'TINJAU';
+        recommendationReason =
+          difficultyIndex > 0.85
+            ? 'Soal terlalu mudah (>85% peserta menjawab benar).'
+            : difficultyIndex < 0.15
+              ? 'Soal terlalu sukar (<15% peserta berhasil menjawab).'
+              : 'Daya pembeda marginal (0.10 - 0.19).';
+        countReview++;
+      } else {
+        countGood++;
+      }
+
+      sumDiff += difficultyIndex;
+      sumDisc += discriminationIndex;
+
+      // 4. Analisis Pengecoh Opsi Jawaban
+      const optionStats = qOpts.map((opt) => {
+        const c = optionChoiceCounts.get(opt.id) || { total: 0, upper: 0, lower: 0 };
+        const percentage = totalResponses > 0 ? Number(((c.total / totalResponses) * 100).toFixed(1)) : 0;
+        return {
+          id: opt.id,
+          label: opt.label,
+          teksMarkdown: opt.teksMarkdown,
+          isCorrect: opt.isCorrect,
+          scoreWeight: Number.parseFloat(opt.scoreWeight) || 0,
+          count: c.total,
+          percentage,
+          upperCount: c.upper,
+          lowerCount: c.lower,
+        };
+      });
+
+      const unansweredCount = totalParticipants - totalAnswered;
+      const unansweredPercentage =
+        totalResponses > 0 ? Number(((unansweredCount / totalResponses) * 100).toFixed(1)) : 0;
+
+      items.push({
+        urutan: i + 1,
+        questionId: qRow.q.id,
+        tipeSoal: qRow.q.tipeSoal,
+        tingkatKesulitan: qRow.q.tingkatKesulitan,
+        bobot: maxBobot,
+        scoringMode: eqMeta.scoringMode,
+        pertanyaanSnippet: qRow.q.pertanyaanMarkdown.replace(/[#*`_~]/g, '').slice(0, 160),
+        pertanyaanMarkdown: qRow.q.pertanyaanMarkdown,
+        totalParticipants,
+        totalAnswered,
+        totalCorrect,
+        correctPercentage: totalResponses > 0 ? Number(((totalCorrect / totalResponses) * 100).toFixed(1)) : 0,
+        unansweredCount,
+        unansweredPercentage,
+        doubtfulCount,
+        difficultyIndex,
+        difficultyCategory,
+        discriminationIndex,
+        discriminationCategory,
+        recommendation,
+        recommendationReason,
+        optionStats,
+      });
+    }
+
+    const nItems = items.length;
+    const averageDifficulty = nItems > 0 ? Number((sumDiff / nItems).toFixed(2)) : 0;
+    const averageDiscrimination = nItems > 0 ? Number((sumDisc / nItems).toFixed(2)) : 0;
+
+    return {
+      schedule: {
+        id: schedule.id,
+        namaSesi: schedule.namaSesi,
+        ruangan: schedule.ruangan,
+      },
+      exam: {
+        id: exam.id,
+        judul: exam.judul,
+        kodeUjian: exam.kodeUjian,
+        durasiMenit: exam.durasiMenit,
+        passingGrade: Number.parseFloat(exam.passingGrade) || 60,
+      },
+      summary: {
+        totalQuestions: nItems,
+        totalParticipants: attempts.length,
+        scoredCount: nScored,
+        goodCount: countGood,
+        reviewCount: countReview,
+        reviseCount: countRevise,
+        averageDifficulty,
+        averageDiscrimination,
+      },
+      items,
     };
   }
 }

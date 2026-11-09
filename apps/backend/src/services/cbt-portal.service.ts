@@ -816,11 +816,24 @@ export class CbtExamPortalService {
       }
     }
 
+    let expiresAt = attempt.expiresAt;
+    if (schedule?.proctorSettings?.autoFreezeIdleTimer && attempt.status === 'IN_PROGRESS' && attempt.lastHeartbeatAt) {
+      const gapSeconds = Math.floor((now.getTime() - attempt.lastHeartbeatAt.getTime()) / 1000);
+      const idleThresh = schedule.proctorSettings.idleThresholdSeconds || 45;
+      if (gapSeconds > idleThresh) {
+        const compMs = (gapSeconds - 10) * 1000;
+        if (compMs > 0) {
+          expiresAt = new Date(attempt.expiresAt.getTime() + compMs);
+        }
+      }
+    }
+
     const updatePayload: {
       lastHeartbeatAt: Date;
       cheatViolationCount: number;
       status: typeof newStatus;
       lockReason: string | null;
+      expiresAt?: Date;
       lastWebcamSnapshot?: string;
       lastWebcamCapturedAt?: Date;
     } = {
@@ -828,6 +841,7 @@ export class CbtExamPortalService {
       cheatViolationCount: violationCount,
       status: newStatus,
       lockReason,
+      ...(expiresAt.getTime() !== attempt.expiresAt.getTime() ? { expiresAt } : {}),
     };
 
     if (webcamSnapshot && typeof webcamSnapshot === 'string' && webcamSnapshot.startsWith('data:image/')) {
@@ -837,7 +851,7 @@ export class CbtExamPortalService {
 
     await cbtDb.update(cbtAttempts).set(updatePayload).where(eq(cbtAttempts.id, attemptId));
 
-    const remainingSeconds = Math.max(0, Math.floor((attempt.expiresAt.getTime() - now.getTime()) / 1000));
+    const remainingSeconds = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
 
     return {
       success: true,

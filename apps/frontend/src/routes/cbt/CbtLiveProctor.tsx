@@ -13,6 +13,8 @@ interface ProctorSettingsData {
   preventAppSwitch?: boolean;
   preventScreenCapture?: boolean;
   requireCamera?: boolean;
+  autoFreezeIdleTimer?: boolean;
+  idleThresholdSeconds?: number;
 }
 
 interface ProctorData {
@@ -45,6 +47,8 @@ interface ProctorData {
     inProgress: number;
     locked: number;
     submitted: number;
+    idle?: number;
+    paused?: number;
   };
   participants: Array<{
     participantId: number;
@@ -83,6 +87,10 @@ interface ProctorData {
       deviceFingerprint: string | null;
       lastWebcamSnapshot?: string | null;
       lastWebcamCapturedAt?: string | null;
+      lastHeartbeatAt?: string | null;
+      idleSeconds?: number;
+      isIdle?: boolean;
+      isPaused?: boolean;
     } | null;
   }>;
 }
@@ -104,9 +112,9 @@ export default function CbtLiveProctor() {
   const [error, setError] = createSignal('');
   const [autoRefresh, setAutoRefresh] = createSignal(true);
   const [searchQuery, setSearchQuery] = createSignal('');
-  const [statusFilter, setStatusFilter] = createSignal<'ALL' | 'IN_PROGRESS' | 'LOCKED' | 'SUBMITTED' | 'NOT_STARTED'>(
-    'ALL',
-  );
+  const [statusFilter, setStatusFilter] = createSignal<
+    'ALL' | 'IN_PROGRESS' | 'LOCKED' | 'SUBMITTED' | 'NOT_STARTED' | 'IDLE' | 'PAUSED'
+  >('ALL');
 
   // Modal State untuk Audit Pelanggaran
   const [activeCheatAttemptId, setActiveCheatAttemptId] = createSignal<number | null>(null);
@@ -148,6 +156,8 @@ export default function CbtLiveProctor() {
   const [secPreventAppSwitch, setSecPreventAppSwitch] = createSignal(true);
   const [secPreventScreenCapture, setSecPreventScreenCapture] = createSignal(true);
   const [secRequireCamera, setSecRequireCamera] = createSignal(false);
+  const [secAutoFreezeIdleTimer, setSecAutoFreezeIdleTimer] = createSignal(false);
+  const [secIdleThresholdSeconds, setSecIdleThresholdSeconds] = createSignal(120);
   const [isSavingSecurity, setIsSavingSecurity] = createSignal(false);
 
   // Tampilan Pengawas (Tabel vs Galeri Kamera) & Modal Inspeksi
@@ -240,6 +250,8 @@ export default function CbtLiveProctor() {
       setSecPreventAppSwitch(cur.preventAppSwitch !== false);
       setSecPreventScreenCapture(cur.preventScreenCapture !== false);
       setSecRequireCamera(Boolean(cur.requireCamera));
+      setSecAutoFreezeIdleTimer(Boolean(cur.autoFreezeIdleTimer));
+      setSecIdleThresholdSeconds(cur.idleThresholdSeconds ?? 120);
     } else {
       setSecAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
       setSecBlockMobile(true);
@@ -249,6 +261,8 @@ export default function CbtLiveProctor() {
       setSecPreventAppSwitch(true);
       setSecPreventScreenCapture(true);
       setSecRequireCamera(false);
+      setSecAutoFreezeIdleTimer(false);
+      setSecIdleThresholdSeconds(120);
     }
     setShowSecurityModal(true);
   };
@@ -290,6 +304,8 @@ export default function CbtLiveProctor() {
           preventAppSwitch: secPreventAppSwitch(),
           preventScreenCapture: secPreventScreenCapture(),
           requireCamera: secRequireCamera(),
+          autoFreezeIdleTimer: secAutoFreezeIdleTimer(),
+          idleThresholdSeconds: Number(secIdleThresholdSeconds()) || 120,
         },
       };
 
@@ -313,6 +329,44 @@ export default function CbtLiveProctor() {
       alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
     } finally {
       setIsSavingSecurity(false);
+    }
+  };
+
+  // Handler Jeda Peserta Idle / Terputus Koneksi (Bekukan Timer)
+  const handlePauseIdleParticipants = async () => {
+    const idleCount = data()?.statistics.idle || 0;
+    const promptMsg =
+      idleCount > 0
+        ? `Jeda ujian dan bekukan sisa durasi timer untuk ${idleCount} peserta yang terdeteksi idle / terputus koneksi?`
+        : 'Deteksi & jeda timer seluruh peserta yang idle / terputus koneksi lebih dari 45 detik?';
+
+    if (!confirm(promptMsg)) return;
+
+    setIsSubmittingAction(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/pause-idle`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          thresholdSeconds: 45,
+          reason: 'Ujian dijeda oleh Pengawas karena kendala koneksi/hardware (Timer Dibekukan)',
+        }),
+      });
+
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menjeda peserta idle.');
+
+      alert(resJson.message || `Berhasil membekukan timer untuk ${resJson.pausedCount ?? 0} peserta.`);
+      await fetchRoomData();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menjeda peserta idle.');
+    } finally {
+      setIsSubmittingAction(false);
     }
   };
 
@@ -949,7 +1003,15 @@ export default function CbtLiveProctor() {
       const attStatus = p.attempt ? p.attempt.status : 'NOT_STARTED';
       if (statusFilter() !== 'ALL') {
         if (statusFilter() === 'NOT_STARTED' && p.attempt !== null) return false;
-        if (statusFilter() !== 'NOT_STARTED' && attStatus !== statusFilter()) return false;
+        if (statusFilter() === 'IDLE' && !p.attempt?.isIdle) return false;
+        if (statusFilter() === 'PAUSED' && !p.attempt?.isPaused) return false;
+        if (
+          statusFilter() !== 'NOT_STARTED' &&
+          statusFilter() !== 'IDLE' &&
+          statusFilter() !== 'PAUSED' &&
+          attStatus !== statusFilter()
+        )
+          return false;
       }
 
       // Filter search
@@ -1310,6 +1372,30 @@ export default function CbtLiveProctor() {
                 >
                   Belum Mulai ({data()?.statistics.notStarted})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('IDLE')}
+                  class={`px-3.5 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                    statusFilter() === 'IDLE'
+                      ? 'bg-amber-500 text-white shadow-sm font-semibold'
+                      : 'text-amber-700 hover:text-amber-900'
+                  }`}
+                >
+                  <span>⚠️</span>
+                  <span>Idle ({data()?.statistics.idle || 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('PAUSED')}
+                  class={`px-3.5 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                    statusFilter() === 'PAUSED'
+                      ? 'bg-blue-600 text-white shadow-sm font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>⏸️</span>
+                  <span>Dijeda ({data()?.statistics.paused || 0})</span>
+                </button>
               </div>
 
               {/* Toolbar Kanan: Switcher Tampilan, Pencarian & Dropdown Komando Pengawas */}
@@ -1458,6 +1544,24 @@ export default function CbtLiveProctor() {
                           type="button"
                           onClick={() => {
                             setIsActionsDropdownOpen(false);
+                            window.open('/cbt/manage', '_blank');
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-600 dark:hover:text-emerald-300 transition"
+                          title="Buka opsi cetak naskah soal / LJK di manajemen CBT"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center justify-center text-xs font-bold">
+                            📄
+                          </span>
+                          <div>
+                            <div class="font-semibold">Cetak Naskah Soal (PBT)</div>
+                            <div class="text-[11px] text-slate-400">Alternatif jika CBT terkendala teknis</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
                             handleGeneratePins();
                           }}
                           class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40 hover:text-purple-600 dark:hover:text-purple-300 transition"
@@ -1494,6 +1598,31 @@ export default function CbtLiveProctor() {
                         <div class="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                           Kontrol Ruang Serentak
                         </div>
+                        <button
+                          type="button"
+                          disabled={isSubmittingAction()}
+                          onClick={() => {
+                            setIsActionsDropdownOpen(false);
+                            handlePauseIdleParticipants();
+                          }}
+                          class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition"
+                        >
+                          <span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 flex items-center justify-center text-xs font-bold">
+                            ⚠️
+                          </span>
+                          <div class="flex-1 min-w-0">
+                            <div class="font-semibold flex items-center justify-between">
+                              <span>Jeda Peserta Idle</span>
+                              <Show when={(data()?.statistics.idle ?? 0) > 0}>
+                                <span class="text-[10px] bg-amber-200 dark:bg-amber-800 text-amber-900 dark:text-white font-bold px-1.5 py-0.5 rounded-full">
+                                  {data()?.statistics.idle} Peserta
+                                </span>
+                              </Show>
+                            </div>
+                            <div class="text-[11px] text-slate-400">Jeda timer khusus peserta kendala offline/idle</div>
+                          </div>
+                        </button>
+
                         <button
                           type="button"
                           disabled={isSubmittingAction()}
@@ -1672,7 +1801,7 @@ export default function CbtLiveProctor() {
                                 }
                               >
                                 <div class="flex flex-col gap-1">
-                                  <div>
+                                  <div class="flex items-center gap-1 flex-wrap">
                                     <Show when={att?.status === 'IN_PROGRESS'}>
                                       <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                                         <span class="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
@@ -1687,6 +1816,18 @@ export default function CbtLiveProctor() {
                                     <Show when={att?.status === 'SUBMITTED' || att?.status === 'GRADED'}>
                                       <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                         ✓ Terkumpul
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.isPaused}>
+                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-300">
+                                        ⏸️ Timer Dijeda
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.isIdle && !att?.isPaused}>
+                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
+                                        <span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-ping" />
+                                        ⚠️ Idle ({Math.floor((att?.idleSeconds || 0) / 60)}m{' '}
+                                        {(att?.idleSeconds || 0) % 60}s)
                                       </span>
                                     </Show>
                                   </div>
@@ -1798,6 +1939,20 @@ export default function CbtLiveProctor() {
                                       title="Lanjutkan ujian peserta"
                                     >
                                       ▶️ Lanjutkan
+                                    </Button>
+                                  </Show>
+
+                                  {/* Tombol Jeda Timer Peserta (Jika In Progress) */}
+                                  <Show when={att?.status === 'IN_PROGRESS'}>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => att && handlePauseExam(att.id, p.namaLengkap)}
+                                      disabled={isSubmittingAction()}
+                                      class="bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 rounded-full text-xs px-2.5"
+                                      title="Jeda ujian dan bekukan timer peserta"
+                                    >
+                                      ⏸️ Jeda
                                     </Button>
                                   </Show>
 
@@ -1928,7 +2083,7 @@ export default function CbtLiveProctor() {
                             </Show>
 
                             {/* Status Badge Over Webcam */}
-                            <div class="absolute top-2 left-2 flex items-center gap-1">
+                            <div class="absolute top-2 left-2 flex items-center gap-1 flex-wrap">
                               <Show when={isInProgress}>
                                 <span class="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-mono text-[10px] font-bold flex items-center gap-1 shadow-sm">
                                   <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -1943,6 +2098,16 @@ export default function CbtLiveProctor() {
                               <Show when={isSubmitted}>
                                 <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] shadow-sm">
                                   TERKUMPUL
+                                </span>
+                              </Show>
+                              <Show when={att?.isPaused}>
+                                <span class="px-2 py-0.5 rounded-full bg-blue-600 text-white font-bold text-[10px] shadow-sm">
+                                  ⏸️ DIJEDA
+                                </span>
+                              </Show>
+                              <Show when={att?.isIdle && !att?.isPaused}>
+                                <span class="px-2 py-0.5 rounded-full bg-amber-600 text-white font-bold text-[10px] shadow-sm animate-pulse">
+                                  ⚠️ IDLE
                                 </span>
                               </Show>
                               <Show when={!att}>
@@ -2822,6 +2987,47 @@ export default function CbtLiveProctor() {
                         class="w-4 h-4 rounded text-amber-600 mt-1"
                       />
                     </label>
+
+                    {/* Auto-Freeze Idle Timer */}
+                    <div class="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
+                      <label class="flex items-start justify-between cursor-pointer">
+                        <div class="space-y-0.5 pr-4">
+                          <div class="font-semibold text-blue-950 dark:text-blue-200 text-xs flex items-center gap-1.5">
+                            <span>⏸️</span>
+                            <span>Auto-Freeze Timer Peserta Terputus / Idle</span>
+                          </div>
+                          <p class="text-[11px] text-blue-700/80 dark:text-blue-300/70">
+                            Otomatis membekukan sisa durasi ujian peserta jika tidak ada sinyal aktivitas (heartbeat
+                            terputus akibat kendala jaringan/laptop mati), sehingga sisa waktu tidak terbuang sia-sia.
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={secAutoFreezeIdleTimer()}
+                          onChange={(e) => setSecAutoFreezeIdleTimer(e.currentTarget.checked)}
+                          class="w-4 h-4 rounded text-blue-600 mt-1"
+                        />
+                      </label>
+                      <Show when={secAutoFreezeIdleTimer()}>
+                        <div class="pt-2 border-t border-blue-100 dark:border-blue-900/40 flex items-center justify-between text-xs">
+                          <span class="text-blue-900 dark:text-blue-300 font-medium">Batas Waktu Tanpa Aktivitas:</span>
+                          <div class="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min="30"
+                              max="600"
+                              step="15"
+                              value={secIdleThresholdSeconds()}
+                              onInput={(e) => setSecIdleThresholdSeconds(Number(e.currentTarget.value) || 120)}
+                              class="w-20 px-2.5 py-1 text-center font-bold text-xs rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            />
+                            <span class="text-slate-500 text-[11px]">
+                              detik (~{(secIdleThresholdSeconds() / 60).toFixed(1)} menit)
+                            </span>
+                          </div>
+                        </div>
+                      </Show>
+                    </div>
                   </div>
                 </div>
               </div>
