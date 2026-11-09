@@ -1,5 +1,6 @@
 import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { API_URL } from '../../utils/api';
@@ -106,6 +107,7 @@ interface CheatLogItem {
 export default function CbtLiveProctor() {
   const params = useParams();
   const scheduleId = params.scheduleId;
+  const cbtDialog = createCbtDialog();
 
   const [data, setData] = createSignal<ProctorData | null>(null);
   const [loading, setLoading] = createSignal(true);
@@ -201,7 +203,11 @@ export default function CbtLiveProctor() {
   const handleSaveProctorOverride = async (enabled = true) => {
     const ids = overrideParticipantIds();
     if (ids.length === 0) {
-      alert('Pilih minimal 1 peserta untuk dispensasi.');
+      cbtDialog.alert({
+        title: 'Perhatian',
+        message: 'Pilih minimal 1 peserta untuk dispensasi.',
+        variant: 'warning',
+      });
       return;
     }
     setIsSavingOverride(true);
@@ -225,11 +231,19 @@ export default function CbtLiveProctor() {
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan dispensasi.');
-      alert(resJson.message || 'Status dispensasi proctor peserta berhasil diperbarui!');
+      cbtDialog.alert({
+        title: 'Dispensasi Disimpan',
+        message: resJson.message || 'Status dispensasi proctor peserta berhasil diperbarui!',
+        variant: 'success',
+      });
       setShowOverrideModal(false);
       fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memperbarui dispensasi.');
+      cbtDialog.alert({
+        title: 'Gagal Memperbarui Dispensasi',
+        message: err instanceof Error ? err.message : 'Gagal memperbarui dispensasi.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingOverride(false);
     }
@@ -324,50 +338,73 @@ export default function CbtLiveProctor() {
 
       setShowSecurityModal(false);
       await fetchRoomData();
-      alert('Pengaturan batasan proctor & browser berhasil diperbarui dan diterapkan ke seluruh peserta!');
+      cbtDialog.alert({
+        title: 'Batasan Proctor Diterapkan',
+        message: 'Pengaturan batasan proctor & browser berhasil diperbarui dan diterapkan ke seluruh peserta!',
+        variant: 'success',
+      });
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      cbtDialog.alert({
+        title: 'Terjadi Kesalahan',
+        message: err instanceof Error ? err.message : 'Terjadi kesalahan sistem.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingSecurity(false);
     }
   };
 
   // Handler Jeda Peserta Idle / Terputus Koneksi (Bekukan Timer)
-  const handlePauseIdleParticipants = async () => {
+  const handlePauseIdleParticipants = () => {
     const idleCount = data()?.statistics.idle || 0;
     const promptMsg =
       idleCount > 0
         ? `Jeda ujian dan bekukan sisa durasi timer untuk ${idleCount} peserta yang terdeteksi idle / terputus koneksi?`
         : 'Deteksi & jeda timer seluruh peserta yang idle / terputus koneksi lebih dari 45 detik?';
 
-    if (!confirm(promptMsg)) return;
+    cbtDialog.confirm({
+      title: 'Bekukan Timer Peserta Idle',
+      message: promptMsg,
+      submessage: 'Timer ujian peserta yang dibekukan tidak akan berkurang hingga pengawas melanjutkan kembali.',
+      variant: 'warning',
+      confirmText: 'Jeda & Bekukan Timer',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/pause-idle`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              thresholdSeconds: 45,
+              reason: 'Ujian dijeda oleh Pengawas karena kendala koneksi/hardware (Timer Dibekukan)',
+            }),
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/pause-idle`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          thresholdSeconds: 45,
-          reason: 'Ujian dijeda oleh Pengawas karena kendala koneksi/hardware (Timer Dibekukan)',
-        }),
-      });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal menjeda peserta idle.');
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal menjeda peserta idle.');
-
-      alert(resJson.message || `Berhasil membekukan timer untuk ${resJson.pausedCount ?? 0} peserta.`);
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menjeda peserta idle.');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          cbtDialog.alert({
+            title: 'Timer Dibekukan',
+            message: resJson.message || `Berhasil membekukan timer untuk ${resJson.pausedCount ?? 0} peserta.`,
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menjeda Peserta',
+            message: err instanceof Error ? err.message : 'Gagal menjeda peserta idle.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Real-time countdown clock
@@ -401,7 +438,11 @@ export default function CbtLiveProctor() {
       setEmergencyPasscode('');
       await fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.');
+      cbtDialog.alert({
+        title: 'Akses Gagal',
+        message: err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.',
+        variant: 'danger',
+      });
     } finally {
       setIsJoiningWithPasscode(false);
     }
@@ -470,33 +511,41 @@ export default function CbtLiveProctor() {
   });
 
   // Handler Buka Kunci Peserta
-  const handleUnlock = async (attemptId: number, nama: string) => {
-    if (!confirm(`Buka kunci layar untuk peserta ${nama}? Peserta akan dapat melanjutkan pengerjaan.`)) {
-      return;
-    }
+  const handleUnlock = (attemptId: number, nama: string) => {
+    cbtDialog.confirm({
+      title: 'Buka Kunci Layar Peserta',
+      message: `Buka kunci layar untuk peserta ${nama}? Peserta akan dapat melanjutkan pengerjaan ujian.`,
+      variant: 'primary',
+      confirmText: 'Buka Kunci',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/unlock`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ attemptId, reason: 'Pengawas verifikasi situasi ruang' }),
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/unlock`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ attemptId, reason: 'Pengawas verifikasi situasi ruang' }),
-      });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal membuka kunci.');
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal membuka kunci.');
-
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuka kunci');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Membuka Kunci',
+            message: err instanceof Error ? err.message : 'Gagal membuka kunci.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Handler Tambah Waktu
@@ -529,79 +578,118 @@ export default function CbtLiveProctor() {
       setExtraTimeAttemptId(null);
       await fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menambah waktu');
+      cbtDialog.alert({
+        title: 'Gagal Menambah Waktu',
+        message: err instanceof Error ? err.message : 'Gagal menambah waktu.',
+        variant: 'danger',
+      });
     } finally {
       setIsSubmittingAction(false);
     }
   };
 
   // Handler Kumpulkan Paksa
-  const handleForceSubmit = async (attemptId: number, nama: string) => {
-    if (!confirm(`PERINGATAN: Kumpulkan paksa ujian untuk ${nama}? Jawaban akan langsung dikunci dan dinilai.`)) {
-      return;
-    }
+  const handleForceSubmit = (attemptId: number, nama: string) => {
+    cbtDialog.confirm({
+      title: 'Kumpulkan Paksa Ujian',
+      message: `PERINGATAN: Kumpulkan paksa ujian untuk ${nama}? Berkas jawaban akan langsung dikunci dan dinilai.`,
+      submessage: 'Peserta tidak akan dapat mengubah respon jawabannya kembali.',
+      variant: 'danger',
+      confirmText: 'Kumpulkan Paksa',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ attemptId, reason: 'Waktu ujian selesai / Instruksi pengawas' }),
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ attemptId, reason: 'Waktu ujian selesai / Instruksi pengawas' }),
-      });
+          let resJson: Record<string, unknown> | null = null;
+          try {
+            resJson = (await res.json()) as Record<string, unknown>;
+          } catch {
+            // non-json
+          }
+          if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal mengumpulkan ujian.');
 
-      let resJson: Record<string, unknown> | null = null;
-      try {
-        resJson = (await res.json()) as Record<string, unknown>;
-      } catch {
-        // non-json
-      }
-      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal mengumpulkan ujian.');
-
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal force submit');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Force Submit',
+            message: err instanceof Error ? err.message : 'Gagal force submit.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
-  // Handler Reset Sesi
-  const handleResetAttempt = async (attemptId: number, nama: string) => {
-    const reason = prompt(`Masukkan alasan me-reset sesi ujian ${nama} (Peserta akan mengulang dari awal):`);
-    if (!reason || reason.trim().length < 3) return;
+  // Handler Reset Sesi (Ganti native browser prompt dengan pop-up modal estetik)
+  const handleResetAttempt = (attemptId: number, nama: string) => {
+    cbtDialog.prompt({
+      title: 'Reset Sesi Ujian Peserta',
+      message: `Masukkan alasan me-reset sesi ujian ${nama}. Peserta akan mengulang dari awal dan seluruh respon jawaban sebelumnya akan dibersihkan.`,
+      inputLabel: 'Alasan me-reset sesi ujian:',
+      inputPlaceholder: 'Contoh: Kendala teknis laptop mati / izin pengawas...',
+      inputType: 'textarea',
+      variant: 'warning',
+      confirmText: 'Reset Sesi Ujian',
+      onConfirm: async (reason) => {
+        if (!reason || reason.trim().length < 3) {
+          cbtDialog.alert({
+            title: 'Alasan Tidak Valid',
+            message: 'Alasan reset sesi ujian wajib diisi minimal 3 karakter.',
+            variant: 'warning',
+          });
+          return;
+        }
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/reset-attempt`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ attemptId, reason }),
-      });
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/reset-attempt`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ attemptId, reason: reason.trim() }),
+          });
 
-      let resJson: Record<string, unknown> | null = null;
-      try {
-        resJson = (await res.json()) as Record<string, unknown>;
-      } catch {
-        // non-json
-      }
-      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal me-reset sesi.');
+          let resJson: Record<string, unknown> | null = null;
+          try {
+            resJson = (await res.json()) as Record<string, unknown>;
+          } catch {
+            // non-json
+          }
+          if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal me-reset sesi.');
 
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal reset');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          cbtDialog.alert({
+            title: 'Sesi Berhasil Direset',
+            message: `Sesi ujian untuk ${nama} berhasil direset. Peserta dapat login dan mulai mengerjakan ulang dari awal.`,
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Me-reset Sesi',
+            message: err instanceof Error ? err.message : 'Gagal me-reset sesi.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Handler Buka Modal Cheat Logs
@@ -652,7 +740,11 @@ export default function CbtLiveProctor() {
   const handleSaveRoomToken = async () => {
     const customToken = tokenMode() === 'manual' ? manualTokenInput().trim().toUpperCase() : undefined;
     if (tokenMode() === 'manual' && (!customToken || customToken.length < 4 || customToken.length > 10)) {
-      alert('Token manual harus terdiri dari 4 sampai 10 karakter.');
+      cbtDialog.alert({
+        title: 'Token Tidak Valid',
+        message: 'Token manual harus terdiri dari 4 sampai 10 karakter.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -672,124 +764,161 @@ export default function CbtLiveProctor() {
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal memperbarui token ruangan.');
 
-      alert(resJson.message || 'Token ruangan berhasil diperbarui!');
+      cbtDialog.alert({
+        title: 'Token Berhasil Diperbarui',
+        message: resJson.message || 'Token ruangan berhasil diperbarui!',
+        variant: 'success',
+      });
       setShowTokenModal(false);
       setManualTokenInput('');
       await fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memperbarui token');
+      cbtDialog.alert({
+        title: 'Gagal Memperbarui Token',
+        message: err instanceof Error ? err.message : 'Gagal memperbarui token ruangan.',
+        variant: 'danger',
+      });
     } finally {
       setIsSubmittingAction(false);
     }
   };
 
   // Handler Jeda Ujian (Per Peserta atau Serentak)
-  const handlePauseExam = async (attemptId?: number, nama?: string) => {
+  const handlePauseExam = (attemptId?: number, nama?: string) => {
     const promptMsg = attemptId
       ? `Jeda ujian untuk ${nama}? Layar peserta akan dikunci sementara.`
       : 'PERINGATAN: Jeda ujian SERENTAK untuk seluruh peserta aktif? Layar seluruh peserta akan dikunci sementara.';
 
-    if (!confirm(promptMsg)) return;
+    cbtDialog.confirm({
+      title: attemptId ? 'Jeda Ujian Peserta' : 'Jeda Ujian Serentak',
+      message: promptMsg,
+      variant: 'warning',
+      confirmText: 'Jeda Ujian',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/pause`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              attemptId,
+              reason: attemptId ? `Dijeda oleh Pengawas untuk ${nama}` : 'Ujian dijeda serentak oleh Pengawas ruang',
+            }),
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/pause`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          attemptId,
-          reason: attemptId ? `Dijeda oleh Pengawas untuk ${nama}` : 'Ujian dijeda serentak oleh Pengawas ruang',
-        }),
-      });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal menjeda ujian.');
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal menjeda ujian.');
-
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menjeda ujian.');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menjeda Ujian',
+            message: err instanceof Error ? err.message : 'Gagal menjeda ujian.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Handler Lanjutkan Ujian (Per Peserta atau Serentak)
-  const handleResumeExam = async (attemptId?: number, nama?: string) => {
+  const handleResumeExam = (attemptId?: number, nama?: string) => {
     const promptMsg = attemptId
       ? `Lanjutkan ujian untuk ${nama}? Peserta akan dapat kembali mengerjakan.`
       : 'Lanjutkan kembali ujian SERENTAK untuk seluruh peserta yang terkunci / terjeda?';
 
-    if (!confirm(promptMsg)) return;
+    cbtDialog.confirm({
+      title: attemptId ? 'Lanjutkan Ujian Peserta' : 'Lanjutkan Ujian Serentak',
+      message: promptMsg,
+      variant: 'primary',
+      confirmText: 'Lanjutkan Ujian',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/resume`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              attemptId,
+              reason: attemptId
+                ? `Dilanjutkan oleh Pengawas untuk ${nama}`
+                : 'Ujian dilanjutkan serentak oleh Pengawas ruang',
+            }),
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/resume`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          attemptId,
-          reason: attemptId
-            ? `Dilanjutkan oleh Pengawas untuk ${nama}`
-            : 'Ujian dilanjutkan serentak oleh Pengawas ruang',
-        }),
-      });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal melanjutkan ujian.');
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal melanjutkan ujian.');
-
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal melanjutkan ujian.');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Melanjutkan Ujian',
+            message: err instanceof Error ? err.message : 'Gagal melanjutkan ujian.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Handler Kumpulkan Serentak
-  const handleForceSubmitAll = async () => {
-    if (
-      !confirm(
+  const handleForceSubmitAll = () => {
+    cbtDialog.confirm({
+      title: 'Kumpulkan Ujian Serentak',
+      message:
         'PERHATIAN KRITIS: Apakah Anda yakin ingin mengumpulkan & mengakhiri ujian SERENTAK untuk SELURUH peserta yang masih aktif? Jawaban akan langsung dikunci dan dinilai.',
-      )
-    ) {
-      return;
-    }
+      variant: 'danger',
+      confirmText: 'Kumpulkan Seluruh Peserta',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              reason: 'Ujian serentak diakhiri oleh Pengawas ruang',
+            }),
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/force-submit`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          reason: 'Ujian serentak diakhiri oleh Pengawas ruang',
-        }),
-      });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal mengakhiri ujian serentak.');
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal mengakhiri ujian serentak.');
-
-      alert(resJson.message || 'Seluruh ujian aktif berhasil dikumpulkan.');
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengakhiri ujian serentak');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          cbtDialog.alert({
+            title: 'Ujian Berhasil Dikumpulkan',
+            message: resJson.message || 'Seluruh ujian aktif berhasil dikumpulkan.',
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Mengakhiri Ujian',
+            message: err instanceof Error ? err.message : 'Gagal mengakhiri ujian serentak',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Handler Tambah Peserta
@@ -798,7 +927,11 @@ export default function CbtLiveProctor() {
     const nomor = newNomorPeserta().trim();
     const nama = newNamaPeserta().trim();
     if (!nomor || !nama) {
-      alert('NIM / Nomor peserta dan nama lengkap wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'NIM / Nomor peserta dan nama lengkap wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -824,7 +957,11 @@ export default function CbtLiveProctor() {
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal menambahkan peserta.');
 
-      alert(resJson.message || 'Peserta berhasil didaftarkan ke sesi ujian.');
+      cbtDialog.alert({
+        title: 'Peserta Berhasil Didaftarkan',
+        message: resJson.message || 'Peserta berhasil didaftarkan ke sesi ujian.',
+        variant: 'success',
+      });
       setShowAddParticipantModal(false);
       setNewNomorPeserta('');
       setNewNamaPeserta('');
@@ -832,7 +969,11 @@ export default function CbtLiveProctor() {
       setNewProdi('');
       await fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mendaftarkan peserta');
+      cbtDialog.alert({
+        title: 'Gagal Mendaftarkan Peserta',
+        message: err instanceof Error ? err.message : 'Gagal mendaftarkan peserta',
+        variant: 'danger',
+      });
     } finally {
       setIsSubmittingAction(false);
     }
@@ -841,7 +982,11 @@ export default function CbtLiveProctor() {
   // Handler Tambah Peserta Secara Massal (Paste CSV/NIM atau Impor Kelas Kuliah)
   const handleAddBulkParticipants = async (sourceType: 'RAW_TEXT' | 'KELAS_KULIAH') => {
     if (sourceType === 'RAW_TEXT' && !bulkRawText().trim()) {
-      alert('Masukkan atau tempel daftar NIM / peserta terlebih dahulu.');
+      cbtDialog.alert({
+        title: 'Daftar Masih Kosong',
+        message: 'Masukkan atau tempel daftar NIM / peserta terlebih dahulu.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -864,115 +1009,153 @@ export default function CbtLiveProctor() {
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal menambahkan peserta secara massal.');
 
-      alert(resJson.message || 'Peserta massal berhasil didaftarkan ke sesi ujian.');
+      cbtDialog.alert({
+        title: 'Peserta Massal Didaftarkan',
+        message: resJson.message || 'Peserta massal berhasil didaftarkan ke sesi ujian.',
+        variant: 'success',
+      });
       setShowAddParticipantModal(false);
       setBulkRawText('');
       await fetchRoomData();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memproses pendaftaran peserta massal');
+      cbtDialog.alert({
+        title: 'Gagal Mendaftarkan Peserta Massal',
+        message: err instanceof Error ? err.message : 'Gagal memproses pendaftaran peserta massal',
+        variant: 'danger',
+      });
     } finally {
       setIsSubmittingAction(false);
     }
   };
 
   // Handler Keluarkan Peserta
-  const handleRemoveParticipant = async (participantId: number, nama: string) => {
-    if (
-      !confirm(
-        `Keluarkan peserta ${nama} dari jadwal sesi ujian ini? Seluruh data pengerjaan peserta ini akan dihapus.`,
-      )
-    ) {
-      return;
-    }
+  const handleRemoveParticipant = (participantId: number, nama: string) => {
+    cbtDialog.confirm({
+      title: 'Keluarkan Peserta',
+      message: `Keluarkan peserta ${nama} dari jadwal sesi ujian ini? Seluruh data pengerjaan peserta ini akan dihapus.`,
+      variant: 'danger',
+      confirmText: 'Ya, Keluarkan',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/participants/${participantId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: {
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          });
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/participants/${participantId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal mengeluarkan peserta.');
 
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal mengeluarkan peserta.');
-
-      alert(resJson.message || 'Peserta berhasil dikeluarkan.');
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengeluarkan peserta');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          cbtDialog.alert({
+            title: 'Peserta Dikeluarkan',
+            message: resJson.message || 'Peserta berhasil dikeluarkan.',
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Mengeluarkan Peserta',
+            message: err instanceof Error ? err.message : 'Gagal mengeluarkan peserta',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   // Buka Sesi atau Selesaikan Sesi Ujian oleh Pengawas
-  const handleToggleScheduleStatus = async (targetStatus: 'BERLANGSUNG' | 'SELESAI') => {
+  const handleToggleScheduleStatus = (targetStatus: 'BERLANGSUNG' | 'SELESAI') => {
     const actionText =
       targetStatus === 'BERLANGSUNG'
         ? 'Membuka Sesi Ujian (peserta dapat langsung login & mulai pengerjaan)'
         : 'Menyelesaikan & Mengunci Sesi Ujian';
     const sName = data()?.schedule.namaSesi || 'Sesi Ujian';
-    if (!confirm(`Konfirmasi Pengawas: Apakah Anda yakin ingin ${actionText} untuk "${sName}" sekarang?`)) {
-      return;
-    }
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ statusSesi: targetStatus }),
-      });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal mengubah status sesi ujian.');
-      alert(resJson.message || `Status sesi ujian berhasil diubah menjadi ${targetStatus}!`);
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengubah status sesi ujian.');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+    cbtDialog.confirm({
+      title: targetStatus === 'BERLANGSUNG' ? 'Buka Sesi Ujian' : 'Selesaikan & Kunci Sesi',
+      message: `Konfirmasi Pengawas: Apakah Anda yakin ingin ${actionText} untuk "${sName}" sekarang?`,
+      variant: targetStatus === 'BERLANGSUNG' ? 'primary' : 'warning',
+      confirmText: targetStatus === 'BERLANGSUNG' ? 'Buka Sesi' : 'Selesaikan & Kunci',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+            method: 'PUT',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ statusSesi: targetStatus }),
+          });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal mengubah status sesi ujian.');
+          cbtDialog.alert({
+            title: 'Status Sesi Diperbarui',
+            message: resJson.message || `Status sesi ujian berhasil diubah menjadi ${targetStatus}!`,
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Mengubah Status Sesi',
+            message: err instanceof Error ? err.message : 'Gagal mengubah status sesi ujian.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
-  const handleGeneratePins = async () => {
-    if (
-      !confirm(
+  const handleGeneratePins = () => {
+    cbtDialog.confirm({
+      title: 'Generate PIN Peserta Non-SIMAK',
+      message:
         'Generate PIN acak otomatis untuk semua peserta Non-SIMAK yang belum memiliki PIN? PIN akan dibuat dengan format acak 6 karakter.',
-      )
-    ) {
-      return;
-    }
+      variant: 'primary',
+      confirmText: 'Generate PIN',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+          });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN.');
 
-    setIsSubmittingAction(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
-      });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN.');
-
-      alert(resJson.message || 'PIN berhasil digenerate.');
-      await fetchRoomData();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
-    } finally {
-      setIsSubmittingAction(false);
-    }
+          cbtDialog.alert({
+            title: 'PIN Berhasil Digenerate',
+            message: resJson.message || 'PIN berhasil digenerate.',
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Generate PIN',
+            message: err instanceof Error ? err.message : 'Gagal men-generate PIN',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
   };
 
   const handleDownloadPinsCsv = async () => {
@@ -993,7 +1176,11 @@ export default function CbtLiveProctor() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN',
+        variant: 'danger',
+      });
     }
   };
 
@@ -1102,7 +1289,11 @@ export default function CbtLiveProctor() {
                     type="button"
                     onClick={() => {
                       navigator.clipboard.writeText(data()?.schedule.proctorPasscode || '');
-                      alert('Passcode pengawas berhasil disalin!');
+                      cbtDialog.alert({
+                        title: 'Passcode Tersalin',
+                        message: 'Passcode akses pengawas ruang ujian berhasil disalin ke papan klip.',
+                        variant: 'success',
+                      });
                     }}
                     class="hover:text-purple-900 transition ml-1"
                     title="Salin Passcode Pengawas"
@@ -1222,7 +1413,11 @@ export default function CbtLiveProctor() {
                     type="button"
                     onClick={() => {
                       navigator.clipboard.writeText(data()?.schedule.tokenRuang || '');
-                      alert('Token ruang berhasil disalin!');
+                      cbtDialog.alert({
+                        title: 'Token Tersalin',
+                        message: 'Token ruang ujian berhasil disalin ke papan klip.',
+                        variant: 'success',
+                      });
                     }}
                     class="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-all text-xs"
                     title="Salin Token"
@@ -3509,6 +3704,9 @@ export default function CbtLiveProctor() {
             </div>
           </div>
         </Show>
+
+        {/* Modal Dialog Interaktif Apple-Inspired Pengganti Window Alert/Confirm/Prompt */}
+        <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />
       </div>
     </MainLayout>
   );

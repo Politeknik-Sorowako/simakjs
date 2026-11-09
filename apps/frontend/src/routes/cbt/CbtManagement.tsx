@@ -1,5 +1,6 @@
 import { A, useSearchParams } from '@solidjs/router';
 import { createMemo, createResource, createSignal, For, Index, onMount, Show } from 'solid-js';
+import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
@@ -144,6 +145,7 @@ const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
 export default function CbtManagement() {
   const auth = useAuth();
   const isAdmin = () => auth.hasRole(['admin', 'super_admin']);
+  const cbtDialog = createCbtDialog();
 
   const [activeTab, setActiveTab] = createSignal<'schedules' | 'exams'>('schedules');
   const [copiedToken, setCopiedToken] = createSignal<string | null>(null);
@@ -627,7 +629,11 @@ export default function CbtManagement() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV.');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV.',
+        variant: 'danger',
+      });
     }
   };
 
@@ -650,7 +656,11 @@ export default function CbtManagement() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN.');
+      cbtDialog.alert({
+        title: 'Gagal Mengunduh File',
+        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV PIN.',
+        variant: 'danger',
+      });
     }
   };
 
@@ -674,7 +684,11 @@ export default function CbtManagement() {
       if (!res.ok) throw new Error(data.error || 'Gagal memuat naskah soal');
       setPrintExamData(data);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengambil naskah soal');
+      cbtDialog.alert({
+        title: 'Gagal Memuat Naskah Soal',
+        message: err instanceof Error ? err.message : 'Gagal mengambil naskah soal',
+        variant: 'danger',
+      });
       setShowPrintModal(false);
     } finally {
       setIsLoadingPrintData(false);
@@ -1183,32 +1197,41 @@ export default function CbtManagement() {
   };
 
   // Generate PIN acak untuk peserta non-SIMAK
-  const handleGeneratePinsForSchedule = async (scheduleId: number, namaSesi: string) => {
-    if (
-      !confirm(
-        `Generate PIN acak otomatis untuk semua peserta Non-SIMAK pada sesi "${namaSesi}" yang belum memiliki PIN?`,
-      )
-    ) {
-      return;
-    }
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
-      });
-      const resJson = await res.json();
-      if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN');
-      alert(resJson.message || 'PIN berhasil digenerate.');
-      refetchSchedules();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal men-generate PIN');
-    }
+  const handleGeneratePinsForSchedule = (scheduleId: number, namaSesi: string) => {
+    cbtDialog.confirm({
+      title: 'Generate PIN Peserta Non-SIMAK',
+      message: `Generate PIN acak otomatis untuk semua peserta Non-SIMAK pada sesi "${namaSesi}" yang belum memiliki PIN?`,
+      variant: 'primary',
+      confirmText: 'Generate PIN',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
+          });
+          const resJson = await res.json();
+          if (!res.ok) throw new Error(resJson.error || 'Gagal men-generate PIN');
+          cbtDialog.alert({
+            title: 'PIN Berhasil Digenerate',
+            message: resJson.message || 'PIN berhasil digenerate.',
+            variant: 'success',
+          });
+          refetchSchedules();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Men-generate PIN',
+            message: err instanceof Error ? err.message : 'Gagal men-generate PIN',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // 1. Join Ruang Pengawas via Passcode
@@ -1237,7 +1260,11 @@ export default function CbtManagement() {
       setPasscodeJoinInput('');
       window.location.href = `/cbt/proctor/${targetScheduleId}`;
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.');
+      cbtDialog.alert({
+        title: 'Akses Passcode Gagal',
+        message: err instanceof Error ? err.message : 'Gagal mengakses ruangan dengan passcode.',
+        variant: 'danger',
+      });
     } finally {
       setIsJoiningPasscode(false);
     }
@@ -1284,11 +1311,19 @@ export default function CbtManagement() {
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan data pengawas.');
-      alert('Daftar pengawas dan passcode sesi berhasil disimpan!');
+      cbtDialog.alert({
+        title: 'Pengawas Disimpan',
+        message: 'Daftar pengawas dan passcode sesi berhasil disimpan!',
+        variant: 'success',
+      });
       setProctorModalSchedule(null);
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan penugasan pengawas.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Pengawas',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan penugasan pengawas.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingProctors(false);
     }
@@ -1313,7 +1348,11 @@ export default function CbtManagement() {
     const item = followUpSchedule();
     if (!item) return;
     if (!followUpNamaSesi().trim() || !followUpWaktuMulai()) {
-      alert('Nama sesi dan waktu mulai wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Nama sesi dan waktu mulai wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
     setIsCreatingFollowUp(true);
@@ -1338,11 +1377,19 @@ export default function CbtManagement() {
       if (!res.ok) throw new Error(resJson.error || 'Gagal membuat sesi remedial / susulan.');
       const count = resJson.data?.enrolledCount ?? resJson.enrolledCount ?? 0;
       const typeLabel = followUpSessionType() === 'REMEDIAL' ? 'Remedial' : 'Susulan';
-      alert(`Sesi ${typeLabel} berhasil dibuat dengan ${count} peserta terpilih!`);
+      cbtDialog.alert({
+        title: `Sesi ${typeLabel} Dibuat`,
+        message: `Sesi ${typeLabel} berhasil dibuat dengan ${count} peserta terpilih!`,
+        variant: 'success',
+      });
       setFollowUpSchedule(null);
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      cbtDialog.alert({
+        title: 'Terjadi Kesalahan',
+        message: err instanceof Error ? err.message : 'Terjadi kesalahan sistem.',
+        variant: 'danger',
+      });
     } finally {
       setIsCreatingFollowUp(false);
     }
@@ -1446,12 +1493,20 @@ export default function CbtManagement() {
   const handleSaveSchedule = async (e: Event) => {
     e.preventDefault();
     if (!formNamaSesi().trim()) {
-      alert('Nama sesi ujian wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Nama sesi ujian wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
     if (formModePelaksanaan() === 'MANDIRI' && !formWaktuSelesai()) {
-      alert('Waktu selesai wajib diisi untuk mode pengerjaan mandiri sebagai batas akhir pengumpulan.');
+      cbtDialog.alert({
+        title: 'Batas Waktu Diperlukan',
+        message: 'Waktu selesai wajib diisi untuk mode pengerjaan mandiri sebagai batas akhir pengumpulan.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -1495,7 +1550,11 @@ export default function CbtManagement() {
         payload.statusSesi = formStatusSesi();
       } else {
         if (!formExamId()) {
-          alert('Pilih paket soal terlebih dahulu.');
+          cbtDialog.alert({
+            title: 'Pilih Paket Soal',
+            message: 'Pilih paket soal terlebih dahulu sebelum menyimpan sesi.',
+            variant: 'warning',
+          });
           setIsSavingSchedule(false);
           return;
         }
@@ -1516,66 +1575,100 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan sesi ujian.');
 
-      alert(json.message || 'Sesi ujian berhasil disimpan.');
+      cbtDialog.alert({
+        title: 'Sesi Ujian Disimpan',
+        message: json.message || 'Sesi ujian berhasil disimpan.',
+        variant: 'success',
+      });
       setShowScheduleModal(false);
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan sesi ujian.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Sesi',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan sesi ujian.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingSchedule(false);
     }
   };
 
-  const handleDeleteSchedule = async (scheduleId: number, namaSesi: string) => {
-    if (!confirm(`Apakah Anda yakin ingin menghapus sesi ujian "${namaSesi}" beserta seluruh data peserta terkait?`)) {
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menghapus sesi ujian.');
-      alert('Sesi ujian berhasil dihapus.');
-      refetchSchedules();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus sesi ujian.');
-    }
+  const handleDeleteSchedule = (scheduleId: number, namaSesi: string) => {
+    cbtDialog.confirm({
+      title: 'Hapus Sesi Ujian',
+      message: `Apakah Anda yakin ingin menghapus sesi ujian "${namaSesi}" beserta seluruh data peserta terkait?`,
+      submessage: 'Seluruh riwayat attempt dan data proctoring sesi ini akan dihapus secara permanen.',
+      variant: 'danger',
+      confirmText: 'Ya, Hapus Sesi',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus sesi ujian.');
+          cbtDialog.alert({
+            title: 'Sesi Ujian Dihapus',
+            message: 'Sesi ujian berhasil dihapus.',
+            variant: 'success',
+          });
+          refetchSchedules();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Sesi',
+            message: err instanceof Error ? err.message : 'Gagal menghapus sesi ujian.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // Cepat Buka / Selesaikan Sesi Ujian Langsung dari Kartu
-  const handleQuickToggleSessionStatus = async (scheduleId: number, currentStatus: string, namaSesi: string) => {
+  const handleQuickToggleSessionStatus = (scheduleId: number, currentStatus: string, namaSesi: string) => {
     const newStatus = currentStatus === 'TERJADWAL' ? 'BERLANGSUNG' : 'SELESAI';
     const actionText =
       newStatus === 'BERLANGSUNG'
         ? 'Membuka Sesi Ujian (peserta dapat langsung login)'
         : 'Menyelesaikan / Menutup Sesi Ujian';
-    if (!confirm(`Konfirmasi: Apakah Anda yakin ingin ${actionText} untuk "${namaSesi}" sekarang?`)) {
-      return;
-    }
 
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ statusSesi: newStatus }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal mengubah status sesi ujian.');
-      alert(json.message || `Status sesi ujian berhasil diubah menjadi ${newStatus}!`);
-      refetchSchedules();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal mengubah status sesi.');
-    }
+    cbtDialog.confirm({
+      title: newStatus === 'BERLANGSUNG' ? 'Buka Sesi Ujian' : 'Selesaikan Sesi Ujian',
+      message: `Konfirmasi: Apakah Anda yakin ingin ${actionText} untuk "${namaSesi}" sekarang?`,
+      variant: newStatus === 'BERLANGSUNG' ? 'primary' : 'warning',
+      confirmText: newStatus === 'BERLANGSUNG' ? 'Buka Sesi' : 'Selesaikan Sesi',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
+            method: 'PUT',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ statusSesi: newStatus }),
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal mengubah status sesi ujian.');
+          cbtDialog.alert({
+            title: 'Status Diperbarui',
+            message: json.message || `Status sesi ujian berhasil diubah menjadi ${newStatus}!`,
+            variant: 'success',
+          });
+          refetchSchedules();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Mengubah Status',
+            message: err instanceof Error ? err.message : 'Gagal mengubah status sesi.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // Reset Akses Peserta
@@ -1593,7 +1686,11 @@ export default function CbtManagement() {
     const sId = resetScheduleId();
     const nomor = resetNomorPeserta().trim();
     if (!sId || !nomor) {
-      alert('Pilih jadwal sesi dan masukkan NIM / Nomor Peserta / Email.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Pilih jadwal sesi dan masukkan NIM / Nomor Peserta / Email.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -1616,13 +1713,21 @@ export default function CbtManagement() {
 
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal me-reset sesi peserta.');
-      alert(json.message || 'Akses ujian peserta berhasil dibuka kembali!');
+      cbtDialog.alert({
+        title: 'Akses Peserta Dibuka',
+        message: json.message || 'Akses ujian peserta berhasil dibuka kembali!',
+        variant: 'success',
+      });
       setShowResetModal(false);
       setResetNomorPeserta('');
       setResetReason('');
       refetchSchedules();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.');
+      cbtDialog.alert({
+        title: 'Gagal Membuka Akses',
+        message: err instanceof Error ? err.message : 'Gagal membuka akses ujian peserta.',
+        variant: 'danger',
+      });
     } finally {
       setIsResetting(false);
     }
@@ -1660,7 +1765,11 @@ export default function CbtManagement() {
   const handleSaveExam = async (e: Event) => {
     e.preventDefault();
     if (!formExamJudul().trim()) {
-      alert('Judul paket soal wajib diisi.');
+      cbtDialog.alert({
+        title: 'Judul Wajib Diisi',
+        message: 'Judul paket soal wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -1696,35 +1805,56 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan paket soal.');
 
-      alert(json.message || 'Paket soal berhasil disimpan.');
+      cbtDialog.alert({
+        title: 'Paket Soal Disimpan',
+        message: json.message || 'Paket soal berhasil disimpan.',
+        variant: 'success',
+      });
       setShowExamModal(false);
       refetchExams();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan paket soal.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Paket',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan paket soal.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingExam(false);
     }
   };
 
-  const handleDeleteExam = async (examId: number, judul: string) => {
-    if (!confirm(`Apakah Anda yakin ingin menghapus paket soal "${judul}"?`)) {
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${examId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menghapus paket soal.');
-      alert('Paket soal berhasil dihapus.');
-      refetchExams();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus paket soal.');
-    }
+  const handleDeleteExam = (examId: number, judul: string) => {
+    cbtDialog.confirm({
+      title: 'Hapus Paket Soal',
+      message: `Apakah Anda yakin ingin menghapus paket soal "${judul}"?`,
+      submessage: 'Seluruh butir soal, wacana stimulus, dan topik di dalam paket ini akan ikut terhapus.',
+      variant: 'danger',
+      confirmText: 'Ya, Hapus Paket',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${examId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus paket soal.');
+          cbtDialog.alert({
+            title: 'Paket Soal Dihapus',
+            message: 'Paket soal berhasil dihapus.',
+            variant: 'success',
+          });
+          refetchExams();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Paket',
+            message: err instanceof Error ? err.message : 'Gagal menghapus paket soal.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   // ==================== KELOLA BUTIR SOAL ====================
@@ -1975,7 +2105,11 @@ export default function CbtManagement() {
       setIsAddingTopic(false);
       setNewTopicName('');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuat topik');
+      cbtDialog.alert({
+        title: 'Gagal Membuat Topik',
+        message: err instanceof Error ? err.message : 'Gagal membuat topik',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingTopic(false);
     }
@@ -1985,7 +2119,11 @@ export default function CbtManagement() {
     const exam = selectedExamForQuestions();
     if (!exam) return;
     if (!newPassageJudul().trim() || !newPassageKonten().trim()) {
-      alert('Judul dan isi wacana bacaan wajib diisi.');
+      cbtDialog.alert({
+        title: 'Data Belum Lengkap',
+        message: 'Judul dan isi wacana bacaan wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
     setIsSavingPassage(true);
@@ -2011,7 +2149,11 @@ export default function CbtManagement() {
       setNewPassageJudul('');
       setNewPassageKonten('');
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal membuat wacana stimulus');
+      cbtDialog.alert({
+        title: 'Gagal Membuat Wacana',
+        message: err instanceof Error ? err.message : 'Gagal membuat wacana stimulus',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingPassage(false);
     }
@@ -2023,7 +2165,11 @@ export default function CbtManagement() {
     if (!exam) return;
 
     if (!qPertanyaan().trim()) {
-      alert('Isi pertanyaan wajib diisi.');
+      cbtDialog.alert({
+        title: 'Pertanyaan Wajib Diisi',
+        message: 'Isi pertanyaan wajib diisi.',
+        variant: 'warning',
+      });
       return;
     }
 
@@ -2082,69 +2228,95 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan butir soal.');
 
-      alert('Butir soal berhasil disimpan.');
+      cbtDialog.alert({
+        title: 'Butir Soal Disimpan',
+        message: 'Butir soal berhasil disimpan.',
+        variant: 'success',
+      });
       setShowUpsertQuestionModal(false);
       await fetchExamQuestions(exam.id);
       refetchExams();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menyimpan butir soal.');
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Soal',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan butir soal.',
+        variant: 'danger',
+      });
     } finally {
       setIsSavingQuestion(false);
     }
   };
 
-  const handleDuplicateExam = async (exam: CbtExamItem) => {
-    if (
-      !confirm(
-        `Duplikasi paket soal "${exam.judul}"?\n\nPaket baru akan dibuat berisi butir-butir soal yang sama dan belum terikat ke sesi ujian manapun.`,
-      )
-    ) {
-      return;
-    }
-    setIsDuplicatingExamId(exam.id);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/duplicate`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menduplikasi paket soal.');
-      alert(json.message || 'Paket soal berhasil diduplikasi.');
-      refetchExams();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menduplikasi paket soal.');
-    } finally {
-      setIsDuplicatingExamId(null);
-    }
+  const handleDuplicateExam = (exam: CbtExamItem) => {
+    cbtDialog.confirm({
+      title: 'Duplikasi Paket Soal',
+      message: `Duplikasi paket soal "${exam.judul}"?`,
+      submessage: 'Paket baru akan dibuat berisi butir-butir soal yang sama dan belum terikat ke sesi ujian manapun.',
+      variant: 'primary',
+      confirmText: 'Duplikasi Paket',
+      onConfirm: async () => {
+        setIsDuplicatingExamId(exam.id);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/duplicate`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menduplikasi paket soal.');
+          cbtDialog.alert({
+            title: 'Paket Berhasil Diduplikasi',
+            message: json.message || 'Paket soal berhasil diduplikasi.',
+            variant: 'success',
+          });
+          refetchExams();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menduplikasi',
+            message: err instanceof Error ? err.message : 'Gagal menduplikasi paket soal.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsDuplicatingExamId(null);
+        }
+      },
+    });
   };
 
-  const handleDeleteQuestion = async (questionId: number) => {
+  const handleDeleteQuestion = (questionId: number) => {
     const exam = selectedExamForQuestions();
     if (!exam) return;
 
-    if (!confirm('Apakah Anda yakin ingin menghapus butir soal ini dari paket ujian?')) {
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/${questionId}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal.');
-      await fetchExamQuestions(exam.id);
-      refetchExams();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus butir soal.');
-    }
+    cbtDialog.confirm({
+      title: 'Hapus Butir Soal',
+      message: 'Apakah Anda yakin ingin menghapus butir soal ini dari paket ujian?',
+      variant: 'danger',
+      confirmText: 'Ya, Hapus Soal',
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/${questionId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal.');
+          await fetchExamQuestions(exam.id);
+          refetchExams();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Soal',
+            message: err instanceof Error ? err.message : 'Gagal menghapus butir soal.',
+            variant: 'danger',
+          });
+        }
+      },
+    });
   };
 
   const handleOpenImportModalForExam = (bankId?: number | null, tab: 'upload' | 'guide' = 'upload') => {
@@ -2189,7 +2361,11 @@ export default function CbtManagement() {
     if (bulkWeightMode() === 'UNIFORM') {
       const w = Number(bulkUniformWeight());
       if (Number.isNaN(w) || w <= 0) {
-        alert('Nilai bobot seragam harus lebih besar dari 0.');
+        cbtDialog.alert({
+          title: 'Bobot Tidak Valid',
+          message: 'Nilai bobot seragam harus lebih besar dari 0.',
+          variant: 'warning',
+        });
         return;
       }
       payload = {
@@ -2200,7 +2376,11 @@ export default function CbtManagement() {
     } else if (bulkWeightMode() === 'DISTRIBUTE_TOTAL') {
       const total = Number(bulkTargetTotal());
       if (Number.isNaN(total) || total <= 0) {
-        alert('Target total skor harus lebih besar dari 0.');
+        cbtDialog.alert({
+          title: 'Target Skor Tidak Valid',
+          message: 'Target total skor harus lebih besar dari 0.',
+          variant: 'warning',
+        });
         return;
       }
       payload = {
@@ -2220,40 +2400,54 @@ export default function CbtManagement() {
       };
     }
 
-    if (exam.isUsed) {
-      if (
-        !confirm(
-          'Paket soal ini sedang/sudah digunakan pada sesi ujian. Pembaruan bobot akan menghitung ulang nilai peserta (re-grading) secara otomatis. Lanjutkan?',
-        )
-      ) {
-        return;
+    const executeSave = async () => {
+      setIsSavingBulkWeights(true);
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-weights`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Gagal memperbarui bobot soal secara massal.');
+
+        cbtDialog.alert({
+          title: 'Bobot Diperbarui',
+          message: json.message || 'Bobot butir soal berhasil diperbarui.',
+          variant: 'success',
+        });
+        setShowBulkWeightModal(false);
+        await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+      } catch (err: unknown) {
+        cbtDialog.alert({
+          title: 'Gagal Memperbarui Bobot',
+          message: err instanceof Error ? err.message : 'Gagal memperbarui bobot soal.',
+          variant: 'danger',
+        });
+      } finally {
+        setIsSavingBulkWeights(false);
       }
-    }
+    };
 
-    setIsSavingBulkWeights(true);
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-weights`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
+    if (exam.isUsed) {
+      cbtDialog.confirm({
+        title: 'Paket Sedang Digunakan',
+        message:
+          'Paket soal ini sedang/sudah digunakan pada sesi ujian. Pembaruan bobot akan menghitung ulang nilai peserta (re-grading) secara otomatis. Lanjutkan?',
+        variant: 'warning',
+        confirmText: 'Lanjutkan Pembaruan',
+        onConfirm: executeSave,
       });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal memperbarui bobot soal secara massal.');
-
-      alert(json.message || 'Bobot butir soal berhasil diperbarui.');
-      setShowBulkWeightModal(false);
-      await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal memperbarui bobot soal.');
-    } finally {
-      setIsSavingBulkWeights(false);
+      return;
     }
+
+    await executeSave();
   };
 
   const handleOpenExamPreview = async (exam: CbtExamItem) => {
@@ -6859,6 +7053,9 @@ export default function CbtManagement() {
             </Show>
           </div>
         </Modal>
+
+        {/* Modal Dialog In-App */}
+        <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />
       </div>
     </MainLayout>
   );
