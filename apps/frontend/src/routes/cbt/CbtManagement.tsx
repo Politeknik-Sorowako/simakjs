@@ -9,7 +9,7 @@ import { Modal } from '../../components/ui/Modal';
 import { Pagination } from '../../components/ui/Pagination';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
-import { API_URL, type SafeAny } from '../../utils/api';
+import { API_URL, getAbsoluteStorageUrl, type SafeAny } from '../../utils/api';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtScheduleItem {
@@ -306,13 +306,14 @@ export default function CbtManagement() {
   const [qRubrikEditorTab, setQRubrikEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
   const [qScoringMode, setQScoringMode] = createSignal<'NORMAL' | 'ALL_CORRECT' | 'VOID'>('NORMAL');
   const [qKunciIsianSingkat, setQKunciIsianSingkat] = createSignal('');
-  const [qOpsi, setQOpsi] = createSignal([
-    { label: 'A', text: '' },
-    { label: 'B', text: '' },
-    { label: 'C', text: '' },
-    { label: 'D', text: '' },
-    { label: 'E', text: '' },
+  const [qOpsi, setQOpsi] = createSignal<Array<{ label: string; text: string; showPreview?: boolean }>>([
+    { label: 'A', text: '', showPreview: false },
+    { label: 'B', text: '', showPreview: false },
+    { label: 'C', text: '', showPreview: false },
+    { label: 'D', text: '', showPreview: false },
+    { label: 'E', text: '', showPreview: false },
   ]);
+  const [isUploadingOptionImage, setIsUploadingOptionImage] = createSignal<number | null>(null);
   const [isSavingQuestion, setIsSavingQuestion] = createSignal(false);
 
   // ==================== STATE ATUR BOBOT MASSAL ====================
@@ -1969,11 +1970,11 @@ export default function CbtManagement() {
     setNewPassageKonten('');
     setPassageEditorTab('write');
     setQOpsi([
-      { label: 'A', text: '' },
-      { label: 'B', text: '' },
-      { label: 'C', text: '' },
-      { label: 'D', text: '' },
-      { label: 'E', text: '' },
+      { label: 'A', text: '', showPreview: false },
+      { label: 'B', text: '', showPreview: false },
+      { label: 'C', text: '', showPreview: false },
+      { label: 'D', text: '', showPreview: false },
+      { label: 'E', text: '', showPreview: false },
     ]);
     setShowUpsertQuestionModal(true);
   };
@@ -2008,17 +2009,170 @@ export default function CbtManagement() {
     setNewPassageKonten('');
     setPassageEditorTab('write');
 
-    const baseLabels = ['A', 'B', 'C', 'D', 'E'];
     const currentOps = q.opsi || [];
-    const populated = baseLabels.map((lbl) => {
-      const found = currentOps.find((o) => o.label === lbl);
-      return { label: lbl, text: found ? found.text : '' };
-    });
-    setQOpsi(populated);
+    if (currentOps.length > 0) {
+      setQOpsi(
+        currentOps.map((o, idx) => ({
+          label: o.label || String.fromCharCode(65 + idx),
+          text: o.text || '',
+          showPreview: false,
+        })),
+      );
+    } else {
+      setQOpsi([
+        { label: 'A', text: '', showPreview: false },
+        { label: 'B', text: '', showPreview: false },
+        { label: 'C', text: '', showPreview: false },
+        { label: 'D', text: '', showPreview: false },
+        { label: 'E', text: '', showPreview: false },
+      ]);
+    }
     setShowUpsertQuestionModal(true);
   };
 
+  const handleAddOption = () => {
+    if (qOpsi().length >= 10) return;
+    const nextLabel = String.fromCharCode(65 + qOpsi().length);
+    setQOpsi([...qOpsi(), { label: nextLabel, text: '', showPreview: false }]);
+  };
+
+  const handleRemoveOption = (targetIdx: number) => {
+    if (qOpsi().length <= 2) return;
+    const targetLabel = qOpsi()[targetIdx]?.label;
+    const remaining = qOpsi().filter((_, idx) => idx !== targetIdx);
+    const reindexed = remaining.map((op, idx) => ({
+      ...op,
+      label: String.fromCharCode(65 + idx),
+    }));
+    setQOpsi(reindexed);
+    if (qKunci() === targetLabel || !reindexed.some((o) => o.label === qKunci())) {
+      setQKunci(reindexed[0].label);
+    }
+  };
+
+  const handleSetPresetOptions = (count: number) => {
+    const newOpts: Array<{ label: string; text: string; showPreview?: boolean }> = [];
+    for (let i = 0; i < count; i++) {
+      const lbl = String.fromCharCode(65 + i);
+      const existing = qOpsi().find((o) => o.label === lbl);
+      newOpts.push({
+        label: lbl,
+        text: existing ? existing.text : '',
+        showPreview: existing?.showPreview ?? false,
+      });
+    }
+    setQOpsi(newOpts);
+    if (!newOpts.some((o) => o.label === qKunci())) {
+      setQKunci(newOpts[0].label);
+    }
+  };
+
+  const handleUploadOptionImage = async (idx: number, file: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      cbtDialog.alert({
+        title: 'Format Berkas Tidak Sesuai',
+        message: 'Silakan pilih berkas gambar (PNG, JPG, JPEG, WEBP, GIF).',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    setIsUploadingOptionImage(idx);
+    try {
+      const token = localStorage.getItem('token');
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const res = await fetch(`${API_URL}/cbt/portal/upload`, {
+        method: 'POST',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: formData,
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal mengunggah gambar opsi.');
+
+      const absUrl = getAbsoluteStorageUrl(json.fileUrl);
+      const current = qOpsi()[idx];
+      if (!current) return;
+      const currentText = current.text || '';
+      const imgMd = `![Pilihan ${current.label}](${absUrl})`;
+      const updated = [...qOpsi()];
+      updated[idx] = {
+        ...current,
+        text: currentText ? `${currentText.trim()}\n${imgMd}` : imgMd,
+        showPreview: true,
+      };
+      setQOpsi(updated);
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Mengunggah Gambar',
+        message: err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah gambar.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsUploadingOptionImage(null);
+    }
+  };
+
+  const insertOptionFormatting = (idx: number, prefix: string, suffix = '', placeholder = '') => {
+    const current = qOpsi()[idx];
+    if (!current) return;
+    const currentText = current.text || '';
+    const addition = `${prefix}${placeholder}${suffix}`;
+    const newText = currentText ? `${currentText} ${addition}` : addition;
+    const updated = [...qOpsi()];
+    updated[idx] = { ...current, text: newText };
+    setQOpsi(updated);
+  };
+
   let qTextareaRef: HTMLTextAreaElement | undefined;
+  let qQuestionFileInputRef: HTMLInputElement | undefined;
+  const [isUploadingQuestionImage, setIsUploadingQuestionImage] = createSignal(false);
+
+  const handleUploadQuestionImage = async (file: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      cbtDialog.alert({
+        title: 'Format Berkas Tidak Sesuai',
+        message: 'Silakan pilih berkas gambar (PNG, JPG, JPEG, WEBP, GIF).',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    setIsUploadingQuestionImage(true);
+    try {
+      const token = localStorage.getItem('token');
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const res = await fetch(`${API_URL}/cbt/portal/upload`, {
+        method: 'POST',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: formData,
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal mengunggah gambar pertanyaan.');
+
+      const absUrl = getAbsoluteStorageUrl(json.fileUrl);
+      insertFormatting(`\n![Gambar Soal](${absUrl})\n`);
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Mengunggah Gambar',
+        message: err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah gambar.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsUploadingQuestionImage(false);
+    }
+  };
   const insertFormatting = (prefix: string, suffix = '', placeholder = '') => {
     if (!qTextareaRef) {
       setQPertanyaan((prev) => `${prev}${prefix}${placeholder}${suffix}`);
@@ -2171,6 +2325,28 @@ export default function CbtManagement() {
         variant: 'warning',
       });
       return;
+    }
+
+    if (qTipe() === 'PILIHAN_GANDA') {
+      const filledOptions = qOpsi().filter((o) => o.text.trim().length > 0);
+      if (filledOptions.length < 2) {
+        cbtDialog.alert({
+          title: 'Pilihan Jawaban Kurang',
+          message: 'Soal pilihan ganda wajib memiliki minimal 2 pilihan jawaban yang terisi.',
+          variant: 'warning',
+        });
+        return;
+      }
+
+      const selectedKeyOpt = qOpsi().find((o) => o.label.toUpperCase() === qKunci().trim().toUpperCase());
+      if (!selectedKeyOpt || !selectedKeyOpt.text.trim()) {
+        cbtDialog.alert({
+          title: 'Kunci Jawaban Belum Terisi',
+          message: `Pilihan ${qKunci()} ditetapkan sebagai kunci jawaban, namun teks/gambar pilihan tersebut masih kosong.`,
+          variant: 'warning',
+        });
+        return;
+      }
     }
 
     setIsSavingQuestion(true);
@@ -3808,16 +3984,25 @@ export default function CbtManagement() {
                               <For each={q.opsi}>
                                 {(op) => (
                                   <div
-                                    class={`p-2 rounded-xl text-xs flex items-center gap-2 ${
+                                    class={`p-2 rounded-xl text-xs flex items-start gap-2 ${
                                       q.kunciJawaban === op.label
-                                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 font-semibold'
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 font-semibold'
                                         : 'bg-secondary-50 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300'
                                     }`}
                                   >
-                                    <span class="font-bold">{op.label}.</span>
-                                    <span class="truncate">{op.text}</span>
+                                    <span class="font-bold shrink-0">{op.label}.</span>
+                                    <div class="flex-1 min-w-0 break-words">
+                                      <Show
+                                        when={op.text.includes('![') || op.text.includes('$') || op.text.includes('**')}
+                                        fallback={<span class="truncate block">{op.text}</span>}
+                                      >
+                                        <MarkdownViewer content={op.text} class="text-xs inline" />
+                                      </Show>
+                                    </div>
                                     <Show when={q.kunciJawaban === op.label}>
-                                      <span class="ml-auto text-[10px] text-emerald-600 font-bold">✓ KUNCI</span>
+                                      <span class="ml-auto text-[10px] text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
+                                        ✓ KUNCI
+                                      </span>
                                     </Show>
                                   </div>
                                 )}
@@ -5104,13 +5289,27 @@ export default function CbtManagement() {
                       >
                         ▦
                       </button>
+                      <input
+                        ref={qQuestionFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        class="hidden"
+                        onChange={(e) => {
+                          const file = e.currentTarget.files?.[0];
+                          if (file) handleUploadQuestionImage(file);
+                          e.currentTarget.value = '';
+                        }}
+                      />
                       <button
                         type="button"
-                        onClick={() => insertFormatting('![Keterangan Gambar](', ')', 'https://domain.com/gambar.png')}
-                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700"
-                        title="Sisipkan Gambar"
+                        onClick={() => qQuestionFileInputRef?.click()}
+                        disabled={isUploadingQuestionImage()}
+                        class="px-2 py-1 rounded-md hover:bg-secondary-200 dark:hover:bg-secondary-700 text-xs font-semibold flex items-center gap-1"
+                        title="Unggah / Sisipkan Gambar Soal"
                       >
-                        🖼️
+                        <Show when={isUploadingQuestionImage()} fallback={<span>🖼️</span>}>
+                          <span class="animate-spin text-xs">⏳</span>
+                        </Show>
                       </button>
                     </div>
                   </Show>
@@ -5174,63 +5373,257 @@ export default function CbtManagement() {
                   </div>
                 </div>
 
-                {/* Bagian Pilihan Ganda */}
+                {/* Bagian Pilihan Ganda Dinamis & Rich Markdown/Image */}
                 <Show when={qTipe() === 'PILIHAN_GANDA'}>
-                  <div class="space-y-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
-                    <div class="flex items-center justify-between">
-                      <label class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                        Pilihan Jawaban (A-E):
-                      </label>
-                      <div class="flex items-center gap-1.5 text-xs">
-                        <span class="text-secondary-500 font-medium">Kunci Jawaban:</span>
-                        <select
-                          value={qKunci()}
-                          onChange={(e) => setQKunci(e.currentTarget.value)}
-                          class="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold focus:ring-2 focus:ring-emerald-500"
-                        >
-                          <option value="A">A</option>
-                          <option value="B">B</option>
-                          <option value="C">C</option>
-                          <option value="D">D</option>
-                          <option value="E">E</option>
-                        </select>
+                  <div class="space-y-3 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2">
+                        <label class="font-bold text-secondary-800 dark:text-secondary-200 text-xs">
+                          Pilihan Jawaban:
+                        </label>
+                        <span class="px-2 py-0.5 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-600 dark:text-secondary-400 font-semibold text-[11px]">
+                          {qOpsi().length} Opsi
+                        </span>
+                      </div>
+
+                      <div class="flex items-center gap-2">
+                        {/* Preset Pilihan Cepat */}
+                        <div class="hidden sm:flex items-center gap-1 bg-secondary-100/70 dark:bg-secondary-800/60 p-0.5 rounded-lg text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => handleSetPresetOptions(2)}
+                            class={`px-2 py-0.5 rounded-md font-semibold transition ${
+                              qOpsi().length === 2
+                                ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                                : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                            }`}
+                            title="Preset Benar/Salah (2 Opsi: A-B)"
+                          >
+                            Benar/Salah (2)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetPresetOptions(4)}
+                            class={`px-2 py-0.5 rounded-md font-semibold transition ${
+                              qOpsi().length === 4
+                                ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                                : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                            }`}
+                            title="Preset 4 Opsi (A-D)"
+                          >
+                            A-D (4)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetPresetOptions(5)}
+                            class={`px-2 py-0.5 rounded-md font-semibold transition ${
+                              qOpsi().length === 5
+                                ? 'bg-white dark:bg-secondary-700 text-action shadow-xs'
+                                : 'text-secondary-600 dark:text-secondary-400 hover:text-secondary-900'
+                            }`}
+                            title="Preset 5 Opsi (A-E)"
+                          >
+                            A-E (5)
+                          </button>
+                        </div>
+
+                        {/* Kunci Jawaban Selector */}
+                        <div class="flex items-center gap-1.5 text-xs bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800">
+                          <span class="text-emerald-800 dark:text-emerald-300 font-semibold">Kunci:</span>
+                          <select
+                            value={qKunci()}
+                            onChange={(e) => setQKunci(e.currentTarget.value)}
+                            class="bg-transparent text-emerald-900 dark:text-emerald-200 font-bold focus:outline-none cursor-pointer"
+                          >
+                            <For each={qOpsi()}>
+                              {(op) => (
+                                <option
+                                  value={op.label}
+                                  class="bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100"
+                                >
+                                  Pilihan {op.label}
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        </div>
                       </div>
                     </div>
 
-                    <Index each={qOpsi()}>
-                      {(op, idx) => (
-                        <div class="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setQKunci(op().label)}
-                            class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
-                              qKunci() === op().label
-                                ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400'
-                                : 'bg-secondary-200 text-secondary-700 hover:bg-secondary-300'
-                            }`}
-                            title={`Jadikan ${op().label} sebagai kunci`}
-                          >
-                            {op().label}
-                          </button>
-                          <input
-                            type="text"
-                            placeholder={`Pilihan ${op().label}...`}
-                            value={op().text}
-                            onInput={(e) => {
-                              const val = e.currentTarget.value;
-                              const updated = [...qOpsi()];
-                              updated[idx] = { label: op().label, text: val };
-                              setQOpsi(updated);
-                            }}
-                            class={`flex-1 px-3 py-1.5 rounded-xl border text-xs focus:ring-2 focus:ring-action transition ${
-                              qKunci() === op().label
-                                ? 'border-emerald-300 bg-emerald-50/20 dark:border-emerald-700/60'
-                                : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100'
-                            }`}
-                          />
-                        </div>
-                      )}
-                    </Index>
+                    {/* Daftar Opsi Jawaban */}
+                    <div class="space-y-2.5">
+                      <Index each={qOpsi()}>
+                        {(op, idx) => {
+                          const isKunci = () => qKunci() === op().label;
+                          let fileInputRef: HTMLInputElement | undefined;
+
+                          return (
+                            <div
+                              class={`p-2.5 rounded-2xl border transition-all ${
+                                isKunci()
+                                  ? 'border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/20 dark:bg-emerald-950/20 ring-2 ring-emerald-500/10'
+                                  : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800/80 hover:border-secondary-300 dark:hover:border-secondary-600'
+                              }`}
+                            >
+                              {/* Header Opsi: Huruf, Status Kunci & Toolbar */}
+                              <div class="flex items-center justify-between gap-2 mb-1.5">
+                                <div class="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setQKunci(op().label)}
+                                    class={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
+                                      isKunci()
+                                        ? 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-400'
+                                        : 'bg-secondary-200 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-300'
+                                    }`}
+                                    title={`Jadikan Pilihan ${op().label} sebagai kunci jawaban`}
+                                  >
+                                    {op().label}
+                                  </button>
+                                  <span
+                                    class={`text-xs font-semibold cursor-pointer ${
+                                      isKunci()
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-secondary-700 dark:text-secondary-300'
+                                    }`}
+                                    onClick={() => setQKunci(op().label)}
+                                  >
+                                    Pilihan {op().label}
+                                    {isKunci() && ' (Kunci Jawaban)'}
+                                  </span>
+                                </div>
+
+                                {/* Mini Formatting Toolbar per Opsi */}
+                                <div class="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => insertOptionFormatting(idx, '**', '**', 'teks')}
+                                    class="px-1.5 py-0.5 rounded text-[11px] font-bold text-secondary-600 dark:text-secondary-400 hover:bg-secondary-100 dark:hover:bg-secondary-700"
+                                    title="Tebal (**teks**)"
+                                  >
+                                    B
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertOptionFormatting(idx, '*', '*', 'teks')}
+                                    class="px-1.5 py-0.5 rounded text-[11px] italic font-serif text-secondary-600 dark:text-secondary-400 hover:bg-secondary-100 dark:hover:bg-secondary-700"
+                                    title="Miring (*teks*)"
+                                  >
+                                    I
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertOptionFormatting(idx, '$', '$', 'x^2')}
+                                    class="px-1.5 py-0.5 rounded text-[11px] font-mono font-bold text-action hover:bg-action/10"
+                                    title="Rumus KaTeX ($...$)"
+                                  >
+                                    fx
+                                  </button>
+
+                                  {/* Tombol Unggah Gambar */}
+                                  <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    accept="image/*"
+                                    class="hidden"
+                                    onChange={(e) => {
+                                      const file = e.currentTarget.files?.[0];
+                                      if (file) handleUploadOptionImage(idx, file);
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => fileInputRef?.click()}
+                                    disabled={isUploadingOptionImage() === idx}
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-secondary-100 dark:bg-secondary-700/80 hover:bg-secondary-200 dark:hover:bg-secondary-600 text-secondary-700 dark:text-secondary-300 transition"
+                                    title="Unggah Gambar untuk Pilihan ini"
+                                  >
+                                    <Show when={isUploadingOptionImage() === idx} fallback={<span>🖼️ Gambar</span>}>
+                                      <span class="animate-spin text-xs">⏳</span> Mengunggah...
+                                    </Show>
+                                  </button>
+
+                                  {/* Toggle Pratinjau Opsi */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = [...qOpsi()];
+                                      updated[idx] = { ...op(), showPreview: !op().showPreview };
+                                      setQOpsi(updated);
+                                    }}
+                                    class={`px-1.5 py-0.5 rounded text-[11px] transition ${
+                                      op().showPreview
+                                        ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-bold'
+                                        : 'text-secondary-500 hover:bg-secondary-100 dark:hover:bg-secondary-700'
+                                    }`}
+                                    title="Toggle Pratinjau Teks/Gambar"
+                                  >
+                                    👁️
+                                  </button>
+
+                                  {/* Tombol Hapus Opsi */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveOption(idx)}
+                                    disabled={qOpsi().length <= 2}
+                                    class={`px-1.5 py-0.5 rounded text-[11px] transition ${
+                                      qOpsi().length <= 2
+                                        ? 'text-secondary-300 dark:text-secondary-600 cursor-not-allowed opacity-40'
+                                        : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                    }`}
+                                    title={qOpsi().length <= 2 ? 'Minimal 2 opsi pilihan jawaban' : 'Hapus opsi ini'}
+                                  >
+                                    🗑️
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Input Textarea Opsi */}
+                              <textarea
+                                rows={op().text.includes('\n') || op().text.includes('![') ? 3 : 2}
+                                placeholder={`Teks pilihan ${op().label} (bisa format markdown, rumus $...$, atau gambar)...`}
+                                value={op().text}
+                                onInput={(e) => {
+                                  const val = e.currentTarget.value;
+                                  const updated = [...qOpsi()];
+                                  updated[idx] = { ...op(), text: val };
+                                  setQOpsi(updated);
+                                }}
+                                class="w-full px-3 py-1.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action transition font-sans leading-relaxed"
+                              />
+
+                              {/* Pratinjau Opsi Otomatis jika showPreview aktif atau teks mengandung gambar/rumus */}
+                              <Show when={op().showPreview || op().text.includes('![') || op().text.includes('$')}>
+                                <div class="mt-2 p-2 rounded-xl bg-secondary-50 dark:bg-secondary-900/60 border border-secondary-200/80 dark:border-secondary-700/60 text-xs">
+                                  <div class="text-[10px] font-bold text-secondary-400 uppercase tracking-wider mb-1">
+                                    Pratinjau Tampilan Siswa ({op().label}):
+                                  </div>
+                                  <MarkdownViewer content={op().text || `*Pilihan ${op().label} masih kosong*`} />
+                                </div>
+                              </Show>
+                            </div>
+                          );
+                        }}
+                      </Index>
+                    </div>
+
+                    {/* Tombol Tambah Pilihan Jawaban */}
+                    <div class="flex items-center justify-between pt-1">
+                      <button
+                        type="button"
+                        onClick={handleAddOption}
+                        disabled={qOpsi().length >= 10}
+                        class={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition active:scale-95 ${
+                          qOpsi().length >= 10
+                            ? 'bg-secondary-100 text-secondary-400 cursor-not-allowed'
+                            : 'border border-dashed border-action/60 bg-action/5 hover:bg-action/10 text-action'
+                        }`}
+                      >
+                        <span>➕</span> Tambah Pilihan Jawaban ({String.fromCharCode(65 + qOpsi().length)})
+                      </button>
+                      <span class="text-[11px] text-secondary-400">Mendukung 2 s/d 10 pilihan jawaban</span>
+                    </div>
                   </div>
                 </Show>
 
