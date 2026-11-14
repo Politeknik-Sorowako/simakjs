@@ -10,6 +10,7 @@ import { Pagination } from '../../components/ui/Pagination';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, getAbsoluteStorageUrl, type SafeAny } from '../../utils/api';
+import { groupQuestionsForPalette, shuffleItemsWithinGroups } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtScheduleItem {
@@ -329,12 +330,33 @@ export default function CbtManagement() {
   // ==================== STATE SIMULASI / PRATINJAU PAKET SOAL ====================
   const [showExamPreviewModal, setShowExamPreviewModal] = createSignal(false);
   const [previewExam, setPreviewExam] = createSignal<CbtExamItem | null>(null);
+  const [previewBaseQuestions, setPreviewBaseQuestions] = createSignal<CbtQuestionItem[]>([]);
   const [previewQuestions, setPreviewQuestions] = createSignal<CbtQuestionItem[]>([]);
   const [previewActiveIndex, setPreviewActiveIndex] = createSignal(0);
   const [previewAnswers, setPreviewAnswers] = createSignal<Record<number, string>>({});
   const [previewFlagged, setPreviewFlagged] = createSignal<Record<number, boolean>>({});
   const [previewShowTeacherKey, setPreviewShowTeacherKey] = createSignal(true);
+  const [showPreviewPalette, setShowPreviewPalette] = createSignal(true);
+  const [previewShuffled, setPreviewShuffled] = createSignal(false);
   const [loadingPreviewQuestions, setLoadingPreviewQuestions] = createSignal(false);
+
+  const togglePreviewGroupShuffle = () => {
+    const currentId = previewQuestions()[previewActiveIndex()]?.id;
+    const nextShuffled = !previewShuffled();
+    const nextList = nextShuffled
+      ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) =>
+          q.passageId != null ? `passage-${q.passageId}` : q.passageJudul ? `title-${q.passageJudul}` : null,
+        )
+      : [...previewBaseQuestions()];
+    setPreviewQuestions(nextList);
+    setPreviewShuffled(nextShuffled);
+    if (currentId !== undefined) {
+      const nextIdx = nextList.findIndex((item) => item.id === currentId);
+      setPreviewActiveIndex(nextIdx >= 0 ? nextIdx : 0);
+    } else {
+      setPreviewActiveIndex(0);
+    }
+  };
 
   // State Import Modal
   const [showImportModal, setShowImportModal] = createSignal(false);
@@ -2631,9 +2653,12 @@ export default function CbtManagement() {
     setPreviewActiveIndex(0);
     setPreviewAnswers({});
     setPreviewFlagged({});
+    setPreviewShuffled(false);
+    setShowPreviewPalette(true);
     setShowExamPreviewModal(true);
 
     if (selectedExamForQuestions()?.id === exam.id && (examQuestions() || []).length > 0) {
+      setPreviewBaseQuestions(examQuestions());
       setPreviewQuestions(examQuestions());
       return;
     }
@@ -2687,6 +2712,7 @@ export default function CbtManagement() {
             kunciIsianSingkat: q.kunciIsianSingkat,
           };
         });
+        setPreviewBaseQuestions(normalized);
         setPreviewQuestions(normalized);
       }
     } catch (err: unknown) {
@@ -2980,7 +3006,7 @@ export default function CbtManagement() {
                       {(item) => {
                         const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai);
                         return (
-                          <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 last:rounded-b-3xl">
+                          <div class="p-4 sm:p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-5 last:rounded-b-3xl">
                             {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
                             <A
                               href={`/cbt/proctor/${item.id}`}
@@ -3125,9 +3151,9 @@ export default function CbtManagement() {
                             </A>
 
                             {/* Token Ruang & Action Buttons */}
-                            <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0">
+                            <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0 pt-2 xl:pt-0 border-t border-secondary-100 dark:border-secondary-800/60 xl:border-t-0">
                               <div class="flex items-center gap-2 bg-secondary-100 dark:bg-secondary-800 px-3 py-1.5 rounded-2xl border border-secondary-200 dark:border-secondary-700">
-                                <span class="text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
+                                <span class="hidden xl:inline text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
                                   Token:
                                 </span>
                                 <span class="font-mono font-bold text-secondary-900 dark:text-secondary-100 tracking-wider">
@@ -3145,21 +3171,25 @@ export default function CbtManagement() {
                                 </button>
                               </div>
 
-                              {/* Tombol Utama (Quick Action) */}
+                              {/* Tombol Utama (Quick Action — icon-only below xl, full label on xl+) */}
                               <A
                                 href={`/cbt/proctor/${item.id}`}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                aria-label="Buka Ruang Pengawas"
+                                class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
                                 title="Buka Ruang Pengawas & Pemantauan Real-time"
                               >
-                                📡 Pengawas
+                                <span aria-hidden="true">📡</span>
+                                <span class="hidden xl:inline">Pengawas</span>
                               </A>
 
                               <A
                                 href={`/cbt/grading/${item.id}`}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                aria-label="Buka Rekapitulasi Nilai & KHS"
+                                class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
                                 title="Buka Rekapitulasi Nilai & Penilaian KHS"
                               >
-                                📝 Nilai & KHS
+                                <span aria-hidden="true">📝</span>
+                                <span class="hidden xl:inline">Nilai & KHS</span>
                               </A>
 
                               {/* Dropdown Menu Button: Opsi Sesi */}
@@ -3170,15 +3200,17 @@ export default function CbtManagement() {
                                     onClick={() =>
                                       setOpenSessionDropdownId(openSessionDropdownId() === item.id ? null : item.id)
                                     }
-                                    class={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
+                                    aria-label="Opsi Pengelolaan Sesi Ujian"
+                                    class={`inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
                                       openSessionDropdownId() === item.id
                                         ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
                                         : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
                                     }`}
                                     title="Opsi Pengelolaan Sesi Ujian"
                                   >
-                                    <span>⚙️ Opsi Sesi</span>
-                                    <span class="text-[10px] opacity-70">▼</span>
+                                    <span aria-hidden="true">⚙️</span>
+                                    <span class="hidden xl:inline">Opsi Sesi</span>
+                                    <span class="hidden xl:inline text-[10px] opacity-70">▼</span>
                                   </button>
 
                                   <Show when={openSessionDropdownId() === item.id}>
@@ -3493,7 +3525,7 @@ export default function CbtManagement() {
                   <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
                     <For each={paginatedExams()}>
                       {(exam) => (
-                        <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col md:flex-row md:items-center md:justify-between gap-4 last:rounded-b-3xl">
+                        <div class="p-4 sm:p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-5 last:rounded-b-3xl">
                           <div class="space-y-1.5 flex-1 min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
                               <span class="px-2 py-0.5 rounded-md font-mono text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
@@ -3525,7 +3557,7 @@ export default function CbtManagement() {
                                 </p>
                               </Show>
 
-                              <div class="flex items-center gap-2 flex-wrap text-caption">
+                              <div class="flex items-center gap-1.5 flex-wrap text-caption">
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-secondary-100/80 dark:bg-secondary-800/80 text-secondary-700 dark:text-secondary-300 font-medium">
                                   <span>⏱️</span>
                                   <span>{exam.durasiMenit} Menit</span>
@@ -3571,35 +3603,35 @@ export default function CbtManagement() {
                                   <span>•</span>
                                   <span>{exam.shuffleOptions ? '🔀 Opsi Acak' : '⏹️ Opsi Tetap'}</span>
                                 </span>
-
-                                <Show when={exam.ownerNamaSnapshot}>
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-medium">
-                                    <span>👤</span>
-                                    <span>{exam.ownerNamaSnapshot}</span>
-                                  </span>
-                                </Show>
                               </div>
                             </div>
                           </div>
 
-                          {/* Action Buttons Paket Soal (Primary Button + Dropdown Menu) */}
-                          <div class="flex items-center gap-2 flex-wrap shrink-0">
+                          {/* Action Buttons Paket Soal (Icon-only below xl, full pill labels on xl+) */}
+                          <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0 pt-2 xl:pt-0 border-t border-secondary-100 dark:border-secondary-800/60 xl:border-t-0">
                             <button
                               type="button"
                               onClick={() => handleOpenQuestionsModal(exam)}
-                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
-                              title="Kelola butir soal, kunci jawaban, dan bobot"
+                              aria-label={`Kelola Butir Soal (${exam.totalQuestions ?? exam.totalSoal ?? 0})`}
+                              class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-3 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                              title={`Kelola butir soal, kunci jawaban, dan bobot (${exam.totalQuestions ?? exam.totalSoal ?? 0} Soal)`}
                             >
-                              <span>📋</span> Kelola Butir Soal ({exam.totalQuestions ?? exam.totalSoal ?? 0})
+                              <span aria-hidden="true">📋</span>
+                              <span class="hidden xl:inline">Kelola Butir Soal</span>
+                              <span class="text-[11px] font-bold tabular-nums">
+                                ({exam.totalQuestions ?? exam.totalSoal ?? 0})
+                              </span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => handleOpenExamPreview(exam)}
-                              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                              aria-label="Pratinjau Paket Soal"
+                              class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-caption font-semibold transition active:scale-95 shadow-2xs"
                               title="Pratinjau & simulasikan lembar pengerjaan soal ujian peserta"
                             >
-                              <span>👁️</span> Pratinjau
+                              <span aria-hidden="true">👁️</span>
+                              <span class="hidden xl:inline">Pratinjau</span>
                             </button>
 
                             {/* Dropdown Menu Button: Opsi Paket */}
@@ -3607,15 +3639,17 @@ export default function CbtManagement() {
                               <button
                                 type="button"
                                 onClick={() => setOpenExamDropdownId(openExamDropdownId() === exam.id ? null : exam.id)}
-                                class={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
+                                aria-label="Opsi Pengelolaan Paket Soal"
+                                class={`inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3 rounded-full text-caption font-semibold transition active:scale-95 border ${
                                   openExamDropdownId() === exam.id
                                     ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
                                     : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
                                 }`}
                                 title="Opsi Pengelolaan Paket Soal"
                               >
-                                <span>⚙️ Opsi Paket</span>
-                                <span class="text-[10px] opacity-70">▼</span>
+                                <span aria-hidden="true">⚙️</span>
+                                <span class="hidden xl:inline">Opsi Paket</span>
+                                <span class="hidden xl:inline text-[10px] opacity-70">▼</span>
                               </button>
 
                               <Show when={openExamDropdownId() === exam.id}>
@@ -4356,21 +4390,21 @@ export default function CbtManagement() {
               <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-md animate-fade-in">
                 <div class="max-w-6xl w-full h-[94vh] bg-pearl dark:bg-secondary-900 rounded-3xl border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
                   {/* Top Bar Header Simulasi */}
-                  <div class="flex items-center justify-between px-5 py-3.5 border-b border-secondary-200 dark:border-secondary-800 bg-white/70 dark:bg-secondary-850/70 backdrop-blur shrink-0">
-                    <div class="flex items-center gap-3">
-                      <span class="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-sm">
+                  <div class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-secondary-200 dark:border-secondary-800 bg-white/80 dark:bg-secondary-850/80 backdrop-blur shrink-0">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span class="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-sm shrink-0">
                         🎮
                       </span>
-                      <div>
+                      <div class="min-w-0">
                         <div class="flex items-center gap-2 flex-wrap">
-                          <h3 class="text-sm font-bold text-secondary-900 dark:text-secondary-100">
+                          <h3 class="text-sm font-bold text-secondary-900 dark:text-secondary-100 truncate">
                             Simulasi Ujian: {previewExam()?.judul}
                           </h3>
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0">
                             Mode Pratinjau
                           </span>
                         </div>
-                        <p class="text-[11px] text-secondary-500 flex items-center gap-2 mt-0.5">
+                        <p class="text-[11px] text-secondary-500 flex items-center gap-2 flex-wrap mt-0.5">
                           <span>Kode: {previewExam()?.kode || previewExam()?.kodeUjian}</span>
                           <span>•</span>
                           <span>⏳ Durasi: {previewExam()?.durasiMenit || 60}m</span>
@@ -4382,7 +4416,7 @@ export default function CbtManagement() {
                       </div>
                     </div>
 
-                    {/* Toolbar Kontrol: Zoom KaTeX, Toggle Kunci Dosen, Close */}
+                    {/* Toolbar Kontrol: Zoom KaTeX, Acak dlm Grup, Toggle Kunci, Toggle Navigasi, Close */}
                     <div class="flex items-center gap-2 flex-wrap">
                       {/* Kontrol Skala Rumus Matematika */}
                       <div class="flex items-center gap-0.5 bg-secondary-100 dark:bg-secondary-800 p-0.5 rounded-xl border border-secondary-200 dark:border-secondary-700">
@@ -4412,6 +4446,21 @@ export default function CbtManagement() {
                         </button>
                       </div>
 
+                      <Show when={totalQ() > 1}>
+                        <button
+                          type="button"
+                          onClick={togglePreviewGroupShuffle}
+                          class={`px-3 py-1.5 rounded-full text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 ${
+                            previewShuffled()
+                              ? 'bg-indigo-50 text-indigo-800 border-indigo-300 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800'
+                              : 'bg-secondary-100 text-secondary-700 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 dark:border-secondary-700'
+                          }`}
+                          title="Simulasikan pengacakan soal hanya di dalam masing-masing grup wacana"
+                        >
+                          <span>{previewShuffled() ? '↺ Urutan Asli' : '🔀 Simulasi Acak Grup'}</span>
+                        </button>
+                      </Show>
+
                       {/* Toggle Mode Peserta vs Mode Pengampu (Kunci & Rubrik) */}
                       <button
                         type="button"
@@ -4424,6 +4473,21 @@ export default function CbtManagement() {
                         title="Tampilkan atau sembunyikan kunci jawaban & rubrik penilaian dosen"
                       >
                         <span>{previewShowTeacherKey() ? '👁️‍🗨️ Kunci & Rubrik: AKTIF' : '🙈 Mode Ujian Siswa'}</span>
+                      </button>
+
+                      {/* Toggle Palet Navigasi Soal agar tidak menutupi lembar soal */}
+                      <button
+                        type="button"
+                        onClick={() => setShowPreviewPalette(!showPreviewPalette())}
+                        aria-expanded={showPreviewPalette()}
+                        class={`px-3 py-1.5 rounded-full text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 ${
+                          showPreviewPalette()
+                            ? 'bg-action/10 text-action border-action/30 dark:text-action-ondark'
+                            : 'bg-secondary-100 text-secondary-700 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 dark:border-secondary-700'
+                        }`}
+                        title="Tampilkan atau sembunyikan panel navigasi nomor soal"
+                      >
+                        <span>🧭 {showPreviewPalette() ? 'Sembunyikan Navigasi' : 'Navigasi Soal'}</span>
                       </button>
 
                       {/* Tombol Tutup */}
@@ -4460,220 +4524,222 @@ export default function CbtManagement() {
                         </div>
                       }
                     >
-                      <div class="flex-1 flex flex-col md:flex-row overflow-hidden">
-                        {/* Kolom Kiri: Lembar Pengerjaan Soal Aktif */}
-                        <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 border-r border-secondary-200 dark:border-secondary-800">
-                          {/* Header Butir Soal */}
-                          <div class="flex items-center justify-between pb-3 border-b border-secondary-100 dark:border-secondary-800">
-                            <div class="flex items-center gap-2 flex-wrap">
-                              <span class="px-3 py-1 rounded-full bg-secondary-900 text-white dark:bg-secondary-100 dark:text-secondary-900 font-bold text-xs">
-                                Soal No. {previewActiveIndex() + 1}
-                              </span>
-                              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
-                                {currentQ()?.tipeSoal}
-                              </span>
-                              <span class="text-xs text-secondary-500 font-semibold">
-                                Bobot: {currentQ()?.bobot} Poin
-                              </span>
+                      <div class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+                        {/* Kolom Kiri: Lembar Pengerjaan Soal Aktif + Footer Navigasi Sticky */}
+                        <div class="flex-1 min-h-0 min-w-0 flex flex-col lg:border-r border-secondary-200 dark:border-secondary-800">
+                          <div class="flex-1 min-h-0 overflow-y-auto overflow-x-auto p-4 sm:p-6 space-y-4">
+                            {/* Header Butir Soal */}
+                            <div class="flex items-center justify-between pb-3 border-b border-secondary-100 dark:border-secondary-800">
+                              <div class="flex items-center gap-2 flex-wrap">
+                                <span class="px-3 py-1 rounded-full bg-secondary-900 text-white dark:bg-secondary-100 dark:text-secondary-900 font-bold text-xs">
+                                  Soal No. {previewActiveIndex() + 1}
+                                </span>
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                                  {currentQ()?.tipeSoal}
+                                </span>
+                                <span class="text-xs text-secondary-500 font-semibold">
+                                  Bobot: {currentQ()?.bobot} Poin
+                                </span>
 
-                              <Show when={currentQ()?.scoringMode === 'ALL_CORRECT'}>
-                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                  🎁 Semua Benar
+                                <Show when={currentQ()?.scoringMode === 'ALL_CORRECT'}>
+                                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                    🎁 Semua Benar
+                                  </span>
+                                </Show>
+                                <Show when={currentQ()?.scoringMode === 'VOID'}>
+                                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                                    🚫 Diabaikan (Max=0)
+                                  </span>
+                                </Show>
+                                <Show when={currentQ()?.topicNama}>
+                                  <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
+                                    📂 {currentQ()?.topicNama}
+                                  </span>
+                                </Show>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const id = currentQ()?.id;
+                                  if (id) {
+                                    setPreviewFlagged({
+                                      ...previewFlagged(),
+                                      [id]: !previewFlagged()[id],
+                                    });
+                                  }
+                                }}
+                                class={`px-3 py-1 rounded-full text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 ${
+                                  currentQ() && previewFlagged()[currentQ()!.id]
+                                    ? 'bg-amber-100 text-amber-900 border-amber-400 dark:bg-amber-950/60 dark:text-amber-200'
+                                    : 'bg-secondary-50 text-secondary-600 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-400'
+                                }`}
+                              >
+                                <span>
+                                  {currentQ() && previewFlagged()[currentQ()!.id] ? '🚩 Ragu-ragu' : '🏳️ Tandai Ragu'}
                                 </span>
-                              </Show>
-                              <Show when={currentQ()?.scoringMode === 'VOID'}>
-                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
-                                  🚫 Diabaikan (Max=0)
-                                </span>
-                              </Show>
-                              <Show when={currentQ()?.topicNama}>
-                                <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
-                                  📂 {currentQ()?.topicNama}
-                                </span>
-                              </Show>
+                              </button>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const id = currentQ()?.id;
-                                if (id) {
-                                  setPreviewFlagged({
-                                    ...previewFlagged(),
-                                    [id]: !previewFlagged()[id],
-                                  });
-                                }
-                              }}
-                              class={`px-3 py-1 rounded-full text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 ${
-                                currentQ() && previewFlagged()[currentQ()!.id]
-                                  ? 'bg-amber-100 text-amber-900 border-amber-400 dark:bg-amber-950/60 dark:text-amber-200'
-                                  : 'bg-secondary-50 text-secondary-600 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-400'
-                              }`}
-                            >
-                              <span>
-                                {currentQ() && previewFlagged()[currentQ()!.id] ? '🚩 Ragu-ragu' : '🏳️ Tandai Ragu'}
-                              </span>
-                            </button>
-                          </div>
+                            {/* Wacana Stimulus (Jika ada) */}
+                            <Show when={currentQ()?.passageJudul}>
+                              <div class="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 space-y-2">
+                                <div class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-xs">
+                                  <span>📖</span>
+                                  <span>Wacana Stimulus: {currentQ()?.passageJudul}</span>
+                                </div>
+                                <div class="text-xs text-secondary-800 dark:text-secondary-200 leading-relaxed bg-white/70 dark:bg-secondary-900/70 p-3 rounded-xl border border-amber-100 dark:border-amber-950">
+                                  <MarkdownViewer content={currentQ()?.passageKonten || ''} />
+                                </div>
+                              </div>
+                            </Show>
 
-                          {/* Wacana Stimulus (Jika ada) */}
-                          <Show when={currentQ()?.passageJudul}>
-                            <div class="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 space-y-2">
-                              <div class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-xs">
-                                <span>📖</span>
-                                <span>Wacana Stimulus: {currentQ()?.passageJudul}</span>
+                            {/* Teks Pertanyaan Soal */}
+                            <div class="p-4 rounded-2xl bg-white dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700/80 shadow-sm text-xs sm:text-sm text-secondary-900 dark:text-secondary-100 leading-relaxed space-y-2">
+                              <div class="font-semibold text-secondary-400 uppercase text-[10px] tracking-wider">
+                                Isi Pertanyaan:
                               </div>
-                              <div class="text-xs text-secondary-800 dark:text-secondary-200 leading-relaxed bg-white/70 dark:bg-secondary-900/70 p-3 rounded-xl border border-amber-100 dark:border-amber-950">
-                                <MarkdownViewer content={currentQ()?.passageKonten || ''} />
-                              </div>
+                              <MarkdownViewer content={currentQ()?.pertanyaan || ''} />
                             </div>
-                          </Show>
 
-                          {/* Teks Pertanyaan Soal */}
-                          <div class="p-4 rounded-2xl bg-white dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700/80 shadow-sm text-xs sm:text-sm text-secondary-900 dark:text-secondary-100 leading-relaxed space-y-2">
-                            <div class="font-semibold text-secondary-400 uppercase text-[10px] tracking-wider">
-                              Isi Pertanyaan:
-                            </div>
-                            <MarkdownViewer content={currentQ()?.pertanyaan || ''} />
-                          </div>
+                            {/* Lembar Jawaban Interaktif */}
+                            {/* PILIHAN GANDA */}
+                            <Show when={currentQ()?.tipeSoal === 'PILIHAN_GANDA'}>
+                              <div class="space-y-2 pt-2">
+                                <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                                  Pilihan Jawaban Peserta:
+                                </div>
+                                <For each={currentQ()?.opsi || []}>
+                                  {(op) => {
+                                    const isSelected = () => previewAnswers()[currentQ()!.id] === op.label;
+                                    const isKey = () =>
+                                      previewShowTeacherKey() &&
+                                      (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase();
 
-                          {/* Lembar Jawaban Interaktif */}
-                          {/* PILIHAN GANDA */}
-                          <Show when={currentQ()?.tipeSoal === 'PILIHAN_GANDA'}>
-                            <div class="space-y-2 pt-2">
-                              <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                                Pilihan Jawaban Peserta:
-                              </div>
-                              <For each={currentQ()?.opsi || []}>
-                                {(op) => {
-                                  const isSelected = () => previewAnswers()[currentQ()!.id] === op.label;
-                                  const isKey = () =>
-                                    previewShowTeacherKey() &&
-                                    (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase();
-
-                                  return (
-                                    <div
-                                      onClick={() => {
-                                        setPreviewAnswers({
-                                          ...previewAnswers(),
-                                          [currentQ()!.id]: op.label,
-                                        });
-                                      }}
-                                      class={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex items-start gap-3 ${
-                                        isKey()
-                                          ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/40'
-                                          : isSelected()
-                                            ? 'border-action bg-action/5 dark:bg-action/10 shadow-sm'
-                                            : 'border-secondary-200 dark:border-secondary-700/80 bg-white dark:bg-secondary-800/40 hover:bg-secondary-50'
-                                      }`}
-                                    >
+                                    return (
                                       <div
-                                        class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
+                                        onClick={() => {
+                                          setPreviewAnswers({
+                                            ...previewAnswers(),
+                                            [currentQ()!.id]: op.label,
+                                          });
+                                        }}
+                                        class={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex items-start gap-3 ${
                                           isKey()
-                                            ? 'bg-emerald-600 text-white'
+                                            ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/40'
                                             : isSelected()
-                                              ? 'bg-action text-white'
-                                              : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
+                                              ? 'border-action bg-action/5 dark:bg-action/10 shadow-sm'
+                                              : 'border-secondary-200 dark:border-secondary-700/80 bg-white dark:bg-secondary-800/40 hover:bg-secondary-50'
                                         }`}
                                       >
-                                        {op.label}
+                                        <div
+                                          class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
+                                            isKey()
+                                              ? 'bg-emerald-600 text-white'
+                                              : isSelected()
+                                                ? 'bg-action text-white'
+                                                : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
+                                          }`}
+                                        >
+                                          {op.label}
+                                        </div>
+                                        <div class="flex-1 text-xs text-secondary-900 dark:text-secondary-100 self-center">
+                                          <MarkdownViewer content={op.text} />
+                                        </div>
+                                        <Show when={isKey()}>
+                                          <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 shrink-0 self-center">
+                                            ✓ Kunci Jawaban
+                                          </span>
+                                        </Show>
                                       </div>
-                                      <div class="flex-1 text-xs text-secondary-900 dark:text-secondary-100 self-center">
-                                        <MarkdownViewer content={op.text} />
-                                      </div>
-                                      <Show when={isKey()}>
-                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 shrink-0 self-center">
-                                          ✓ Kunci Jawaban
-                                        </span>
-                                      </Show>
-                                    </div>
-                                  );
-                                }}
-                              </For>
-                            </div>
-                          </Show>
-
-                          {/* ISIAN SINGKAT */}
-                          <Show when={currentQ()?.tipeSoal === 'ISIAN_SINGKAT'}>
-                            <div class="space-y-3 pt-2">
-                              <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                                Lembar Jawaban Isian Singkat:
+                                    );
+                                  }}
+                                </For>
                               </div>
-                              <input
-                                type="text"
-                                placeholder="Ketik simulasi jawaban isian singkat di sini..."
-                                value={previewAnswers()[currentQ()!.id] || ''}
-                                onInput={(e) => {
-                                  setPreviewAnswers({
-                                    ...previewAnswers(),
-                                    [currentQ()!.id]: e.currentTarget.value,
-                                  });
-                                }}
-                                class="w-full px-4 py-2.5 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-medium focus:ring-2 focus:ring-action"
-                              />
+                            </Show>
 
-                              {/* Box Kunci Jawaban & Validasi untuk Dosen */}
-                              <Show when={previewShowTeacherKey()}>
-                                <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs space-y-1">
-                                  <div class="font-bold flex items-center gap-1">
-                                    <span>🔑</span> Kunci Jawaban Resmi:
-                                  </div>
-                                  <div class="font-mono font-bold bg-white/80 dark:bg-emerald-900/40 p-2 rounded-lg border border-emerald-300 dark:border-emerald-700">
-                                    {currentQ()?.kunciJawaban || 'Belum ada alternatif kunci yang dimasukkan.'}
-                                  </div>
-                                  <p class="text-[11px] text-emerald-700 dark:text-emerald-300">
-                                    Koreksi otomatis mengabaikan huruf kapital dan spasi (*Levenshtein distance
-                                    similarity*).
-                                  </p>
+                            {/* ISIAN SINGKAT */}
+                            <Show when={currentQ()?.tipeSoal === 'ISIAN_SINGKAT'}>
+                              <div class="space-y-3 pt-2">
+                                <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                                  Lembar Jawaban Isian Singkat:
                                 </div>
-                              </Show>
-                            </div>
-                          </Show>
+                                <input
+                                  type="text"
+                                  placeholder="Ketik simulasi jawaban isian singkat di sini..."
+                                  value={previewAnswers()[currentQ()!.id] || ''}
+                                  onInput={(e) => {
+                                    setPreviewAnswers({
+                                      ...previewAnswers(),
+                                      [currentQ()!.id]: e.currentTarget.value,
+                                    });
+                                  }}
+                                  class="w-full px-4 py-2.5 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-medium focus:ring-2 focus:ring-action"
+                                />
 
-                          {/* ESAI */}
-                          <Show when={currentQ()?.tipeSoal === 'ESAI'}>
-                            <div class="space-y-3 pt-2">
-                              <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
-                                Lembar Jawaban Uraian / Esai Peserta:
-                              </div>
-                              <textarea
-                                rows={4}
-                                placeholder="Tuliskan lembar jawaban esai di sini..."
-                                value={previewAnswers()[currentQ()!.id] || ''}
-                                onInput={(e) => {
-                                  setPreviewAnswers({
-                                    ...previewAnswers(),
-                                    [currentQ()!.id]: e.currentTarget.value,
-                                  });
-                                }}
-                                class="w-full px-4 py-3 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-normal focus:ring-2 focus:ring-action leading-relaxed"
-                              />
-
-                              {/* Box Rubrik Pedoman Penskoran untuk Dosen */}
-                              <Show when={previewShowTeacherKey()}>
-                                <div class="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200 text-xs space-y-2">
-                                  <div class="font-bold flex items-center gap-1.5">
-                                    <span>📑</span> Pedoman & Rubrik Penskoran Esai:
-                                  </div>
-                                  <Show
-                                    when={currentQ()?.rubrikPenskoran}
-                                    fallback={
-                                      <div class="italic text-secondary-400">
-                                        Belum ada rubrik pedoman penskoran yang disusun.
-                                      </div>
-                                    }
-                                  >
-                                    <div class="bg-white/80 dark:bg-secondary-900/60 p-3 rounded-xl border border-purple-200 dark:border-purple-800 leading-relaxed text-secondary-800 dark:text-secondary-200">
-                                      <MarkdownViewer content={currentQ()?.rubrikPenskoran || ''} />
+                                {/* Box Kunci Jawaban & Validasi untuk Dosen */}
+                                <Show when={previewShowTeacherKey()}>
+                                  <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs space-y-1">
+                                    <div class="font-bold flex items-center gap-1">
+                                      <span>🔑</span> Kunci Jawaban Resmi:
                                     </div>
-                                  </Show>
-                                </div>
-                              </Show>
-                            </div>
-                          </Show>
+                                    <div class="font-mono font-bold bg-white/80 dark:bg-emerald-900/40 p-2 rounded-lg border border-emerald-300 dark:border-emerald-700">
+                                      {currentQ()?.kunciJawaban || 'Belum ada alternatif kunci yang dimasukkan.'}
+                                    </div>
+                                    <p class="text-[11px] text-emerald-700 dark:text-emerald-300">
+                                      Koreksi otomatis mengabaikan huruf kapital dan spasi (*Levenshtein distance
+                                      similarity*).
+                                    </p>
+                                  </div>
+                                </Show>
+                              </div>
+                            </Show>
 
-                          {/* Navigasi Bawah */}
-                          <div class="flex items-center justify-between pt-4 border-t border-secondary-100 dark:border-secondary-800 mt-6">
+                            {/* ESAI */}
+                            <Show when={currentQ()?.tipeSoal === 'ESAI'}>
+                              <div class="space-y-3 pt-2">
+                                <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
+                                  Lembar Jawaban Uraian / Esai Peserta:
+                                </div>
+                                <textarea
+                                  rows={4}
+                                  placeholder="Tuliskan lembar jawaban esai di sini..."
+                                  value={previewAnswers()[currentQ()!.id] || ''}
+                                  onInput={(e) => {
+                                    setPreviewAnswers({
+                                      ...previewAnswers(),
+                                      [currentQ()!.id]: e.currentTarget.value,
+                                    });
+                                  }}
+                                  class="w-full px-4 py-3 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-normal focus:ring-2 focus:ring-action leading-relaxed"
+                                />
+
+                                {/* Box Rubrik Pedoman Penskoran untuk Dosen */}
+                                <Show when={previewShowTeacherKey()}>
+                                  <div class="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200 text-xs space-y-2">
+                                    <div class="font-bold flex items-center gap-1.5">
+                                      <span>📑</span> Pedoman & Rubrik Penskoran Esai:
+                                    </div>
+                                    <Show
+                                      when={currentQ()?.rubrikPenskoran}
+                                      fallback={
+                                        <div class="italic text-secondary-400">
+                                          Belum ada rubrik pedoman penskoran yang disusun.
+                                        </div>
+                                      }
+                                    >
+                                      <div class="bg-white/80 dark:bg-secondary-900/60 p-3 rounded-xl border border-purple-200 dark:border-purple-800 leading-relaxed text-secondary-800 dark:text-secondary-200">
+                                        <MarkdownViewer content={currentQ()?.rubrikPenskoran || ''} />
+                                      </div>
+                                    </Show>
+                                  </div>
+                                </Show>
+                              </div>
+                            </Show>
+                          </div>
+
+                          {/* Navigasi Bawah: Terpisah dari area scroll soal agar tidak tertutup atau mendorong soal */}
+                          <div class="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 py-3 border-t border-secondary-200 dark:border-secondary-800 bg-white/85 dark:bg-secondary-900/95 backdrop-blur">
                             <button
                               type="button"
                               disabled={previewActiveIndex() === 0}
@@ -4700,30 +4766,30 @@ export default function CbtManagement() {
                           </div>
                         </div>
 
-                        {/* Kolom Kanan: Palet Nomor Soal & Ringkasan */}
-                        <div class="w-full md:w-72 bg-secondary-50/70 dark:bg-secondary-850/60 p-4 sm:p-5 flex flex-col justify-between overflow-y-auto space-y-4">
-                          <div class="space-y-4">
-                            <div class="flex items-center justify-between border-b border-secondary-200 dark:border-secondary-700/80 pb-2.5">
-                              <span class="font-bold text-secondary-800 dark:text-secondary-200 text-xs flex items-center gap-1.5">
-                                <span>🧭</span> Palet Navigasi Soal
-                              </span>
-                              <span class="text-[11px] text-secondary-400 font-semibold font-mono">
-                                {totalQ()} Soal
-                              </span>
-                            </div>
+                        {/* Kolom Kanan / Panel Navigasi: Dapat disembunyikan dan dibatasi tinggi pada layar kecil */}
+                        <Show when={showPreviewPalette()}>
+                          <div class="w-full lg:w-72 xl:w-80 shrink-0 max-h-[34vh] lg:max-h-none min-h-0 border-t lg:border-t-0 border-secondary-200 dark:border-secondary-800 bg-secondary-50/90 dark:bg-secondary-850/80 p-4 sm:p-5 flex flex-col justify-between overflow-y-auto space-y-4">
+                            <div class="space-y-4">
+                              <div class="flex items-center justify-between border-b border-secondary-200 dark:border-secondary-700/80 pb-2.5">
+                                <span class="font-bold text-secondary-800 dark:text-secondary-200 text-xs flex items-center gap-1.5">
+                                  <span>🧭</span> Palet Navigasi Soal
+                                </span>
+                                <span class="text-[11px] text-secondary-400 font-semibold font-mono">
+                                  {totalQ()} Soal
+                                </span>
+                              </div>
 
-                            {/* Grid Nomor Soal */}
-                            <div class="grid grid-cols-5 gap-2">
-                              <For each={previewQuestions()}>
-                                {(qItem, qIdx) => {
-                                  const isActive = () => previewActiveIndex() === qIdx();
+                              {/* Grid Nomor Soal (Tergrup per Wacana bila ada) */}
+                              {(() => {
+                                const renderPreviewNavBtn = (qItem: CbtQuestionItem, qIdx: number) => {
+                                  const isActive = () => previewActiveIndex() === qIdx;
                                   const isAnswered = () => (previewAnswers()[qItem.id] || '').trim().length > 0;
                                   const isFlagged = () => previewFlagged()[qItem.id];
 
                                   return (
                                     <button
                                       type="button"
-                                      onClick={() => setPreviewActiveIndex(qIdx())}
+                                      onClick={() => setPreviewActiveIndex(qIdx)}
                                       class={`h-9 rounded-xl font-bold text-xs flex items-center justify-center transition active:scale-95 relative ${
                                         isActive()
                                           ? 'bg-action text-white ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 shadow-md'
@@ -4733,58 +4799,123 @@ export default function CbtManagement() {
                                               ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200'
                                               : 'bg-white dark:bg-secondary-800 border border-secondary-200 dark:border-secondary-700 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-100'
                                       }`}
-                                      title={`Soal No. ${qIdx() + 1} (${qItem.tipeSoal}, ${qItem.bobot} Poin)`}
+                                      title={
+                                        qItem.passageJudul
+                                          ? `Soal No. ${qIdx + 1} (${qItem.passageJudul}, ${qItem.bobot} Poin)`
+                                          : `Soal No. ${qIdx + 1} (${qItem.tipeSoal}, ${qItem.bobot} Poin)`
+                                      }
                                     >
-                                      <span>{qIdx() + 1}</span>
+                                      <span>{qIdx + 1}</span>
                                       <Show when={isFlagged()}>
                                         <span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
                                       </Show>
                                     </button>
                                   );
+                                };
+
+                                const grouped = () =>
+                                  groupQuestionsForPalette(previewQuestions(), (q) =>
+                                    q.passageId != null || q.passageJudul
+                                      ? {
+                                          key:
+                                            q.passageId != null ? `passage-${q.passageId}` : `title-${q.passageJudul}`,
+                                          title: q.passageJudul || 'Grup Wacana',
+                                        }
+                                      : { key: null, title: null },
+                                  );
+
+                                return (
+                                  <Show
+                                    when={grouped().hasPassageGroups}
+                                    fallback={
+                                      <div class="grid grid-cols-5 gap-2">
+                                        <For each={previewQuestions()}>
+                                          {(qItem, qIdx) => renderPreviewNavBtn(qItem, qIdx())}
+                                        </For>
+                                      </div>
+                                    }
+                                  >
+                                    <div class="space-y-2.5">
+                                      <For each={grouped().groups}>
+                                        {(group) => (
+                                          <div
+                                            class={`rounded-2xl p-2 border ${
+                                              group.isPassageGroup
+                                                ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-900/50'
+                                                : 'bg-white/70 dark:bg-secondary-800/40 border-secondary-200/80 dark:border-secondary-700/70'
+                                            }`}
+                                          >
+                                            <div class="flex items-center justify-between gap-2 mb-1.5 px-0.5">
+                                              <span
+                                                class={`text-[10px] font-bold uppercase tracking-wide truncate ${
+                                                  group.isPassageGroup
+                                                    ? 'text-amber-900 dark:text-amber-300'
+                                                    : 'text-secondary-500 dark:text-secondary-400'
+                                                }`}
+                                                title={group.title}
+                                              >
+                                                {group.isPassageGroup ? `📖 ${group.title}` : group.title}
+                                              </span>
+                                              <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
+                                                {group.startNumber === group.endNumber
+                                                  ? `No. ${group.startNumber}`
+                                                  : `No. ${group.startNumber}–${group.endNumber}`}
+                                              </span>
+                                            </div>
+                                            <div class="grid grid-cols-5 gap-1.5">
+                                              <For each={group.items}>
+                                                {(entry) => renderPreviewNavBtn(entry.item, entry.globalIndex)}
+                                              </For>
+                                            </div>
+                                          </div>
+                                        )}
+                                      </For>
+                                    </div>
+                                  </Show>
+                                );
+                              })()}
+
+                              {/* Keterangan Warna Status */}
+                              <div class="p-3 rounded-2xl bg-white dark:bg-secondary-800/80 border border-secondary-200 dark:border-secondary-700/80 text-[11px] space-y-1.5">
+                                <div class="font-bold text-secondary-700 dark:text-secondary-300 text-xs mb-1">
+                                  Status Lembar Jawaban:
+                                </div>
+                                <div class="flex items-center gap-2">
+                                  <span class="w-3 h-3 rounded-md bg-emerald-500 shrink-0" />
+                                  <span class="text-secondary-600 dark:text-secondary-300">
+                                    Sudah Dijawab: <strong>{answeredCount()}</strong>
+                                  </span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                  <span class="w-3 h-3 rounded-md bg-amber-400 shrink-0" />
+                                  <span class="text-secondary-600 dark:text-secondary-300">
+                                    Ragu-ragu: <strong>{flaggedCount()}</strong>
+                                  </span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                  <span class="w-3 h-3 rounded-md bg-secondary-200 dark:bg-secondary-700 shrink-0" />
+                                  <span class="text-secondary-600 dark:text-secondary-300">
+                                    Belum Dijawab: <strong>{Math.max(0, totalQ() - answeredCount())}</strong>
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Tombol Aksi Bawah Sidebar */}
+                            <div class="pt-3 border-t border-secondary-200 dark:border-secondary-700/80 space-y-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewAnswers({});
+                                  setPreviewFlagged({});
                                 }}
-                              </For>
-                            </div>
-
-                            {/* Keterangan Warna Status */}
-                            <div class="p-3 rounded-2xl bg-white dark:bg-secondary-800/80 border border-secondary-200 dark:border-secondary-700/80 text-[11px] space-y-1.5">
-                              <div class="font-bold text-secondary-700 dark:text-secondary-300 text-xs mb-1">
-                                Status Lembar Jawaban:
-                              </div>
-                              <div class="flex items-center gap-2">
-                                <span class="w-3 h-3 rounded-md bg-emerald-500 shrink-0" />
-                                <span class="text-secondary-600 dark:text-secondary-300">
-                                  Sudah Dijawab: <strong>{answeredCount()}</strong>
-                                </span>
-                              </div>
-                              <div class="flex items-center gap-2">
-                                <span class="w-3 h-3 rounded-md bg-amber-400 shrink-0" />
-                                <span class="text-secondary-600 dark:text-secondary-300">
-                                  Ragu-ragu: <strong>{flaggedCount()}</strong>
-                                </span>
-                              </div>
-                              <div class="flex items-center gap-2">
-                                <span class="w-3 h-3 rounded-md bg-secondary-200 dark:bg-secondary-700 shrink-0" />
-                                <span class="text-secondary-600 dark:text-secondary-300">
-                                  Belum Dijawab: <strong>{Math.max(0, totalQ() - answeredCount())}</strong>
-                                </span>
-                              </div>
+                                class="w-full py-2 rounded-xl text-xs font-semibold text-secondary-500 hover:text-secondary-700 dark:hover:text-secondary-300 border border-secondary-200 dark:border-secondary-700 hover:bg-white dark:hover:bg-secondary-800 transition active:scale-95"
+                              >
+                                ↺ Reset Jawaban Simulasi
+                              </button>
                             </div>
                           </div>
-
-                          {/* Tombol Aksi Bawah Sidebar */}
-                          <div class="pt-3 border-t border-secondary-200 dark:border-secondary-700/80 space-y-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPreviewAnswers({});
-                                setPreviewFlagged({});
-                              }}
-                              class="w-full py-2 rounded-xl text-xs font-semibold text-secondary-500 hover:text-secondary-700 dark:hover:text-secondary-300 border border-secondary-200 dark:border-secondary-700 hover:bg-white dark:hover:bg-secondary-800 transition active:scale-95"
-                            >
-                              ↺ Reset Jawaban Simulasi
-                            </button>
-                          </div>
-                        </div>
+                        </Show>
                       </div>
                     </Show>
                   </Show>

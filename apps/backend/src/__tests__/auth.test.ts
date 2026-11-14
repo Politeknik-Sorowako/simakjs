@@ -305,4 +305,78 @@ describe('1. Autentikasi (/auth)', () => {
       expect(loginResponse.status).toBe(200);
     });
   });
+
+  describe('Username-Only Normalization & Resend Activation', () => {
+    it('harus sukses login dengan username saja (auto @politekniksorowako.ac.id) dan mengirim resend-activation', async () => {
+      const regRes = await app.handle(
+        new Request('http://localhost/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'budi.santoso@politekniksorowako.ac.id',
+            password: 'Password123',
+            nama: 'Budi Santoso',
+            role: 'dosen',
+          }),
+        }),
+      );
+      expect(regRes.status).toBe(201);
+
+      // Pengguna belum aktif bisa meminta ulang link aktivasi & OTP hanya dengan username
+      const resendRes = await app.handle(
+        new Request('http://localhost/auth/resend-activation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: '  Budi.Santoso  ' }),
+        }),
+      );
+      expect(resendRes.status).toBe(200);
+      const resendBody = (await resendRes.json()) as Record<string, unknown>;
+      expect(String(resendBody.message)).toContain('tautan aktivasi');
+
+      // Aktifkan user lalu uji login hanya dengan username (tanpa domain)
+      await db.update(users).set({ isActive: true }).where(eq(users.email, 'budi.santoso@politekniksorowako.ac.id'));
+
+      const loginRes = await app.handle(
+        new Request('http://localhost/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: '  Budi.Santoso ', password: 'Password123' }),
+        }),
+      );
+      expect(loginRes.status).toBe(200);
+      const loginBody = (await loginRes.json()) as LoginSuccessResponse;
+      expect(loginBody.user.email).toBe('budi.santoso@politekniksorowako.ac.id');
+
+      // Forgot password dengan username saja harus sukses (anti-enumeration)
+      const forgotRes = await app.handle(
+        new Request('http://localhost/auth/forgot-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'budi.santoso' }),
+        }),
+      );
+      expect(forgotRes.status).toBe(200);
+
+      // Input login dengan spasi / format invalid ditolak aman dengan 401
+      const invalidRes = await app.handle(
+        new Request('http://localhost/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'budi santoso', password: 'Password123' }),
+        }),
+      );
+      expect(invalidRes.status).toBe(401);
+
+      // Resend activation dengan format tidak valid ditolak dengan 400
+      const invalidResendRes = await app.handle(
+        new Request('http://localhost/auth/resend-activation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'budi santoso' }),
+        }),
+      );
+      expect(invalidResendRes.status).toBe(400);
+    });
+  });
 });

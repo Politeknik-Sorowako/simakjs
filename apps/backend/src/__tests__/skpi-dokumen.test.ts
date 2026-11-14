@@ -40,6 +40,7 @@ describe('Modul SKPI — Dokumen & Tanda Tangan (TTE)', () => {
   let paToken: string;
   let kemaToken: string;
   let prodiToken: string;
+  let outScopeProdiToken: string;
   let prodiId: number;
   let otherProdiId: number;
   let mhsId: number;
@@ -62,6 +63,7 @@ describe('Modul SKPI — Dokumen & Tanda Tangan (TTE)', () => {
     paToken = await getAuthToken('pa@test.com', 'dosen');
     kemaToken = await getAuthToken('kema@test.com', 'kemahasiswaan');
     prodiToken = await getAuthToken('prodi@test.com', 'prodi');
+    outScopeProdiToken = await getAuthToken('prodi-lain@test.com', 'prodi');
 
     const [prodi] = await db
       .insert(programStudi)
@@ -74,11 +76,12 @@ describe('Modul SKPI — Dokumen & Tanda Tangan (TTE)', () => {
       .returning();
     otherProdiId = prodi2.id;
 
-    // Prodi in-scope untuk uji dokumen staf; kemahasiswaan di-scope prodi lain (out-of-scope).
+    // Prodi in-scope untuk uji dokumen staf; prodi-lain@test.com di-scope ke otherProdiId (out-of-scope).
+    // Kemahasiswaan memiliki akses global lintas prodi sesuai kebijakan RBAC.
     const [prodiUser] = await db.select().from(users).where(eq(users.email, 'prodi@test.com'));
     await db.insert(userProdiScopes).values({ userId: prodiUser.id, programStudiId: prodiId });
-    const [kemaUser] = await db.select().from(users).where(eq(users.email, 'kema@test.com'));
-    await db.insert(userProdiScopes).values({ userId: kemaUser.id, programStudiId: otherProdiId });
+    const [outScopeProdiUser] = await db.select().from(users).where(eq(users.email, 'prodi-lain@test.com'));
+    await db.insert(userProdiScopes).values({ userId: outScopeProdiUser.id, programStudiId: otherProdiId });
 
     const [pa] = await db
       .insert(dosen)
@@ -179,11 +182,14 @@ describe('Modul SKPI — Dokumen & Tanda Tangan (TTE)', () => {
     expect(res.status).toBe(403);
   });
 
-  it('GET dokumen: staf in-scope 200, staf out-of-scope & dosen PA 403', async () => {
+  it('GET dokumen: staf in-scope & kemahasiswaan global 200, staf out-of-scope & dosen PA 403', async () => {
     const inScope = await api(prodiToken, 'GET', `/skpi/dokumen/${mhsId}`);
     expect(inScope.status).toBe(200);
 
-    const outScope = await api(kemaToken, 'GET', `/skpi/dokumen/${mhsId}`);
+    const kemaGlobal = await api(kemaToken, 'GET', `/skpi/dokumen/${mhsId}`);
+    expect(kemaGlobal.status).toBe(200);
+
+    const outScope = await api(outScopeProdiToken, 'GET', `/skpi/dokumen/${mhsId}`);
     expect(outScope.status).toBe(403);
 
     // Dosen PA bukan pemilik pemilik data prodi-scope → ditolak pada jalur ini.
@@ -348,7 +354,9 @@ describe('Modul SKPI — Dokumen & Tanda Tangan (TTE)', () => {
 
     // Authz: mahasiswa & staf out-of-scope → 403 utuh sebelum diproses.
     expect((await api(mhsToken, 'POST', '/skpi/dokumen/bulk-sign', { mahasiswaIds: [mhsId] })).status).toBe(403);
-    expect((await api(kemaToken, 'POST', '/skpi/dokumen/bulk-sign', { mahasiswaIds: [mhsId] })).status).toBe(403);
+    expect((await api(outScopeProdiToken, 'POST', '/skpi/dokumen/bulk-sign', { mahasiswaIds: [mhsId] })).status).toBe(
+      403,
+    );
 
     const res = await api(adminToken, 'POST', '/skpi/dokumen/bulk-sign', { mahasiswaIds: [mhsId, mhs2Id] });
     expect(res.status).toBe(200);
@@ -384,7 +392,7 @@ describe('Modul SKPI — Dokumen & Tanda Tangan (TTE)', () => {
       (await api(mhsToken, 'POST', `/skpi/dokumen/${mhsId}/revoke`, { reason: 'Mahasiswa Tidak Boleh' })).status,
     ).toBe(403);
     expect(
-      (await api(kemaToken, 'POST', `/skpi/dokumen/${mhsId}/revoke`, { reason: 'Lintas Prodi Saja' })).status,
+      (await api(outScopeProdiToken, 'POST', `/skpi/dokumen/${mhsId}/revoke`, { reason: 'Lintas Prodi Saja' })).status,
     ).toBe(403);
 
     const sign = await api(adminToken, 'POST', `/skpi/dokumen/${mhsId}/sign`);

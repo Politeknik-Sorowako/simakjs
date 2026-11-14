@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { users } from '../models/schema';
 import { AccountActivationService } from '../services/account-activation.service';
@@ -10,6 +10,7 @@ import { SystemParameterService } from '../services/system-parameter.service';
 import { TwoFactorService } from '../services/two-factor.service';
 import { db } from '../utils/db';
 import { getEmailFrom } from '../utils/email';
+import { isValidNormalizedEmail, normalizeEmailInput } from '../utils/email-normalize';
 import { getFrontendBaseUrl } from '../utils/frontend-url';
 import { escapeHtml } from '../utils/html-escape';
 import { PasswordValidationError, validatePassword } from '../utils/password-policy';
@@ -204,7 +205,8 @@ export class AuthController {
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async login({ body, jwt, set, cookie, request }: AuthContext & { jwt: any }): Promise<any> {
-    const loginResult = checkRateLimit(loginRateLimit, 'login', request, body.email, LOGIN_MAX_ATTEMPTS);
+    const normalizedEmail = normalizeEmailInput(body.email);
+    const loginResult = checkRateLimit(loginRateLimit, 'login', request, normalizedEmail, LOGIN_MAX_ATTEMPTS);
     if (loginResult.limited) {
       set.status = 429;
       return { error: 'Terlalu banyak percobaan login. Silakan coba lagi.', retryAfter: loginResult.retryAfter };
@@ -223,7 +225,12 @@ export class AuthController {
       }
     }
 
-    const user = await AuthService.validateUser(body.email, body.password);
+    if (!normalizedEmail || !isValidNormalizedEmail(normalizedEmail)) {
+      set.status = 401;
+      return { error: 'Email atau password salah' };
+    }
+
+    const user = await AuthService.validateUser(normalizedEmail, body.password);
     if (!user) {
       set.status = 401;
       return { error: 'Email atau password salah' };
@@ -393,7 +400,8 @@ export class AuthController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async activateAccount({ body, set, request }: AuthContext): Promise<any> {
     try {
-      const email = (body as { email?: string; otp?: string; token?: string })?.email;
+      const rawEmail = (body as { email?: string; otp?: string; token?: string })?.email;
+      const email = rawEmail ? normalizeEmailInput(rawEmail) : undefined;
       const otp = (body as { email?: string; otp?: string; token?: string })?.otp;
       const token = (body as { email?: string; otp?: string; token?: string })?.token;
 
@@ -405,6 +413,11 @@ export class AuthController {
 
       // If OTP pattern
       if (email && otp) {
+        if (!isValidNormalizedEmail(email)) {
+          set.status = 400;
+          return { error: 'Format email atau username tidak valid.' };
+        }
+
         const verifyRes = await EmailOtpService.verifyOtp(email, otp, 'activation');
         if (!verifyRes.valid) {
           set.status = 400;
@@ -412,7 +425,7 @@ export class AuthController {
         }
 
         // Set user active
-        await db.update(users).set({ isActive: true }).where(eq(users.email, email.toLowerCase().trim()));
+        await db.update(users).set({ isActive: true }).where(sql`lower(${users.email}) = ${email}`);
         set.status = 200;
         return { message: 'Akun Anda berhasil diaktifkan. Silakan login.', email };
       }
@@ -434,10 +447,15 @@ export class AuthController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async resendActivation({ body, set, request }: AuthContext): Promise<any> {
     try {
-      const email = (body as { email?: string })?.email;
+      const rawEmail = (body as { email?: string })?.email;
+      const email = normalizeEmailInput(rawEmail);
       if (!email) {
         set.status = 400;
-        return { error: 'Email wajib diisi.' };
+        return { error: 'Email atau username wajib diisi.' };
+      }
+      if (!isValidNormalizedEmail(email)) {
+        set.status = 400;
+        return { error: 'Format email atau username tidak valid.' };
       }
 
       const resendResult = checkRateLimit(resendRateLimit, 'resend', request, email, RESEND_MAX_ATTEMPTS);
@@ -461,11 +479,14 @@ export class AuthController {
         return { error: otpResult.message, cooldownRemaining: otpResult.cooldownRemaining };
       }
 
-      // Also trigger legacy activation token as fallback
+      // Also trigger activation link token with consistent cooldown enforcement
       await AccountActivationService.resendActivationToken(email);
 
       set.status = 200;
-      return { message: otpResult.message };
+      return {
+        message:
+          'Jika akun terdaftar dan belum aktif, tautan aktivasi serta kode OTP 6-digit telah dikirim ke email Anda.',
+      };
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal mengirim ulang email aktivasi.' };
@@ -475,10 +496,15 @@ export class AuthController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async forgotPassword({ body, set, request }: AuthContext): Promise<any> {
     try {
-      const email = (body as { email?: string })?.email;
+      const rawEmail = (body as { email?: string })?.email;
+      const email = normalizeEmailInput(rawEmail);
       if (!email) {
         set.status = 400;
-        return { error: 'Email wajib diisi' };
+        return { error: 'Email atau username wajib diisi' };
+      }
+      if (!isValidNormalizedEmail(email)) {
+        set.status = 400;
+        return { error: 'Format email atau username tidak valid.' };
       }
 
       const forgotResult = checkRateLimit(forgotRateLimit, 'forgot', request, email, FORGOT_MAX_ATTEMPTS);
@@ -506,7 +532,7 @@ export class AuthController {
       }
 
       // Trigger legacy token reset link as fallback
-      await AuthService.createPasswordResetForEmail(email.toLowerCase().trim());
+      await AuthService.createPasswordResetForEmail(email);
 
       return { message: otpResult.message };
     } catch (error: unknown) {
@@ -518,7 +544,8 @@ export class AuthController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async resetPassword({ body, set, request }: AuthContext): Promise<any> {
     try {
-      const email = (body as { email?: string; otp?: string; token?: string; password?: string })?.email;
+      const rawEmail = (body as { email?: string; otp?: string; token?: string; password?: string })?.email;
+      const email = rawEmail ? normalizeEmailInput(rawEmail) : undefined;
       const otp = (body as { email?: string; otp?: string; token?: string; password?: string })?.otp;
       const token = (body as { email?: string; otp?: string; token?: string; password?: string })?.token;
       const password = (body as { email?: string; otp?: string; token?: string; password?: string })?.password;
@@ -542,13 +569,18 @@ export class AuthController {
 
       // If OTP mode
       if (email && otp) {
+        if (!isValidNormalizedEmail(email)) {
+          set.status = 400;
+          return { error: 'Format email atau username tidak valid.' };
+        }
+
         const verifyRes = await EmailOtpService.verifyOtp(email, otp, 'password_reset');
         if (!verifyRes.valid) {
           set.status = 400;
           return { error: verifyRes.message };
         }
 
-        const user = await AuthService.findByEmail(email.toLowerCase().trim());
+        const user = await AuthService.findByEmail(email);
         if (!user) {
           set.status = 404;
           return { error: 'Pengguna tidak ditemukan' };
@@ -882,13 +914,12 @@ export class AuthController {
       return { error: 'Akses ditolak. Hanya Admin.' };
     }
 
-    const email = (body as { email?: string })?.email;
-    if (!email) {
+    const rawEmail = (body as { email?: string })?.email;
+    const emailLower = normalizeEmailInput(rawEmail);
+    if (!emailLower) {
       set.status = 400;
       return { error: 'Email wajib diisi' };
     }
-
-    const emailLower = email.toLowerCase().trim();
     const loginPrefix = `login:`;
     const forgotPrefix = `forgot:`;
 

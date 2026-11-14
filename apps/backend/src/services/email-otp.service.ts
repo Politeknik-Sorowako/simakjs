@@ -1,6 +1,7 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { emailVerificationCodes, users } from '../models/schema';
 import { db } from '../utils/db';
+import { normalizeEmailInput } from '../utils/email-normalize';
 import { escapeHtml } from '../utils/html-escape';
 
 const OTP_EXPIRY_MINUTES = 10;
@@ -33,10 +34,10 @@ export class EmailOtpService {
     context: OtpContext,
     namaParam?: string,
   ): Promise<{ success: boolean; message: string; cooldownRemaining?: number }> {
-    const email = emailInput.toLowerCase().trim();
+    const email = normalizeEmailInput(emailInput);
 
     // Check user for activation or password_reset context
-    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const [user] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
 
     if (context === 'activation') {
       if (!user || user.isActive) {
@@ -158,7 +159,7 @@ export class EmailOtpService {
     code: string,
     context: OtpContext,
   ): Promise<{ valid: boolean; message: string; userId?: number }> {
-    const email = emailInput.toLowerCase().trim();
+    const email = normalizeEmailInput(emailInput);
     const cleanCode = code.trim();
 
     if (!cleanCode || cleanCode.length !== 6) {

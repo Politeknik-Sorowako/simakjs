@@ -1,5 +1,5 @@
-import { A, useNavigate } from '@solidjs/router';
-import { createSignal, Show } from 'solid-js';
+import { A, useSearchParams } from '@solidjs/router';
+import { createEffect, createSignal, Show } from 'solid-js';
 import { z } from 'zod';
 import logoImg from '../assets/logo.png';
 import { Button } from '../components/ui/Button';
@@ -8,31 +8,60 @@ import { TurnstileWidget } from '../components/ui/TurnstileWidget';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authController } from '../controllers/authController';
+import { DEFAULT_EMAIL_DOMAIN, isValidEmailOrUsername, normalizeEmailInput } from '../utils/email';
 
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
 
-const emailSchema = z.object({
-  email: z.string().email({ message: 'Format email tidak valid' }),
+type RecoveryMode = 'reset' | 'aktivasi';
+
+const recoveryIdentifierSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .min(1, { message: 'Email atau username wajib diisi' })
+    .refine((val) => isValidEmailOrUsername(val), {
+      message: 'Format email atau username tidak valid',
+    }),
 });
 
 export default function ForgotPassword() {
-  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const auth = useAuth();
 
-  const [email, setEmail] = createSignal('');
+  const [mode, setMode] = createSignal<RecoveryMode>(searchParams.mode === 'aktivasi' ? 'aktivasi' : 'reset');
+  const [email, setEmail] = createSignal(typeof searchParams.email === 'string' ? searchParams.email : '');
+  const [submittedEmail, setSubmittedEmail] = createSignal('');
   const [errorMsg, setErrorMsg] = createSignal('');
   const [successMsg, setSuccessMsg] = createSignal('');
   const [loading, setLoading] = createSignal(false);
   const [turnstileToken, setTurnstileToken] = createSignal('');
   const [turnstileReset, setTurnstileReset] = createSignal(0);
 
+  createEffect(() => {
+    if (searchParams.mode === 'aktivasi') {
+      setMode('aktivasi');
+    } else if (searchParams.mode === 'reset') {
+      setMode('reset');
+    }
+  });
+
+  const switchMode = (next: RecoveryMode) => {
+    if (mode() === next) return;
+    setMode(next);
+    setErrorMsg('');
+    setSuccessMsg('');
+    setSubmittedEmail('');
+    setTurnstileToken('');
+    setTurnstileReset((c) => c + 1);
+  };
+
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
-    const result = emailSchema.safeParse({ email: email() });
+    const result = recoveryIdentifierSchema.safeParse({ email: email() });
     if (!result.success) {
       const firstError = result.error.issues?.[0]?.message || 'Input tidak valid';
       setErrorMsg(firstError);
@@ -46,15 +75,33 @@ export default function ForgotPassword() {
       return;
     }
 
+    const targetEmail = normalizeEmailInput(email());
     setLoading(true);
 
     try {
-      const res = await authController.forgotPassword(email(), turnstileToken());
-      const msg = 'Token reset password berhasil dibuat!';
-      setSuccessMsg(msg);
-      toast.showToast(msg, 'success');
+      if (mode() === 'aktivasi') {
+        const res = await authController.resendActivation(targetEmail, turnstileToken());
+        const msg =
+          res.message ||
+          'Jika akun terdaftar dan belum aktif, link aktivasi dan kode OTP 6-digit telah dikirim ke email Anda.';
+        setSubmittedEmail(targetEmail);
+        setSuccessMsg(msg);
+        toast.showToast('Permintaan link aktivasi berhasil diproses.', 'success');
+      } else {
+        const res = await authController.forgotPassword(targetEmail, turnstileToken());
+        const msg =
+          res.message || 'Jika email terdaftar, tautan dan token reset kata sandi telah dikirim ke email Anda.';
+        setSubmittedEmail(targetEmail);
+        setSuccessMsg(msg);
+        toast.showToast('Permintaan reset kata sandi berhasil diproses.', 'success');
+      }
     } catch (e: unknown) {
-      const errText = (e as Error).message || 'Gagal membuat token reset';
+      const errText =
+        e instanceof Error
+          ? e.message
+          : mode() === 'aktivasi'
+            ? 'Gagal mengirim link aktivasi'
+            : 'Gagal membuat token reset';
       setErrorMsg(errText);
       toast.showToast(errText, 'error');
     } finally {
@@ -109,10 +156,48 @@ export default function ForgotPassword() {
       <div class="w-full max-w-md bg-white dark:bg-secondary-900/60 dark:backdrop-blur-xl border border-secondary-200/80 dark:border-white/10 p-8 rounded-2xl dark:shadow-2xl flex flex-col gap-6 relative z-10 text-secondary-800 dark:text-white transition-all duration-200">
         <div class="text-center flex flex-col items-center gap-2">
           <img src={logoImg} alt="Logo" class="w-16 h-16 object-contain mb-2" />
-          <h2 class="text-2xl font-bold tracking-tight text-secondary-800 dark:text-white">Lupa Kata Sandi</h2>
+          <h2 class="text-2xl font-bold tracking-tight text-secondary-800 dark:text-white">
+            {mode() === 'aktivasi' ? 'Kirim Link Aktivasi' : 'Lupa Kata Sandi'}
+          </h2>
           <p class="text-sm text-secondary-500 dark:text-secondary-200">
-            Masukkan email Anda untuk menerima token reset password.
+            {mode() === 'aktivasi'
+              ? 'Untuk pengguna baru yang belum pernah login atau belum mengaktifkan akun.'
+              : 'Masukkan username atau email Anda untuk menerima tautan & kode OTP reset kata sandi.'}
           </p>
+        </div>
+
+        {/* Toggle Mode: Lupa Kata Sandi vs Aktivasi Akun Baru */}
+        <div
+          class="grid grid-cols-2 p-1 rounded-full bg-secondary-100 dark:bg-secondary-950/60 border border-secondary-200/70 dark:border-white/10"
+          role="tablist"
+          aria-label="Pilih jenis bantuan akun"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode() === 'reset'}
+            onClick={() => switchMode('reset')}
+            class={`py-2 px-3 rounded-full text-xs font-semibold transition-all ${
+              mode() === 'reset'
+                ? 'bg-white dark:bg-secondary-800 text-secondary-900 dark:text-white shadow-sm'
+                : 'text-secondary-500 dark:text-secondary-300 hover:text-secondary-800 dark:hover:text-white'
+            }`}
+          >
+            Lupa Kata Sandi
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode() === 'aktivasi'}
+            onClick={() => switchMode('aktivasi')}
+            class={`py-2 px-3 rounded-full text-xs font-semibold transition-all ${
+              mode() === 'aktivasi'
+                ? 'bg-white dark:bg-secondary-800 text-secondary-900 dark:text-white shadow-sm'
+                : 'text-secondary-500 dark:text-secondary-300 hover:text-secondary-800 dark:hover:text-white'
+            }`}
+          >
+            Aktivasi Akun Baru
+          </button>
         </div>
 
         <Show when={errorMsg()}>
@@ -122,25 +207,67 @@ export default function ForgotPassword() {
         </Show>
 
         <Show when={successMsg()}>
-          <div class="p-4 rounded-xl text-sm text-center bg-action/10 text-action dark:text-action dark:text-action-ondark border border-action/20 flex flex-col gap-2">
-            <span class="font-bold">Email Terkirim!</span>
-            <p class="text-xs text-secondary-500 dark:text-secondary-200">
-              Tautan dan token untuk mengatur ulang kata sandi telah berhasil dikirim ke email Anda. Silakan periksa
-              kotak masuk atau spam email Anda.
-            </p>
+          <div class="p-4 rounded-xl text-sm text-center bg-action/10 text-action dark:text-action-ondark border border-action/20 flex flex-col gap-2.5">
+            <span class="font-bold">Permintaan Diproses!</span>
+            <p class="text-xs text-secondary-600 dark:text-secondary-200">{successMsg()}</p>
+            <div class="flex flex-col gap-1.5 pt-1">
+              <Show
+                when={mode() === 'aktivasi'}
+                fallback={
+                  <A
+                    href={`/reset-password?email=${encodeURIComponent(submittedEmail() || normalizeEmailInput(email()))}`}
+                    class="inline-flex items-center justify-center rounded-full px-4 py-2 text-xs font-semibold bg-action text-white hover:opacity-95 active:scale-95 transition-all"
+                  >
+                    Masukkan Kode OTP Reset Password →
+                  </A>
+                }
+              >
+                <A
+                  href={`/aktivasi-akun?email=${encodeURIComponent(submittedEmail() || normalizeEmailInput(email()))}`}
+                  class="inline-flex items-center justify-center rounded-full px-4 py-2 text-xs font-semibold bg-action text-white hover:opacity-95 active:scale-95 transition-all"
+                >
+                  Masukkan Kode OTP Aktivasi →
+                </A>
+              </Show>
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessMsg('');
+                  setErrorMsg('');
+                }}
+                class="text-[11px] text-secondary-500 dark:text-secondary-300 hover:underline mt-1"
+              >
+                Kirim ulang atau gunakan email lain
+              </button>
+            </div>
           </div>
         </Show>
 
         <form onSubmit={handleSubmit} class="flex flex-col gap-4">
-          <Input
-            type="email"
-            label="Email"
-            required
-            value={email()}
-            onInput={(e) => setEmail(e.currentTarget.value)}
-            disabled={loading() || successMsg().length > 0}
-            class="!bg-secondary-50 dark:!bg-secondary-950/40 !border-secondary-200 dark:!border-white/10 !text-secondary-800 dark:!text-white focus:!ring-action-focus/30"
-          />
+          <div class="flex flex-col gap-1">
+            <Input
+              type="text"
+              inputmode="email"
+              autocomplete="username"
+              label="Email / Username"
+              placeholder={`username atau nama@${DEFAULT_EMAIL_DOMAIN}`}
+              required
+              value={email()}
+              onInput={(e) => setEmail(e.currentTarget.value)}
+              disabled={loading() || successMsg().length > 0}
+              class="!bg-secondary-50 dark:!bg-secondary-950/40 !border-secondary-200 dark:!border-white/10 !text-secondary-800 dark:!text-white focus:!ring-action-focus/30"
+            />
+            <p class="text-[11px] text-secondary-400 dark:text-secondary-400 px-1">
+              <Show
+                when={email().trim().length > 0 && !email().includes('@')}
+                fallback={<span>Cukup ketik username jika menggunakan domain @{DEFAULT_EMAIL_DOMAIN}</span>}
+              >
+                <span>
+                  Akan dikirim ke <strong class="font-semibold">{normalizeEmailInput(email())}</strong>
+                </span>
+              </Show>
+            </p>
+          </div>
 
           <Show when={TURNSTILE_SITE_KEY}>
             <div class="flex flex-col items-start gap-1">
@@ -154,14 +281,18 @@ export default function ForgotPassword() {
               />
               <Show when={!turnstileToken()}>
                 <span class="text-xs text-secondary-400 dark:text-secondary-500">
-                  Selesaikan verifikasi keamanan sebelum melanjutkan.
+                  Verifikasi keamanan wajib diselesaikan untuk mencegah permintaan otomatis (robot).
                 </span>
               </Show>
             </div>
           </Show>
 
-          <Button type="submit" disabled={loading() || successMsg().length > 0} class="w-full mt-2 py-3">
-            {loading() ? 'Memproses...' : 'Kirim Token Reset'}
+          <Button type="submit" disabled={loading() || successMsg().length > 0} class="w-full mt-2 py-3 rounded-full">
+            {loading()
+              ? 'Memproses...'
+              : mode() === 'aktivasi'
+                ? 'Kirim Link & Kode Aktivasi'
+                : 'Kirim Link & Token Reset'}
           </Button>
         </form>
 

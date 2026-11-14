@@ -234,6 +234,19 @@ describe('Overwrite hierarki nilai & visibilitas mahasiswa', () => {
     ]);
     await postNilaiSub(subs, 90, 80);
 
+    // Saat kelas masih berstatus draft (isLocked=false), nilai mahasiswa disembunyikan.
+    const draftRes = await app.handle(
+      new Request(`http://localhost/khs/rincian-komponen?kelasKuliahId=${kelasId}`, {
+        headers: { Authorization: `Bearer ${mhsToken}` },
+      }),
+    );
+    expect(draftRes.status).toBe(200);
+    const draftBody = (await draftRes.json()) as { nilaiAngka: string | null; isReleased: boolean };
+    expect(draftBody.isReleased).toBe(false);
+    expect(draftBody.nilaiAngka).toBeNull();
+
+    await db.update(kelasKuliah).set({ isLocked: true }).where(eq(kelasKuliah.id, kelasId));
+
     const res = await app.handle(
       new Request(`http://localhost/khs/rincian-komponen?kelasKuliahId=${kelasId}`, {
         headers: { Authorization: `Bearer ${mhsToken}` },
@@ -265,6 +278,8 @@ describe('Overwrite hierarki nilai & visibilitas mahasiswa', () => {
     ]);
     await postNilaiSub(subs, 90, 80);
     await postNilaiKomponen(comps[0].id, 70);
+
+    await db.update(kelasKuliah).set({ isLocked: true }).where(eq(kelasKuliah.id, kelasId));
 
     const res = await app.handle(
       new Request(`http://localhost/khs/rincian-komponen?kelasKuliahId=${kelasId}`, {

@@ -638,8 +638,10 @@ export class CbtProctorGradingController {
       const targetType = body?.targetType;
       const targetScale = body?.targetScale;
       const kelasKuliahId = body?.kelasKuliahId ? Number(body.kelasKuliahId) : undefined;
-      const komponenNilaiId = body?.komponenNilaiId ? Number(body.komponenNilaiId) : undefined;
-      const subKomponenNilaiId = body?.subKomponenNilaiId ? Number(body.subKomponenNilaiId) : undefined;
+      const rawKomponenId = body?.komponenNilaiId ?? body?.componentId;
+      const rawSubKomponenId = body?.subKomponenNilaiId ?? body?.subComponentId;
+      const komponenNilaiId = rawKomponenId ? Number(rawKomponenId) : undefined;
+      const subKomponenNilaiId = rawSubKomponenId ? Number(rawSubKomponenId) : undefined;
       const selectionComponentId = body?.selectionComponentId ? Number(body.selectionComponentId) : undefined;
       const createNewComponent = Boolean(body?.createNewComponent);
       const newComponentName = body?.newComponentName;
@@ -748,12 +750,33 @@ export class CbtProctorGradingController {
 
       const periodeId = query?.periodeId ? String(query.periodeId).trim() : undefined;
       const includeKelasId = query?.includeKelasId ? Number(query.includeKelasId) : undefined;
+      const q = query?.q ? String(query.q).trim() : undefined;
 
-      const data = await CbtSyncService.getAcademicSyncTargets(periodeId, includeKelasId);
+      const data = await CbtSyncService.getAcademicSyncTargets(periodeId, includeKelasId, q);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Gagal memuat target akademik.' };
+    }
+  }
+
+  /**
+   * Mengambil daftar periode semester akademik untuk filter target sinkronisasi
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getAcademicPeriods({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const data = await CbtSyncService.getAcademicPeriods();
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat daftar periode akademik.' };
     }
   }
 

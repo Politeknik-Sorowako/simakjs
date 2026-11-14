@@ -15,7 +15,9 @@ import {
 import { mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
+import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
+import { normalizeEmailInput } from '../utils/email-normalize';
 
 export interface CbtClientQuestion {
   id: number;
@@ -25,6 +27,7 @@ export interface CbtClientQuestion {
   mediaUrl: string | null;
   bobot: number;
   passage?: {
+    id?: number;
     judul: string;
     kontenMarkdown: string;
     audioUrl: string | null;
@@ -152,12 +155,22 @@ export class CbtExamPortalService {
       }
     }
 
-    // JALUR 2: Otentikasi via Kredensial SIMAK (Email / NIM + Password Akun SIMAK)
+    // JALUR 2: Otentikasi via Kredensial SIMAK (Email / Username / NIM + Password Akun SIMAK)
     if (!authenticatedParticipant && effIdentifier && effPass) {
       let candidateUser: typeof users.$inferSelect | null = null;
+      const normalizedEmail = normalizeEmailInput(effIdentifier);
+      const rawLower = effIdentifier.toLowerCase();
 
-      // Cek berdasarkan email user
-      const [userByEmail] = await db.select().from(users).where(eq(users.email, effIdentifier)).limit(1);
+      // Cek berdasarkan email user atau username dengan default domain
+      const [userByEmail] = await db
+        .select()
+        .from(users)
+        .where(
+          normalizedEmail !== rawLower
+            ? or(sql`lower(${users.email}) = ${rawLower}`, sql`lower(${users.email}) = ${normalizedEmail}`)
+            : sql`lower(${users.email}) = ${normalizedEmail}`,
+        )
+        .limit(1);
       if (userByEmail) {
         candidateUser = userByEmail;
       } else {
@@ -492,15 +505,17 @@ export class CbtExamPortalService {
     let attempt = existingAttempt;
 
     if (!attempt) {
-      // Ambil daftar butir soal ujian
+      // Ambil daftar butir soal ujian (beserta passageId untuk grouping & shuffle dalam grup)
       const examQuestionRows = await cbtDb
         .select({
           eqId: cbtExamQuestions.id,
           questionId: cbtExamQuestions.questionId,
           urutan: cbtExamQuestions.urutan,
           bobot: cbtExamQuestions.bobot,
+          passageId: cbtQuestions.passageId,
         })
         .from(cbtExamQuestions)
+        .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
         .where(eq(cbtExamQuestions.examId, exam.id))
         .orderBy(cbtExamQuestions.urutan);
 
@@ -508,11 +523,8 @@ export class CbtExamPortalService {
         throw new Error('Paket ujian belum memiliki butir soal yang aktif.');
       }
 
-      // Susun urutan soal (acak jika shuffleQuestions aktif)
-      let questionOrder = examQuestionRows.map((r) => r.questionId);
-      if (exam.shuffleQuestions) {
-        questionOrder = [...questionOrder].sort(() => Math.random() - 0.5);
-      }
+      // Susun urutan soal: konsolidasi grup wacana dan acak hanya di dalam tiap grup jika shuffleQuestions aktif
+      const questionOrder = buildGroupedQuestionOrder(examQuestionRows, Boolean(exam.shuffleQuestions));
 
       const isDeadlineOnly = Boolean(
         schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,
@@ -629,6 +641,7 @@ export class CbtExamPortalService {
         bobot: Number.parseFloat(qRow.q.bobotDefault),
         passage: qRow.passage
           ? {
+              id: qRow.passage.id,
               judul: qRow.passage.judul,
               kontenMarkdown: qRow.passage.kontenMarkdown,
               audioUrl: qRow.passage.audioUrl,

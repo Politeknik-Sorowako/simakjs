@@ -214,6 +214,8 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - **M3**: Nilai per Sub-Komponen (diturunkan dari sub-kriteria evaluasi).
 - **Envelope Rentang Nilai Dinamis**:
   - Validasi rentang nilai input (`0-100` atau `0.00-10.00`) mengikuti envelope aturan konversi nilai global yang dikonfigurasi pada `/khs` (`resolveNilaiEnvelope()` di `apps/backend/src/utils/grade-calc.ts`).
+- **Visibilitas Draft vs Final Mahasiswa (`kelasKuliah.isLocked`)**:
+  - Saat diakses oleh role `mahasiswa`, endpoint rincian komponen (`KhsService.getRincianKomponen`) dan `getKhs` menyembunyikan nilai (`nilaiAngka`, `nilaiHuruf`, `nilaiIndeks`, serta nilai tiap komponen bernilai `null`, `isReleased: false`) selama kelas belum dikunci/final (`kelasKuliah.isLocked = false`).
 
 ### D. Rombel Praktikum & Rekapitulasi ke Kelas Induk
 - Kelas mata kuliah praktikum dapat dipecah menjadi kelompok praktikum (`rombelPraktikum`).
@@ -227,7 +229,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 ### E. Multi-Role Access Control (RBAC) & Scoping
 - **Single-Role Restriction**: Role `super_admin`, `mahasiswa`, `guest`, dan `calon_mahasiswa` bersifat eksklusif (tidak bisa digabung dengan role lain).
 - **Multi-Role Allowed**: User staf seperti `admin`, `kaprodi`, `prodi`, `dosen`, `keuangan`, `plp`, `instruktur` dapat memiliki kombinasi beberapa role sekaligus.
-- **Prodi Scoping**: Pengguna non-admin dibatasi akses data berdasarkan `programStudiId` yang ditautkan.
+- **Prodi Scoping**: Helper `canAccessAllProdi()` (`apps/backend/src/utils/role.ts`) memberikan akses lintas prodi secara global kepada role `super_admin`, `admin`, `kemahasiswaan`, `wadir1`, `wadir2`, `wadir3`, dan `direktur` (serta akun dengan flag `isGlobalScope`). Role `prodi` dan `kaprodi` tetap dibatasi akses datanya berdasarkan `programStudiId` yang ditautkan pada `user_prodi_scopes`; verifikator SKPI (`STAFF_VERIFIER_ROLES`) mencakup `super_admin`, `admin`, `prodi`, `kaprodi`, `kemahasiswaan`, dan `wadir3`.
 - **Dosen Scoping (`dosen-scope.ts`)**: Method `guardMkScope`, `guardKelasScope`, dan `guardRombelScope` memastikan dosen/instruktur hanya dapat mengelola MK, kelas, dan rombel yang benar-benar mereka ampu.
 - **Override Status MBKM**: `admin`/`super_admin`/`prodi`/`kaprodi` boleh memaksa status persetujuan aktivitas MBKM di luar alur normal (`OVERRIDE_ROLES`). `kemahasiswaan` sengaja dikecualikan.
 - **Penetapan Pembimbing**: menu & route `/penetapan-pembimbing` tidak dibuka untuk role `dosen` murni; dosen yang juga memegang `admin`/`kaprodi`/`prodi` tetap punya akses karena `hasRole()` mengevaluasi seluruh daftar `roles`.
@@ -303,7 +305,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - **Nilai B (Baik)**: Mahasiswa memiliki catatan pelanggaran ringan/sedang dengan sanksi maksimal Teguran Lisan / surat peringatan ringan (SP 1 belum terbit).
   - **Nilai C (Cukup)**: Mahasiswa mendapatkan sanksi Peringatan Tertulis 1 (SP 1) atau Peringatan Tertulis 2 (SP 2) pada semester berjalan.
   - **Nilai D (Kurang)**: Mahasiswa dikenai sanksi berat (Skorsing atau Drop Out / D.O.) pada semester berjalan.
-- Helper `hitungNilaiSikap()` di `grade-calc.ts` menerima histori pelanggaran dan tindak lanjut periode terkait. Migrasi `0099_backfill_pelanggaran_periode_id.sql` menjamin seluruh pelanggaran memiliki relasi `periode_id` eksplisit untuk filter periode yang presisi.
+- Helper `hitungNilaiSikap()` di `grade-calc.ts` menerima histori pelanggaran dan tindak lanjut periode terkait. Migrasi `0099_backfill_pelanggaran_periode_id.sql` menjamin seluruh pelanggaran memiliki relasi `periode_id` eksplisit untuk filter periode yang presisi, dan impor CSV / pencatatan pelanggaran (`CsvImportService.importPelanggaran` & `PelanggaranService.create`) otomatis memastikan periode hasil resolusi tanggal tersedia di `periode_akademik` (`ensurePeriodeAkademik`) agar tanggal historis tetap valid terhadap FK `periode_id`.
 
 ### Q. Kedisiplinan & Tindak Lanjut Berjenjang (BPA 2025 Pasal 32)
 - Pelanggaran kedisiplinan mahasiswa yang memerlukan tindak lanjut sanksi diproses melalui modul `PelanggaranTindakLanjutService` dengan alur persetujuan bertingkat (berjenjang) sesuai BPA Pasal 32:

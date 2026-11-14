@@ -41,6 +41,7 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
   let otherDosenToken: string;
   let kemaToken: string;
   let prodiToken: string;
+  let outScopeProdiToken: string;
   let prodiId: number;
   let otherProdiId: number;
   let mhsId: number;
@@ -58,6 +59,7 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
     otherDosenToken = await getAuthToken('dosenlain@test.com', 'dosen');
     kemaToken = await getAuthToken('kema@test.com', 'kemahasiswaan');
     prodiToken = await getAuthToken('prodi@test.com', 'prodi');
+    outScopeProdiToken = await getAuthToken('prodi-lain@test.com', 'prodi');
 
     const [prodi] = await db
       .insert(programStudi)
@@ -70,9 +72,10 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
       .returning();
     otherProdiId = prodi2.id;
 
-    // Kemahasiswaan di-scope ke prodi lain (out-of-scope untuk mahasiswa test)
-    const [kemaUser] = await db.select().from(users).where(eq(users.email, 'kema@test.com'));
-    await db.insert(userProdiScopes).values({ userId: kemaUser.id, programStudiId: otherProdiId });
+    // Kemahasiswaan memiliki akses lintas-prodi secara global (kebijakan RBAC).
+    // Staf prodi out-of-scope menggunakan prodi-lain@test.com yang ter-scope ke otherProdiId.
+    const [outScopeProdiUser] = await db.select().from(users).where(eq(users.email, 'prodi-lain@test.com'));
+    await db.insert(userProdiScopes).values({ userId: outScopeProdiUser.id, programStudiId: otherProdiId });
 
     // Prodi in-scope (verifikator non-admin) untuk menguji batas hapus.
     const [prodiUser] = await db.select().from(users).where(eq(users.email, 'prodi@test.com'));
@@ -279,10 +282,10 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
     });
     const id = created.data.id as number;
 
-    const verify = await api(kemaToken, 'PUT', `/skpi/kegiatan/${id}/verifikasi`, { action: 'approve' });
+    const verify = await api(outScopeProdiToken, 'PUT', `/skpi/kegiatan/${id}/verifikasi`, { action: 'approve' });
     expect(verify.status).toBe(403);
 
-    const createFor = await api(kemaToken, 'POST', '/skpi/kegiatan', {
+    const createFor = await api(outScopeProdiToken, 'POST', '/skpi/kegiatan', {
       kategoriKegiatanId: kategoriId,
       namaKegiatan: 'Input Liar',
       tanggalMulai: '2026-03-01',
@@ -439,9 +442,14 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
     const outScope = await api(prodiToken, 'GET', `/skpi/kegiatan?prodiId=${otherProdiId}`);
     expect(outScope.status).toBe(403);
 
-    // Kemahasiswaan (scope = otherProdiId) memfilter prodiId test → 403.
-    const kemaOut = await api(kemaToken, 'GET', `/skpi/kegiatan?prodiId=${prodiId}`);
-    expect(kemaOut.status).toBe(403);
+    // Prodi out-of-scope (scope = otherProdiId) memfilter prodiId test → 403.
+    const prodiOut = await api(outScopeProdiToken, 'GET', `/skpi/kegiatan?prodiId=${prodiId}`);
+    expect(prodiOut.status).toBe(403);
+
+    // Kemahasiswaan (akses global lintas prodi) memfilter prodi mana pun → 200.
+    const kemaGlobal = await api(kemaToken, 'GET', `/skpi/kegiatan?prodiId=${prodiId}`);
+    expect(kemaGlobal.status).toBe(200);
+    expect((kemaGlobal.data.data as unknown[]).length).toBe(1);
 
     // Admin global memfilter prodi mana pun → 200.
     const adminAny = await api(adminToken, 'GET', `/skpi/kegiatan?prodiId=${prodiId}`);
@@ -506,13 +514,13 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
     const byMhs = await api(mhsToken, 'PUT', `/skpi/kegiatan/${id}/unverify`);
     expect(byMhs.status).toBe(403);
 
-    // Prodi di-scope prodiId (in-scope) → boleh; kemahasiswaan di otherProdiId → 403.
+    // Prodi di-scope prodiId (in-scope) → boleh; prodi out-of-scope di otherProdiId → 403.
     const byProdi = await api(prodiToken, 'PUT', `/skpi/kegiatan/${id}/unverify`);
     expect(byProdi.status).toBe(200);
 
     const id2 = await createAndVerify('Untuk Uji Scope');
-    const kemaOut = await api(kemaToken, 'PUT', `/skpi/kegiatan/${id2}/unverify`);
-    expect(kemaOut.status).toBe(403);
+    const prodiOut = await api(outScopeProdiToken, 'PUT', `/skpi/kegiatan/${id2}/unverify`);
+    expect(prodiOut.status).toBe(403);
   });
 
   it('Edit hasil verifikasi: admin mengubah poin & catatan tanpa mengubah status; pending → 400; non-staf → 403', async () => {
@@ -598,15 +606,15 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
     expect(inactive.data.successCount).toBe(0);
     expect((inactive.data.errors as Array<{ error: string }>)[0].error).toContain('nonaktif');
 
-    // Kemahasiswaan out-of-scope: baris mahasiswa prodi IF tetap masuk per-baris error, bukan 403 utuh.
-    const byKema = await apiForm(
-      kemaToken,
+    // Staf prodi out-of-scope: baris mahasiswa prodi IF tetap masuk per-baris error, bukan 403 utuh.
+    const byOutScope = await apiForm(
+      outScopeProdiToken,
       '/skpi/kegiatan/import',
       ['nim,nama_kategori,nama_kegiatan,tanggal_mulai', '20240001,Pelatihan,Lintas Scope,2026-04-01'].join('\n'),
     );
-    expect(byKema.status).toBe(200);
-    expect(byKema.data.successCount).toBe(0);
-    expect((byKema.data.errors as Array<{ error: string }>)[0].error).toContain('luar lingkup');
+    expect(byOutScope.status).toBe(200);
+    expect(byOutScope.data.successCount).toBe(0);
+    expect((byOutScope.data.errors as Array<{ error: string }>)[0].error).toContain('luar lingkup');
 
     // Tanpa field file → validasi schema 422.
     const empty = new FormData();
@@ -728,13 +736,14 @@ describe('Modul SKPI — Rekaman Kegiatan Mahasiswa', () => {
     const search = await api(adminToken, 'GET', `/skpi/penerbitan?search=${row2.nim as string}`);
     expect((search.data.data as Array<Record<string, unknown>>).length).toBe(1);
 
-    // Otorisasi: mahasiswa & dosen ditolak; staf out-of-scope pada filter prodi ditolak 403.
+    // Otorisasi: mahasiswa & dosen ditolak; staf out-of-scope pada filter prodi ditolak 403; kemahasiswaan global → 200.
     expect((await api(mhsToken, 'GET', '/skpi/penerbitan')).status).toBe(403);
     expect((await api(paToken, 'GET', '/skpi/penerbitan')).status).toBe(403);
-    expect((await api(kemaToken, 'GET', `/skpi/penerbitan?prodiId=${prodiId}`)).status).toBe(403);
+    expect((await api(outScopeProdiToken, 'GET', `/skpi/penerbitan?prodiId=${prodiId}`)).status).toBe(403);
     expect((await api(prodiToken, 'GET', '/skpi/penerbitan')).status).toBe(200);
-    // Kemahasiswaan (scope prodi lain) tidak melihat mahasiswa prodi IF.
-    const scopedOut = await api(kemaToken, 'GET', '/skpi/penerbitan');
+    expect((await api(kemaToken, 'GET', `/skpi/penerbitan?prodiId=${prodiId}`)).status).toBe(200);
+    // Staf prodi lain (scope otherProdiId) tidak melihat mahasiswa prodi IF.
+    const scopedOut = await api(outScopeProdiToken, 'GET', '/skpi/penerbitan');
     expect((scopedOut.data.data as unknown[]).length).toBe(0);
   });
 });

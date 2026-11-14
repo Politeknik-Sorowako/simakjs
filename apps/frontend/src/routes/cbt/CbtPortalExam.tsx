@@ -6,6 +6,7 @@ import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
+import { groupQuestionsForPalette } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
@@ -23,6 +24,7 @@ interface CbtQuestion {
   mediaUrl: string | null;
   bobot: number;
   passage?: {
+    id?: number;
     judul: string;
     kontenMarkdown: string;
     audioUrl: string | null;
@@ -1491,39 +1493,98 @@ export default function CbtPortalExam() {
               Navigasi Butir Soal
             </h4>
 
-            {/* Grid 1..N */}
-            <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
-              <For each={questions()}>
-                {(q, idx) => {
-                  const getBtnClass = () => {
-                    const ans = answersMap()[q.id];
-                    const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
-                    const isDoubtful = ans?.isDoubtful;
-                    const isCurrent = idx() === currentIndex();
+            {/* Grid 1..N (Dikelompokkan per Wacana jika ada soal bergrup) */}
+            {(() => {
+              const renderNavBtn = (q: CbtQuestion, idx: number) => {
+                const getBtnClass = () => {
+                  const ans = answersMap()[q.id];
+                  const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
+                  const isDoubtful = ans?.isDoubtful;
+                  const isCurrent = idx === currentIndex();
 
-                    let bg =
-                      'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
-                    if (isDoubtful) {
-                      bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
-                    } else if (isAnswered) {
-                      bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
-                    }
+                  let bg =
+                    'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
+                  if (isDoubtful) {
+                    bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
+                  } else if (isAnswered) {
+                    bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
+                  }
 
-                    const ring = isCurrent
-                      ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
-                      : 'border border-secondary-200 dark:border-secondary-700';
+                  const ring = isCurrent
+                    ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
+                    : 'border border-secondary-200 dark:border-secondary-700';
 
-                    return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
-                  };
+                  return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
+                };
 
-                  return (
-                    <button type="button" onClick={() => setCurrentIndex(idx())} class={getBtnClass()}>
-                      {idx() + 1}
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentIndex(idx)}
+                    class={getBtnClass()}
+                    title={q.passage ? `Soal No. ${idx + 1} (${q.passage.judul})` : `Soal No. ${idx + 1}`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              };
+
+              const palette = () =>
+                groupQuestionsForPalette(questions(), (q) =>
+                  q.passage
+                    ? {
+                        key: q.passage.id != null ? `passage-${q.passage.id}` : `title-${q.passage.judul}`,
+                        title: q.passage.judul || 'Grup Wacana',
+                      }
+                    : { key: null, title: null },
+                );
+
+              return (
+                <Show
+                  when={palette().hasPassageGroups}
+                  fallback={
+                    <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
+                      <For each={questions()}>{(q, idx) => renderNavBtn(q, idx())}</For>
+                    </div>
+                  }
+                >
+                  <div class="space-y-3 max-h-96 overflow-y-auto pr-1 mb-6">
+                    <For each={palette().groups}>
+                      {(group) => (
+                        <div
+                          class={`rounded-2xl p-2.5 border ${
+                            group.isPassageGroup
+                              ? 'bg-action/5 dark:bg-action/10 border-action/20 dark:border-action/30'
+                              : 'bg-secondary-50/70 dark:bg-secondary-800/40 border-secondary-200/70 dark:border-secondary-700/70'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                            <span
+                              class={`text-[11px] font-bold uppercase tracking-wide truncate ${
+                                group.isPassageGroup
+                                  ? 'text-action dark:text-action-ondark'
+                                  : 'text-secondary-500 dark:text-secondary-400'
+                              }`}
+                              title={group.title}
+                            >
+                              {group.isPassageGroup ? `Wacana: ${group.title}` : group.title}
+                            </span>
+                            <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
+                              {group.startNumber === group.endNumber
+                                ? `No. ${group.startNumber}`
+                                : `No. ${group.startNumber}–${group.endNumber}`}
+                            </span>
+                          </div>
+                          <div class="grid grid-cols-5 gap-2">
+                            <For each={group.items}>{(entry) => renderNavBtn(entry.item, entry.globalIndex)}</For>
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              );
+            })()}
 
             {/* Legend */}
             <div class="space-y-2 text-caption text-secondary-600 dark:text-secondary-400 border-t border-secondary-200 dark:border-secondary-800 pt-4 mt-auto">
