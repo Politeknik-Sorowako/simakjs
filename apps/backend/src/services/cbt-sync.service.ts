@@ -147,7 +147,11 @@ export class CbtSyncService {
       }
     }
 
-    const q = searchQuery?.trim();
+    // Escape wildcard LIKE (%, _, \) agar input pencarian diperlakukan literal; batasi panjang.
+    const q = searchQuery
+      ?.trim()
+      .slice(0, 100)
+      .replace(/[\\%_]/g, '\\$&');
     if (q) {
       whereConditions.push(
         or(ilike(mataKuliah.kode, `%${q}%`), ilike(mataKuliah.nama, `%${q}%`), ilike(kelasKuliah.namaKelas, `%${q}%`)),
