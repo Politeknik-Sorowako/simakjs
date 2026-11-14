@@ -137,10 +137,8 @@ interface AcademicTargetItem {
 
 const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
   const rawKelas = (target.namaKelas || target.nama || '').trim();
-  const kelasDisplay = rawKelas ? (rawKelas.toLowerCase().startsWith('kelas') ? rawKelas : `Kelas ${rawKelas}`) : '';
-  const prodiDisplay = target.prodiNama ? ` (${target.prodiNama})` : '';
-  const periodeDisplay = target.tahunAjaran ? ` • ${target.tahunAjaran}` : '';
-  return `[${target.kodeMk}] ${target.namaMk}${kelasDisplay ? ` - ${kelasDisplay}` : ''}${prodiDisplay}${periodeDisplay}`;
+  const kodeKelas = rawKelas ? rawKelas.replace(/^kelas\s+/i, '').trim() : target.kodeMk || '-';
+  return `[${kodeKelas}] ${target.namaMk}`;
 };
 
 export default function CbtManagement() {
@@ -4750,9 +4748,22 @@ export default function CbtManagement() {
                               <span>Soal Sebelumnya</span>
                             </button>
 
-                            <div class="text-xs text-secondary-500 font-medium">
-                              {previewActiveIndex() + 1} / {totalQ()}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowPreviewPalette(!showPreviewPalette())}
+                              aria-expanded={showPreviewPalette()}
+                              class={`px-3 py-1.5 rounded-full text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 ${
+                                showPreviewPalette()
+                                  ? 'bg-action/10 text-action border-action/30 dark:text-action-ondark'
+                                  : 'bg-secondary-100 text-secondary-700 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 dark:border-secondary-700'
+                              }`}
+                              title="Tampilkan atau sembunyikan panel navigasi nomor soal"
+                            >
+                              <span>🧭</span>
+                              <span>
+                                {previewActiveIndex() + 1} / {totalQ()}
+                              </span>
+                            </button>
 
                             <button
                               type="button"
@@ -4770,13 +4781,23 @@ export default function CbtManagement() {
                         <Show when={showPreviewPalette()}>
                           <div class="w-full lg:w-72 xl:w-80 shrink-0 max-h-[34vh] lg:max-h-none min-h-0 border-t lg:border-t-0 border-secondary-200 dark:border-secondary-800 bg-secondary-50/90 dark:bg-secondary-850/80 p-4 sm:p-5 flex flex-col justify-between overflow-y-auto space-y-4">
                             <div class="space-y-4">
-                              <div class="flex items-center justify-between border-b border-secondary-200 dark:border-secondary-700/80 pb-2.5">
+                              <div class="flex items-center justify-between gap-2 border-b border-secondary-200 dark:border-secondary-700/80 pb-2.5">
                                 <span class="font-bold text-secondary-800 dark:text-secondary-200 text-xs flex items-center gap-1.5">
                                   <span>🧭</span> Palet Navigasi Soal
                                 </span>
-                                <span class="text-[11px] text-secondary-400 font-semibold font-mono">
-                                  {totalQ()} Soal
-                                </span>
+                                <div class="flex items-center gap-2 shrink-0">
+                                  <span class="text-[11px] text-secondary-400 font-semibold font-mono">
+                                    {totalQ()} Soal
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowPreviewPalette(false)}
+                                    class="px-2 py-0.5 rounded-full text-[11px] font-semibold text-secondary-500 hover:text-secondary-800 dark:hover:text-secondary-200 bg-white hover:bg-secondary-100 dark:bg-secondary-800 dark:hover:bg-secondary-700 border border-secondary-200 dark:border-secondary-700 transition active:scale-95"
+                                    title="Sembunyikan panel navigasi soal"
+                                  >
+                                    ✕ Tutup
+                                  </button>
+                                </div>
                               </div>
 
                               {/* Grid Nomor Soal (Tergrup per Wacana bila ada) */}
