@@ -44,7 +44,7 @@ export default function AktivasiAkun() {
   const [verifying, setVerifying] = createSignal(false);
 
   // Resend signals
-  const [emailResend, setEmailResend] = createSignal('');
+  const [showResend, setShowResend] = createSignal(false);
   const [resending, setResending] = createSignal(false);
   const [turnstileToken, setTurnstileToken] = createSignal('');
   const [turnstileReset, setTurnstileReset] = createSignal(0);
@@ -168,7 +168,7 @@ export default function AktivasiAkun() {
 
   const handleResendOtp = async (e: Event) => {
     e.preventDefault();
-    const rawTarget = emailResend() || email();
+    const rawTarget = email();
     if (!isValidEmailOrUsername(rawTarget)) {
       toast.showToast('Masukkan alamat email atau username yang valid untuk mengirim kode OTP.', 'error');
       return;
@@ -184,6 +184,7 @@ export default function AktivasiAkun() {
       const res = await authController.resendActivation(normalizedTarget, turnstileToken());
       toast.showToast(res.message, 'success');
       setEmail(normalizedTarget);
+      setShowResend(false);
       startCooldown(60);
     } catch (err: unknown) {
       toast.showToast(err instanceof Error ? err.message : 'Gagal mengirim ulang tautan & kode OTP.', 'error');
@@ -218,8 +219,8 @@ export default function AktivasiAkun() {
   );
 
   return (
-    <div class="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4">
-      <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 shadow-sm">
+    <div class="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center py-8 px-4">
+      <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-7 sm:p-8 shadow-sm">
         <div class="flex flex-col items-center mb-6">
           <img src={logoImg} alt="SIMAK Vokasi Logo" class="h-14 w-auto mb-3" />
           <h1 class="text-xl font-bold text-slate-800 dark:text-slate-100 text-center">Aktivasi Akun SIMAK Vokasi</h1>
@@ -416,20 +417,46 @@ export default function AktivasiAkun() {
               </Button>
             </form>
 
-            <div class="mt-2 pt-4 border-t border-slate-200 dark:border-slate-800 text-left">
-              <p class="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                Belum Menerima Tautan &amp; Kode OTP?
-              </p>
-              <form onSubmit={handleResendOtp} class="flex flex-col gap-3">
-                <Input
-                  type="text"
-                  inputmode="email"
-                  autocomplete="username"
-                  placeholder={`username atau nama@${DEFAULT_EMAIL_DOMAIN}`}
-                  value={emailResend() || email()}
-                  onInput={(e) => setEmailResend(e.currentTarget.value)}
-                  required
-                />
+            <div class="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowResend(!showResend())}
+                class="text-blue-600 dark:text-blue-400 hover:underline font-medium text-left"
+              >
+                {cooldown() > 0
+                  ? `Tunggu ${cooldown()}d untuk kirim ulang`
+                  : showResend()
+                    ? 'Tutup kirim ulang OTP'
+                    : 'Belum menerima OTP? Kirim ulang'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/login', { replace: true })}
+                class="text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline shrink-0"
+              >
+                Kembali ke Login
+              </button>
+            </div>
+
+            <Show when={showResend()}>
+              <form
+                onSubmit={handleResendOtp}
+                class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col gap-3"
+              >
+                <div class="text-xs text-slate-600 dark:text-slate-300">
+                  <Show
+                    when={email().trim().length > 0 && isValidEmailOrUsername(email())}
+                    fallback={<span>Masukkan email/username Anda di kolom atas terlebih dahulu.</span>}
+                  >
+                    <span>
+                      Kirim ulang tautan &amp; kode OTP ke{' '}
+                      <strong class="font-semibold text-slate-800 dark:text-slate-100">
+                        {normalizeEmailInput(email())}
+                      </strong>
+                    </span>
+                  </Show>
+                </div>
+
                 <Show when={TURNSTILE_SITE_KEY}>
                   <TurnstileWidget
                     siteKey={TURNSTILE_SITE_KEY}
@@ -440,19 +467,18 @@ export default function AktivasiAkun() {
                     resetCounter={turnstileReset()}
                   />
                 </Show>
-                <Button type="submit" loading={resending()} disabled={cooldown() > 0} class="w-full rounded-full">
+
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  loading={resending()}
+                  disabled={cooldown() > 0 || !email().trim()}
+                  class="w-full rounded-full"
+                >
                   {cooldown() > 0 ? `Tunggu ${cooldown()}d untuk Kirim Ulang` : 'Kirim Ulang Tautan & Kode OTP'}
                 </Button>
               </form>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => navigate('/login', { replace: true })}
-              class="mt-1 text-sm text-blue-600 dark:text-blue-400 hover:underline text-center"
-            >
-              Kembali ke Halaman Login
-            </button>
+            </Show>
           </div>
         </Show>
       </div>
