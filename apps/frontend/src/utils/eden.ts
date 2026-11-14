@@ -189,13 +189,36 @@ export async function unwrap<TData>(promise: Promise<{ data?: TData | null; erro
   return res.data as TData;
 }
 
+const AUTH_NO_REDIRECT_ENDPOINTS = [
+  '/auth/login',
+  '/auth/2fa/',
+  '/auth/register',
+  '/auth/activate',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/resend-activation',
+];
+
+const AUTH_PUBLIC_ROUTES = ['/login', '/forgot-password', '/reset-password', '/aktivasi-akun', '/set-password'];
+
+function shouldRedirectOn401(input: RequestInfo | URL): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname;
+  if (AUTH_PUBLIC_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+    return false;
+  }
+  const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+  return !AUTH_NO_REDIRECT_ENDPOINTS.some((endpoint) => url.includes(endpoint));
+}
+
 export const eden = edenTreaty<App>(API_URL, {
   fetcher: ((input, init) => {
     const headers = new Headers(init?.headers);
     return fetch(input, { ...init, headers, credentials: 'include' }).then((response) => {
       applyRefreshedToken(response);
-      // Sesi mati (exp/kill-switch) → backend balas 401; arahkan ke login.
-      if (response.status === 401) {
+      // Sesi mati (exp/kill-switch) → backend balas 401; arahkan ke login,
+      // kecuali saat berada di halaman auth publik atau memanggil endpoint login/aktivasi.
+      if (response.status === 401 && shouldRedirectOn401(input)) {
         window.location.href = '/login';
       }
       return response;
