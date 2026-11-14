@@ -129,6 +129,44 @@ export class CbtExamPortalController {
   }
 
   /**
+   * Autosave Batch Jawaban Peserta (Mengurangi Beban Konkurensi DB)
+   */
+  static async saveAnswersBatch({
+    body,
+    set,
+  }: {
+    body: {
+      attemptId: number;
+      answers: Array<{
+        questionId: number;
+        selectedOptionIds?: number[];
+        answerText?: string;
+        isDoubtful?: boolean;
+      }>;
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+    set: any;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  }): Promise<any> {
+    try {
+      const result = await CbtExamPortalService.saveAnswersBatch({
+        attemptId: Number(body.attemptId),
+        answers: body.answers.map((item) => ({
+          questionId: Number(item.questionId),
+          selectedOptionIds: item.selectedOptionIds,
+          answerText: item.answerText,
+          isDoubtful: item.isDoubtful,
+        })),
+      });
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan batch jawaban.' };
+    }
+  }
+
+  /**
    * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools)
    */
   static async heartbeat({
@@ -175,13 +213,27 @@ export class CbtExamPortalController {
     body,
     set,
   }: {
-    body: { attemptId: number };
+    body: {
+      attemptId: number;
+      answers?: Array<{
+        questionId: number;
+        selectedOptionIds?: number[];
+        answerText?: string;
+        isDoubtful?: boolean;
+      }>;
+    };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   }): Promise<any> {
     try {
-      const result = await CbtExamPortalService.finishExamAttempt(Number(body.attemptId));
+      const normalizedAnswers = body.answers?.map((item) => ({
+        questionId: Number(item.questionId),
+        selectedOptionIds: item.selectedOptionIds,
+        answerText: item.answerText,
+        isDoubtful: item.isDoubtful,
+      }));
+      const result = await CbtExamPortalService.finishExamAttempt(Number(body.attemptId), normalizedAnswers);
       return result;
     } catch (e: unknown) {
       set.status = 400;

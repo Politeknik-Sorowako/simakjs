@@ -470,4 +470,79 @@ describe('Audit Log & Backup System', () => {
       expect(row!.statusCode).toBe(response.status);
     });
   });
+
+  describe('CBT Portal Audit Log Exclusions', () => {
+    it('should NOT create audit logs for /cbt/portal exam execution endpoints even when authenticated', async () => {
+      const mhsToken = await getAuthToken('mhs_cbt_no_audit@test.com', 'mahasiswa');
+      // Tunggu onAfterResponse dari proses register/login getAuthToken lalu bersihkan audit_logs
+      await new Promise((r) => setTimeout(r, 200));
+      await db.delete(auditLogs);
+
+      const portalRequests = [
+        new Request('http://localhost/cbt/portal/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mhsToken}` },
+          body: JSON.stringify({ nomorPeserta: 'X', accessPin: 'Y', tokenRuang: 'Z' }),
+        }),
+        new Request('http://localhost/cbt/portal/session/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mhsToken}` },
+          body: JSON.stringify({ participantId: 999999, scheduleId: 999999, activeSessionToken: 'T' }),
+        }),
+        new Request('http://localhost/cbt/portal/session/answer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mhsToken}` },
+          body: JSON.stringify({ attemptId: 999999, questionId: 1 }),
+        }),
+        new Request('http://localhost/cbt/portal/session/answers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mhsToken}` },
+          body: JSON.stringify({ attemptId: 999999, answers: [{ questionId: 1 }] }),
+        }),
+        new Request('http://localhost/cbt/portal/session/heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mhsToken}` },
+          body: JSON.stringify({ attemptId: 999999 }),
+        }),
+        new Request('http://localhost/cbt/portal/session/finish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mhsToken}` },
+          body: JSON.stringify({ attemptId: 999999 }),
+        }),
+      ];
+
+      for (const req of portalRequests) {
+        await app.handle(req);
+      }
+
+      // Beri waktu onAfterResponse async selesai jika ada
+      await new Promise((r) => setTimeout(r, 300));
+
+      const logs = await AuditService.getAll(1, 100);
+      expect(logs.meta.total).toBe(0);
+    });
+
+    it('should still record audit logs for /cbt/portal/session/reopen proctor action', async () => {
+      const adminToken = await getAuthToken('admin_cbt_reopen_audit@test.com', 'admin');
+
+      const res = await app.handle(
+        new Request('http://localhost/cbt/portal/session/reopen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({ scheduleId: 999999, participantId: 999999, reason: 'Uji audit reopen' }),
+        }),
+      );
+      expect(res.status).toBeGreaterThanOrEqual(400);
+
+      let row: typeof auditLogs.$inferSelect | undefined;
+      for (let i = 0; i < 20; i++) {
+        [row] = await db.select().from(auditLogs).orderBy(desc(auditLogs.timestamp)).limit(1);
+        if (row) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+
+      expect(row).toBeDefined();
+      expect(row!.module).toBe('cbt');
+    });
+  });
 });

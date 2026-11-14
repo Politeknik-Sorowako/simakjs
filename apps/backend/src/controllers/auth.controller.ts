@@ -400,15 +400,25 @@ export class AuthController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async activateAccount({ body, set, request }: AuthContext): Promise<any> {
     try {
-      const rawEmail = (body as { email?: string; otp?: string; token?: string })?.email;
+      const payload = body as { email?: string; otp?: string; token?: string; password?: string };
+      const rawEmail = payload?.email;
       const email = rawEmail ? normalizeEmailInput(rawEmail) : undefined;
-      const otp = (body as { email?: string; otp?: string; token?: string })?.otp;
-      const token = (body as { email?: string; otp?: string; token?: string })?.token;
+      const otp = payload?.otp;
+      const token = payload?.token;
+      const password = payload?.password;
 
       const actResult = checkRateLimit(activateRateLimit, 'activate', request, email || '', ACTIVATE_MAX_ATTEMPTS);
       if (actResult.limited) {
         set.status = 429;
         return { error: 'Terlalu banyak permintaan aktivasi. Silakan coba lagi.', retryAfter: actResult.retryAfter };
+      }
+
+      if (password !== undefined && password.length > 0) {
+        const passwordError = validatePassword(password);
+        if (passwordError) {
+          set.status = 400;
+          return { error: passwordError };
+        }
       }
 
       // If OTP pattern
@@ -424,20 +434,50 @@ export class AuthController {
           return { error: verifyRes.message };
         }
 
-        // Set user active
-        await db.update(users).set({ isActive: true }).where(sql`lower(${users.email}) = ${email}`);
+        const now = new Date();
+        const updatePayload: {
+          isActive: boolean;
+          invitationStatus: string;
+          invitationAcceptedAt: Date;
+          password?: string;
+          mustChangePassword?: boolean;
+        } = {
+          isActive: true,
+          invitationStatus: 'teraktivasi',
+          invitationAcceptedAt: now,
+        };
+
+        if (password !== undefined && password.length > 0) {
+          updatePayload.password = await AuthService.hashPassword(password);
+          updatePayload.mustChangePassword = false;
+        }
+
+        // Set user active (dan simpan kata sandi baru bila diisi)
+        await db.update(users).set(updatePayload).where(sql`lower(${users.email}) = ${email}`);
         set.status = 200;
-        return { message: 'Akun Anda berhasil diaktifkan. Silakan login.', email };
+        return {
+          message:
+            password && password.length > 0
+              ? 'Akun Anda berhasil diaktifkan dan kata sandi telah disimpan. Silakan login.'
+              : 'Akun Anda berhasil diaktifkan. Silakan login.',
+          email,
+        };
       }
 
       if (!token) {
         set.status = 400;
-        return { error: 'Email & kode OTP 6-digit wajib diisi.' };
+        return { error: 'Email & kode OTP 6-digit atau tautan aktivasi wajib diisi.' };
       }
 
-      const result = await AccountActivationService.verifyActivationToken(token);
+      const result = await AccountActivationService.verifyActivationToken(token, password);
       set.status = 200;
-      return { message: 'Akun Anda berhasil diaktifkan. Silakan login.', email: result.email };
+      return {
+        message:
+          password && password.length > 0
+            ? 'Akun Anda berhasil diaktifkan dan kata sandi telah disimpan. Silakan login.'
+            : 'Akun Anda berhasil diaktifkan. Silakan login.',
+        email: result.email,
+      };
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal mengaktifkan akun.' };
@@ -473,19 +513,18 @@ export class AuthController {
         return { error: turnstile.error };
       }
 
-      const otpResult = await EmailOtpService.generateAndSendOtp(email, 'activation');
-      if (!otpResult.success) {
-        set.status = 400;
-        return { error: otpResult.message, cooldownRemaining: otpResult.cooldownRemaining };
+      const activationRes = await AccountActivationService.sendUnifiedActivationEmail(email);
+      if (!activationRes.success) {
+        set.status = activationRes.cooldownRemaining ? 400 : 500;
+        return {
+          error: activationRes.message,
+          ...(activationRes.cooldownRemaining ? { cooldownRemaining: activationRes.cooldownRemaining } : {}),
+        };
       }
-
-      // Also trigger activation link token with consistent cooldown enforcement
-      await AccountActivationService.resendActivationToken(email);
 
       set.status = 200;
       return {
-        message:
-          'Jika akun terdaftar dan belum aktif, tautan aktivasi serta kode OTP 6-digit telah dikirim ke email Anda.',
+        message: activationRes.message,
       };
     } catch (err: unknown) {
       set.status = 400;

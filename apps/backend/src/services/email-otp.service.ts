@@ -33,21 +33,25 @@ export class EmailOtpService {
     emailInput: string,
     context: OtpContext,
     namaParam?: string,
-  ): Promise<{ success: boolean; message: string; cooldownRemaining?: number }> {
+  ): Promise<{ success: boolean; message: string; cooldownRemaining?: number; mailFailed?: boolean }> {
     const email = normalizeEmailInput(emailInput);
 
     // Check user for activation or password_reset context
-    const [user] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
-
+    let user: typeof users.$inferSelect | undefined;
     if (context === 'activation') {
-      if (!user || user.isActive) {
-        // Anti-enumeration: return generic success without sending email if invalid or already active
+      const { AccountActivationService } = await import('./account-activation.service');
+      const ensured = await AccountActivationService.ensureUserAccountForEmail(email);
+      user = ensured.user ?? undefined;
+      if (!user) {
+        // Anti-enumeration: return generic success without sending email if email is not in users/mahasiswa/dosen
         return {
           success: true,
-          message: 'Jika email terdaftar dan belum aktif, kode OTP 6-digit telah dikirim ke email Anda.',
+          message: 'Jika email terdaftar, kode OTP 6-digit telah dikirim ke email Anda.',
         };
       }
-    } else if (context === 'password_reset') {
+    } else {
+      const [foundUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`).limit(1);
+      user = foundUser;
       if (!user) {
         // Anti-enumeration
         return {
@@ -95,9 +99,19 @@ export class EmailOtpService {
       resendAfter,
     });
 
-    // Send Email
+    // Send Email & propagate failures instead of silently swallowing
     const targetNama = namaParam || (user ? user.nama : 'Pengguna');
-    await EmailOtpService.sendOtpEmail(email, targetNama, otpCode, context);
+    const sendOutcome = await EmailOtpService.sendOtpEmail(email, targetNama, otpCode, context);
+    if (!sendOutcome.success) {
+      await db
+        .delete(emailVerificationCodes)
+        .where(and(eq(emailVerificationCodes.email, email), eq(emailVerificationCodes.context, context)));
+      return {
+        success: false,
+        mailFailed: true,
+        message: sendOutcome.error || 'Gagal mengirim email kode OTP. Silakan coba beberapa saat lagi.',
+      };
+    }
 
     return {
       success: true,
@@ -108,9 +122,14 @@ export class EmailOtpService {
     };
   }
 
-  static async sendOtpEmail(email: string, nama: string, otpCode: string, context: OtpContext): Promise<void> {
+  static async sendOtpEmail(
+    email: string,
+    nama: string,
+    otpCode: string,
+    context: OtpContext,
+  ): Promise<{ success: boolean; error?: string }> {
     if (process.env.NODE_ENV === 'test') {
-      return;
+      return { success: true };
     }
 
     const title = context === 'activation' ? 'Kode OTP Aktivasi Akun' : 'Kode OTP Reset Kata Sandi';
@@ -148,9 +167,13 @@ export class EmailOtpService {
 
       if (!sendRes.success) {
         console.error(`Gagal mengirim email OTP ${context}:`, sendRes.error);
+        return { success: false, error: sendRes.error };
       }
+      return { success: true };
     } catch (err: unknown) {
-      console.error(`Error saat mengirim email OTP ${context}:`, err instanceof Error ? err.message : err);
+      const msg = err instanceof Error ? err.message : 'Gagal mengirim email OTP';
+      console.error(`Error saat mengirim email OTP ${context}:`, msg);
+      return { success: false, error: msg };
     }
   }
 

@@ -3,6 +3,7 @@ import { CbtExamPortalController } from '../controllers/cbt-portal.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   cbtPortalAnswerSchema,
+  cbtPortalBatchAnswerSchema,
   cbtPortalFinishSchema,
   cbtPortalHeartbeatSchema,
   cbtPortalLoginSchema,
@@ -29,6 +30,7 @@ export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
     }),
   })
   .post('/session/answer', CbtExamPortalController.saveAnswer, cbtPortalAnswerSchema)
+  .post('/session/answers', CbtExamPortalController.saveAnswersBatch, cbtPortalBatchAnswerSchema)
   .post('/session/heartbeat', CbtExamPortalController.heartbeat, cbtPortalHeartbeatSchema)
   .post('/session/finish', CbtExamPortalController.finishAttempt, cbtPortalFinishSchema)
   .post('/upload', CbtExamPortalController.uploadAttachment, {

@@ -227,7 +227,8 @@ export const activateAccountSchema = {
   detail: {
     tags: ['Autentikasi'],
     summary: 'Aktivasi Akun Pengguna',
-    description: 'Memverifikasi token aktivasi dari email atau kode 2FA OTP 6-digit untuk mengaktifkan akun pengguna.',
+    description:
+      'Memverifikasi token aktivasi dari email atau kode 2FA OTP 6-digit untuk mengaktifkan akun pengguna serta opsional menetapkan kata sandi baru.',
   },
   body: t.Object({
     token: t.Optional(t.String({ description: 'Token aktivasi dari link email' })),
@@ -239,6 +240,12 @@ export const activateAccountSchema = {
       }),
     ),
     otp: t.Optional(t.String({ minLength: 6, maxLength: 6, description: 'Kode OTP 6-digit dari email' })),
+    password: t.Optional(
+      t.String({
+        minLength: 8,
+        description: 'Kata sandi baru (min. 8 karakter, harus ada huruf kapital dan angka)',
+      }),
+    ),
   }),
 };
 

@@ -248,6 +248,44 @@ export default function CbtPortalExam() {
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
+  const dirtyQuestionIds = new Set<number>();
+  let syncTimer: number | undefined;
+  let syncRetryTimer: number | undefined;
+  let isFlushingAnswers = false;
+  let needsReflush = false;
+
+  const getDraftStorageKey = (attId: number) => `cbt_answers_draft_${attId}`;
+
+  const saveDraftToStorage = (attId: number, dirtyIds: Set<number>, map: Record<number, StudentAnswerState>) => {
+    try {
+      const payload: Record<number, { selectedOptionIds: number[]; answerText: string; isDoubtful: boolean }> = {};
+      for (const qId of dirtyIds) {
+        const item = map[qId];
+        if (item) {
+          payload[qId] = {
+            selectedOptionIds: item.selectedOptionIds || [],
+            answerText: item.answerText || '',
+            isDoubtful: item.isDoubtful || false,
+          };
+        }
+      }
+      if (Object.keys(payload).length === 0) {
+        sessionStorage.removeItem(getDraftStorageKey(attId));
+      } else {
+        sessionStorage.setItem(getDraftStorageKey(attId), JSON.stringify(payload));
+      }
+    } catch {
+      // Abaikan error quota sessionStorage
+    }
+  };
+
+  const clearDraftStorage = (attId: number) => {
+    try {
+      sessionStorage.removeItem(getDraftStorageKey(attId));
+    } catch {
+      // Abaikan
+    }
+  };
 
   onMount(() => {
     initMathScale();
@@ -370,6 +408,8 @@ export default function CbtPortalExam() {
       stopCamera();
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
+      clearTimeout(syncTimer);
+      clearTimeout(syncRetryTimer);
     });
   });
 
@@ -435,7 +475,8 @@ export default function CbtPortalExam() {
         }
       }
 
-      // Inisialisasi peta jawaban
+      // Inisialisasi peta jawaban & pulihkan draf lokal yang belum tersinkronisasi
+      dirtyQuestionIds.clear();
       const map: Record<number, StudentAnswerState> = {};
       for (const q of data.questions || []) {
         const saved = (
@@ -453,8 +494,37 @@ export default function CbtPortalExam() {
           isSaved: true,
         };
       }
+      try {
+        const rawDraft = sessionStorage.getItem(getDraftStorageKey(data.attemptId));
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft) as Record<
+            string,
+            { selectedOptionIds?: number[]; answerText?: string; isDoubtful?: boolean }
+          >;
+          for (const [qIdStr, draft] of Object.entries(parsedDraft)) {
+            const qId = Number(qIdStr);
+            if (map[qId]) {
+              map[qId] = {
+                selectedOptionIds: draft.selectedOptionIds || [],
+                answerText: draft.answerText || '',
+                isDoubtful: draft.isDoubtful || false,
+                isSaved: false,
+              };
+              dirtyQuestionIds.add(qId);
+            }
+          }
+        }
+      } catch {
+        // Abaikan jika draf lokal rusak
+      }
       setAnswersMap(map);
       setIsExamStarted(true);
+
+      if (dirtyQuestionIds.size > 0) {
+        window.setTimeout(() => {
+          void flushDirtyAnswers();
+        }, 1200);
+      }
 
       // Jalankan Timer 1 Detik (Timer dibekukan otomatis jika layar terkunci/dijeda kendala teknis)
       timerInterval = window.setInterval(() => {
@@ -469,10 +539,11 @@ export default function CbtPortalExam() {
         });
       }, 1000);
 
-      // Jalankan Heartbeat 12 Detik & Snapshot Kamera
+      // Jalankan Heartbeat 25-30 Detik (dengan Jitter) & Snapshot Kamera
+      const heartbeatPeriodMs = 25000 + Math.floor(Math.random() * 5000);
       heartbeatInterval = window.setInterval(() => {
         sendHeartbeat();
-      }, 12000);
+      }, heartbeatPeriodMs);
       window.setTimeout(() => {
         sendHeartbeat();
       }, 2500);
@@ -563,6 +634,9 @@ export default function CbtPortalExam() {
 
       if (isExamStarted() && !isFinished()) {
         if (document.hidden) {
+          if (dirtyQuestionIds.size > 0) {
+            void flushDirtyAnswers();
+          }
           clearClipboardAndBlock();
           document.body.classList.add('cbt-screen-blur');
           sendHeartbeat({
@@ -669,38 +743,149 @@ export default function CbtPortalExam() {
     }
   };
 
-  // Simpan Jawaban ke Server (Autosave)
-  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
+  // Sinkronisasi Batch Jawaban Kotor (Debounced Queue + Draft Storage + Single In-Flight Guard)
+  const flushDirtyAnswers = async () => {
     const attId = attemptId();
-    const currAns = answersMap()[qId];
-    if (!attId) return;
+    if (!attId || dirtyQuestionIds.size === 0) return;
 
-    const answerText = customText !== undefined ? customText : currAns?.answerText;
+    if (isFlushingAnswers) {
+      needsReflush = true;
+      return;
+    }
+
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+    if (syncRetryTimer) {
+      window.clearTimeout(syncRetryTimer);
+      syncRetryTimer = undefined;
+    }
+
+    isFlushingAnswers = true;
+    const batchIds = Array.from(dirtyQuestionIds);
+    const snapshotMap = answersMap();
+    const payload = batchIds.map((qId) => {
+      const ans = snapshotMap[qId];
+      return {
+        questionId: qId,
+        selectedOptionIds: ans?.selectedOptionIds || [],
+        answerText: ans?.answerText || '',
+        isDoubtful: ans?.isDoubtful || false,
+      };
+    });
 
     try {
-      await fetch(`${API_URL}/cbt/portal/session/answer`, {
+      const res = await fetch(`${API_URL}/cbt/portal/session/answers`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           attemptId: attId,
-          questionId: qId,
-          selectedOptionIds: currAns?.selectedOptionIds || [],
-          answerText: answerText || '',
-          isDoubtful: currAns?.isDoubtful || false,
+          answers: payload,
         }),
       });
 
-      setAnswersMap((prev) => ({
-        ...prev,
-        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: true },
-      }));
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const currentMap = answersMap();
+      const syncedIds: number[] = [];
+      for (let i = 0; i < batchIds.length; i++) {
+        const qId = batchIds[i];
+        const sent = payload[i];
+        const latest = currentMap[qId];
+        const stillMatches =
+          latest &&
+          (latest.answerText || '') === sent.answerText &&
+          Boolean(latest.isDoubtful) === sent.isDoubtful &&
+          JSON.stringify(latest.selectedOptionIds || []) === JSON.stringify(sent.selectedOptionIds);
+        if (stillMatches) {
+          dirtyQuestionIds.delete(qId);
+          syncedIds.push(qId);
+        }
+      }
+
+      if (syncedIds.length > 0) {
+        setAnswersMap((prev) => {
+          const next = { ...prev };
+          for (const qId of syncedIds) {
+            if (next[qId]) {
+              next[qId] = { ...next[qId], isSaved: true };
+            }
+          }
+          return next;
+        });
+      }
+
+      saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
     } catch {
-      // Tandai belum tersimpan
-      setAnswersMap((prev) => ({
-        ...prev,
-        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: false },
-      }));
+      if (dirtyQuestionIds.size > 0 && !isFinished()) {
+        syncRetryTimer = window.setTimeout(
+          () => {
+            void flushDirtyAnswers();
+          },
+          4000 + Math.floor(Math.random() * 2000),
+        );
+      }
+    } finally {
+      isFlushingAnswers = false;
+      if (needsReflush && dirtyQuestionIds.size > 0) {
+        needsReflush = false;
+        void flushDirtyAnswers();
+      } else {
+        needsReflush = false;
+      }
     }
+  };
+
+  const scheduleAnswerSync = (qId: number, baseDelayMs: number) => {
+    dirtyQuestionIds.add(qId);
+    const attId = attemptId();
+    if (attId) {
+      saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
+    }
+
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+
+    if (dirtyQuestionIds.size >= 10) {
+      void flushDirtyAnswers();
+      return;
+    }
+
+    const jitterMs = Math.floor(Math.random() * 450);
+    syncTimer = window.setTimeout(() => {
+      syncTimer = undefined;
+      void flushDirtyAnswers();
+    }, baseDelayMs + jitterMs);
+  };
+
+  // Simpan Jawaban Esai via Antrian Batch
+  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
+    const attId = attemptId();
+    if (!attId) return;
+
+    if (customText !== undefined) {
+      setAnswersMap((prev) => {
+        const current = prev[qId] || {
+          selectedOptionIds: [],
+          answerText: '',
+          isDoubtful: false,
+          isSaved: false,
+        };
+        return {
+          ...prev,
+          [qId]: { ...current, answerText: customText, isSaved: false },
+        };
+      });
+    }
+
+    dirtyQuestionIds.add(qId);
+    saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
+    await flushDirtyAnswers();
   };
 
   const handleSelectOption = (optionId: number) => {
@@ -734,7 +919,7 @@ export default function CbtPortalExam() {
       };
     });
 
-    saveCurrentAnswerToServer(q.id);
+    scheduleAnswerSync(q.id, 850);
   };
 
   const handleToggleDoubtful = () => {
@@ -753,11 +938,12 @@ export default function CbtPortalExam() {
         [q.id]: {
           ...current,
           isDoubtful: !current.isDoubtful,
+          isSaved: false,
         },
       };
     });
 
-    saveCurrentAnswerToServer(q.id);
+    scheduleAnswerSync(q.id, 850);
   };
 
   const handleInputText = (text: string) => {
@@ -781,7 +967,7 @@ export default function CbtPortalExam() {
       };
     });
 
-    saveCurrentAnswerToServer(q.id);
+    scheduleAnswerSync(q.id, 1600);
   };
 
   const handleAutoSubmitOnTimeout = () => {
@@ -795,15 +981,44 @@ export default function CbtPortalExam() {
     const attId = attemptId();
     if (!attId) return;
 
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+    if (syncRetryTimer) {
+      window.clearTimeout(syncRetryTimer);
+      syncRetryTimer = undefined;
+    }
+
     setIsSubmitting(true);
     setShowFinishModal(false);
     setSubmitError(null);
 
     try {
+      const latestMap = answersMap();
+      const unsavedIds = new Set<number>(dirtyQuestionIds);
+      for (const [idStr, ans] of Object.entries(latestMap)) {
+        if (!ans.isSaved) {
+          unsavedIds.add(Number(idStr));
+        }
+      }
+      const pendingAnswers = Array.from(unsavedIds).map((qId) => {
+        const ans = latestMap[qId];
+        return {
+          questionId: qId,
+          selectedOptionIds: ans?.selectedOptionIds || [],
+          answerText: ans?.answerText || '',
+          isDoubtful: ans?.isDoubtful || false,
+        };
+      });
+
       const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ attemptId: attId }),
+        body: JSON.stringify({
+          attemptId: attId,
+          answers: pendingAnswers.length > 0 ? pendingAnswers : undefined,
+        }),
       });
 
       let data: Record<string, unknown> | null = null;
@@ -821,6 +1036,8 @@ export default function CbtPortalExam() {
         );
       }
 
+      dirtyQuestionIds.clear();
+      clearDraftStorage(attId);
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
       stopCamera();
