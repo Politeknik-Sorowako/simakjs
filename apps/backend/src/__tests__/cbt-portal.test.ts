@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { app } from '../app';
 import {
   cbtAttemptAnswers,
@@ -520,5 +521,174 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(new Set(startRes.questions.slice(3, 5).map((q) => q.id))).toEqual(new Set([qB1.id, qB2.id]));
     expect(startRes.questions[3].passage?.id).toBe(passageB.id);
     expect(startRes.questions[4].passage?.id).toBe(passageB.id);
+  });
+
+  it('harus mendukung batch upsert jawaban (/session/answers) dan flush jawaban tertunda saat /session/finish', async () => {
+    const timestamp = Date.now() + 99;
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_BATCH_${timestamp}`,
+        judul: 'Bank Soal Uji Batch Sync',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [q1, q2] = await cbtDb
+      .insert(cbtQuestions)
+      .values([
+        {
+          bankId: bank.id,
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'Ibu kota Sulawesi Selatan adalah?',
+          bobotDefault: '2.00',
+        },
+        {
+          bankId: bank.id,
+          tipeSoal: 'SHORT_ANSWER',
+          pertanyaanMarkdown: 'Sebutkan simbol kimia air!',
+          kunciIsianSingkat: ['H2O'],
+          bobotDefault: '3.00',
+        },
+      ])
+      .returning();
+
+    const [optCorrect, optWrong] = await cbtDb
+      .insert(cbtQuestionOptions)
+      .values([
+        { questionId: q1.id, label: 'A', teksMarkdown: 'Makassar', isCorrect: true, urutan: 1 },
+        { questionId: q1.id, label: 'B', teksMarkdown: 'Sorowako', isCorrect: false, urutan: 2 },
+      ])
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_BATCH_${timestamp}`,
+        judul: 'Ujian Batch Sync',
+        ownerUserId: 1,
+        durasiMenit: 60,
+        passingGrade: '50.00',
+        resultVisibility: 'IMMEDIATE',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values([
+      { examId: exam.id, questionId: q1.id, urutan: 1, bobot: '2.00' },
+      { examId: exam.id, questionId: q2.id, urutan: 2, bobot: '3.00' },
+    ]);
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Batch Sync',
+        tokenRuang: `BCH${String(timestamp).slice(-4)}`,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `NIM_BATCH_${timestamp}`,
+        namaLengkap: 'Peserta Batch Sync',
+        accessPinEncrypted: 'PINBATCH',
+      })
+      .returning();
+
+    // 1. Start attempt
+    const startRes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          participantId: participant.id,
+          scheduleId: schedule.id,
+          activeSessionToken: `SESS_BATCH_${timestamp}`,
+        }),
+      }),
+    );
+    expect(startRes.status).toBe(200);
+    const startData = (await startRes.json()) as { attemptId: number };
+    expect(startData.attemptId).toBeGreaterThan(0);
+
+    // 2. Simpan batch pertama (q1 salah + isDoubtful=true, q2 sementara salah)
+    const batch1Res = await app.handle(
+      new Request('http://localhost/cbt/portal/session/answers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: startData.attemptId,
+          answers: [
+            { questionId: q1.id, selectedOptionIds: [optWrong.id], isDoubtful: true },
+            { questionId: q2.id, answerText: 'CO2', isDoubtful: false },
+          ],
+        }),
+      }),
+    );
+    expect(batch1Res.status).toBe(200);
+    const batch1Data = (await batch1Res.json()) as { success: boolean; savedCount: number };
+    expect(batch1Data.success).toBe(true);
+    expect(batch1Data.savedCount).toBe(2);
+
+    // 3. Upsert parsial q1: ubah opsi ke jawaban benar tanpa mengirim isDoubtful (flag ragu harus tetap true)
+    const batch2Res = await app.handle(
+      new Request('http://localhost/cbt/portal/session/answers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: startData.attemptId,
+          answers: [{ questionId: q1.id, selectedOptionIds: [optCorrect.id] }],
+        }),
+      }),
+    );
+    expect(batch2Res.status).toBe(200);
+
+    const [savedQ1] = await cbtDb
+      .select()
+      .from(cbtAttemptAnswers)
+      .where(eq(cbtAttemptAnswers.attemptId, startData.attemptId));
+    expect(savedQ1).toBeDefined();
+
+    // 4. Selesaikan ujian sambil mengirimkan jawaban q2 yang belum tersinkron ("H2O") + cek skor penuh (2 + 3 = 5)
+    const finishRes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/finish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: startData.attemptId,
+          answers: [{ questionId: q2.id, answerText: 'H2O', isDoubtful: false }],
+        }),
+      }),
+    );
+    expect(finishRes.status).toBe(200);
+    const finishData = (await finishRes.json()) as {
+      success: boolean;
+      finalScore: number;
+      maxScore: number;
+      scaledScore: number;
+    };
+    expect(finishData.success).toBe(true);
+    expect(finishData.finalScore).toBe(5);
+    expect(finishData.maxScore).toBe(5);
+    expect(finishData.scaledScore).toBe(100);
+
+    const finalAnswers = await cbtDb
+      .select()
+      .from(cbtAttemptAnswers)
+      .where(eq(cbtAttemptAnswers.attemptId, startData.attemptId));
+    const q1Row = finalAnswers.find((a) => a.questionId === q1.id);
+    const q2Row = finalAnswers.find((a) => a.questionId === q2.id);
+    expect(q1Row?.isDoubtful).toBe(true);
+    expect(q1Row?.isCorrect).toBe(true);
+    expect(q1Row?.scoreEarned).toBe('2.00');
+    expect(q2Row?.answerText).toBe('H2O');
+    expect(q2Row?.isCorrect).toBe(true);
+    expect(q2Row?.scoreEarned).toBe('3.00');
   });
 });
