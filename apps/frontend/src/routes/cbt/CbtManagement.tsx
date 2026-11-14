@@ -3006,7 +3006,7 @@ export default function CbtManagement() {
                       {(item) => {
                         const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai);
                         return (
-                          <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 last:rounded-b-3xl">
+                          <div class="p-4 sm:p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-5 last:rounded-b-3xl">
                             {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
                             <A
                               href={`/cbt/proctor/${item.id}`}
@@ -3151,9 +3151,9 @@ export default function CbtManagement() {
                             </A>
 
                             {/* Token Ruang & Action Buttons */}
-                            <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0">
+                            <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0 pt-2 xl:pt-0 border-t border-secondary-100 dark:border-secondary-800/60 xl:border-t-0">
                               <div class="flex items-center gap-2 bg-secondary-100 dark:bg-secondary-800 px-3 py-1.5 rounded-2xl border border-secondary-200 dark:border-secondary-700">
-                                <span class="text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
+                                <span class="hidden xl:inline text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
                                   Token:
                                 </span>
                                 <span class="font-mono font-bold text-secondary-900 dark:text-secondary-100 tracking-wider">
@@ -3171,21 +3171,25 @@ export default function CbtManagement() {
                                 </button>
                               </div>
 
-                              {/* Tombol Utama (Quick Action) */}
+                              {/* Tombol Utama (Quick Action — icon-only below xl, full label on xl+) */}
                               <A
                                 href={`/cbt/proctor/${item.id}`}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                aria-label="Buka Ruang Pengawas"
+                                class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
                                 title="Buka Ruang Pengawas & Pemantauan Real-time"
                               >
-                                📡 Pengawas
+                                <span aria-hidden="true">📡</span>
+                                <span class="hidden xl:inline">Pengawas</span>
                               </A>
 
                               <A
                                 href={`/cbt/grading/${item.id}`}
-                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                aria-label="Buka Rekapitulasi Nilai & KHS"
+                                class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
                                 title="Buka Rekapitulasi Nilai & Penilaian KHS"
                               >
-                                📝 Nilai & KHS
+                                <span aria-hidden="true">📝</span>
+                                <span class="hidden xl:inline">Nilai & KHS</span>
                               </A>
 
                               {/* Dropdown Menu Button: Opsi Sesi */}
@@ -3196,15 +3200,17 @@ export default function CbtManagement() {
                                     onClick={() =>
                                       setOpenSessionDropdownId(openSessionDropdownId() === item.id ? null : item.id)
                                     }
-                                    class={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
+                                    aria-label="Opsi Pengelolaan Sesi Ujian"
+                                    class={`inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
                                       openSessionDropdownId() === item.id
                                         ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
                                         : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
                                     }`}
                                     title="Opsi Pengelolaan Sesi Ujian"
                                   >
-                                    <span>⚙️ Opsi Sesi</span>
-                                    <span class="text-[10px] opacity-70">▼</span>
+                                    <span aria-hidden="true">⚙️</span>
+                                    <span class="hidden xl:inline">Opsi Sesi</span>
+                                    <span class="hidden xl:inline text-[10px] opacity-70">▼</span>
                                   </button>
 
                                   <Show when={openSessionDropdownId() === item.id}>
@@ -3519,7 +3525,7 @@ export default function CbtManagement() {
                   <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
                     <For each={paginatedExams()}>
                       {(exam) => (
-                        <div class="p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col md:flex-row md:items-center md:justify-between gap-4 last:rounded-b-3xl">
+                        <div class="p-4 sm:p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-5 last:rounded-b-3xl">
                           <div class="space-y-1.5 flex-1 min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
                               <span class="px-2 py-0.5 rounded-md font-mono text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
@@ -3551,7 +3557,7 @@ export default function CbtManagement() {
                                 </p>
                               </Show>
 
-                              <div class="flex items-center gap-2 flex-wrap text-caption">
+                              <div class="flex items-center gap-1.5 flex-wrap text-caption">
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-secondary-100/80 dark:bg-secondary-800/80 text-secondary-700 dark:text-secondary-300 font-medium">
                                   <span>⏱️</span>
                                   <span>{exam.durasiMenit} Menit</span>
@@ -3597,35 +3603,35 @@ export default function CbtManagement() {
                                   <span>•</span>
                                   <span>{exam.shuffleOptions ? '🔀 Opsi Acak' : '⏹️ Opsi Tetap'}</span>
                                 </span>
-
-                                <Show when={exam.ownerNamaSnapshot}>
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-medium">
-                                    <span>👤</span>
-                                    <span>{exam.ownerNamaSnapshot}</span>
-                                  </span>
-                                </Show>
                               </div>
                             </div>
                           </div>
 
-                          {/* Action Buttons Paket Soal (Primary Button + Dropdown Menu) */}
-                          <div class="flex items-center gap-2 flex-wrap shrink-0">
+                          {/* Action Buttons Paket Soal (Icon-only below xl, full pill labels on xl+) */}
+                          <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0 pt-2 xl:pt-0 border-t border-secondary-100 dark:border-secondary-800/60 xl:border-t-0">
                             <button
                               type="button"
                               onClick={() => handleOpenQuestionsModal(exam)}
-                              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
-                              title="Kelola butir soal, kunci jawaban, dan bobot"
+                              aria-label={`Kelola Butir Soal (${exam.totalQuestions ?? exam.totalSoal ?? 0})`}
+                              class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-3 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                              title={`Kelola butir soal, kunci jawaban, dan bobot (${exam.totalQuestions ?? exam.totalSoal ?? 0} Soal)`}
                             >
-                              <span>📋</span> Kelola Butir Soal ({exam.totalQuestions ?? exam.totalSoal ?? 0})
+                              <span aria-hidden="true">📋</span>
+                              <span class="hidden xl:inline">Kelola Butir Soal</span>
+                              <span class="text-[11px] font-bold tabular-nums">
+                                ({exam.totalQuestions ?? exam.totalSoal ?? 0})
+                              </span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => handleOpenExamPreview(exam)}
-                              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                              aria-label="Pratinjau Paket Soal"
+                              class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3 rounded-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-caption font-semibold transition active:scale-95 shadow-2xs"
                               title="Pratinjau & simulasikan lembar pengerjaan soal ujian peserta"
                             >
-                              <span>👁️</span> Pratinjau
+                              <span aria-hidden="true">👁️</span>
+                              <span class="hidden xl:inline">Pratinjau</span>
                             </button>
 
                             {/* Dropdown Menu Button: Opsi Paket */}
@@ -3633,15 +3639,17 @@ export default function CbtManagement() {
                               <button
                                 type="button"
                                 onClick={() => setOpenExamDropdownId(openExamDropdownId() === exam.id ? null : exam.id)}
-                                class={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
+                                aria-label="Opsi Pengelolaan Paket Soal"
+                                class={`inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3 rounded-full text-caption font-semibold transition active:scale-95 border ${
                                   openExamDropdownId() === exam.id
                                     ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
                                     : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
                                 }`}
                                 title="Opsi Pengelolaan Paket Soal"
                               >
-                                <span>⚙️ Opsi Paket</span>
-                                <span class="text-[10px] opacity-70">▼</span>
+                                <span aria-hidden="true">⚙️</span>
+                                <span class="hidden xl:inline">Opsi Paket</span>
+                                <span class="hidden xl:inline text-[10px] opacity-70">▼</span>
                               </button>
 
                               <Show when={openExamDropdownId() === exam.id}>

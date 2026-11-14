@@ -154,6 +154,10 @@ export class PelanggaranService {
       }
     }
 
+    if (targetPeriodeId && /^\d{5}$/.test(targetPeriodeId)) {
+      await PelanggaranService.ensurePeriodeAkademik(targetPeriodeId);
+    }
+
     const [newPelanggaran] = await db
       .insert(pelanggaran)
       .values({
@@ -191,6 +195,33 @@ export class PelanggaranService {
     }
 
     return newPelanggaran;
+  }
+
+  /**
+   * Memastikan record periode akademik tersedia di database secara idempoten.
+   * Jika belum ada, daftarkan agar relasi FK `pelanggaran.periode_id` tetap valid untuk data historis.
+   */
+  static async ensurePeriodeAkademik(periodeId: string): Promise<void> {
+    if (!/^\d{5}$/.test(periodeId)) return;
+    const [existing] = await db
+      .select({ id: periodeAkademik.id })
+      .from(periodeAkademik)
+      .where(eq(periodeAkademik.id, periodeId))
+      .limit(1);
+
+    if (!existing) {
+      const tahunAwal = parseInt(periodeId.slice(0, 4), 10);
+      const termNum = parseInt(periodeId.slice(4, 5), 10) || 1;
+      const namaTerm = termNum === 1 ? 'Ganjil' : 'Genap';
+      await db
+        .insert(periodeAkademik)
+        .values({
+          id: periodeId,
+          nama: `Semester ${namaTerm} ${tahunAwal}/${tahunAwal + 1}`,
+          aktif: false,
+        })
+        .onConflictDoNothing({ target: periodeAkademik.id });
+    }
   }
 
   static async sendPeringatanNotification(ctx: {

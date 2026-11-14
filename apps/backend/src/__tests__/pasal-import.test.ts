@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { app } from '../app';
-import { mahasiswa, pasalPelanggaran, programStudi } from '../models/schema';
+import { mahasiswa, pasalPelanggaran, pelanggaran, programStudi } from '../models/schema';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
@@ -175,5 +175,10 @@ describe('Impor Pelanggaran via CSV (referensi pasal BPA)', () => {
     expect(result.successCount).toBe(1);
     expect(result.errors).toBeArray();
     expect(result.errors.length).toBe(0);
+
+    const storedPelanggaran = await db.select().from(pelanggaran);
+    expect(storedPelanggaran).toHaveLength(1);
+    expect(storedPelanggaran[0].periodeId).toBe('20261');
+    expect(storedPelanggaran[0].jenisSanksi).toBe(4);
   });
 });
