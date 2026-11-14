@@ -73,15 +73,26 @@ export const authController = {
     return res.data as AuthResponse;
   },
 
-  async activateAccount(token: string): Promise<{ message: string; email: string }> {
+  async activateAccount(token: string, password?: string): Promise<{ message: string; email: string }> {
     return unwrap<{ message: string; email: string }>(
-      eden.auth.activate.post({ token }) as unknown as GenericEden<{ message: string; email: string }>,
+      eden.auth.activate.post({
+        token,
+        ...(password ? { password } : {}),
+      }) as unknown as GenericEden<{ message: string; email: string }>,
     );
   },
 
-  async activateAccountWithOtp(email: string, otp: string): Promise<{ message: string; email: string }> {
+  async activateAccountWithOtp(
+    email: string,
+    otp: string,
+    password?: string,
+  ): Promise<{ message: string; email: string }> {
     return unwrap<{ message: string; email: string }>(
-      eden.auth.activate.post({ email, otp }) as unknown as GenericEden<{ message: string; email: string }>,
+      eden.auth.activate.post({
+        email,
+        otp,
+        ...(password ? { password } : {}),
+      }) as unknown as GenericEden<{ message: string; email: string }>,
     );
   },
 

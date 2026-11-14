@@ -1016,6 +1016,18 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const overview = await CbtGradingService.getScheduleGradingOverview(schedule.id);
     expect(overview.schedule.maxScore).toBe(20);
     expect(overview.schedule.passingGrade).toBe(60);
+    expect(overview.schedule.kelasKuliahId).toBe(kelas.id);
+    expect(overview.schedule.komponenNilaiId).toBe(komp.id);
+
+    // Verifikasi daftar periode & target kelas+komponen KHS untuk sinkronisasi
+    const periods = await CbtSyncService.getAcademicPeriods();
+    expect(periods.some((p) => p.id === activePeriodeId)).toBe(true);
+
+    const targets = await CbtSyncService.getAcademicSyncTargets('ALL', undefined, `MK_SCL_${timestamp}`);
+    const targetKelas = targets.find((t) => t.id === kelas.id);
+    expect(targetKelas).toBeDefined();
+    expect(targetKelas?.kodeMk).toBe(`MK_SCL_${timestamp}`);
+    expect(targetKelas?.components.some((c) => c.id === komp.id)).toBe(true);
 
     const mhsResult = overview.results.find((r) => r.nomorPeserta === nimMhs);
     expect(mhsResult).toBeDefined();

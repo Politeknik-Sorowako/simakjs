@@ -3370,6 +3370,7 @@ export class CbtProctorService {
         scoringMode: eqMeta.scoringMode,
         passage: qRow.passage
           ? {
+              id: qRow.passage.id,
               judul: qRow.passage.judul,
               kontenMarkdown: qRow.passage.kontenMarkdown,
               audioUrl: qRow.passage.audioUrl,

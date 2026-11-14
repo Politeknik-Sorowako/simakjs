@@ -1046,6 +1046,7 @@ export class CsvImportService {
         }
 
         const targetPeriodeId = resolvePeriodeIdFromTanggal(tanggalVal);
+        await CsvImportService.ensurePeriodeAkademik(targetPeriodeId);
 
         if (mode === 'update') {
           const [existing] = await db
@@ -1540,30 +1541,11 @@ export class CsvImportService {
    * Duplikat (NIM,KodeMatakuliah) dalam satu file: entri terakhir menang.
    */
   /**
-   * Helper: Memastikan record periode akademik tersedia di database.
-   * Jika belum ada, otomatis daftarkan periode tersebut agar relasi foreign key kelas_kuliah valid.
+   * Helper: Memastikan record periode akademik tersedia di database secara idempoten.
+   * Mendelegasikan ke `PelanggaranService.ensurePeriodeAkademik` agar logika terpusat.
    */
-  private static async ensurePeriodeAkademik(periodeId: string): Promise<void> {
-    const [existing] = await db
-      .select({ id: periodeAkademik.id })
-      .from(periodeAkademik)
-      .where(eq(periodeAkademik.id, periodeId))
-      .limit(1);
-
-    if (!existing) {
-      const tahunAwal = parseInt(periodeId.slice(0, 4), 10);
-      const termNum = parseInt(periodeId.slice(4, 5), 10) || 1;
-      const namaTerm = termNum === 1 ? 'Ganjil' : 'Genap';
-      const nama = `Semester ${namaTerm} ${tahunAwal}/${tahunAwal + 1}`;
-      await db
-        .insert(periodeAkademik)
-        .values({
-          id: periodeId,
-          nama,
-          aktif: false,
-        })
-        .onConflictDoNothing({ target: periodeAkademik.id });
-    }
+  static async ensurePeriodeAkademik(periodeId: string): Promise<void> {
+    await PelanggaranService.ensurePeriodeAkademik(periodeId);
   }
 
   /**

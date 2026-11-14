@@ -81,7 +81,14 @@ const isDevelopment = process.env.NODE_ENV === 'development';
 
 // Endpoint background (polling/health/public) tidak boleh memperpanjang sesi idle.
 // Client dapat meng-opt-out eksplisit lewat header X-Background: 1 untuk endpoint polling lain.
-const NO_SLIDE_PATHS = ['/notifications', '/system/version', '/system/health', '/system/changelog', '/payments/orders'];
+const NO_SLIDE_PATHS = [
+  '/notifications',
+  '/system/version',
+  '/system/health',
+  '/system/changelog',
+  '/payments/orders',
+  '/cbt/portal',
+];
 
 function isNoSlideRequest(path: string, headers: Record<string, string | undefined>): boolean {
   if (headers['x-background'] === '1') return true;

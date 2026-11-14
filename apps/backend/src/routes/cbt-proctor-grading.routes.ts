@@ -103,9 +103,11 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
       t.Object({
         periodeId: t.Optional(t.String()),
         includeKelasId: t.Optional(t.Union([t.String(), t.Number()])),
+        q: t.Optional(t.String()),
       }),
     ),
   })
+  .get('/academic-periods', CbtProctorGradingController.getAcademicPeriods)
 
   // 3. Proctor Dashboard & Real-Time Monitoring
   .get('/schedules/:scheduleId/proctor', CbtProctorGradingController.getProctorRoom)

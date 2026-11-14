@@ -1,4 +1,5 @@
 import { createSign } from 'node:crypto';
+import { getEmailFrom } from '../utils/email';
 
 export interface SendMailOptions {
   to: string | string[];
@@ -220,8 +221,21 @@ export class MailService {
         const errorMsg = err instanceof Error ? err.message : 'Google Workspace send failed';
         console.error('[MailService] Google Workspace sending error:', errorMsg);
 
-        // Jangan fallback diam-diam ke Resend jika Google Workspace sudah dikonfigurasi,
-        // agar error Google API tidak tertutup oleh kuota Resend yang terbatas.
+        if (process.env.RESEND_API_KEY) {
+          console.warn(
+            `[MailService] Google Workspace gagal (${errorMsg}), mencoba fallback Resend API untuk ${recipients.join(', ')}...`,
+          );
+          const resendRes = await this.sendViaResend(options, recipients, fromName, options.fromEmail);
+          if (resendRes.success) {
+            return resendRes;
+          }
+          return {
+            success: false,
+            error: `Google Workspace error: ${errorMsg}; Resend fallback error: ${resendRes.error || 'unknown'}`,
+            provider: 'resend',
+          };
+        }
+
         return {
           success: false,
           error: `Google Workspace API error: ${errorMsg}`,
@@ -230,12 +244,12 @@ export class MailService {
       }
     }
 
-    // 2. Fallback: Resend API (hanya jika Google Workspace sama sekali tidak dikonfigurasi)
+    // 2. Fallback: Resend API (jika Google Workspace tidak dikonfigurasi)
     if (process.env.RESEND_API_KEY) {
       console.warn(
         `[MailService] Google Workspace tidak dikonfigurasi. Menggunakan fallback Resend API untuk ${recipients.join(', ')}...`,
       );
-      return this.sendViaResend(options, recipients, fromName, fromEmail);
+      return this.sendViaResend(options, recipients, fromName, options.fromEmail);
     }
 
     console.warn('[MailService] Tidak ada provider email (Google Workspace/Resend) yang dikonfigurasi.');
@@ -250,13 +264,14 @@ export class MailService {
     options: SendMailOptions,
     recipients: string[],
     fromName: string,
-    fromEmail: string,
+    fromEmail?: string,
   ): Promise<SendMailResult> {
     try {
       const { Resend } = await import('resend');
       const resend = new Resend(process.env.RESEND_API_KEY);
+      const fromHeader = fromEmail ? `${fromName} <${fromEmail}>` : getEmailFrom();
       const { data, error } = await resend.emails.send({
-        from: `${fromName} <${fromEmail}>`,
+        from: fromHeader,
         to: recipients,
         subject: options.subject,
         html: options.html,

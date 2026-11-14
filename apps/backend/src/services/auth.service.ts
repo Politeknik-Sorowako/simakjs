@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { passwordResets, userRoles, users } from '../models/schema';
 import { db } from '../utils/db';
+import { normalizeEmailInput } from '../utils/email-normalize';
 import { assertValidPassword } from '../utils/password-policy';
 import type { UserRole } from '../utils/types';
 
@@ -64,7 +65,8 @@ export class AuthService {
   }
 
   static async validateUser(email: string, password: string) {
-    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const normalized = normalizeEmailInput(email);
+    const [user] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalized}`).limit(1);
     if (!user) {
       return null;
     }
@@ -92,7 +94,8 @@ export class AuthService {
   }
 
   static async findByEmail(email: string) {
-    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const normalized = normalizeEmailInput(email);
+    const [user] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalized}`).limit(1);
     return user || null;
   }
 

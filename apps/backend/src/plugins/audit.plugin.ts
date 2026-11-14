@@ -384,6 +384,21 @@ function extractRecordId(responseValue: unknown): string | null {
 }
 
 /**
+ * Endpoint non-mutasi atau aktivitas pengerjaan ujian CBT peserta yang
+ * sengaja dikecualikan agar tidak membanjiri tabel audit_logs maupun
+ * membebani database utama saat ujian berlangsung serentak.
+ */
+function shouldSkipAudit(path: string): boolean {
+  if (path.includes('/audit-logs')) return true;
+  if (path.includes('/document-signatures/verify')) return true;
+  if (path.includes('/pddikti/test-connection')) return true;
+  if (path.includes('/cbt/portal') && !path.includes('/cbt/portal/session/reopen')) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Resolves and caches entity info BEFORE a mutation runs, so DELETE still sees the row.
  * Registered inline on the root app via `.onBeforeHandle`.
  */
@@ -394,16 +409,7 @@ export async function auditBeforeHandle(ctx: AuditHookContext): Promise<void> {
     return;
   }
   const { path, module, rawEntityId } = getPathMeta(request);
-  if (path.includes('/audit-logs')) {
-    return;
-  }
-  // Verifikasi publik TTE: POST yang bersifat baca (dipanggil tiap scan QR) —
-  // jangan banjiri audit log.
-  if (path.includes('/document-signatures/verify')) {
-    return;
-  }
-  // Uji koneksi Feeder: POST diagnostik (bukan mutasi) — jangan banjiri audit log.
-  if (path.includes('/pddikti/test-connection')) {
+  if (shouldSkipAudit(path)) {
     return;
   }
   // Resolve entity before the mutation (so DELETE still has the row).
@@ -425,17 +431,7 @@ export async function auditAfterResponse(ctx: AuditHookContext): Promise<void> {
 
   const { path, module } = getPathMeta(request);
 
-  if (path.includes('/audit-logs')) {
-    return;
-  }
-
-  // Verifikasi publik TTE (POST baca) — tidak dicatat agar audit log tidak banjir.
-  if (path.includes('/document-signatures/verify')) {
-    return;
-  }
-
-  // Uji koneksi Feeder (POST diagnostik baca) — tidak dicatat.
-  if (path.includes('/pddikti/test-connection')) {
+  if (shouldSkipAudit(path)) {
     return;
   }
 

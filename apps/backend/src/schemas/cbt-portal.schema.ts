@@ -12,6 +12,13 @@ export const cbtPortalLoginSchema = {
   }),
 };
 
+export const cbtPortalAnswerItemSchema = t.Object({
+  questionId: t.Number({ error: 'Question ID wajib diisi' }),
+  selectedOptionIds: t.Optional(t.Array(t.Number())),
+  answerText: t.Optional(t.String()),
+  isDoubtful: t.Optional(t.Boolean()),
+});
+
 export const cbtPortalAnswerSchema = {
   body: t.Object({
     attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
@@ -19,6 +26,17 @@ export const cbtPortalAnswerSchema = {
     selectedOptionIds: t.Optional(t.Array(t.Number())),
     answerText: t.Optional(t.String()),
     isDoubtful: t.Optional(t.Boolean()),
+  }),
+};
+
+export const cbtPortalBatchAnswerSchema = {
+  body: t.Object({
+    attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
+    answers: t.Array(cbtPortalAnswerItemSchema, {
+      minItems: 1,
+      maxItems: 200,
+      error: 'Daftar jawaban batch tidak valid',
+    }),
   }),
 };
 
@@ -46,5 +64,6 @@ export const cbtPortalHeartbeatSchema = {
 export const cbtPortalFinishSchema = {
   body: t.Object({
     attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
+    answers: t.Optional(t.Array(cbtPortalAnswerItemSchema, { maxItems: 200 })),
   }),
 };

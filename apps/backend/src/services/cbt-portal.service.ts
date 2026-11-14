@@ -15,7 +15,9 @@ import {
 import { mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
+import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
+import { normalizeEmailInput } from '../utils/email-normalize';
 
 export interface CbtClientQuestion {
   id: number;
@@ -25,6 +27,7 @@ export interface CbtClientQuestion {
   mediaUrl: string | null;
   bobot: number;
   passage?: {
+    id?: number;
     judul: string;
     kontenMarkdown: string;
     audioUrl: string | null;
@@ -152,12 +155,22 @@ export class CbtExamPortalService {
       }
     }
 
-    // JALUR 2: Otentikasi via Kredensial SIMAK (Email / NIM + Password Akun SIMAK)
+    // JALUR 2: Otentikasi via Kredensial SIMAK (Email / Username / NIM + Password Akun SIMAK)
     if (!authenticatedParticipant && effIdentifier && effPass) {
       let candidateUser: typeof users.$inferSelect | null = null;
+      const normalizedEmail = normalizeEmailInput(effIdentifier);
+      const rawLower = effIdentifier.toLowerCase();
 
-      // Cek berdasarkan email user
-      const [userByEmail] = await db.select().from(users).where(eq(users.email, effIdentifier)).limit(1);
+      // Cek berdasarkan email user atau username dengan default domain
+      const [userByEmail] = await db
+        .select()
+        .from(users)
+        .where(
+          normalizedEmail !== rawLower
+            ? or(sql`lower(${users.email}) = ${rawLower}`, sql`lower(${users.email}) = ${normalizedEmail}`)
+            : sql`lower(${users.email}) = ${normalizedEmail}`,
+        )
+        .limit(1);
       if (userByEmail) {
         candidateUser = userByEmail;
       } else {
@@ -492,15 +505,17 @@ export class CbtExamPortalService {
     let attempt = existingAttempt;
 
     if (!attempt) {
-      // Ambil daftar butir soal ujian
+      // Ambil daftar butir soal ujian (beserta passageId untuk grouping & shuffle dalam grup)
       const examQuestionRows = await cbtDb
         .select({
           eqId: cbtExamQuestions.id,
           questionId: cbtExamQuestions.questionId,
           urutan: cbtExamQuestions.urutan,
           bobot: cbtExamQuestions.bobot,
+          passageId: cbtQuestions.passageId,
         })
         .from(cbtExamQuestions)
+        .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
         .where(eq(cbtExamQuestions.examId, exam.id))
         .orderBy(cbtExamQuestions.urutan);
 
@@ -508,11 +523,8 @@ export class CbtExamPortalService {
         throw new Error('Paket ujian belum memiliki butir soal yang aktif.');
       }
 
-      // Susun urutan soal (acak jika shuffleQuestions aktif)
-      let questionOrder = examQuestionRows.map((r) => r.questionId);
-      if (exam.shuffleQuestions) {
-        questionOrder = [...questionOrder].sort(() => Math.random() - 0.5);
-      }
+      // Susun urutan soal: konsolidasi grup wacana dan acak hanya di dalam tiap grup jika shuffleQuestions aktif
+      const questionOrder = buildGroupedQuestionOrder(examQuestionRows, Boolean(exam.shuffleQuestions));
 
       const isDeadlineOnly = Boolean(
         schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,
@@ -629,6 +641,7 @@ export class CbtExamPortalService {
         bobot: Number.parseFloat(qRow.q.bobotDefault),
         passage: qRow.passage
           ? {
+              id: qRow.passage.id,
               judul: qRow.passage.judul,
               kontenMarkdown: qRow.passage.kontenMarkdown,
               audioUrl: qRow.passage.audioUrl,
@@ -694,19 +707,32 @@ export class CbtExamPortalService {
   }
 
   /**
-   * Autosave Jawaban Peserta Per Butir Soal
+   * Autosave Batch Jawaban Peserta (Single Atomic Upsert)
    */
-  static async saveAnswer(params: {
+  static async saveAnswersBatch(params: {
     attemptId: number;
-    questionId: number;
-    selectedOptionIds?: number[];
-    answerText?: string;
-    isDoubtful?: boolean;
+    answers: Array<{
+      questionId: number;
+      selectedOptionIds?: number[];
+      answerText?: string;
+      isDoubtful?: boolean;
+    }>;
+    skipHeartbeatUpdate?: boolean;
+    allowAfterExpiryGraceMs?: number;
   }) {
-    const { attemptId, questionId, selectedOptionIds, answerText, isDoubtful } = params;
+    const { attemptId, answers, skipHeartbeatUpdate = false, allowAfterExpiryGraceMs = 0 } = params;
 
-    // Validasi status attempt
-    const [attempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attemptId)).limit(1);
+    // Validasi status attempt (proyeksi kolom ringan tanpa JSON/snapshot besar)
+    const [attempt] = await cbtDb
+      .select({
+        id: cbtAttempts.id,
+        status: cbtAttempts.status,
+        expiresAt: cbtAttempts.expiresAt,
+        lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+      })
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.id, attemptId))
+      .limit(1);
 
     if (!attempt) {
       throw new Error('Sesi pengerjaan ujian tidak ditemukan.');
@@ -716,43 +742,128 @@ export class CbtExamPortalService {
     }
 
     const now = new Date();
-    if (now > attempt.expiresAt) {
+    if (now.getTime() > attempt.expiresAt.getTime() + allowAfterExpiryGraceMs) {
       throw new Error('Waktu ujian telah berakhir.');
     }
 
-    // Upsert jawaban ke cbt_attempt_answers
-    const [existing] = await cbtDb
-      .select()
-      .from(cbtAttemptAnswers)
-      .where(and(eq(cbtAttemptAnswers.attemptId, attemptId), eq(cbtAttemptAnswers.questionId, questionId)))
-      .limit(1);
-
-    if (existing) {
-      await cbtDb
-        .update(cbtAttemptAnswers)
-        .set({
-          selectedOptionIds: selectedOptionIds || existing.selectedOptionIds,
-          answerText: answerText !== undefined ? answerText : existing.answerText,
-          isDoubtful: isDoubtful !== undefined ? isDoubtful : existing.isDoubtful,
-          clientUpdatedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(cbtAttemptAnswers.id, existing.id));
-    } else {
-      await cbtDb.insert(cbtAttemptAnswers).values({
-        attemptId,
-        questionId,
-        selectedOptionIds: selectedOptionIds || null,
-        answerText: answerText || null,
-        isDoubtful: isDoubtful || false,
-        clientUpdatedAt: now,
-      });
+    if (!answers || answers.length === 0) {
+      return { success: true, savedCount: 0, savedAt: now.toISOString() };
     }
 
-    // Update heartbeat attempt
-    await cbtDb.update(cbtAttempts).set({ lastHeartbeatAt: now }).where(eq(cbtAttempts.id, attemptId));
+    // Deduplikasi & gabungkan patch per questionId agar ON CONFLICT tidak menyentuh baris sama dua kali
+    const dedupedMap = new Map<
+      number,
+      {
+        questionId: number;
+        selectedOptionIds?: number[];
+        answerText?: string;
+        isDoubtful?: boolean;
+      }
+    >();
+    for (const item of answers) {
+      const qId = Number(item.questionId);
+      const prev = dedupedMap.get(qId);
+      if (!prev) {
+        dedupedMap.set(qId, {
+          questionId: qId,
+          selectedOptionIds: item.selectedOptionIds,
+          answerText: item.answerText,
+          isDoubtful: item.isDoubtful,
+        });
+      } else {
+        dedupedMap.set(qId, {
+          questionId: qId,
+          selectedOptionIds: item.selectedOptionIds !== undefined ? item.selectedOptionIds : prev.selectedOptionIds,
+          answerText: item.answerText !== undefined ? item.answerText : prev.answerText,
+          isDoubtful: item.isDoubtful !== undefined ? item.isDoubtful : prev.isDoubtful,
+        });
+      }
+    }
 
-    return { success: true, savedAt: now.toISOString() };
+    const dedupedList = Array.from(dedupedMap.values());
+    const withDoubtful = dedupedList.filter((item) => item.isDoubtful !== undefined);
+    const withoutDoubtful = dedupedList.filter((item) => item.isDoubtful === undefined);
+
+    if (withDoubtful.length > 0) {
+      await cbtDb
+        .insert(cbtAttemptAnswers)
+        .values(
+          withDoubtful.map((item) => ({
+            attemptId,
+            questionId: item.questionId,
+            selectedOptionIds: item.selectedOptionIds ?? null,
+            answerText: item.answerText ?? null,
+            isDoubtful: Boolean(item.isDoubtful),
+            clientUpdatedAt: now,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [cbtAttemptAnswers.attemptId, cbtAttemptAnswers.questionId],
+          set: {
+            selectedOptionIds: sql`COALESCE(excluded.selected_option_ids, "cbt_attempt_answers"."selected_option_ids")`,
+            answerText: sql`COALESCE(excluded.answer_text, "cbt_attempt_answers"."answer_text")`,
+            isDoubtful: sql`excluded.is_doubtful`,
+            clientUpdatedAt: now,
+            updatedAt: now,
+          },
+        });
+    }
+
+    if (withoutDoubtful.length > 0) {
+      await cbtDb
+        .insert(cbtAttemptAnswers)
+        .values(
+          withoutDoubtful.map((item) => ({
+            attemptId,
+            questionId: item.questionId,
+            selectedOptionIds: item.selectedOptionIds ?? null,
+            answerText: item.answerText ?? null,
+            isDoubtful: false,
+            clientUpdatedAt: now,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [cbtAttemptAnswers.attemptId, cbtAttemptAnswers.questionId],
+          set: {
+            selectedOptionIds: sql`COALESCE(excluded.selected_option_ids, "cbt_attempt_answers"."selected_option_ids")`,
+            answerText: sql`COALESCE(excluded.answer_text, "cbt_attempt_answers"."answer_text")`,
+            clientUpdatedAt: now,
+            updatedAt: now,
+          },
+        });
+    }
+
+    // Throttle update lastHeartbeatAt agar tidak memicu write contention pada cbt_attempts
+    const shouldUpdateHeartbeat =
+      !skipHeartbeatUpdate && (!attempt.lastHeartbeatAt || now.getTime() - attempt.lastHeartbeatAt.getTime() >= 15_000);
+    if (shouldUpdateHeartbeat) {
+      await cbtDb.update(cbtAttempts).set({ lastHeartbeatAt: now }).where(eq(cbtAttempts.id, attemptId));
+    }
+
+    return { success: true, savedCount: dedupedList.length, savedAt: now.toISOString() };
+  }
+
+  /**
+   * Autosave Jawaban Peserta Per Butir Soal
+   */
+  static async saveAnswer(params: {
+    attemptId: number;
+    questionId: number;
+    selectedOptionIds?: number[];
+    answerText?: string;
+    isDoubtful?: boolean;
+  }) {
+    return CbtExamPortalService.saveAnswersBatch({
+      attemptId: params.attemptId,
+      answers: [
+        {
+          questionId: params.questionId,
+          selectedOptionIds: params.selectedOptionIds,
+          answerText: params.answerText,
+          isDoubtful: params.isDoubtful,
+        },
+      ],
+    });
   }
 
   /**
@@ -771,9 +882,20 @@ export class CbtExamPortalService {
 
     const [row] = await cbtDb
       .select({
-        attempt: cbtAttempts,
-        exam: cbtExams,
-        schedule: cbtSchedules,
+        attempt: {
+          id: cbtAttempts.id,
+          status: cbtAttempts.status,
+          cheatViolationCount: cbtAttempts.cheatViolationCount,
+          lockReason: cbtAttempts.lockReason,
+          expiresAt: cbtAttempts.expiresAt,
+          lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+        },
+        exam: {
+          maxCheatViolations: cbtExams.maxCheatViolations,
+        },
+        schedule: {
+          proctorSettings: cbtSchedules.proctorSettings,
+        },
       })
       .from(cbtAttempts)
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
@@ -867,7 +989,15 @@ export class CbtExamPortalService {
   /**
    * Selesaikan Ujian & Auto-grading Objektif
    */
-  static async finishExamAttempt(attemptId: number) {
+  static async finishExamAttempt(
+    attemptId: number,
+    pendingAnswers?: Array<{
+      questionId: number;
+      selectedOptionIds?: number[];
+      answerText?: string;
+      isDoubtful?: boolean;
+    }>,
+  ) {
     const [row] = await cbtDb
       .select({
         attempt: cbtAttempts,
@@ -919,6 +1049,18 @@ export class CbtExamPortalService {
       };
     }
 
+    if (pendingAnswers && pendingAnswers.length > 0) {
+      const flushNow = Date.now();
+      if (flushNow <= attempt.expiresAt.getTime() + 120_000) {
+        await CbtExamPortalService.saveAnswersBatch({
+          attemptId,
+          answers: pendingAnswers,
+          skipHeartbeatUpdate: true,
+          allowAfterExpiryGraceMs: 120_000,
+        });
+      }
+    }
+
     // Ambil seluruh jawaban dan kunci soal untuk auto-grading
     const answers = await cbtDb.select().from(cbtAttemptAnswers).where(eq(cbtAttemptAnswers.attemptId, attemptId));
 
@@ -959,6 +1101,7 @@ export class CbtExamPortalService {
 
     let objectiveScore = 0;
     const now = new Date();
+    const scoreUpdates: Array<{ id: number; isCorrect: boolean; scoreEarned: string }> = [];
 
     // Evaluasi setiap jawaban
     for (const ans of answers) {
@@ -1016,16 +1159,28 @@ export class CbtExamPortalService {
       }
 
       objectiveScore += scoreEarned;
+      scoreUpdates.push({
+        id: ans.id,
+        isCorrect,
+        scoreEarned: scoreEarned.toFixed(2),
+      });
+    }
 
-      // Update nilai per butir soal
-      await cbtDb
-        .update(cbtAttemptAnswers)
-        .set({
-          isCorrect,
-          scoreEarned: scoreEarned.toFixed(2),
-          updatedAt: now,
-        })
-        .where(eq(cbtAttemptAnswers.id, ans.id));
+    // Bulk update nilai seluruh butir jawaban dalam 1 SQL statement
+    if (scoreUpdates.length > 0) {
+      const updatedAtIso = now.toISOString();
+      const valueTuples = scoreUpdates.map(
+        (u) => sql`(${u.id}::integer, ${u.isCorrect}::boolean, ${u.scoreEarned}::numeric(5,2))`,
+      );
+      await cbtDb.execute(sql`
+        UPDATE cbt_attempt_answers AS a
+        SET
+          is_correct = v.is_correct,
+          score_earned = v.score_earned,
+          updated_at = ${updatedAtIso}::timestamp
+        FROM (VALUES ${sql.join(valueTuples, sql`, `)}) AS v(id, is_correct, score_earned)
+        WHERE a.id = v.id
+      `);
     }
 
     const finalScore = objectiveScore;

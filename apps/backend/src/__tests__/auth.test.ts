@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { app } from '../app';
-import { users } from '../models/schema';
+import { mahasiswa, userRoles, users } from '../models/schema';
 import { AuthService } from '../services/auth.service';
+import { MailService } from '../services/mail.service';
 import { db } from '../utils/db';
 import { clearDatabase, ErrorResponse, LoginSuccessResponse, RegisterSuccessResponse } from './test-helper';
 
@@ -303,6 +304,179 @@ describe('1. Autentikasi (/auth)', () => {
         }),
       );
       expect(loginResponse.status).toBe(200);
+    });
+  });
+
+  describe('Username-Only Normalization & Resend Activation', () => {
+    it('harus sukses login dengan username saja (auto @politekniksorowako.ac.id) dan mengirim resend-activation', async () => {
+      const regRes = await app.handle(
+        new Request('http://localhost/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'budi.santoso@politekniksorowako.ac.id',
+            password: 'Password123',
+            nama: 'Budi Santoso',
+            role: 'dosen',
+          }),
+        }),
+      );
+      expect(regRes.status).toBe(201);
+
+      // Pengguna belum aktif bisa meminta ulang link aktivasi & OTP hanya dengan username
+      const resendRes = await app.handle(
+        new Request('http://localhost/auth/resend-activation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: '  Budi.Santoso  ' }),
+        }),
+      );
+      expect(resendRes.status).toBe(200);
+      const resendBody = (await resendRes.json()) as Record<string, unknown>;
+      expect(String(resendBody.message)).toContain('tautan aktivasi');
+
+      // Aktifkan user lalu uji login hanya dengan username (tanpa domain)
+      await db.update(users).set({ isActive: true }).where(eq(users.email, 'budi.santoso@politekniksorowako.ac.id'));
+
+      const loginRes = await app.handle(
+        new Request('http://localhost/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: '  Budi.Santoso ', password: 'Password123' }),
+        }),
+      );
+      expect(loginRes.status).toBe(200);
+      const loginBody = (await loginRes.json()) as LoginSuccessResponse;
+      expect(loginBody.user.email).toBe('budi.santoso@politekniksorowako.ac.id');
+
+      // Forgot password dengan username saja harus sukses (anti-enumeration)
+      const forgotRes = await app.handle(
+        new Request('http://localhost/auth/forgot-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'budi.santoso' }),
+        }),
+      );
+      expect(forgotRes.status).toBe(200);
+
+      // Input login dengan spasi / format invalid ditolak aman dengan 401
+      const invalidRes = await app.handle(
+        new Request('http://localhost/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'budi santoso', password: 'Password123' }),
+        }),
+      );
+      expect(invalidRes.status).toBe(401);
+
+      // Resend activation dengan format tidak valid ditolak dengan 400
+      const invalidResendRes = await app.handle(
+        new Request('http://localhost/auth/resend-activation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'budi santoso' }),
+        }),
+      );
+      expect(invalidResendRes.status).toBe(400);
+    });
+
+    it('harus mengirim link aktivasi & OTP untuk akun hasil generate admin (isActive=true, belum_dikirim) dan mengizinkan set password baru', async () => {
+      const targetEmail = 'nasrul.aktivasi@politekniksorowako.ac.id';
+      const tempHash = await AuthService.hashPassword('TempPass123');
+      const [created] = await db
+        .insert(users)
+        .values({
+          email: targetEmail,
+          password: tempHash,
+          nama: 'Nasrul Aktivasi',
+          role: 'dosen',
+          isActive: true,
+          mustChangePassword: true,
+          invitationStatus: 'belum_dikirim',
+        })
+        .returning();
+      await db.insert(userRoles).values({ userId: created.id, role: 'dosen' });
+
+      let capturedHtml = '';
+      const mailSpy = spyOn(MailService, 'send').mockImplementation(async (params) => {
+        capturedHtml = params.html;
+        return { success: true, id: 'mock-msg-1' };
+      });
+
+      try {
+        const resendRes = await app.handle(
+          new Request('http://localhost/auth/resend-activation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'nasrul.aktivasi' }),
+          }),
+        );
+        expect(resendRes.status).toBe(200);
+        expect(mailSpy).toHaveBeenCalledTimes(1);
+        expect(capturedHtml).toContain('/aktivasi-akun?token=');
+
+        const tokenMatch = capturedHtml.match(/\/aktivasi-akun\?token=([^&"]+)/);
+        expect(tokenMatch?.[1]).toBeDefined();
+        const rawToken = decodeURIComponent(tokenMatch![1]);
+
+        const activateRes = await app.handle(
+          new Request('http://localhost/auth/activate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: rawToken, password: 'BrandNewPassword123' }),
+          }),
+        );
+        expect(activateRes.status).toBe(200);
+
+        const [updatedUser] = await db.select().from(users).where(eq(users.id, created.id)).limit(1);
+        expect(updatedUser?.mustChangePassword).toBe(false);
+        expect(updatedUser?.invitationStatus).toBe('teraktivasi');
+
+        const loginRes = await app.handle(
+          new Request('http://localhost/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'nasrul.aktivasi', password: 'BrandNewPassword123' }),
+          }),
+        );
+        expect(loginRes.status).toBe(200);
+      } finally {
+        mailSpy.mockRestore();
+      }
+    });
+
+    it('harus auto-provision akun dari tabel master mahasiswa jika belum ada di users dan mempropagasi error jika pengiriman email gagal', async () => {
+      const mhsEmail = 'maba.aktivasi@politekniksorowako.ac.id';
+      await db.insert(mahasiswa).values({
+        nim: '2026999001',
+        nama: 'Mahasiswa Baru Aktivasi',
+        email: mhsEmail,
+        jenisKelamin: 'L',
+      });
+
+      const mailSpy = spyOn(MailService, 'send').mockResolvedValueOnce({
+        success: false,
+        error: 'Simulated SMTP failure',
+      });
+
+      try {
+        const failRes = await app.handle(
+          new Request('http://localhost/auth/resend-activation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'maba.aktivasi' }),
+          }),
+        );
+        expect(failRes.status).toBe(500);
+        const failBody = (await failRes.json()) as { error?: string };
+        expect(failBody.error).toContain('Simulated SMTP failure');
+
+        const [provisioned] = await db.select().from(users).where(eq(users.email, mhsEmail)).limit(1);
+        expect(provisioned).toBeDefined();
+        expect(provisioned?.invitationStatus).toBe('gagal');
+      } finally {
+        mailSpy.mockRestore();
+      }
     });
   });
 });

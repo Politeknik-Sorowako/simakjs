@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
   cbtAttempts,
@@ -91,17 +91,40 @@ export interface AcademicSyncTargetClass {
 
 export class CbtSyncService {
   /**
+   * Mengambil daftar periode akademik untuk pilihan filter target sinkronisasi
+   */
+  static async getAcademicPeriods() {
+    return db
+      .select({
+        id: periodeAkademik.id,
+        nama: periodeAkademik.nama,
+        aktif: periodeAkademik.aktif,
+      })
+      .from(periodeAkademik)
+      .orderBy(desc(periodeAkademik.aktif), desc(periodeAkademik.id))
+      .limit(50);
+  }
+
+  /**
    * Mengambil daftar target akademik (Kelas Kuliah, Komponen Nilai, & Sub-Komponen Nilai)
-   * Terfilter otomatis ke periode semester aktif (dengan opsi periodeId atau includeKelasId).
+   * Terfilter otomatis ke periode semester aktif (dengan opsi periodeId='ALL', q, atau includeKelasId).
    */
   static async getAcademicSyncTargets(
     requestedPeriodeId?: string,
     includeKelasId?: number,
+    searchQuery?: string,
   ): Promise<AcademicSyncTargetClass[]> {
-    let targetPeriodeId = requestedPeriodeId ? String(requestedPeriodeId).trim() : undefined;
+    const rawPeriode = requestedPeriodeId ? String(requestedPeriodeId).trim() : undefined;
+    const isAllPeriodes = rawPeriode?.toUpperCase() === 'ALL';
+    let targetPeriodeId = isAllPeriodes ? undefined : rawPeriode;
 
-    if (!targetPeriodeId) {
-      const [activePeriode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.aktif, true)).limit(1);
+    if (!isAllPeriodes && !targetPeriodeId) {
+      const [activePeriode] = await db
+        .select()
+        .from(periodeAkademik)
+        .where(eq(periodeAkademik.aktif, true))
+        .orderBy(desc(periodeAkademik.id))
+        .limit(1);
 
       if (activePeriode) {
         targetPeriodeId = activePeriode.id;
@@ -112,12 +135,27 @@ export class CbtSyncService {
     }
 
     const whereConditions = [];
-    if (targetPeriodeId && includeKelasId) {
-      whereConditions.push(or(eq(kelasKuliah.periodeId, targetPeriodeId), eq(kelasKuliah.id, Number(includeKelasId))));
-    } else if (targetPeriodeId) {
-      whereConditions.push(eq(kelasKuliah.periodeId, targetPeriodeId));
-    } else if (includeKelasId) {
-      whereConditions.push(eq(kelasKuliah.id, Number(includeKelasId)));
+    if (!isAllPeriodes) {
+      if (targetPeriodeId && includeKelasId) {
+        whereConditions.push(
+          or(eq(kelasKuliah.periodeId, targetPeriodeId), eq(kelasKuliah.id, Number(includeKelasId))),
+        );
+      } else if (targetPeriodeId) {
+        whereConditions.push(eq(kelasKuliah.periodeId, targetPeriodeId));
+      } else if (includeKelasId) {
+        whereConditions.push(eq(kelasKuliah.id, Number(includeKelasId)));
+      }
+    }
+
+    // Escape wildcard LIKE (%, _, \) agar input pencarian diperlakukan literal; batasi panjang.
+    const q = searchQuery
+      ?.trim()
+      .slice(0, 100)
+      .replace(/[\\%_]/g, '\\$&');
+    if (q) {
+      whereConditions.push(
+        or(ilike(mataKuliah.kode, `%${q}%`), ilike(mataKuliah.nama, `%${q}%`), ilike(kelasKuliah.namaKelas, `%${q}%`)),
+      );
     }
 
     // Ambil kelas kuliah dengan join mata kuliah, periode, dan prodi
@@ -137,7 +175,7 @@ export class CbtSyncService {
       .innerJoin(periodeAkademik, eq(kelasKuliah.periodeId, periodeAkademik.id))
       .leftJoin(programStudi, eq(mataKuliah.programStudiId, programStudi.id))
       .where(whereConditions.length > 0 ? and(...whereConditions) : undefined)
-      .orderBy(asc(mataKuliah.nama), asc(kelasKuliah.namaKelas))
+      .orderBy(desc(periodeAkademik.id), asc(mataKuliah.nama), asc(kelasKuliah.namaKelas))
       .limit(500);
 
     if (kelasRows.length === 0) return [];
@@ -333,7 +371,10 @@ export class CbtSyncService {
         throw new Error('Kelas mata kuliah belum dipilih untuk jadwal atau sinkronisasi nilai ini.');
       }
 
-      let targetKomponenId = komponenNilaiId || schedule.komponenNilaiId;
+      const isOverridingClass = Boolean(
+        kelasKuliahId && schedule.kelasKuliahId && kelasKuliahId !== schedule.kelasKuliahId,
+      );
+      let targetKomponenId = komponenNilaiId || (isOverridingClass ? undefined : schedule.komponenNilaiId);
 
       // OPSI: Buat komponen nilai baru otomatis dengan bobot 0%
       if (createNewComponent) {
@@ -377,7 +418,11 @@ export class CbtSyncService {
         throw new Error(`Komponen nilai ID ${targetKomponenId} tidak ditemukan di sistem SIMAK.`);
       }
 
-      let targetSubKomponenId = subKomponenNilaiId || schedule.subKomponenNilaiId;
+      const isOverridingComp = Boolean(
+        komponenNilaiId && schedule.komponenNilaiId && komponenNilaiId !== schedule.komponenNilaiId,
+      );
+      let targetSubKomponenId =
+        subKomponenNilaiId || (isOverridingClass || isOverridingComp ? undefined : schedule.subKomponenNilaiId);
 
       // OPSI: Buat sub-komponen nilai baru otomatis di bawah komponen induk dengan bobot 0%
       if (createNewSubComponent) {

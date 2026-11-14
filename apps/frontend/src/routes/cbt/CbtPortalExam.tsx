@@ -6,6 +6,7 @@ import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
+import { groupQuestionsForPalette } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
@@ -23,6 +24,7 @@ interface CbtQuestion {
   mediaUrl: string | null;
   bobot: number;
   passage?: {
+    id?: number;
     judul: string;
     kontenMarkdown: string;
     audioUrl: string | null;
@@ -246,6 +248,44 @@ export default function CbtPortalExam() {
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
+  const dirtyQuestionIds = new Set<number>();
+  let syncTimer: number | undefined;
+  let syncRetryTimer: number | undefined;
+  let isFlushingAnswers = false;
+  let needsReflush = false;
+
+  const getDraftStorageKey = (attId: number) => `cbt_answers_draft_${attId}`;
+
+  const saveDraftToStorage = (attId: number, dirtyIds: Set<number>, map: Record<number, StudentAnswerState>) => {
+    try {
+      const payload: Record<number, { selectedOptionIds: number[]; answerText: string; isDoubtful: boolean }> = {};
+      for (const qId of dirtyIds) {
+        const item = map[qId];
+        if (item) {
+          payload[qId] = {
+            selectedOptionIds: item.selectedOptionIds || [],
+            answerText: item.answerText || '',
+            isDoubtful: item.isDoubtful || false,
+          };
+        }
+      }
+      if (Object.keys(payload).length === 0) {
+        sessionStorage.removeItem(getDraftStorageKey(attId));
+      } else {
+        sessionStorage.setItem(getDraftStorageKey(attId), JSON.stringify(payload));
+      }
+    } catch {
+      // Abaikan error quota sessionStorage
+    }
+  };
+
+  const clearDraftStorage = (attId: number) => {
+    try {
+      sessionStorage.removeItem(getDraftStorageKey(attId));
+    } catch {
+      // Abaikan
+    }
+  };
 
   onMount(() => {
     initMathScale();
@@ -368,6 +408,8 @@ export default function CbtPortalExam() {
       stopCamera();
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
+      clearTimeout(syncTimer);
+      clearTimeout(syncRetryTimer);
     });
   });
 
@@ -433,7 +475,8 @@ export default function CbtPortalExam() {
         }
       }
 
-      // Inisialisasi peta jawaban
+      // Inisialisasi peta jawaban & pulihkan draf lokal yang belum tersinkronisasi
+      dirtyQuestionIds.clear();
       const map: Record<number, StudentAnswerState> = {};
       for (const q of data.questions || []) {
         const saved = (
@@ -451,8 +494,37 @@ export default function CbtPortalExam() {
           isSaved: true,
         };
       }
+      try {
+        const rawDraft = sessionStorage.getItem(getDraftStorageKey(data.attemptId));
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft) as Record<
+            string,
+            { selectedOptionIds?: number[]; answerText?: string; isDoubtful?: boolean }
+          >;
+          for (const [qIdStr, draft] of Object.entries(parsedDraft)) {
+            const qId = Number(qIdStr);
+            if (map[qId]) {
+              map[qId] = {
+                selectedOptionIds: draft.selectedOptionIds || [],
+                answerText: draft.answerText || '',
+                isDoubtful: draft.isDoubtful || false,
+                isSaved: false,
+              };
+              dirtyQuestionIds.add(qId);
+            }
+          }
+        }
+      } catch {
+        // Abaikan jika draf lokal rusak
+      }
       setAnswersMap(map);
       setIsExamStarted(true);
+
+      if (dirtyQuestionIds.size > 0) {
+        window.setTimeout(() => {
+          void flushDirtyAnswers();
+        }, 1200);
+      }
 
       // Jalankan Timer 1 Detik (Timer dibekukan otomatis jika layar terkunci/dijeda kendala teknis)
       timerInterval = window.setInterval(() => {
@@ -467,10 +539,11 @@ export default function CbtPortalExam() {
         });
       }, 1000);
 
-      // Jalankan Heartbeat 12 Detik & Snapshot Kamera
+      // Jalankan Heartbeat 25-30 Detik (dengan Jitter) & Snapshot Kamera
+      const heartbeatPeriodMs = 25000 + Math.floor(Math.random() * 5000);
       heartbeatInterval = window.setInterval(() => {
         sendHeartbeat();
-      }, 12000);
+      }, heartbeatPeriodMs);
       window.setTimeout(() => {
         sendHeartbeat();
       }, 2500);
@@ -561,6 +634,9 @@ export default function CbtPortalExam() {
 
       if (isExamStarted() && !isFinished()) {
         if (document.hidden) {
+          if (dirtyQuestionIds.size > 0) {
+            void flushDirtyAnswers();
+          }
           clearClipboardAndBlock();
           document.body.classList.add('cbt-screen-blur');
           sendHeartbeat({
@@ -667,38 +743,149 @@ export default function CbtPortalExam() {
     }
   };
 
-  // Simpan Jawaban ke Server (Autosave)
-  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
+  // Sinkronisasi Batch Jawaban Kotor (Debounced Queue + Draft Storage + Single In-Flight Guard)
+  const flushDirtyAnswers = async () => {
     const attId = attemptId();
-    const currAns = answersMap()[qId];
-    if (!attId) return;
+    if (!attId || dirtyQuestionIds.size === 0) return;
 
-    const answerText = customText !== undefined ? customText : currAns?.answerText;
+    if (isFlushingAnswers) {
+      needsReflush = true;
+      return;
+    }
+
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+    if (syncRetryTimer) {
+      window.clearTimeout(syncRetryTimer);
+      syncRetryTimer = undefined;
+    }
+
+    isFlushingAnswers = true;
+    const batchIds = Array.from(dirtyQuestionIds);
+    const snapshotMap = answersMap();
+    const payload = batchIds.map((qId) => {
+      const ans = snapshotMap[qId];
+      return {
+        questionId: qId,
+        selectedOptionIds: ans?.selectedOptionIds || [],
+        answerText: ans?.answerText || '',
+        isDoubtful: ans?.isDoubtful || false,
+      };
+    });
 
     try {
-      await fetch(`${API_URL}/cbt/portal/session/answer`, {
+      const res = await fetch(`${API_URL}/cbt/portal/session/answers`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           attemptId: attId,
-          questionId: qId,
-          selectedOptionIds: currAns?.selectedOptionIds || [],
-          answerText: answerText || '',
-          isDoubtful: currAns?.isDoubtful || false,
+          answers: payload,
         }),
       });
 
-      setAnswersMap((prev) => ({
-        ...prev,
-        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: true },
-      }));
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const currentMap = answersMap();
+      const syncedIds: number[] = [];
+      for (let i = 0; i < batchIds.length; i++) {
+        const qId = batchIds[i];
+        const sent = payload[i];
+        const latest = currentMap[qId];
+        const stillMatches =
+          latest &&
+          (latest.answerText || '') === sent.answerText &&
+          Boolean(latest.isDoubtful) === sent.isDoubtful &&
+          JSON.stringify(latest.selectedOptionIds || []) === JSON.stringify(sent.selectedOptionIds);
+        if (stillMatches) {
+          dirtyQuestionIds.delete(qId);
+          syncedIds.push(qId);
+        }
+      }
+
+      if (syncedIds.length > 0) {
+        setAnswersMap((prev) => {
+          const next = { ...prev };
+          for (const qId of syncedIds) {
+            if (next[qId]) {
+              next[qId] = { ...next[qId], isSaved: true };
+            }
+          }
+          return next;
+        });
+      }
+
+      saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
     } catch {
-      // Tandai belum tersimpan
-      setAnswersMap((prev) => ({
-        ...prev,
-        [qId]: { ...prev[qId], answerText: answerText || '', isSaved: false },
-      }));
+      if (dirtyQuestionIds.size > 0 && !isFinished()) {
+        syncRetryTimer = window.setTimeout(
+          () => {
+            void flushDirtyAnswers();
+          },
+          4000 + Math.floor(Math.random() * 2000),
+        );
+      }
+    } finally {
+      isFlushingAnswers = false;
+      if (needsReflush && dirtyQuestionIds.size > 0) {
+        needsReflush = false;
+        void flushDirtyAnswers();
+      } else {
+        needsReflush = false;
+      }
     }
+  };
+
+  const scheduleAnswerSync = (qId: number, baseDelayMs: number) => {
+    dirtyQuestionIds.add(qId);
+    const attId = attemptId();
+    if (attId) {
+      saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
+    }
+
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+
+    if (dirtyQuestionIds.size >= 10) {
+      void flushDirtyAnswers();
+      return;
+    }
+
+    const jitterMs = Math.floor(Math.random() * 450);
+    syncTimer = window.setTimeout(() => {
+      syncTimer = undefined;
+      void flushDirtyAnswers();
+    }, baseDelayMs + jitterMs);
+  };
+
+  // Simpan Jawaban Esai via Antrian Batch
+  const saveCurrentAnswerToServer = async (qId: number, customText?: string) => {
+    const attId = attemptId();
+    if (!attId) return;
+
+    if (customText !== undefined) {
+      setAnswersMap((prev) => {
+        const current = prev[qId] || {
+          selectedOptionIds: [],
+          answerText: '',
+          isDoubtful: false,
+          isSaved: false,
+        };
+        return {
+          ...prev,
+          [qId]: { ...current, answerText: customText, isSaved: false },
+        };
+      });
+    }
+
+    dirtyQuestionIds.add(qId);
+    saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
+    await flushDirtyAnswers();
   };
 
   const handleSelectOption = (optionId: number) => {
@@ -732,7 +919,7 @@ export default function CbtPortalExam() {
       };
     });
 
-    saveCurrentAnswerToServer(q.id);
+    scheduleAnswerSync(q.id, 850);
   };
 
   const handleToggleDoubtful = () => {
@@ -751,11 +938,12 @@ export default function CbtPortalExam() {
         [q.id]: {
           ...current,
           isDoubtful: !current.isDoubtful,
+          isSaved: false,
         },
       };
     });
 
-    saveCurrentAnswerToServer(q.id);
+    scheduleAnswerSync(q.id, 850);
   };
 
   const handleInputText = (text: string) => {
@@ -779,7 +967,7 @@ export default function CbtPortalExam() {
       };
     });
 
-    saveCurrentAnswerToServer(q.id);
+    scheduleAnswerSync(q.id, 1600);
   };
 
   const handleAutoSubmitOnTimeout = () => {
@@ -793,15 +981,44 @@ export default function CbtPortalExam() {
     const attId = attemptId();
     if (!attId) return;
 
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+    if (syncRetryTimer) {
+      window.clearTimeout(syncRetryTimer);
+      syncRetryTimer = undefined;
+    }
+
     setIsSubmitting(true);
     setShowFinishModal(false);
     setSubmitError(null);
 
     try {
+      const latestMap = answersMap();
+      const unsavedIds = new Set<number>(dirtyQuestionIds);
+      for (const [idStr, ans] of Object.entries(latestMap)) {
+        if (!ans.isSaved) {
+          unsavedIds.add(Number(idStr));
+        }
+      }
+      const pendingAnswers = Array.from(unsavedIds).map((qId) => {
+        const ans = latestMap[qId];
+        return {
+          questionId: qId,
+          selectedOptionIds: ans?.selectedOptionIds || [],
+          answerText: ans?.answerText || '',
+          isDoubtful: ans?.isDoubtful || false,
+        };
+      });
+
       const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ attemptId: attId }),
+        body: JSON.stringify({
+          attemptId: attId,
+          answers: pendingAnswers.length > 0 ? pendingAnswers : undefined,
+        }),
       });
 
       let data: Record<string, unknown> | null = null;
@@ -819,6 +1036,8 @@ export default function CbtPortalExam() {
         );
       }
 
+      dirtyQuestionIds.clear();
+      clearDraftStorage(attId);
       clearInterval(timerInterval);
       clearInterval(heartbeatInterval);
       stopCamera();
@@ -1491,39 +1710,98 @@ export default function CbtPortalExam() {
               Navigasi Butir Soal
             </h4>
 
-            {/* Grid 1..N */}
-            <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
-              <For each={questions()}>
-                {(q, idx) => {
-                  const getBtnClass = () => {
-                    const ans = answersMap()[q.id];
-                    const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
-                    const isDoubtful = ans?.isDoubtful;
-                    const isCurrent = idx() === currentIndex();
+            {/* Grid 1..N (Dikelompokkan per Wacana jika ada soal bergrup) */}
+            {(() => {
+              const renderNavBtn = (q: CbtQuestion, idx: number) => {
+                const getBtnClass = () => {
+                  const ans = answersMap()[q.id];
+                  const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
+                  const isDoubtful = ans?.isDoubtful;
+                  const isCurrent = idx === currentIndex();
 
-                    let bg =
-                      'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
-                    if (isDoubtful) {
-                      bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
-                    } else if (isAnswered) {
-                      bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
-                    }
+                  let bg =
+                    'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
+                  if (isDoubtful) {
+                    bg = 'bg-amber-400 dark:bg-amber-500 text-amber-950 font-bold shadow-sm ring-1 ring-amber-600';
+                  } else if (isAnswered) {
+                    bg = 'bg-emerald-600 dark:bg-emerald-500 text-white font-bold shadow-sm';
+                  }
 
-                    const ring = isCurrent
-                      ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
-                      : 'border border-secondary-200 dark:border-secondary-700';
+                  const ring = isCurrent
+                    ? 'ring-2 ring-action ring-offset-2 dark:ring-offset-secondary-900 scale-105 z-10'
+                    : 'border border-secondary-200 dark:border-secondary-700';
 
-                    return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
-                  };
+                  return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
+                };
 
-                  return (
-                    <button type="button" onClick={() => setCurrentIndex(idx())} class={getBtnClass()}>
-                      {idx() + 1}
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentIndex(idx)}
+                    class={getBtnClass()}
+                    title={q.passage ? `Soal No. ${idx + 1} (${q.passage.judul})` : `Soal No. ${idx + 1}`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              };
+
+              const palette = () =>
+                groupQuestionsForPalette(questions(), (q) =>
+                  q.passage
+                    ? {
+                        key: q.passage.id != null ? `passage-${q.passage.id}` : `title-${q.passage.judul}`,
+                        title: q.passage.judul || 'Grup Wacana',
+                      }
+                    : { key: null, title: null },
+                );
+
+              return (
+                <Show
+                  when={palette().hasPassageGroups}
+                  fallback={
+                    <div class="grid grid-cols-5 gap-2.5 max-h-96 overflow-y-auto pr-1 mb-6">
+                      <For each={questions()}>{(q, idx) => renderNavBtn(q, idx())}</For>
+                    </div>
+                  }
+                >
+                  <div class="space-y-3 max-h-96 overflow-y-auto pr-1 mb-6">
+                    <For each={palette().groups}>
+                      {(group) => (
+                        <div
+                          class={`rounded-2xl p-2.5 border ${
+                            group.isPassageGroup
+                              ? 'bg-action/5 dark:bg-action/10 border-action/20 dark:border-action/30'
+                              : 'bg-secondary-50/70 dark:bg-secondary-800/40 border-secondary-200/70 dark:border-secondary-700/70'
+                          }`}
+                        >
+                          <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                            <span
+                              class={`text-[11px] font-bold uppercase tracking-wide truncate ${
+                                group.isPassageGroup
+                                  ? 'text-action dark:text-action-ondark'
+                                  : 'text-secondary-500 dark:text-secondary-400'
+                              }`}
+                              title={group.title}
+                            >
+                              {group.isPassageGroup ? `Wacana: ${group.title}` : group.title}
+                            </span>
+                            <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
+                              {group.startNumber === group.endNumber
+                                ? `No. ${group.startNumber}`
+                                : `No. ${group.startNumber}–${group.endNumber}`}
+                            </span>
+                          </div>
+                          <div class="grid grid-cols-5 gap-2">
+                            <For each={group.items}>{(entry) => renderNavBtn(entry.item, entry.globalIndex)}</For>
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              );
+            })()}
 
             {/* Legend */}
             <div class="space-y-2 text-caption text-secondary-600 dark:text-secondary-400 border-t border-secondary-200 dark:border-secondary-800 pt-4 mt-auto">

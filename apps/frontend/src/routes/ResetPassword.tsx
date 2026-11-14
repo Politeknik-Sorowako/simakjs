@@ -7,6 +7,7 @@ import { Input } from '../components/ui/Input';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authController } from '../controllers/authController';
+import { DEFAULT_EMAIL_DOMAIN, isValidEmailOrUsername, normalizeEmailInput } from '../utils/email';
 
 const resetSchema = z
   .object({
@@ -40,6 +41,8 @@ export default function ResetPassword() {
     if (t) {
       setToken(t);
       setUseOtp(false);
+    } else if (typeof searchParams.email === 'string' && searchParams.email) {
+      setEmail(searchParams.email);
     }
   });
 
@@ -64,8 +67,8 @@ export default function ResetPassword() {
     setErrorMsg('');
 
     if (useOtp()) {
-      if (!email() || !email().includes('@')) {
-        const err = 'Alamat email wajib diisi.';
+      if (!isValidEmailOrUsername(email())) {
+        const err = 'Alamat email atau username wajib diisi dengan format yang valid.';
         setErrorMsg(err);
         toast.showToast(err, 'error');
         return;
@@ -97,7 +100,7 @@ export default function ResetPassword() {
 
     try {
       if (useOtp()) {
-        await authController.resetPasswordWithOtp(email().trim(), otp().trim(), password());
+        await authController.resetPasswordWithOtp(normalizeEmailInput(email()), otp().trim(), password());
       } else {
         await authController.resetPassword(token(), password());
       }
@@ -169,15 +172,24 @@ export default function ResetPassword() {
 
         <form onSubmit={handleSubmit} class="flex flex-col gap-4">
           <Show when={useOtp()}>
-            <Input
-              type="email"
-              label="Alamat Email"
-              placeholder="misal: nama@politekniksorowako.ac.id"
-              required
-              value={email()}
-              onInput={(e) => setEmail(e.currentTarget.value)}
-              disabled={loading()}
-            />
+            <div class="flex flex-col gap-1">
+              <Input
+                type="text"
+                inputmode="email"
+                autocomplete="username"
+                label="Email / Username"
+                placeholder={`username atau nama@${DEFAULT_EMAIL_DOMAIN}`}
+                required
+                value={email()}
+                onInput={(e) => setEmail(e.currentTarget.value)}
+                disabled={loading()}
+              />
+              <Show when={email().trim().length > 0 && !email().includes('@')}>
+                <p class="text-[11px] text-secondary-400 dark:text-secondary-400 px-1">
+                  Email target: <strong class="font-semibold">{normalizeEmailInput(email())}</strong>
+                </p>
+              </Show>
+            </div>
             <Input
               type="text"
               label="Kode 2FA OTP 6-Digit Email"
