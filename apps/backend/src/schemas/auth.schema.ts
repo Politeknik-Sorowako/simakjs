@@ -66,7 +66,13 @@ export const resetPasswordSchema = {
   },
   body: t.Object({
     token: t.Optional(t.String({ description: 'Token dari email reset password' })),
-    email: t.Optional(t.String({ format: 'email', description: 'Alamat email pengguna' })),
+    email: t.Optional(
+      t.String({
+        minLength: 1,
+        maxLength: 255,
+        description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+      }),
+    ),
     otp: t.Optional(t.String({ minLength: 6, maxLength: 6, description: 'Kode OTP 6-digit dari email' })),
     password: t.String({
       minLength: 8,
@@ -95,7 +101,11 @@ export const forgotPasswordSchema = {
     description: 'Meminta link reset password via email. Token valid 1 jam dan single-use.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     turnstileToken: t.Optional(t.String({ description: 'Token Cloudflare Turnstile (wajib bila key dikonfigurasi)' })),
   }),
   response: {
@@ -113,10 +123,14 @@ export const loginSchema = {
   detail: {
     tags: ['Autentikasi'],
     summary: 'Login Pengguna',
-    description: 'Login menggunakan email dan password untuk mendapatkan token JWT.',
+    description: 'Login menggunakan email/username dan password untuk mendapatkan token JWT.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     password: t.String({ description: 'Kata sandi' }),
     turnstileToken: t.Optional(t.String({ description: 'Token Cloudflare Turnstile (wajib bila fitur login aktif)' })),
   }),
@@ -163,7 +177,11 @@ export const clearRateLimitSchema = {
       'Menghapus rate limit percobaan login dan forgot-password untuk sebuah email. Hanya dapat diakses oleh Admin/Super Admin.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email yang rate limit-nya akan dibersihkan' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username yang rate limit-nya akan dibersihkan',
+    }),
   }),
   response: {
     200: t.Object({
@@ -213,7 +231,13 @@ export const activateAccountSchema = {
   },
   body: t.Object({
     token: t.Optional(t.String({ description: 'Token aktivasi dari link email' })),
-    email: t.Optional(t.String({ format: 'email', description: 'Alamat email pengguna' })),
+    email: t.Optional(
+      t.String({
+        minLength: 1,
+        maxLength: 255,
+        description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+      }),
+    ),
     otp: t.Optional(t.String({ minLength: 6, maxLength: 6, description: 'Kode OTP 6-digit dari email' })),
   }),
 };
@@ -225,7 +249,11 @@ export const resendActivationSchema = {
     description: 'Mengirim ulang tautan aktivasi akun ke alamat email pengguna.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     turnstileToken: t.Optional(t.String({ description: 'Token Cloudflare Turnstile (wajib bila key dikonfigurasi)' })),
   }),
 };
@@ -261,7 +289,11 @@ export const activateAccountWithOtpSchema = {
     description: 'Memverifikasi kode OTP 6-digit yang dikirim ke email untuk mengaktifkan akun.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     otp: t.String({ minLength: 6, maxLength: 6, description: 'Kode OTP 6-digit dari email' }),
   }),
 };
@@ -273,7 +305,11 @@ export const resendActivationOtpSchema = {
     description: 'Mengirim ulang kode OTP 6-digit aktivasi ke email pengguna.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     turnstileToken: t.Optional(t.String({ description: 'Token Cloudflare Turnstile' })),
   }),
 };
@@ -285,7 +321,11 @@ export const requestPasswordResetOtpSchema = {
     description: 'Mengirimkan kode OTP 6-digit reset password ke email pengguna.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     turnstileToken: t.Optional(t.String({ description: 'Token Cloudflare Turnstile' })),
   }),
 };
@@ -297,7 +337,11 @@ export const resetPasswordWithOtpSchema = {
     description: 'Mengatur ulang password menggunakan email, kode OTP 6-digit, dan password baru.',
   },
   body: t.Object({
-    email: t.String({ format: 'email', description: 'Alamat email pengguna' }),
+    email: t.String({
+      minLength: 1,
+      maxLength: 255,
+      description: 'Alamat email atau username (@politekniksorowako.ac.id)',
+    }),
     otp: t.String({ minLength: 6, maxLength: 6, description: 'Kode OTP 6-digit dari email' }),
     password: t.String({
       minLength: 8,

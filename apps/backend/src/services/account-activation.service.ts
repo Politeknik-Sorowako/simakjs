@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { accountActivations, users } from '../models/schema';
 import { db } from '../utils/db';
+import { normalizeEmailInput } from '../utils/email-normalize';
 import { getFrontendBaseUrl } from '../utils/frontend-url';
 import { escapeHtml } from '../utils/html-escape';
 
@@ -98,8 +99,8 @@ export class AccountActivationService {
   }
 
   static async resendActivationToken(email: string): Promise<void> {
-    const emailLower = email.toLowerCase().trim();
-    const [user] = await db.select().from(users).where(eq(users.email, emailLower)).limit(1);
+    const emailLower = normalizeEmailInput(email);
+    const [user] = await db.select().from(users).where(sql`lower(${users.email}) = ${emailLower}`).limit(1);
 
     // Anti-enumerasi: email tak terdaftar / akun sudah aktif tidak membedakan respons.
     if (!user || user.isActive) {

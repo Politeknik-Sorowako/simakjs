@@ -16,6 +16,8 @@ interface GradingOverviewData {
     passingGrade: number;
     contextType: string;
     kelasKuliahId?: number | null;
+    komponenNilaiId?: number | null;
+    subKomponenNilaiId?: number | null;
     maxScore?: number;
     simakScaleMax?: number;
     parentScheduleId?: number | null;
@@ -95,6 +97,12 @@ interface SyncModalResult {
   logs: string[];
 }
 
+interface AcademicPeriodOption {
+  id: string;
+  nama: string;
+  aktif: boolean;
+}
+
 interface AcademicTargetItem {
   id: number;
   kelasId?: number;
@@ -102,8 +110,10 @@ interface AcademicTargetItem {
   namaKelas?: string;
   kodeMk: string;
   namaMk: string;
+  periodeId?: string;
   semester: string;
   tahunAjaran?: string;
+  isPeriodeAktif?: boolean;
   prodiNama: string;
   components?: Array<{
     id: number;
@@ -316,8 +326,12 @@ export default function CbtGradingView() {
   const [isSyncing, setIsSyncing] = createSignal(false);
   const [syncResult, setSyncResult] = createSignal<SyncModalResult | null>(null);
   const [syncTargetType, setSyncTargetType] = createSignal<'AUTO' | 'AKADEMIK' | 'PMB'>('AUTO');
+  const [academicPeriods, setAcademicPeriods] = createSignal<AcademicPeriodOption[]>([]);
+  const [selectedPeriodeId, setSelectedPeriodeId] = createSignal<string>('');
+  const [kelasSearchQuery, setKelasSearchQuery] = createSignal<string>('');
   const [academicTargets, setAcademicTargets] = createSignal<AcademicTargetItem[]>([]);
   const [loadingTargets, setLoadingTargets] = createSignal(false);
+  const [targetsError, setTargetsError] = createSignal('');
   const [selectedKelasId, setSelectedKelasId] = createSignal<number | null>(null);
   const [syncTier, setSyncTier] = createSignal<'MAIN' | 'SUB'>('MAIN');
   const [selectedComponentId, setSelectedComponentId] = createSignal<number | null>(null);
@@ -328,24 +342,85 @@ export default function CbtGradingView() {
   const [newSubComponentName, setNewSubComponentName] = createSignal('');
   const [syncScaleMode, setSyncScaleMode] = createSignal<'AUTO' | '0-10' | '0-100'>('AUTO');
 
-  const fetchAcademicTargets = async (includeKelasId?: number) => {
-    setLoadingTargets(true);
+  const effectiveKelasId = () => selectedKelasId() || data()?.schedule.kelasKuliahId || null;
+
+  const filteredAcademicTargets = () => {
+    const query = kelasSearchQuery().trim().toLowerCase();
+    const list = academicTargets();
+    if (!query) return list;
+    return list.filter(
+      (t) =>
+        (t.kodeMk || '').toLowerCase().includes(query) ||
+        (t.namaMk || '').toLowerCase().includes(query) ||
+        (t.nama || t.namaKelas || '').toLowerCase().includes(query) ||
+        (t.prodiNama || '').toLowerCase().includes(query),
+    );
+  };
+
+  const selectedTargetClass = () => {
+    const kId = effectiveKelasId();
+    if (!kId) return undefined;
+    return academicTargets().find((t) => t.id === kId || t.kelasId === kId);
+  };
+
+  const availableComponents = () => {
+    const target = selectedTargetClass();
+    return target?.components || target?.komponenList || [];
+  };
+
+  const availableSubComponents = () => {
+    const comp = availableComponents().find((c) => c.id === selectedComponentId());
+    return comp?.subComponents || comp?.subKomponenList || [];
+  };
+
+  const fetchAcademicPeriods = async () => {
     try {
       const token = localStorage.getItem('token');
-      const url = new URL(`${API_URL}/cbt/academic-targets`);
-      if (includeKelasId) {
-        url.searchParams.set('includeKelasId', String(includeKelasId));
-      }
-      const res = await fetch(url.toString(), {
+      const res = await fetch(`${API_URL}/cbt/academic-periods`, {
         credentials: 'include',
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
-      const resJson = (await res.json()) as Record<string, unknown>;
-      if (res.ok && resJson.data) {
-        setAcademicTargets(resJson.data as AcademicTargetItem[]);
+      const resJson = (await res.json()) as { data?: AcademicPeriodOption[] };
+      if (res.ok && Array.isArray(resJson.data)) {
+        setAcademicPeriods(resJson.data);
       }
     } catch {
-      // ignore
+      // Periode bersifat opsional untuk filter; fallback ke semester aktif backend
+    }
+  };
+
+  const fetchAcademicTargets = async (includeKelasId?: number, periodeIdOverride?: string, qOverride?: string) => {
+    setLoadingTargets(true);
+    setTargetsError('');
+    try {
+      const token = localStorage.getItem('token');
+      const params = new URLSearchParams();
+      if (includeKelasId) {
+        params.set('includeKelasId', String(includeKelasId));
+      }
+      const pId = periodeIdOverride !== undefined ? periodeIdOverride : selectedPeriodeId();
+      if (pId) {
+        params.set('periodeId', pId);
+      }
+      const qVal = (qOverride !== undefined ? qOverride : kelasSearchQuery()).trim();
+      if (qVal) {
+        params.set('q', qVal);
+      }
+      const qs = params.toString();
+      const res = await fetch(`${API_URL}/cbt/academic-targets${qs ? `?${qs}` : ''}`, {
+        credentials: 'include',
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      const resJson = (await res.json()) as { data?: AcademicTargetItem[]; error?: string };
+      if (!res.ok) {
+        setTargetsError(resJson.error || `Gagal memuat daftar kelas & kode mata kuliah (${res.status}).`);
+        setAcademicTargets([]);
+        return;
+      }
+      setAcademicTargets(Array.isArray(resJson.data) ? resJson.data : []);
+    } catch (err: unknown) {
+      setTargetsError(err instanceof Error ? err.message : 'Gagal memuat daftar kelas perkuliahan.');
+      setAcademicTargets([]);
     } finally {
       setLoadingTargets(false);
     }
@@ -354,11 +429,24 @@ export default function CbtGradingView() {
   const openSyncModal = async () => {
     setShowSyncModal(true);
     setSyncResult(null);
-    const linkedKelasId = data()?.schedule.kelasKuliahId;
-    await fetchAcademicTargets(linkedKelasId || undefined);
-    if (linkedKelasId) {
-      setSelectedKelasId(linkedKelasId);
+    const sched = data()?.schedule;
+    const linkedKelasId = sched?.kelasKuliahId ?? null;
+    setSelectedKelasId(linkedKelasId);
+    if (sched?.subKomponenNilaiId) {
+      setSyncTier('SUB');
+      setSelectedComponentId(sched.komponenNilaiId ?? null);
+      setSelectedSubComponentId(sched.subKomponenNilaiId);
+      setCreateNewSubComponent(false);
+    } else if (sched?.komponenNilaiId) {
+      setSyncTier('MAIN');
+      setAcademicSyncMode('EXISTING');
+      setSelectedComponentId(sched.komponenNilaiId);
+      setSelectedSubComponentId(null);
+    } else {
+      setSelectedComponentId(null);
+      setSelectedSubComponentId(null);
     }
+    await Promise.all([fetchAcademicPeriods(), fetchAcademicTargets(linkedKelasId || undefined)]);
   };
 
   // Input State Koreksi Esai
@@ -772,19 +860,19 @@ export default function CbtGradingView() {
             payload.newComponentName =
               newComponentName().trim() || `Ujian CBT: ${data()?.schedule.examJudul || 'Hasil Ujian'}`;
           } else if (selectedComponentId()) {
-            payload.componentId = selectedComponentId();
+            payload.komponenNilaiId = selectedComponentId();
           }
         } else {
           // SUB-KOMPONEN
           if (selectedComponentId()) {
-            payload.componentId = selectedComponentId();
+            payload.komponenNilaiId = selectedComponentId();
           }
           if (createNewSubComponent()) {
             payload.createNewSubComponent = true;
             payload.newSubComponentName =
               newSubComponentName().trim() || `Sub CBT - ${data()?.schedule.examJudul || 'Nilai'}`;
           } else if (selectedSubComponentId()) {
-            payload.subComponentId = selectedSubComponentId();
+            payload.subKomponenNilaiId = selectedSubComponentId();
           }
         }
       }
@@ -2498,7 +2586,66 @@ export default function CbtGradingView() {
               {/* Opsi Komponen Nilai Kelas Perkuliahan */}
               <Show when={syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO'}>
                 <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3.5">
-                  <span class="block text-xs font-semibold text-slate-800">Target Kelas & Komponen KHS:</span>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="block text-xs font-semibold text-slate-800">Target Kelas & Komponen KHS:</span>
+                    <Show when={loadingTargets()}>
+                      <span class="text-[11px] font-medium text-blue-600 animate-pulse">
+                        Memuat daftar mata kuliah...
+                      </span>
+                    </Show>
+                  </div>
+
+                  {/* Filter Semester & Pencarian Kode / Nama Mata Kuliah */}
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">Filter Semester:</label>
+                      <select
+                        value={selectedPeriodeId()}
+                        onChange={(e) => {
+                          const nextPeriode = e.currentTarget.value;
+                          setSelectedPeriodeId(nextPeriode);
+                          void fetchAcademicTargets(data()?.schedule.kelasKuliahId || undefined, nextPeriode);
+                        }}
+                        class="w-full px-2.5 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      >
+                        <option value="">Semester Aktif</option>
+                        <option value="ALL">Semua Semester</option>
+                        <For each={academicPeriods()}>
+                          {(p) => (
+                            <option value={p.id}>
+                              {p.nama}
+                              {p.aktif ? ' (Aktif)' : ''}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Cari Kode / Nama Mata Kuliah:
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Misal: MK101 atau Matematika"
+                        value={kelasSearchQuery()}
+                        onInput={(e) => setKelasSearchQuery(e.currentTarget.value)}
+                        class="w-full px-2.5 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      />
+                    </div>
+                  </div>
+
+                  <Show when={targetsError()}>
+                    <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] flex items-center justify-between gap-2">
+                      <span>{targetsError()}</span>
+                      <button
+                        type="button"
+                        onClick={() => void fetchAcademicTargets(data()?.schedule.kelasKuliahId || undefined)}
+                        class="px-2 py-0.5 rounded-lg bg-rose-100 hover:bg-rose-200 font-semibold shrink-0"
+                      >
+                        Coba Lagi
+                      </button>
+                    </div>
+                  </Show>
 
                   {/* Dropdown Kelas Kuliah */}
                   <div>
@@ -2513,10 +2660,14 @@ export default function CbtGradingView() {
                       }}
                       class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                     >
-                      <option value="">-- Gunakan Kelas Bawaan Sesi ({data()?.schedule.namaSesi}) --</option>
-                      <For each={academicTargets()}>
+                      <option value="">
+                        {data()?.schedule.kelasKuliahId
+                          ? `-- Gunakan Kelas Bawaan Sesi (${data()?.schedule.namaSesi}) --`
+                          : '-- Pilih Kelas & Kode Mata Kuliah Target --'}
+                      </option>
+                      <For each={filteredAcademicTargets()}>
                         {(target) => {
-                          const rawKelas = (target.nama || '').trim();
+                          const rawKelas = (target.nama || target.namaKelas || '').trim();
                           const kelasDisplay = rawKelas
                             ? rawKelas.toLowerCase().startsWith('kelas')
                               ? rawKelas
@@ -2524,14 +2675,38 @@ export default function CbtGradingView() {
                             : '';
                           return (
                             <option value={target.id}>
-                              [{target.kodeMk}] {target.namaMk}
+                              [{target.kodeMk || '-'}] {target.namaMk}
                               {kelasDisplay ? ` - ${kelasDisplay}` : ''} ({target.prodiNama})
-                              {target.tahunAjaran ? ` • ${target.tahunAjaran}` : ''}
+                              {target.tahunAjaran || target.semester
+                                ? ` • ${target.tahunAjaran || target.semester}`
+                                : ''}
                             </option>
                           );
                         }}
                       </For>
                     </select>
+
+                    <Show when={!loadingTargets() && !targetsError() && filteredAcademicTargets().length === 0}>
+                      <div class="mt-1.5 p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          {kelasSearchQuery().trim()
+                            ? `Tidak ada kelas yang cocok dengan "${kelasSearchQuery().trim()}".`
+                            : 'Tidak ada kelas ditemukan pada filter semester saat ini.'}
+                        </span>
+                        <Show when={selectedPeriodeId() !== 'ALL'}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPeriodeId('ALL');
+                              void fetchAcademicTargets(data()?.schedule.kelasKuliahId || undefined, 'ALL');
+                            }}
+                            class="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 font-semibold"
+                          >
+                            Tampilkan Semua Semester
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
                   </div>
 
                   {/* Pilihan Tingkatan Target (Komponen Utama vs Sub-Komponen) */}
@@ -2583,7 +2758,7 @@ export default function CbtGradingView() {
                       </label>
 
                       <Show when={academicSyncMode() === 'EXISTING'}>
-                        <div class="pl-6">
+                        <div class="pl-6 space-y-1.5">
                           <select
                             value={selectedComponentId() || ''}
                             onChange={(e) =>
@@ -2592,13 +2767,7 @@ export default function CbtGradingView() {
                             class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                           >
                             <option value="">-- Pilih Komponen Nilai Kelas --</option>
-                            <For
-                              each={
-                                academicTargets().find(
-                                  (t) => (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
-                                )?.components || []
-                              }
-                            >
+                            <For each={availableComponents()}>
                               {(comp) => (
                                 <option value={comp.id}>
                                   {comp.nama} (Bobot: {comp.bobot}%)
@@ -2606,6 +2775,18 @@ export default function CbtGradingView() {
                               )}
                             </For>
                           </select>
+                          <Show when={!effectiveKelasId()}>
+                            <p class="text-[11px] text-amber-700">
+                              Sesi ini belum terhubung ke kelas perkuliahan. Pilih kelas perkuliahan di atas untuk
+                              melihat daftar komponen nilainya.
+                            </p>
+                          </Show>
+                          <Show when={effectiveKelasId() && !loadingTargets() && availableComponents().length === 0}>
+                            <p class="text-[11px] text-amber-700">
+                              Kelas terpilih belum memiliki komponen nilai KHS. Pilih opsi{' '}
+                              <strong>Buat Komponen Baru Otomatis</strong> di bawah agar nilai tetap dapat disinkronkan.
+                            </p>
+                          </Show>
                         </div>
                       </Show>
 
@@ -2656,13 +2837,7 @@ export default function CbtGradingView() {
                           class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                         >
                           <option value="">-- Pilih Komponen Induk --</option>
-                          <For
-                            each={
-                              academicTargets().find(
-                                (t) => (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
-                              )?.components || []
-                            }
-                          >
+                          <For each={availableComponents()}>
                             {(comp) => (
                               <option value={comp.id}>
                                 {comp.nama} (Bobot Induk: {comp.bobot}%)
@@ -2687,7 +2862,7 @@ export default function CbtGradingView() {
                         </label>
 
                         <Show when={!createNewSubComponent()}>
-                          <div class="pl-6">
+                          <div class="pl-6 space-y-1">
                             <select
                               value={selectedSubComponentId() || ''}
                               onChange={(e) =>
@@ -2696,16 +2871,7 @@ export default function CbtGradingView() {
                               class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                             >
                               <option value="">-- Pilih Sub-Komponen --</option>
-                              <For
-                                each={
-                                  academicTargets()
-                                    .find(
-                                      (t) =>
-                                        (t.id || t.kelasId) === (selectedKelasId() || data()?.schedule.kelasKuliahId),
-                                    )
-                                    ?.components?.find((c) => c.id === selectedComponentId())?.subComponents || []
-                                }
-                              >
+                              <For each={availableSubComponents()}>
                                 {(sub) => (
                                   <option value={sub.id}>
                                     {sub.nama} (Bobot: {sub.bobot}%)
@@ -2713,6 +2879,12 @@ export default function CbtGradingView() {
                                 )}
                               </For>
                             </select>
+                            <Show when={selectedComponentId() && availableSubComponents().length === 0}>
+                              <p class="text-[11px] text-amber-700">
+                                Komponen induk ini belum memiliki sub-komponen. Pilih{' '}
+                                <strong>Buat Sub-Komponen Baru</strong> di bawah jika perlu membuat otomatis.
+                              </p>
+                            </Show>
                           </div>
                         </Show>
 

@@ -8,6 +8,7 @@ import {
   cbtParticipants,
   cbtQuestionBanks,
   cbtQuestionOptions,
+  cbtQuestionPassages,
   cbtQuestions,
   cbtSchedules,
 } from '../models/cbt-schema';
@@ -258,6 +259,15 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(loginSimakRes.participant.namaLengkap).toBe(simakUser.nama);
     expect(loginSimakRes.sessionToken).toBeDefined();
 
+    // 4b. Test Login via Username SIMAK saja tanpa domain (@politekniksorowako.ac.id)
+    const loginUsernameRes = await CbtExamPortalService.loginParticipant({
+      identifier: `mahasiswa_${timestamp}`,
+      passwordOrPin: plainPassword,
+      tokenRuang: 'simak9',
+    });
+    expect(loginUsernameRes.participant.id).toBe(participant.id);
+    expect(loginUsernameRes.sessionToken).toBeDefined();
+
     // 5. Test Login via SSO Google Workspace (simakUserId yang sudah terotentikasi + Token Ruangan)
     const loginGoogleRes = await CbtExamPortalService.loginParticipant({
       simakUserId: simakUser.id,
@@ -383,5 +393,132 @@ describe('CBT Exam Portal & Security Guard', () => {
     });
     expect(restartRes.attemptId).toBeDefined();
     expect(restartRes.remainingSeconds).toBeGreaterThan(0);
+  });
+
+  it('harus mengelompokkan soal bergrup wacana saat startExamAttempt dan mengacak soal hanya di dalam grup saat acakSoal=true', async () => {
+    const timestamp = Date.now();
+    const now = new Date();
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_GRP_${timestamp}`,
+        judul: 'Bank Soal Bergrup Wacana',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [passageA] = await cbtDb
+      .insert(cbtQuestionPassages)
+      .values({
+        bankId: bank.id,
+        judul: 'Wacana A',
+        kontenMarkdown: 'Teks Wacana A',
+      })
+      .returning();
+
+    const [passageB] = await cbtDb
+      .insert(cbtQuestionPassages)
+      .values({
+        bankId: bank.id,
+        judul: 'Wacana B',
+        kontenMarkdown: 'Teks Wacana B',
+      })
+      .returning();
+
+    const [qA1, qA2, qStandalone, qB1, qB2] = await cbtDb
+      .insert(cbtQuestions)
+      .values([
+        {
+          bankId: bank.id,
+          passageId: passageA.id,
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'A1',
+          bobotDefault: '1.00',
+        },
+        {
+          bankId: bank.id,
+          passageId: passageA.id,
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'A2',
+          bobotDefault: '1.00',
+        },
+        { bankId: bank.id, passageId: null, tipeSoal: 'SINGLE_CHOICE', pertanyaanMarkdown: 'S1', bobotDefault: '1.00' },
+        {
+          bankId: bank.id,
+          passageId: passageB.id,
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'B1',
+          bobotDefault: '1.00',
+        },
+        {
+          bankId: bank.id,
+          passageId: passageB.id,
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'B2',
+          bobotDefault: '1.00',
+        },
+      ])
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_GRP_${timestamp}`,
+        judul: 'Ujian Acak Dalam Grup',
+        ownerUserId: 1,
+        durasiMenit: 60,
+        acakSoal: true,
+      })
+      .returning();
+
+    // Sengaja buat urutan qA1, qStandalone, qA2 (terpecah) -> harus dikonsolidasikan ke grup A (slot 0..1)
+    await cbtDb.insert(cbtExamQuestions).values([
+      { examId: exam.id, questionId: qA1.id, urutan: 1, bobot: '1.00' },
+      { examId: exam.id, questionId: qStandalone.id, urutan: 2, bobot: '1.00' },
+      { examId: exam.id, questionId: qA2.id, urutan: 3, bobot: '1.00' },
+      { examId: exam.id, questionId: qB1.id, urutan: 4, bobot: '1.00' },
+      { examId: exam.id, questionId: qB2.id, urutan: 5, bobot: '1.00' },
+    ]);
+
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Grup Wacana',
+        tokenRuang: `GRP${String(timestamp).slice(-4)}`,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `NIM_GRP_${timestamp}`,
+        namaLengkap: 'Peserta Grup Wacana',
+      })
+      .returning();
+
+    const startRes = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: `SESS_GRP_${timestamp}`,
+    });
+
+    expect(startRes.questions).toHaveLength(5);
+    // Slot 0..1 milik Wacana A + memiliki passage.id
+    expect(new Set(startRes.questions.slice(0, 2).map((q) => q.id))).toEqual(new Set([qA1.id, qA2.id]));
+    expect(startRes.questions[0].passage?.id).toBe(passageA.id);
+    expect(startRes.questions[1].passage?.id).toBe(passageA.id);
+    // Slot 2 milik soal mandiri
+    expect(startRes.questions[2].id).toBe(qStandalone.id);
+    expect(startRes.questions[2].passage ?? null).toBeNull();
+    // Slot 3..4 milik Wacana B + memiliki passage.id
+    expect(new Set(startRes.questions.slice(3, 5).map((q) => q.id))).toEqual(new Set([qB1.id, qB2.id]));
+    expect(startRes.questions[3].passage?.id).toBe(passageB.id);
+    expect(startRes.questions[4].passage?.id).toBe(passageB.id);
   });
 });

@@ -17,6 +17,7 @@ import {
   setStoredRedirectUrl,
 } from '../utils/auth-redirect';
 import { RateLimitError } from '../utils/eden';
+import { DEFAULT_EMAIL_DOMAIN, isValidEmailOrUsername, normalizeEmailInput } from '../utils/email';
 
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
 
@@ -28,11 +29,17 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 const loginSchema = z.object({
-  email: z.string().email({ message: 'Format email tidak valid' }),
+  email: z
+    .string()
+    .trim()
+    .min(1, { message: 'Username atau email wajib diisi' })
+    .refine((val) => isValidEmailOrUsername(val), { message: 'Format username atau email tidak valid' }),
   password: z.string().min(6, { message: 'Password minimal harus 6 karakter' }),
 });
 
-const registerSchema = loginSchema.extend({
+const registerSchema = z.object({
+  email: z.string().trim().email({ message: 'Format email tidak valid' }),
+  password: z.string().min(6, { message: 'Password minimal harus 6 karakter' }),
   nama: z.string().min(3, { message: 'Nama minimal harus 3 karakter' }),
   role: z.enum(['admin', 'dosen', 'mahasiswa'], { message: 'Peran tidak valid' }),
 });
@@ -203,8 +210,9 @@ export default function Login() {
   };
 
   const handleResendActivationEmail = async () => {
-    if (!email()) {
-      toast.showToast('Masukkan alamat email Anda terlebih dahulu', 'error');
+    const normalizedEmail = normalizeEmailInput(email());
+    if (!normalizedEmail || !isValidEmailOrUsername(email())) {
+      toast.showToast('Masukkan username atau alamat email Anda terlebih dahulu', 'error');
       return;
     }
     if (TURNSTILE_SITE_KEY && !turnstileToken()) {
@@ -213,9 +221,9 @@ export default function Login() {
     }
     setResendingActivation(true);
     try {
-      const res = await authController.resendActivation(email(), turnstileToken());
+      const res = await authController.resendActivation(normalizedEmail, turnstileToken());
       toast.showToast(res.message, 'success');
-      setErrorMsg('Tautan aktivasi baru telah dikirimkan ke email Anda.');
+      setErrorMsg('Tautan aktivasi baru dan kode OTP telah dikirimkan ke email Anda.');
       setShowResendBtn(false);
     } catch (err: unknown) {
       toast.showToast((err as Error).message || 'Gagal mengirim email aktivasi', 'error');
@@ -298,13 +306,20 @@ export default function Login() {
           toast.showToast('Pendaftaran akun baru sedang dinonaktifkan oleh admin.', 'error');
           return;
         }
-        const res = await authController.register(email(), password(), nama(), role(), turnstileToken());
+        const res = await authController.register(
+          email().trim().toLowerCase(),
+          password(),
+          nama(),
+          role(),
+          turnstileToken(),
+        );
         setIsRegister(false);
         const successMsg = res.message || 'Registrasi sukses! Silakan periksa email untuk aktivasi.';
         setErrorMsg(successMsg);
         toast.showToast(successMsg, 'success');
       } else {
-        const response = await authController.login(email(), password(), turnstileToken());
+        const normalizedEmail = normalizeEmailInput(email());
+        const response = await authController.login(normalizedEmail, password(), turnstileToken());
         if (response.requires2FA && response.twoFactorToken) {
           setTwoFactorToken(response.twoFactorToken);
           setIs2FAStep(true);
@@ -533,15 +548,34 @@ export default function Login() {
           </Show>
 
           <form onSubmit={handleSubmit} class="flex flex-col gap-4">
-            <Input
-              type="email"
-              label="Email"
-              required
-              value={email()}
-              onInput={(e) => setEmail(e.currentTarget.value)}
-              disabled={loading()}
-              class="!bg-secondary-50 dark:!bg-secondary-950/40 !border-secondary-200 dark:!border-white/10 !text-secondary-800 dark:!text-white focus:!ring-action-focus/30"
-            />
+            <div class="flex flex-col gap-1">
+              <Input
+                type={isRegister() ? 'email' : 'text'}
+                inputmode="email"
+                autocomplete="username"
+                label={isRegister() ? 'Email' : 'Email / Username'}
+                placeholder={
+                  isRegister() ? `nama@${DEFAULT_EMAIL_DOMAIN}` : `username atau nama@${DEFAULT_EMAIL_DOMAIN}`
+                }
+                required
+                value={email()}
+                onInput={(e) => setEmail(e.currentTarget.value)}
+                disabled={loading()}
+                class="!bg-secondary-50 dark:!bg-secondary-950/40 !border-secondary-200 dark:!border-white/10 !text-secondary-800 dark:!text-white focus:!ring-action-focus/30"
+              />
+              <Show when={!isRegister()}>
+                <p class="text-[11px] text-secondary-400 dark:text-secondary-400 px-1">
+                  <Show
+                    when={email().trim().length > 0 && !email().includes('@')}
+                    fallback={<span>Cukup ketik username jika menggunakan domain @{DEFAULT_EMAIL_DOMAIN}</span>}
+                  >
+                    <span>
+                      Akan masuk sebagai <strong class="font-semibold">{normalizeEmailInput(email())}</strong>
+                    </span>
+                  </Show>
+                </p>
+              </Show>
+            </div>
 
             <Show when={isRegister()}>
               <Input
@@ -649,12 +683,20 @@ export default function Login() {
           </Show>
 
           <Show when={!isRegister() && !is2FAStep()}>
-            <A
-              href="/forgot-password"
-              class="text-xs text-secondary-500 dark:text-secondary-200 hover:text-secondary-700 dark:hover:text-secondary-300 transition-colors focus:outline-none mt-1"
-            >
-              Lupa Kata Sandi?
-            </A>
+            <div class="flex flex-col items-center gap-1.5 mt-1">
+              <A
+                href="/forgot-password"
+                class="text-xs text-secondary-500 dark:text-secondary-200 hover:text-secondary-700 dark:hover:text-secondary-300 transition-colors focus:outline-none"
+              >
+                Lupa Kata Sandi?
+              </A>
+              <A
+                href="/forgot-password?mode=aktivasi"
+                class="text-xs text-action dark:text-brand-400 hover:underline font-medium transition-colors focus:outline-none"
+              >
+                Belum Pernah Login? Kirim Link Aktivasi
+              </A>
+            </div>
           </Show>
         </div>
       </div>

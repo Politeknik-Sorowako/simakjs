@@ -3,6 +3,7 @@ import { createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
+import { DEFAULT_EMAIL_DOMAIN } from '../../utils/email';
 
 export default function CbtPortalLogin() {
   const navigate = useNavigate();
@@ -273,9 +274,12 @@ export default function CbtPortalLogin() {
                   autofocus
                   value={simakIdentifier()}
                   onInput={(e) => setSimakIdentifier(e.currentTarget.value)}
-                  placeholder="Contoh: 2101001 atau user@politekniksorowako.ac.id"
+                  placeholder={`Contoh: 2101001, username, atau nama@${DEFAULT_EMAIL_DOMAIN}`}
                   class="w-full px-4 py-3 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 placeholder-secondary-400 text-body focus:outline-none focus:ring-2 focus:ring-action/30 focus:border-action transition"
                 />
+                <p class="text-[11px] text-secondary-400 dark:text-secondary-400 mt-1 px-1">
+                  Cukup ketik username jika menggunakan email @{DEFAULT_EMAIL_DOMAIN}, atau gunakan NIM / email lengkap.
+                </p>
               </div>
 
               <div>

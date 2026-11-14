@@ -6,6 +6,7 @@ import { Input } from '../components/ui/Input';
 import { TurnstileWidget } from '../components/ui/TurnstileWidget';
 import { useToast } from '../contexts/ToastContext';
 import { authController } from '../controllers/authController';
+import { DEFAULT_EMAIL_DOMAIN, isValidEmailOrUsername, normalizeEmailInput } from '../utils/email';
 
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
 
@@ -49,6 +50,10 @@ export default function AktivasiAkun() {
 
   createEffect(() => {
     const token = searchParams.token;
+    const prefillEmail = searchParams.email;
+    if (!token && typeof prefillEmail === 'string' && prefillEmail) {
+      setEmail((prev) => prev || prefillEmail);
+    }
     if (token) {
       setMode('token');
       setLoading(true);
@@ -71,8 +76,8 @@ export default function AktivasiAkun() {
 
   const handleVerifyOtp = async (e: Event) => {
     e.preventDefault();
-    if (!email() || !email().includes('@')) {
-      toast.showToast('Masukkan alamat email yang valid.', 'error');
+    if (!isValidEmailOrUsername(email())) {
+      toast.showToast('Masukkan alamat email atau username yang valid.', 'error');
       return;
     }
     if (!otp() || otp().trim().length !== 6) {
@@ -80,9 +85,10 @@ export default function AktivasiAkun() {
       return;
     }
 
+    const normalizedEmail = normalizeEmailInput(email());
     setVerifying(true);
     try {
-      const res = await authController.activateAccountWithOtp(email().trim(), otp().trim());
+      const res = await authController.activateAccountWithOtp(normalizedEmail, otp().trim());
       setSuccess(true);
       setMessage(res.message || 'Akun Anda berhasil diaktifkan!');
       toast.showToast('Akun berhasil diaktifkan.', 'success');
@@ -95,9 +101,9 @@ export default function AktivasiAkun() {
 
   const handleResendOtp = async (e: Event) => {
     e.preventDefault();
-    const targetEmail = emailResend() || email();
-    if (!targetEmail || !targetEmail.includes('@')) {
-      toast.showToast('Masukkan alamat email yang valid untuk mengirim kode OTP.', 'error');
+    const rawTarget = emailResend() || email();
+    if (!isValidEmailOrUsername(rawTarget)) {
+      toast.showToast('Masukkan alamat email atau username yang valid untuk mengirim kode OTP.', 'error');
       return;
     }
     if (TURNSTILE_SITE_KEY && !turnstileToken()) {
@@ -105,11 +111,12 @@ export default function AktivasiAkun() {
       return;
     }
 
+    const normalizedTarget = normalizeEmailInput(rawTarget);
     setResending(true);
     try {
-      const res = await authController.resendActivation(targetEmail, turnstileToken());
+      const res = await authController.resendActivation(normalizedTarget, turnstileToken());
       toast.showToast(res.message, 'success');
-      setEmail(targetEmail);
+      setEmail(normalizedTarget);
       startCooldown(60);
     } catch (err: unknown) {
       toast.showToast((err as Error).message || 'Gagal mengirim ulang kode OTP.', 'error');
@@ -154,14 +161,23 @@ export default function AktivasiAkun() {
         <Show when={!loading() && !success() && mode() === 'otp'}>
           <div class="flex flex-col gap-4">
             <form onSubmit={handleVerifyOtp} class="flex flex-col gap-4">
-              <Input
-                type="email"
-                label="Alamat Email"
-                placeholder="misal: nama@politekniksorowako.ac.id"
-                value={email()}
-                onInput={(e) => setEmail(e.currentTarget.value)}
-                required
-              />
+              <div class="flex flex-col gap-1">
+                <Input
+                  type="text"
+                  inputmode="email"
+                  autocomplete="username"
+                  label="Email / Username"
+                  placeholder={`username atau nama@${DEFAULT_EMAIL_DOMAIN}`}
+                  value={email()}
+                  onInput={(e) => setEmail(e.currentTarget.value)}
+                  required
+                />
+                <Show when={email().trim().length > 0 && !email().includes('@')}>
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400 px-1">
+                    Email target: <strong class="font-semibold">{normalizeEmailInput(email())}</strong>
+                  </p>
+                </Show>
+              </div>
               <Input
                 type="text"
                 label="Kode 2FA OTP 6-Digit Email"
@@ -182,8 +198,10 @@ export default function AktivasiAkun() {
               <p class="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Belum Menerima Kode OTP?</p>
               <form onSubmit={handleResendOtp} class="flex flex-col gap-3">
                 <Input
-                  type="email"
-                  placeholder="Masukkan alamat email Anda"
+                  type="text"
+                  inputmode="email"
+                  autocomplete="username"
+                  placeholder={`username atau nama@${DEFAULT_EMAIL_DOMAIN}`}
                   value={emailResend() || email()}
                   onInput={(e) => setEmailResend(e.currentTarget.value)}
                   required

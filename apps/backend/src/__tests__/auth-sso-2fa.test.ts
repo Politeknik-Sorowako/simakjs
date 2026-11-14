@@ -343,15 +343,19 @@ describe('Autentikasi Lanjutan: SSO, Aktivasi Email & 2FA', () => {
 
     it('harus menolak pembuatan akun baru via SSO saat REGISTRATION_ENABLED=false', async () => {
       await SystemParameterService.set('REGISTRATION_ENABLED', 'false');
-      await expect(
-        SsoService.findOrCreateGoogleUser({
-          id: 'google-uid-new',
-          email: 'new.sso@politekniksorowako.ac.id',
-          name: 'New SSO',
-          hd: 'politekniksorowako.ac.id',
-          email_verified: true,
-        }),
-      ).rejects.toThrow('Pendaftaran akun baru sedang dinonaktifkan oleh admin.');
+      try {
+        await expect(
+          SsoService.findOrCreateGoogleUser({
+            id: 'google-uid-new',
+            email: 'new.sso@politekniksorowako.ac.id',
+            name: 'New SSO',
+            hd: 'politekniksorowako.ac.id',
+            email_verified: true,
+          }),
+        ).rejects.toThrow('Pendaftaran akun baru sedang dinonaktifkan oleh admin.');
+      } finally {
+        await SystemParameterService.set('REGISTRATION_ENABLED', 'true');
+      }
     });
 
     it('harus menolak pengguna dari domain di luar @politekniksorowako.ac.id', async () => {
