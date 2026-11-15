@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { app } from '../app';
 import {
+  bap,
   bapPraktikum,
   dosen,
   kelasKuliah,
   mahasiswa,
   mataKuliah,
   periodeAkademik,
+  presensi,
   presensiPraktikum,
   programStudi,
   rombelPraktikum,
@@ -265,5 +267,158 @@ describe('Rombel Praktikum & BAP Praktikum API', () => {
 
     const stillExists = await db.select().from(rombelPraktikum).where(eq(rombelPraktikum.id, rombel.id));
     expect(stillExists).toHaveLength(1);
+  });
+
+  it('harus menginisialisasi presensi default 100% hadir saat create BAP (single & multi-sesi)', async () => {
+    const createRes = await app.handle(
+      new Request('http://localhost/rombel-praktikum', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ kelasKuliahId: kelasId, namaGroup: 'Kelompok Auto Hadir', instrukturId: dosenId }),
+      }),
+    );
+    expect(createRes.status).toBe(200);
+    const rombel = await createRes.json();
+
+    await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}/mahasiswa`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ mahasiswaIds: [mhsId] }),
+      }),
+    );
+
+    const singleRes = await app.handle(
+      new Request('http://localhost/rombel-praktikum/bap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          rombelPraktikumId: rombel.id,
+          tanggal: '2026-04-10',
+          sesiKe: 1,
+          materi: 'Sesi 1 Auto',
+          durasiMenit: 100,
+        }),
+      }),
+    );
+    expect(singleRes.status).toBe(200);
+
+    const multiRes = await app.handle(
+      new Request('http://localhost/rombel-praktikum/bap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          rombelPraktikumId: rombel.id,
+          tanggal: '2026-04-11',
+          sesiKe: 2,
+          sesiIds: [2, 3],
+          materi: 'Sesi 2-3 Auto',
+          durasiMenit: 100,
+        }),
+      }),
+    );
+    expect(multiRes.status).toBe(200);
+
+    const listRes = await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}/bap`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(listRes.status).toBe(200);
+    const baps = (await listRes.json()) as Array<{
+      id: number;
+      sesiKe: number;
+      presensiList?: Array<{ mahasiswaId: number; status: string; durasiMangkir: number }>;
+    }>;
+    expect(baps).toHaveLength(3);
+    expect(baps.map((b) => b.sesiKe)).toEqual([1, 2, 3]);
+    for (const item of baps) {
+      expect(item.presensiList).toHaveLength(1);
+      expect(item.presensiList?.[0]).toMatchObject({
+        mahasiswaId: mhsId,
+        status: 'hadir',
+        durasiMangkir: 0,
+      });
+    }
+  });
+
+  it('harus mendukung operasi massal generate-presensi-bulk, sync-presensi-bulk, dan delete-bap-bulk', async () => {
+    const createRes = await app.handle(
+      new Request('http://localhost/rombel-praktikum', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ kelasKuliahId: kelasId, namaGroup: 'Kelompok Bulk Ops', instrukturId: dosenId }),
+      }),
+    );
+    const rombel = await createRes.json();
+
+    await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}/mahasiswa`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ mahasiswaIds: [mhsId] }),
+      }),
+    );
+
+    const [b1, b2, b3] = await db
+      .insert(bapPraktikum)
+      .values([
+        { rombelPraktikumId: rombel.id, tanggal: '2026-04-12', sesiKe: 1, materi: 'Sesi 1', durasiMenit: 100 },
+        { rombelPraktikumId: rombel.id, tanggal: '2026-04-12', sesiKe: 2, materi: 'Sesi 2', durasiMenit: 100 },
+        { rombelPraktikumId: rombel.id, tanggal: '2026-04-13', sesiKe: 3, materi: 'Sesi 3', durasiMenit: 100 },
+      ])
+      .returning();
+
+    const genRes = await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}/generate-presensi-bulk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ bapPraktikumIds: [b1.id, b2.id] }),
+      }),
+    );
+    expect(genRes.status).toBe(200);
+    const genBody = await genRes.json();
+    expect(genBody).toMatchObject({ success: true, sessionCount: 2, initializedCount: 2 });
+
+    const syncRes = await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}/sync-presensi-bulk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ bapPraktikumIds: [b1.id, b2.id, b3.id] }),
+      }),
+    );
+    expect(syncRes.status).toBe(200);
+    const syncBody = await syncRes.json();
+    expect(syncBody).toMatchObject({ success: true, sessionCount: 3, totalSyncedCount: 3 });
+
+    // Tanggal yang sama (2026-04-12) tidak boleh membuat duplikat BAP induk
+    const teoriBaps = await db.select().from(bap).where(eq(bap.kelasKuliahId, kelasId));
+    expect(teoriBaps).toHaveLength(2);
+    const syncedTeoriPresensi = await db
+      .select()
+      .from(presensi)
+      .where(
+        inArray(
+          presensi.bapId,
+          teoriBaps.map((t) => t.id),
+        ),
+      );
+    expect(syncedTeoriPresensi).toHaveLength(2);
+    expect(syncedTeoriPresensi.every((p) => p.status === 'hadir')).toBe(true);
+
+    const delRes = await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}/delete-bap-bulk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ bapPraktikumIds: [b1.id, b2.id] }),
+      }),
+    );
+    expect(delRes.status).toBe(200);
+    const delBody = await delRes.json();
+    expect(delBody).toMatchObject({ success: true, deletedCount: 2 });
+
+    const remainingBaps = await db.select().from(bapPraktikum).where(eq(bapPraktikum.rombelPraktikumId, rombel.id));
+    expect(remainingBaps).toHaveLength(1);
+    expect(remainingBaps[0].id).toBe(b3.id);
   });
 });

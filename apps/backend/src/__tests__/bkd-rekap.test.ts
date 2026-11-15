@@ -14,6 +14,7 @@ import {
   programStudi,
   rombelPraktikum,
   rombelPraktikumMahasiswa,
+  users,
 } from '../models/schema';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
@@ -551,6 +552,182 @@ describe('BKD Rekap', () => {
       totalSksPraktikum: 1,
       grandSks: 4,
       totalRombelPraktikum: 2,
+    });
+  });
+
+  it('BKD rekap: sesi BAP praktikum otomatis menyumbang 100% kehadiran tanpa savePresensi manual & mendukung fallback kelas induk', async () => {
+    const prodiId = (await db.query.programStudi.findFirst())?.id;
+    const [mhs2] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: '20250100',
+        nama: 'Mahasiswa Auto 2',
+        email: 'mhs_bkd2@test.com',
+        programStudiId: prodiId,
+        status: 'aktif',
+        namaIbuKandung: 'Ibu BKD 2',
+        nik: '1234567890123600',
+        jenisKelamin: 'P',
+        tanggalLahir: '2003-02-02',
+      })
+      .returning();
+
+    const [mkAuto] = await db
+      .insert(mataKuliah)
+      .values({
+        programStudiId: prodiId,
+        kode: `MKA_${Date.now()}`,
+        nama: 'Praktikum Otomatis',
+        sksTotal: 2,
+        sksPraktek: 1,
+      })
+      .returning();
+    const [kelasAuto] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mkAuto.id, periodeId, namaKelas: 'D' })
+      .returning();
+    await db.insert(dosenPengajarKelas).values({ dosenId, kelasKuliahId: kelasAuto.id, sksBebanMengajar: 2 });
+
+    // Sengaja instrukturId rombel null untuk memverifikasi fallback ke dosenPengajarKelas
+    const [rombelAuto] = await db
+      .insert(rombelPraktikum)
+      .values({ kelasKuliahId: kelasAuto.id, namaGroup: 'Prak-Auto', instrukturId: null })
+      .returning();
+    await db.insert(rombelPraktikumMahasiswa).values([
+      { rombelPraktikumId: rombelAuto.id, mahasiswaId: mhsId },
+      { rombelPraktikumId: rombelAuto.id, mahasiswaId: mhs2.id },
+    ]);
+
+    // Sesi 1 via API createBap (auto-init presensi) + Sesi 2 langsung di DB tanpa presensi_praktikum
+    const createBapRes = await app.handle(
+      new Request('http://localhost/rombel-praktikum/bap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          rombelPraktikumId: rombelAuto.id,
+          tanggal: '2025-09-10',
+          sesiKe: 1,
+          materi: 'Sesi Auto via API',
+          durasiMenit: 100,
+        }),
+      }),
+    );
+    expect(createBapRes.status).toBe(200);
+
+    await db.insert(bapPraktikum).values({
+      rombelPraktikumId: rombelAuto.id,
+      tanggal: '2025-09-11',
+      sesiKe: 2,
+      materi: 'Sesi Empty Historis',
+      durasiMenit: 100,
+    });
+
+    const res = await app.handle(
+      new Request(`http://localhost/bkd/rekap?dosenId=${dosenId}&periodeId=${periodeId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: {
+        mengajarPraktikum: Array<{
+          namaGroup: string;
+          jumlahPertemuan: number;
+          totalMenit: number;
+          presensi: { hadir: number; alpa: number; persen: number };
+        }>;
+        rekapPresensiPraktikum: Array<{
+          namaGroup: string;
+          mahasiswa: Array<{ mahasiswaId: number; hadir: number; totalKehadiran: number; persentaseHadir: number }>;
+        }>;
+      };
+    };
+
+    const mengajarAuto = body.data.mengajarPraktikum.find((r) => r.namaGroup === 'Prak-Auto');
+    expect(mengajarAuto).toBeDefined();
+    expect(mengajarAuto).toMatchObject({
+      jumlahPertemuan: 2,
+      totalMenit: 200,
+      presensi: { hadir: 4, alpa: 0, persen: 100 },
+    });
+
+    const rekapAuto = body.data.rekapPresensiPraktikum.find((r) => r.namaGroup === 'Prak-Auto');
+    expect(rekapAuto?.mahasiswa).toHaveLength(2);
+    for (const m of rekapAuto?.mahasiswa || []) {
+      expect(m).toMatchObject({ hadir: 2, totalKehadiran: 2, persentaseHadir: 100 });
+    }
+  });
+
+  it('BKD rekap: role instruktur dapat melihat BKD miliknya sendiri & aman dari IDOR dosenId', async () => {
+    const prodiId = (await db.query.programStudi.findFirst())?.id;
+    const hashedPassword = await Bun.password.hash('password123', { algorithm: 'bcrypt', cost: 10 });
+    await db
+      .insert(users)
+      .values({
+        email: 'instruktur_bkd@test.com',
+        password: hashedPassword,
+        nama: 'Instruktur Lab',
+        role: 'instruktur',
+        isActive: true,
+      })
+      .onConflictDoNothing();
+    const loginRes = await app.handle(
+      new Request('http://localhost/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'instruktur_bkd@test.com', password: 'password123' }),
+      }),
+    );
+    expect(loginRes.status).toBe(200);
+    const { token: instrukturToken } = (await loginRes.json()) as { token: string };
+    const [instrukturRow] = await db
+      .insert(dosen)
+      .values({
+        nip: `INST_${Date.now()}`,
+        nama: 'Instruktur Lab',
+        email: 'instruktur_bkd@test.com',
+        programStudiId: prodiId,
+      })
+      .returning();
+
+    const [rombelInst] = await db
+      .insert(rombelPraktikum)
+      .values({ kelasKuliahId: kelasId, namaGroup: 'Prak-Instruktur', instrukturId: instrukturRow.id })
+      .returning();
+    await db.insert(rombelPraktikumMahasiswa).values({ rombelPraktikumId: rombelInst.id, mahasiswaId: mhsId });
+    await db.insert(bapPraktikum).values({
+      rombelPraktikumId: rombelInst.id,
+      tanggal: '2025-09-12',
+      sesiKe: 1,
+      materi: 'Praktikum Bengkel',
+      durasiMenit: 150,
+      instrukturId: instrukturRow.id,
+    });
+
+    const res = await app.handle(
+      new Request(`http://localhost/bkd/rekap?dosenId=${dosenId}&periodeId=${periodeId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${instrukturToken}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: {
+        dosen: { id: number; nama: string };
+        mengajarPraktikum: Array<{
+          namaGroup: string;
+          totalMenit: number;
+          presensi: { hadir: number; persen: number };
+        }>;
+      };
+    };
+
+    expect(body.data.dosen.id).toBe(instrukturRow.id);
+    expect(body.data.mengajarPraktikum.map((r) => r.namaGroup)).toEqual(['Prak-Instruktur']);
+    expect(body.data.mengajarPraktikum[0]).toMatchObject({
+      totalMenit: 150,
+      presensi: { hadir: 1, persen: 100 },
     });
   });
 });

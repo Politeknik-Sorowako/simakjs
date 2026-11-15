@@ -21,22 +21,38 @@ export class BkdController {
       return { error: 'Periode akademik wajib diisi.' };
     }
 
-    // Dosen hanya dapat melihat BKD miliknya sendiri; admin/prodi/kaprodi bebas filter.
+    // Dosen/Instruktur hanya dapat melihat BKD miliknya sendiri; admin/prodi/kaprodi bebas filter.
+    const hasPrivilege = hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi']);
+    const isTeachingRole = hasRole(user, ['dosen', 'instruktur']);
+    if (!hasPrivilege && !isTeachingRole) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const parsedQueryDosenId = Number(query?.dosenId);
     let dosenId: number;
-    if (hasRole(user, ['dosen'])) {
+    if (hasPrivilege && Number.isFinite(parsedQueryDosenId) && parsedQueryDosenId > 0) {
+      dosenId = parsedQueryDosenId;
+    } else if (isTeachingRole && !hasPrivilege) {
       const profil = await BkdService.getDosenByEmail(user.email);
       if (!profil) {
         set.status = 400;
         return { error: 'Profil Dosen Anda tidak ditemukan.' };
       }
       dosenId = profil.id;
-    } else {
-      const parsed = Number(query?.dosenId);
-      if (!parsed || Number.isNaN(parsed)) {
+    } else if (hasPrivilege && isTeachingRole) {
+      const profil = await BkdService.getDosenByEmail(user.email);
+      if (!profil) {
         set.status = 400;
         return { error: 'Dosen wajib diisi.' };
       }
-      dosenId = parsed;
+      dosenId = profil.id;
+    } else {
+      if (!Number.isFinite(parsedQueryDosenId) || parsedQueryDosenId <= 0) {
+        set.status = 400;
+        return { error: 'Dosen wajib diisi.' };
+      }
+      dosenId = parsedQueryDosenId;
     }
 
     try {

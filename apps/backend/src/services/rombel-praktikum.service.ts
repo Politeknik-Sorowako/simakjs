@@ -4,6 +4,7 @@ import {
   bap,
   bapPraktikum,
   dosen,
+  dosenPengajarKelas,
   kelasKuliah,
   ketidakhadiranMahasiswa,
   krs,
@@ -80,6 +81,17 @@ export class RombelPraktikumService {
           mahasiswaId: mhsId,
         })),
       );
+      const existingBaps = await db
+        .select({ id: bapPraktikum.id })
+        .from(bapPraktikum)
+        .where(eq(bapPraktikum.rombelPraktikumId, rombelPraktikumId));
+      if (existingBaps.length > 0) {
+        await this.initDefaultPresensiForBapPraktikum(
+          existingBaps.map((b) => b.id),
+          rombelPraktikumId,
+          false,
+        );
+      }
     }
     return true;
   }
@@ -206,6 +218,18 @@ export class RombelPraktikumService {
       return { member, rombelNama: locked.namaGroup };
     });
 
+    const existingBaps = await db
+      .select({ id: bapPraktikum.id })
+      .from(bapPraktikum)
+      .where(eq(bapPraktikum.rombelPraktikumId, result.member.rombelPraktikumId));
+    if (existingBaps.length > 0) {
+      await this.initDefaultPresensiForBapPraktikum(
+        existingBaps.map((b) => b.id),
+        result.member.rombelPraktikumId,
+        false,
+      );
+    }
+
     return result;
   }
 
@@ -219,9 +243,107 @@ export class RombelPraktikumService {
   }
 
   // --- BAP PRAKTIKUM ---
+  static async initDefaultPresensiForBapPraktikum(
+    bapPraktikumIds: number[],
+    rombelPraktikumId: number,
+    overwrite = false,
+  ) {
+    if (!bapPraktikumIds || bapPraktikumIds.length === 0) {
+      return { initializedCount: 0, sessionCount: 0 };
+    }
+
+    const members = await db
+      .select({
+        mahasiswaId: rombelPraktikumMahasiswa.mahasiswaId,
+        status: mahasiswa.status,
+      })
+      .from(rombelPraktikumMahasiswa)
+      .innerJoin(mahasiswa, eq(rombelPraktikumMahasiswa.mahasiswaId, mahasiswa.id))
+      .where(eq(rombelPraktikumMahasiswa.rombelPraktikumId, rombelPraktikumId));
+
+    const activeStudents = members.filter((s) => !isCutiGlobal(s.status));
+    if (activeStudents.length === 0) {
+      return { initializedCount: 0, sessionCount: bapPraktikumIds.length };
+    }
+
+    if (overwrite) {
+      const existingRows = await db
+        .select({
+          id: presensiPraktikum.id,
+          resolvedAt: presensiPraktikum.resolvedAt,
+          isVerified: ketidakhadiranMahasiswa.isVerified,
+        })
+        .from(presensiPraktikum)
+        .leftJoin(
+          ketidakhadiranMahasiswa,
+          and(
+            eq(ketidakhadiranMahasiswa.sumber, 'PRAKTIKUM'),
+            eq(ketidakhadiranMahasiswa.sumberId, presensiPraktikum.id),
+          ),
+        )
+        .where(inArray(presensiPraktikum.bapPraktikumId, bapPraktikumIds));
+
+      const deletableIds = existingRows
+        .filter((r) => !(r.isVerified === true && r.resolvedAt !== null))
+        .map((r) => r.id);
+
+      if (deletableIds.length > 0) {
+        await db.transaction(async (tx) => {
+          await tx
+            .delete(ketidakhadiranMahasiswa)
+            .where(
+              and(
+                eq(ketidakhadiranMahasiswa.sumber, 'PRAKTIKUM'),
+                inArray(ketidakhadiranMahasiswa.sumberId, deletableIds),
+              ),
+            );
+          await tx.delete(presensiPraktikum).where(inArray(presensiPraktikum.id, deletableIds));
+        });
+      }
+    }
+
+    const existingPresensi = await db
+      .select({
+        bapPraktikumId: presensiPraktikum.bapPraktikumId,
+        mahasiswaId: presensiPraktikum.mahasiswaId,
+      })
+      .from(presensiPraktikum)
+      .where(inArray(presensiPraktikum.bapPraktikumId, bapPraktikumIds));
+
+    const existingSet = new Set(existingPresensi.map((p) => `${p.bapPraktikumId}:${p.mahasiswaId}`));
+    const toInsert: Array<{
+      bapPraktikumId: number;
+      mahasiswaId: number;
+      status: 'hadir';
+      durasiMangkir: number;
+    }> = [];
+
+    for (const bId of bapPraktikumIds) {
+      for (const st of activeStudents) {
+        const key = `${bId}:${st.mahasiswaId}`;
+        if (!existingSet.has(key)) {
+          toInsert.push({
+            bapPraktikumId: bId,
+            mahasiswaId: st.mahasiswaId,
+            status: 'hadir',
+            durasiMangkir: 0,
+          });
+          existingSet.add(key);
+        }
+      }
+    }
+
+    if (toInsert.length > 0) {
+      await db.insert(presensiPraktikum).values(toInsert);
+    }
+
+    return { initializedCount: toInsert.length, sessionCount: bapPraktikumIds.length };
+  }
+
   static async getBapByRombel(rombelPraktikumId: number) {
     return await db.query.bapPraktikum.findMany({
       where: eq(bapPraktikum.rombelPraktikumId, rombelPraktikumId),
+      orderBy: [asc(bapPraktikum.sesiKe), asc(bapPraktikum.tanggal), asc(bapPraktikum.id)],
       with: {
         instruktur: true,
         presensiList: true,
@@ -241,24 +363,52 @@ export class RombelPraktikumService {
     sesiIds?: number[];
   }) {
     const { sesiIds, ...base } = data;
+    let resolvedInstrukturId = base.instrukturId ?? null;
+    if (!resolvedInstrukturId) {
+      const [rombel] = await db
+        .select({ instrukturId: rombelPraktikum.instrukturId, kelasKuliahId: rombelPraktikum.kelasKuliahId })
+        .from(rombelPraktikum)
+        .where(eq(rombelPraktikum.id, base.rombelPraktikumId));
+      if (rombel?.instrukturId) {
+        resolvedInstrukturId = rombel.instrukturId;
+      } else if (rombel?.kelasKuliahId) {
+        const [pengajar] = await db
+          .select({ dosenId: dosenPengajarKelas.dosenId })
+          .from(dosenPengajarKelas)
+          .where(eq(dosenPengajarKelas.kelasKuliahId, rombel.kelasKuliahId))
+          .limit(1);
+        resolvedInstrukturId = pengajar?.dosenId ?? null;
+      }
+    }
+
+    const insertPayload = { ...base, instrukturId: resolvedInstrukturId };
+
     if (sesiIds && sesiIds.length > 1) {
       // Multi-sesi: duplicate BAP per selected sesi for repetitive reporting
       const created = [];
       for (const sesiKe of sesiIds) {
         const [row] = await db
           .insert(bapPraktikum)
-          .values({ ...base, sesiKe })
+          .values({ ...insertPayload, sesiKe })
           .returning();
         created.push(row);
       }
+      await this.initDefaultPresensiForBapPraktikum(
+        created.map((r) => r.id),
+        base.rombelPraktikumId,
+        false,
+      );
       // Return first created BAP (consistent single-object shape for the caller)
       return created[0] || null;
     }
-    const sesi = sesiIds && sesiIds.length === 1 ? sesiIds[0] : base.sesiKe;
+    const sesi = sesiIds && sesiIds.length === 1 ? sesiIds[0] : insertPayload.sesiKe;
     const [newBap] = await db
       .insert(bapPraktikum)
-      .values({ ...base, sesiKe: sesi })
+      .values({ ...insertPayload, sesiKe: sesi })
       .returning();
+    if (newBap) {
+      await this.initDefaultPresensiForBapPraktikum([newBap.id], base.rombelPraktikumId, false);
+    }
     return newBap;
   }
 
@@ -279,6 +429,21 @@ export class RombelPraktikumService {
   }
 
   static async deleteBap(id: number) {
+    const oldPresensi = await db
+      .select({ id: presensiPraktikum.id })
+      .from(presensiPraktikum)
+      .where(eq(presensiPraktikum.bapPraktikumId, id));
+    if (oldPresensi.length > 0) {
+      await db.delete(ketidakhadiranMahasiswa).where(
+        and(
+          eq(ketidakhadiranMahasiswa.sumber, 'PRAKTIKUM'),
+          inArray(
+            ketidakhadiranMahasiswa.sumberId,
+            oldPresensi.map((p) => p.id),
+          ),
+        ),
+      );
+    }
     await db.delete(presensiPraktikum).where(eq(presensiPraktikum.bapPraktikumId, id));
     const [deleted] = await db.delete(bapPraktikum).where(eq(bapPraktikum.id, id)).returning();
     return deleted || null;
@@ -315,11 +480,11 @@ export class RombelPraktikumService {
       await db.update(bapPraktikum).set(updates).where(eq(bapPraktikum.id, bapPraktikumId));
       for (const row of sameDateRows) {
         if (row.id !== bapPraktikumId && !sesiSet.has(Number(row.sesiKe))) {
-          await db.delete(bapPraktikum).where(eq(bapPraktikum.id, row.id));
+          await this.deleteBap(row.id);
         }
       }
     } else {
-      await db.delete(bapPraktikum).where(eq(bapPraktikum.id, bapPraktikumId));
+      await this.deleteBap(bapPraktikumId);
     }
 
     // Determine final existing sesi set after deletions.
@@ -346,10 +511,18 @@ export class RombelPraktikumService {
     }
 
     void existingSesiSet;
-    return await db
+    const finalBaps = await db
       .select()
       .from(bapPraktikum)
       .where(and(eq(bapPraktikum.rombelPraktikumId, primary.rombelPraktikumId), eq(bapPraktikum.tanggal, targetDate)));
+    if (finalBaps.length > 0) {
+      await this.initDefaultPresensiForBapPraktikum(
+        finalBaps.map((b) => b.id),
+        primary.rombelPraktikumId,
+        false,
+      );
+    }
+    return finalBaps;
   }
 
   static async savePresensiBulk(
@@ -363,7 +536,7 @@ export class RombelPraktikumService {
     adminUserId?: number | null,
   ) {
     const [bapPrak] = await db
-      .select({ tanggal: bapPraktikum.tanggal })
+      .select({ tanggal: bapPraktikum.tanggal, durasiMenit: bapPraktikum.durasiMenit })
       .from(bapPraktikum)
       .where(eq(bapPraktikum.id, bapPraktikumId));
     if (!bapPrak) {
@@ -386,29 +559,51 @@ export class RombelPraktikumService {
       }
     }
 
+    const itemsToInsert = presensiListFiltered.map((p) => {
+      let durMangkir = p.durasiMangkir || 0;
+      if (p.status === 'alpa' || p.status === 'sakit' || p.status === 'izin' || p.status === 'unknown') {
+        durMangkir = bapPrak.durasiMenit;
+      } else if (p.status === 'telat') {
+        durMangkir = Math.min(p.durasiMangkir || 15, bapPrak.durasiMenit);
+      } else if (p.status === 'hadir') {
+        durMangkir = 0;
+      }
+      return {
+        bapPraktikumId,
+        mahasiswaId: p.mahasiswaId,
+        status: p.status as 'hadir' | 'sakit' | 'izin' | 'telat' | 'alpa' | 'unknown',
+        durasiMangkir: durMangkir,
+        keterangan: p.keterangan || null,
+      };
+    });
+
     let inserted: Array<{ id: number; mahasiswaId: number; status: string; durasiMangkir: number }> = [];
 
     await db.transaction(async (tx) => {
+      const oldPresensi = await tx
+        .select({ id: presensiPraktikum.id })
+        .from(presensiPraktikum)
+        .where(eq(presensiPraktikum.bapPraktikumId, bapPraktikumId));
+      if (oldPresensi.length > 0) {
+        await tx.delete(ketidakhadiranMahasiswa).where(
+          and(
+            eq(ketidakhadiranMahasiswa.sumber, 'PRAKTIKUM'),
+            inArray(
+              ketidakhadiranMahasiswa.sumberId,
+              oldPresensi.map((p) => p.id),
+            ),
+          ),
+        );
+      }
       await tx.delete(presensiPraktikum).where(eq(presensiPraktikum.bapPraktikumId, bapPraktikumId));
 
-      if (presensiListFiltered.length > 0) {
-        inserted = await tx
-          .insert(presensiPraktikum)
-          .values(
-            presensiListFiltered.map((p) => ({
-              bapPraktikumId,
-              mahasiswaId: p.mahasiswaId,
-              status: p.status as 'hadir' | 'sakit' | 'izin' | 'telat' | 'alpa' | 'unknown',
-              durasiMangkir: p.durasiMangkir || 0,
-              keterangan: p.keterangan || null,
-            })),
-          )
-          .returning({
-            id: presensiPraktikum.id,
-            mahasiswaId: presensiPraktikum.mahasiswaId,
-            status: presensiPraktikum.status,
-            durasiMangkir: presensiPraktikum.durasiMangkir,
-          });
+      if (itemsToInsert.length > 0) {
+        inserted = await tx.insert(presensiPraktikum).values(itemsToInsert).returning({
+          id: presensiPraktikum.id,
+          mahasiswaId: presensiPraktikum.mahasiswaId,
+          status: presensiPraktikum.status,
+          durasiMangkir: presensiPraktikum.durasiMangkir,
+        });
       }
 
       // Sinkron ke tabel terpusat ketidakhadiran (single source of truth).
@@ -574,12 +769,28 @@ export class RombelPraktikumService {
       throw new Error('Rombel praktikum tidak ditemukan');
     }
 
+    // Pastikan sesi praktikum memiliki default presensi (hadir 100%) sebelum disinkronkan
+    await RombelPraktikumService.initDefaultPresensiForBapPraktikum([bapPraktikumId], bapPrak.rombelPraktikumId, false);
+
     const presensiList = await db
       .select()
       .from(presensiPraktikum)
       .where(eq(presensiPraktikum.bapPraktikumId, bapPraktikumId));
 
-    const dosenId = bapPrak.instrukturId ?? rombel.instrukturId;
+    let dosenId = bapPrak.instrukturId ?? rombel.instrukturId;
+    if (!dosenId) {
+      const [pengampu] = await db
+        .select({ dosenId: dosenPengajarKelas.dosenId })
+        .from(dosenPengajarKelas)
+        .where(eq(dosenPengajarKelas.kelasKuliahId, rombel.kelasKuliahId))
+        .orderBy(asc(dosenPengajarKelas.id))
+        .limit(1);
+      dosenId = pengampu?.dosenId ?? null;
+    }
+    if (!dosenId) {
+      const [fallbackDosen] = await db.select({ id: dosen.id }).from(dosen).orderBy(asc(dosen.id)).limit(1);
+      dosenId = fallbackDosen?.id ?? null;
+    }
     if (!dosenId) {
       throw new Error('Instruktur/dosen belum ditetapkan pada rombel atau BAP praktikum');
     }
@@ -640,6 +851,21 @@ export class RombelPraktikumService {
       // Hapus hanya presensi milik mahasiswa yang disinkronkan dari rombel ini
       // agar tidak menghapus presensi rombel lain pada kelas & BAP yang sama
       if (syncedMhsIds.length > 0) {
+        const oldPresensi = await tx
+          .select({ id: presensi.id })
+          .from(presensi)
+          .where(and(eq(presensi.bapId, bapTeori.id), inArray(presensi.mahasiswaId, syncedMhsIds)));
+        if (oldPresensi.length > 0) {
+          await tx.delete(ketidakhadiranMahasiswa).where(
+            and(
+              eq(ketidakhadiranMahasiswa.sumber, 'BAP'),
+              inArray(
+                ketidakhadiranMahasiswa.sumberId,
+                oldPresensi.map((p) => p.id),
+              ),
+            ),
+          );
+        }
         await tx
           .delete(presensi)
           .where(and(eq(presensi.bapId, bapTeori.id), inArray(presensi.mahasiswaId, syncedMhsIds)));
@@ -648,6 +874,100 @@ export class RombelPraktikumService {
     });
 
     return { success: true, syncedCount: itemsToInsert.length, bapTeoriId: bapTeori.id };
+  }
+
+  static async generatePresensiBulk(rombelPraktikumId: number, bapPraktikumIds: number[], overwrite = false) {
+    const uniqueIds = [...new Set(bapPraktikumIds)];
+    if (uniqueIds.length === 0) {
+      return { success: true, initializedCount: 0, sessionCount: 0 };
+    }
+
+    const validBaps = await db
+      .select({ id: bapPraktikum.id })
+      .from(bapPraktikum)
+      .where(and(eq(bapPraktikum.rombelPraktikumId, rombelPraktikumId), inArray(bapPraktikum.id, uniqueIds)));
+    const validIds = validBaps.map((b) => b.id);
+    if (validIds.length === 0) {
+      return { success: true, initializedCount: 0, sessionCount: 0 };
+    }
+
+    const res = await RombelPraktikumService.initDefaultPresensiForBapPraktikum(validIds, rombelPraktikumId, overwrite);
+    return { success: true, ...res };
+  }
+
+  static async syncPresensiPraktikumBulkToKelas(rombelPraktikumId: number, bapPraktikumIds: number[]) {
+    const uniqueIds = [...new Set(bapPraktikumIds)];
+    if (uniqueIds.length === 0) {
+      return { success: true, sessionCount: 0, totalSyncedCount: 0, bapTeoriIds: [], results: [] };
+    }
+
+    const validBaps = await db
+      .select({ id: bapPraktikum.id })
+      .from(bapPraktikum)
+      .where(and(eq(bapPraktikum.rombelPraktikumId, rombelPraktikumId), inArray(bapPraktikum.id, uniqueIds)))
+      .orderBy(asc(bapPraktikum.sesiKe), asc(bapPraktikum.tanggal), asc(bapPraktikum.id));
+
+    const results: Array<{ bapPraktikumId: number; syncedCount: number; bapTeoriId: number }> = [];
+    for (const bapItem of validBaps) {
+      const synced = await RombelPraktikumService.syncPresensiPraktikumToKelas(bapItem.id);
+      results.push({
+        bapPraktikumId: bapItem.id,
+        syncedCount: synced.syncedCount,
+        bapTeoriId: synced.bapTeoriId,
+      });
+    }
+
+    return {
+      success: true,
+      sessionCount: results.length,
+      totalSyncedCount: results.reduce((sum, r) => sum + r.syncedCount, 0),
+      bapTeoriIds: [...new Set(results.map((r) => r.bapTeoriId))],
+      results,
+    };
+  }
+
+  static async deleteBapBulk(rombelPraktikumId: number, bapPraktikumIds: number[]) {
+    const uniqueIds = [...new Set(bapPraktikumIds)];
+    if (uniqueIds.length === 0) {
+      return { success: true, deletedCount: 0, deletedIds: [] };
+    }
+
+    const validBaps = await db
+      .select({ id: bapPraktikum.id })
+      .from(bapPraktikum)
+      .where(and(eq(bapPraktikum.rombelPraktikumId, rombelPraktikumId), inArray(bapPraktikum.id, uniqueIds)));
+    const validIds = validBaps.map((b) => b.id);
+    if (validIds.length === 0) {
+      return { success: true, deletedCount: 0, deletedIds: [] };
+    }
+
+    const deleted = await db.transaction(async (tx) => {
+      const oldPresensi = await tx
+        .select({ id: presensiPraktikum.id })
+        .from(presensiPraktikum)
+        .where(inArray(presensiPraktikum.bapPraktikumId, validIds));
+
+      if (oldPresensi.length > 0) {
+        await tx.delete(ketidakhadiranMahasiswa).where(
+          and(
+            eq(ketidakhadiranMahasiswa.sumber, 'PRAKTIKUM'),
+            inArray(
+              ketidakhadiranMahasiswa.sumberId,
+              oldPresensi.map((p) => p.id),
+            ),
+          ),
+        );
+      }
+
+      await tx.delete(presensiPraktikum).where(inArray(presensiPraktikum.bapPraktikumId, validIds));
+      return tx.delete(bapPraktikum).where(inArray(bapPraktikum.id, validIds)).returning({ id: bapPraktikum.id });
+    });
+
+    return {
+      success: true,
+      deletedCount: deleted.length,
+      deletedIds: deleted.map((d) => d.id),
+    };
   }
 
   static async syncNilaiPraktikumToKelas(rombelPraktikumId: number) {

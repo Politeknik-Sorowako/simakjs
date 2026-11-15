@@ -3,6 +3,7 @@ import { RombelPraktikumController } from '../controllers/rombel-praktikum.contr
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   assignMahasiswaBody,
+  bulkBapPraktikumIdsBody,
   createBapPraktikumBody,
   createRombelBody,
   getEnrollmentLogSchema,
@@ -42,5 +43,15 @@ export const rombelPraktikumRoutes = new Elysia({ prefix: '/rombel-praktikum' })
   .post('/presensi', RombelPraktikumController.savePresensiBulk, { body: savePresensiPraktikumBody })
   .get('/bap/:id/presensi', RombelPraktikumController.getPresensiByBap)
   .get('/unknown-list', RombelPraktikumController.getUnknownPresensiPraktikum, getUnknownPresensiPraktikumSchema)
+  .post('/:id/generate-presensi-bulk', RombelPraktikumController.generatePresensiBulk, {
+    body: bulkBapPraktikumIdsBody,
+  })
+  .post('/:id/sync-presensi-bulk', RombelPraktikumController.syncPresensiBulk, { body: bulkBapPraktikumIdsBody })
+  .post('/:id/delete-bap-bulk', RombelPraktikumController.deleteBapBulk, { body: bulkBapPraktikumIdsBody })
+  .post('/:id/generate-presensi-bulk', RombelPraktikumController.generatePresensiBulk, {
+    body: bulkBapPraktikumIdsBody,
+  })
+  .post('/:id/sync-presensi-bulk', RombelPraktikumController.syncPresensiBulk, { body: bulkBapPraktikumIdsBody })
+  .post('/:id/delete-bap-bulk', RombelPraktikumController.deleteBapBulk, { body: bulkBapPraktikumIdsBody })
   .post('/:id/sync-presensi', RombelPraktikumController.syncPresensi, { body: syncBapPraktikumBody })
   .post('/:id/sync-nilai', RombelPraktikumController.syncNilai);
