@@ -6,7 +6,7 @@ import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
-import { groupQuestionsForPalette } from '../../utils/cbt-group';
+import { groupQuestionsForPalette, resolveQuestionGroupMeta } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
@@ -23,6 +23,8 @@ interface CbtQuestion {
   pertanyaanMarkdown: string;
   mediaUrl: string | null;
   bobot: number;
+  topicId?: number | null;
+  topicNama?: string | null;
   passage?: {
     id?: number;
     judul: string;
@@ -1577,9 +1579,16 @@ export default function CbtPortalExam() {
                 <div class="flex-1 flex flex-col">
                   {/* Question Header */}
                   <div class="flex items-center justify-between gap-2 flex-wrap pb-4 mb-4 border-b border-secondary-200/60 dark:border-secondary-800">
-                    <span class="text-title-3 font-bold text-secondary-900 dark:text-secondary-100">
-                      Soal No. {currentIndex() + 1}
-                    </span>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-title-3 font-bold text-secondary-900 dark:text-secondary-100">
+                        Soal No. {currentIndex() + 1}
+                      </span>
+                      <Show when={q().topicNama}>
+                        <span class="text-caption font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800">
+                          📂 {q().topicNama}
+                        </span>
+                      </Show>
+                    </div>
                     <div class="flex items-center gap-2 flex-wrap">
                       <span class="text-caption font-semibold px-2.5 py-1 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-600 dark:text-secondary-300">
                         Bobot: {q().bobot} Poin
@@ -1759,7 +1768,7 @@ export default function CbtPortalExam() {
                 </button>
               </div>
 
-              {/* Grid 1..N (Dikelompokkan per Wacana jika ada soal bergrup) */}
+              {/* Grid 1..N (Tersegmentasi per Kelompok/Topik & Wacana jika ada soal bergrup) */}
               {(() => {
                 const renderNavBtn = (q: CbtQuestion, idx: number) => {
                   const getBtnClass = () => {
@@ -1783,27 +1792,21 @@ export default function CbtPortalExam() {
                     return `h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all active:scale-95 ${bg} ${ring}`;
                   };
 
+                  const groupLabel = q.topicNama || q.passage?.judul;
+
                   return (
                     <button
                       type="button"
                       onClick={() => setCurrentIndex(idx)}
                       class={getBtnClass()}
-                      title={q.passage ? `Soal No. ${idx + 1} (${q.passage.judul})` : `Soal No. ${idx + 1}`}
+                      title={groupLabel ? `Soal No. ${idx + 1} (${groupLabel})` : `Soal No. ${idx + 1}`}
                     >
                       {idx + 1}
                     </button>
                   );
                 };
 
-                const palette = () =>
-                  groupQuestionsForPalette(questions(), (q) =>
-                    q.passage
-                      ? {
-                          key: q.passage.id != null ? `passage-${q.passage.id}` : `title-${q.passage.judul}`,
-                          title: q.passage.judul || 'Grup Wacana',
-                        }
-                      : { key: null, title: null },
-                  );
+                const palette = () => groupQuestionsForPalette(questions(), (q) => resolveQuestionGroupMeta(q));
 
                 return (
                   <Show
@@ -1816,36 +1819,62 @@ export default function CbtPortalExam() {
                   >
                     <div class="space-y-3 max-h-96 overflow-y-auto pr-1 mb-6">
                       <For each={palette().groups}>
-                        {(group) => (
-                          <div
-                            class={`rounded-2xl p-2.5 border ${
-                              group.isPassageGroup
-                                ? 'bg-action/5 dark:bg-action/10 border-action/20 dark:border-action/30'
-                                : 'bg-secondary-50/70 dark:bg-secondary-800/40 border-secondary-200/70 dark:border-secondary-700/70'
-                            }`}
-                          >
-                            <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
-                              <span
-                                class={`text-[11px] font-bold uppercase tracking-wide truncate ${
-                                  group.isPassageGroup
-                                    ? 'text-action dark:text-action-ondark'
-                                    : 'text-secondary-500 dark:text-secondary-400'
-                                }`}
-                                title={group.title}
-                              >
-                                {group.isPassageGroup ? `Wacana: ${group.title}` : group.title}
-                              </span>
-                              <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
-                                {group.startNumber === group.endNumber
-                                  ? `No. ${group.startNumber}`
-                                  : `No. ${group.startNumber}–${group.endNumber}`}
-                              </span>
+                        {(group) => {
+                          const isActiveGroup = () => group.items.some((entry) => entry.globalIndex === currentIndex());
+                          const answeredInGroup = () =>
+                            group.items.filter((entry) => {
+                              const ans = answersMap()[entry.item.id];
+                              return Boolean(
+                                ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0),
+                              );
+                            }).length;
+                          const rangeLabel = group.isContiguous
+                            ? group.startNumber === group.endNumber
+                              ? `No. ${group.startNumber}`
+                              : `No. ${group.startNumber}–${group.endNumber}`
+                            : `${group.items.length} Soal`;
+                          const groupIcon =
+                            group.groupType === 'passage' ? '📖' : group.groupType === 'topic' ? '📂' : '📝';
+
+                          return (
+                            <div
+                              class={`rounded-2xl p-2.5 border transition ${
+                                group.groupType === 'passage'
+                                  ? isActiveGroup()
+                                    ? 'bg-action/10 dark:bg-action/20 border-action/40 shadow-xs'
+                                    : 'bg-action/5 dark:bg-action/10 border-action/20 dark:border-action/30'
+                                  : group.groupType === 'topic'
+                                    ? isActiveGroup()
+                                      ? 'bg-indigo-50 dark:bg-indigo-950/35 border-indigo-400 dark:border-indigo-700 shadow-xs'
+                                      : 'bg-indigo-50/50 dark:bg-indigo-950/15 border-indigo-200/70 dark:border-indigo-900/40'
+                                    : isActiveGroup()
+                                      ? 'bg-white dark:bg-secondary-800 border-action/40 shadow-xs'
+                                      : 'bg-secondary-50/70 dark:bg-secondary-800/40 border-secondary-200/70 dark:border-secondary-700/70'
+                              }`}
+                            >
+                              <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                                <span
+                                  class={`text-[11px] font-bold uppercase tracking-wide truncate ${
+                                    group.groupType === 'passage'
+                                      ? 'text-action dark:text-action-ondark'
+                                      : group.groupType === 'topic'
+                                        ? 'text-indigo-800 dark:text-indigo-300'
+                                        : 'text-secondary-500 dark:text-secondary-400'
+                                  }`}
+                                  title={group.title}
+                                >
+                                  {groupIcon} {group.groupType === 'passage' ? `Wacana: ${group.title}` : group.title}
+                                </span>
+                                <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
+                                  {answeredInGroup()}/{group.items.length} • {rangeLabel}
+                                </span>
+                              </div>
+                              <div class="grid grid-cols-5 gap-2">
+                                <For each={group.items}>{(entry) => renderNavBtn(entry.item, entry.globalIndex)}</For>
+                              </div>
                             </div>
-                            <div class="grid grid-cols-5 gap-2">
-                              <For each={group.items}>{(entry) => renderNavBtn(entry.item, entry.globalIndex)}</For>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        }}
                       </For>
                     </div>
                   </Show>
