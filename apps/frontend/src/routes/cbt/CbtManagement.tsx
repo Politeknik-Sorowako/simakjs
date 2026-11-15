@@ -4,13 +4,18 @@ import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogM
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
-import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
+import { MarkdownViewer, renderMarkdown } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { Pagination } from '../../components/ui/Pagination';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, getAbsoluteStorageUrl, type SafeAny } from '../../utils/api';
-import { groupQuestionsForPalette, shuffleItemsWithinGroups } from '../../utils/cbt-group';
+import {
+  consolidateItemsByGroup,
+  groupQuestionsForPalette,
+  resolveQuestionGroupMeta,
+  shuffleItemsWithinGroups,
+} from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtScheduleItem {
@@ -137,10 +142,8 @@ interface AcademicTargetItem {
 
 const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
   const rawKelas = (target.namaKelas || target.nama || '').trim();
-  const kelasDisplay = rawKelas ? (rawKelas.toLowerCase().startsWith('kelas') ? rawKelas : `Kelas ${rawKelas}`) : '';
-  const prodiDisplay = target.prodiNama ? ` (${target.prodiNama})` : '';
-  const periodeDisplay = target.tahunAjaran ? ` • ${target.tahunAjaran}` : '';
-  return `[${target.kodeMk}] ${target.namaMk}${kelasDisplay ? ` - ${kelasDisplay}` : ''}${prodiDisplay}${periodeDisplay}`;
+  const kodeKelas = rawKelas ? rawKelas.replace(/^kelas\s+/i, '').trim() : target.kodeMk || '-';
+  return `[${kodeKelas}] ${target.namaMk}`;
 };
 
 export default function CbtManagement() {
@@ -344,9 +347,7 @@ export default function CbtManagement() {
     const currentId = previewQuestions()[previewActiveIndex()]?.id;
     const nextShuffled = !previewShuffled();
     const nextList = nextShuffled
-      ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) =>
-          q.passageId != null ? `passage-${q.passageId}` : q.passageJudul ? `title-${q.passageJudul}` : null,
-        )
+      ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) => resolveQuestionGroupMeta(q).key)
       : [...previewBaseQuestions()];
     setPreviewQuestions(nextList);
     setPreviewShuffled(nextShuffled);
@@ -387,12 +388,15 @@ export default function CbtManagement() {
       mediaUrl?: string | null;
       bobot: number;
       scoringMode: string;
+      topicId?: number | null;
+      topicNama?: string | null;
       passage?: {
+        id?: number;
         judul?: string | null;
         kontenMarkdown?: string | null;
         audioUrl?: string | null;
       } | null;
-      kunciIsianSingkat?: string | null;
+      kunciIsianSingkat?: string[] | string | null;
       pedomanPenskoranMarkdown?: string | null;
       options: Array<{
         id: number;
@@ -703,9 +707,13 @@ export default function CbtManagement() {
         credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memuat naskah soal');
-      setPrintExamData(data);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal memuat naskah soal');
+      const payload = json?.data ?? json;
+      if (!payload || !payload.exam) {
+        throw new Error('Data naskah soal tidak ditemukan.');
+      }
+      setPrintExamData(payload);
     } catch (err: unknown) {
       cbtDialog.alert({
         title: 'Gagal Memuat Naskah Soal',
@@ -730,28 +738,97 @@ export default function CbtManagement() {
     const includePoints = printIncludePoints();
     const fontSize = printFontSize() === 'sm' ? '12px' : printFontSize() === 'lg' ? '15px' : '13.5px';
 
-    const escapeHtml = (str: string) =>
-      (str || '')
+    const escapeHtml = (str: unknown) =>
+      String(str ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
-    const formatText = (str: string) => {
-      if (!str) return '';
-      return escapeHtml(str)
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*(.*?)\*/g, '<em>$1</em>')
-        .replace(
-          /`([^`]+)`/g,
-          '<code style="background:#f1f5f9;padding:1px 4px;border-radius:3px;font-size:12px;">$1</code>',
-        )
-        .replace(/\n/g, '<br/>');
+    const formatShortAnswerKey = (val?: string[] | string | null) => {
+      if (!val) return '';
+      if (Array.isArray(val)) {
+        return val
+          .map((v) => String(v).trim())
+          .filter(Boolean)
+          .join(', ');
+      }
+      return String(val).trim();
     };
 
+    const formatQuestionTypeLabel = (tipe: string) => {
+      switch (tipe) {
+        case 'SINGLE_CHOICE':
+          return 'Pilihan Ganda';
+        case 'MULTIPLE_CHOICE':
+          return 'Pilihan Ganda Kompleks';
+        case 'WEIGHTED_CHOICE':
+          return 'Pilihan Berbobot';
+        case 'TRUE_FALSE':
+          return 'Benar / Salah';
+        case 'SHORT_ANSWER':
+        case 'ISIAN_SINGKAT':
+          return 'Isian Singkat';
+        case 'ESSAY':
+        case 'ESAI':
+          return 'Esai / Uraian';
+        default:
+          return tipe;
+      }
+    };
+
+    const formatText = (str?: string | null) => {
+      if (!str) return '';
+      return renderMarkdown(str);
+    };
+
+    const katexStylesHtml =
+      typeof document !== 'undefined'
+        ? Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+            .filter((el) => {
+              const href = el.getAttribute('href') || '';
+              const text = el.textContent || '';
+              return (
+                href.includes('katex') ||
+                href.includes('MarkdownViewer') ||
+                (el.tagName === 'STYLE' && text.includes('.katex'))
+              );
+            })
+            .map((el) => el.outerHTML)
+            .join('\n')
+        : '';
+
     let questionsHtml = '';
+    let lastTopicLabel: string | null = null;
+    let lastPassageKey: string | null = null;
+
     questions.forEach((q, index: number) => {
+      const currentTopicLabel = q.topicNama?.trim() || null;
+      let topicHeaderHtml = '';
+      if (currentTopicLabel !== lastTopicLabel) {
+        lastTopicLabel = currentTopicLabel;
+        if (currentTopicLabel) {
+          topicHeaderHtml = `<div class="topic-section-header">📂 Bagian / Kelompok: ${escapeHtml(currentTopicLabel)}</div>`;
+        }
+      }
+
+      const currentPassageKey = q.passage
+        ? q.passage.id != null
+          ? `id:${q.passage.id}`
+          : `title:${q.passage.judul || '__passage__'}`
+        : null;
+      let passageHtml = '';
+      if (q.passage && currentPassageKey !== lastPassageKey) {
+        passageHtml = `
+          <div class="passage-box">
+            ${q.passage.judul ? `<div class="passage-title">📖 ${escapeHtml(q.passage.judul)}</div>` : ''}
+            <div class="passage-content md-render">${formatText(q.passage.kontenMarkdown || '')}</div>
+          </div>
+        `;
+      }
+      lastPassageKey = currentPassageKey;
+
       let optionsHtml = '';
       if (q.options && q.options.length > 0) {
         optionsHtml = `
@@ -759,19 +836,28 @@ export default function CbtManagement() {
             ${q.options
               .map((opt) => {
                 const isKey = mode === 'QUESTIONS_WITH_KEYS' && opt.isCorrect;
+                const optImgSrc = opt.mediaUrl ? getAbsoluteStorageUrl(opt.mediaUrl) : '';
+                const optMediaHtml = optImgSrc
+                  ? `<div class="opt-media"><img src="${escapeHtml(optImgSrc)}" alt="Gambar Opsi ${escapeHtml(opt.label)}" /></div>`
+                  : '';
                 return `
                 <div class="option-item ${isKey ? 'correct-key' : ''}">
                   <span class="option-bubble">${isKey ? '●' : '○'}</span>
-                  <strong class="option-label">${opt.label}.</strong>
-                  <span class="option-text">${formatText(opt.teksMarkdown)}</span>
-                  ${isKey ? '<span class="key-badge">✓ KUNCI</span>' : ''}
+                  <strong class="option-label">${escapeHtml(opt.label)}.</strong>
+                  <div class="option-body">
+                    <div class="option-text-row">
+                      <span class="option-text md-render">${formatText(opt.teksMarkdown)}</span>
+                      ${isKey ? '<span class="key-badge">✓ KUNCI</span>' : ''}
+                    </div>
+                    ${optMediaHtml}
+                  </div>
                 </div>
               `;
               })
               .join('')}
           </div>
         `;
-      } else if (q.tipeSoal === 'ESAI') {
+      } else if (q.tipeSoal === 'ESSAY' || q.tipeSoal === 'ESAI') {
         optionsHtml = `
           <div class="essay-box">
             <div class="essay-lines">
@@ -782,42 +868,42 @@ export default function CbtManagement() {
             </div>
             ${
               mode === 'QUESTIONS_WITH_KEYS' && q.pedomanPenskoranMarkdown
-                ? `<div class="rubric-box"><strong>Pedoman Penskoran:</strong><br/>${formatText(q.pedomanPenskoranMarkdown)}</div>`
+                ? `<div class="rubric-box md-render"><strong>Pedoman Penskoran:</strong><br/>${formatText(q.pedomanPenskoranMarkdown)}</div>`
                 : ''
             }
           </div>
         `;
-      } else if (q.tipeSoal === 'ISIAN_SINGKAT') {
+      } else if (q.tipeSoal === 'SHORT_ANSWER' || q.tipeSoal === 'ISIAN_SINGKAT') {
+        const shortKeyText = formatShortAnswerKey(q.kunciIsianSingkat);
         optionsHtml = `
           <div class="fill-blank-box">
             Jawaban: __________________________________________________________________
             ${
-              mode === 'QUESTIONS_WITH_KEYS' && q.kunciIsianSingkat
-                ? `<div class="rubric-box"><strong>Kunci Jawaban:</strong> ${escapeHtml(q.kunciIsianSingkat)}</div>`
+              mode === 'QUESTIONS_WITH_KEYS' && shortKeyText
+                ? `<div class="rubric-box"><strong>Kunci Jawaban:</strong> ${escapeHtml(shortKeyText)}</div>`
                 : ''
             }
           </div>
         `;
       }
 
-      let passageHtml = '';
-      if (q.passage) {
-        passageHtml = `
-          <div class="passage-box">
-            ${q.passage.judul ? `<div class="passage-title">${escapeHtml(q.passage.judul)}</div>` : ''}
-            <div class="passage-content">${formatText(q.passage.kontenMarkdown || '')}</div>
-          </div>
-        `;
-      }
+      const qImgSrc = q.mediaUrl ? getAbsoluteStorageUrl(q.mediaUrl) : '';
+      const questionMediaHtml = qImgSrc
+        ? `<div class="q-media"><img src="${escapeHtml(qImgSrc)}" alt="Lampiran Soal ${index + 1}" /></div>`
+        : '';
 
       questionsHtml += `
+        ${topicHeaderHtml}
         <div class="question-item">
           ${passageHtml}
           <div class="question-header">
             <span class="q-num">${index + 1}.</span>
             <div class="q-content">
-              <span class="q-text">${formatText(q.pertanyaanMarkdown)}</span>
-              ${includePoints ? `<span class="q-points">[${q.bobot} Poin]</span>` : ''}
+              <div class="q-body-row">
+                <div class="q-text md-render">${formatText(q.pertanyaanMarkdown)}</div>
+                ${includePoints ? `<span class="q-points">[${q.bobot} Poin]</span>` : ''}
+              </div>
+              ${questionMediaHtml}
             </div>
           </div>
           ${optionsHtml}
@@ -828,20 +914,28 @@ export default function CbtManagement() {
     let ljkHtml = '';
     if (mode === 'QUESTIONS_WITH_LJK') {
       const bubbleItems = questions
-        .map(
-          (_q, idx: number) => `
-        <div class="ljk-row">
-          <span class="ljk-num">${idx + 1}.</span>
-          <div class="ljk-bubbles">
-            <span>( A )</span>
-            <span>( B )</span>
-            <span>( C )</span>
-            <span>( D )</span>
-            <span>( E )</span>
-          </div>
-        </div>
-      `,
-        )
+        .map((q, idx: number) => {
+          const isEssay = q.tipeSoal === 'ESSAY' || q.tipeSoal === 'ESAI';
+          const isShort = q.tipeSoal === 'SHORT_ANSWER' || q.tipeSoal === 'ISIAN_SINGKAT';
+          if (isEssay || isShort) {
+            return `
+              <div class="ljk-row">
+                <span class="ljk-num">${idx + 1}.</span>
+                <span class="ljk-note">[${isEssay ? 'Uraian' : 'Isian'}]</span>
+              </div>
+            `;
+          }
+          const optLabels =
+            q.options && q.options.length > 0
+              ? q.options.map((o) => `( ${escapeHtml(o.label)} )`).join(' ')
+              : '( A ) ( B ) ( C ) ( D ) ( E )';
+          return `
+            <div class="ljk-row">
+              <span class="ljk-num">${idx + 1}.</span>
+              <div class="ljk-bubbles">${optLabels}</div>
+            </div>
+          `;
+        })
         .join('');
 
       ljkHtml = `
@@ -896,8 +990,9 @@ export default function CbtManagement() {
             <thead>
               <tr>
                 <th style="width: 45px;">No.</th>
-                <th style="width: 100px;">Tipe Soal</th>
-                <th style="width: 70px;">Bobot</th>
+                <th style="width: 130px;">Kelompok</th>
+                <th style="width: 115px;">Tipe Soal</th>
+                <th style="width: 65px;">Bobot</th>
                 <th>Kunci Jawaban / Pedoman</th>
               </tr>
             </thead>
@@ -905,18 +1000,28 @@ export default function CbtManagement() {
               ${questions
                 .map((q, idx: number) => {
                   let ansKey = '-';
+                  const shortKeyText = formatShortAnswerKey(q.kunciIsianSingkat);
                   if (q.options && q.options.length > 0) {
                     const corrects = q.options.filter((o) => o.isCorrect);
-                    ansKey = corrects.map((c) => `${c.label}. ${formatText(c.teksMarkdown)}`).join(' ; ');
-                  } else if (q.kunciIsianSingkat) {
-                    ansKey = escapeHtml(q.kunciIsianSingkat);
+                    ansKey =
+                      corrects.length > 0
+                        ? corrects
+                            .map(
+                              (c) =>
+                                `${escapeHtml(c.label)}. <span class="md-render">${formatText(c.teksMarkdown)}</span>`,
+                            )
+                            .join(' ; ')
+                        : '-';
+                  } else if (shortKeyText) {
+                    ansKey = escapeHtml(shortKeyText);
                   } else if (q.pedomanPenskoranMarkdown) {
-                    ansKey = formatText(q.pedomanPenskoranMarkdown);
+                    ansKey = `<div class="md-render">${formatText(q.pedomanPenskoranMarkdown)}</div>`;
                   }
                   return `
                   <tr>
                     <td style="text-align: center; font-weight: bold;">${idx + 1}</td>
-                    <td style="font-size: 11px;">${q.tipeSoal}</td>
+                    <td style="font-size: 11px;">${escapeHtml(q.topicNama || '-')}</td>
+                    <td style="font-size: 11px;">${escapeHtml(formatQuestionTypeLabel(q.tipeSoal))}</td>
                     <td style="text-align: center; font-weight: bold;">${q.bobot}</td>
                     <td>${ansKey}</td>
                   </tr>
@@ -935,6 +1040,7 @@ export default function CbtManagement() {
       <head>
         <meta charset="UTF-8">
         <title>Naskah Ujian - ${escapeHtml(exam.judul)}</title>
+        ${katexStylesHtml}
         <style>
           @page {
             size: A4;
@@ -953,6 +1059,56 @@ export default function CbtManagement() {
             background: #fff;
             margin: 0;
             padding: 0;
+          }
+          .katex .katex-mathml {
+            position: absolute;
+            clip: rect(1px, 1px, 1px, 1px);
+            padding: 0;
+            border: 0;
+            height: 1px;
+            width: 1px;
+            overflow: hidden;
+          }
+          .md-render p {
+            margin: 0 0 4px;
+          }
+          .md-render p:last-child {
+            margin-bottom: 0;
+          }
+          .md-render img,
+          .q-media img,
+          .opt-media img {
+            max-width: 100%;
+            max-height: 220px;
+            height: auto;
+            border-radius: 4px;
+            margin-top: 6px;
+            border: 1px solid #e2e8f0;
+          }
+          .md-render table {
+            border-collapse: collapse;
+            margin: 6px 0;
+            font-size: 11px;
+            width: auto;
+          }
+          .md-render th,
+          .md-render td {
+            border: 1px solid #cbd5e1;
+            padding: 4px 6px;
+          }
+          .md-render code {
+            background: #f1f5f9;
+            padding: 1px 4px;
+            border-radius: 3px;
+            font-size: 12px;
+          }
+          .md-render pre {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            padding: 6px 8px;
+            border-radius: 4px;
+            overflow-x: auto;
+            font-size: 11px;
           }
           .kop {
             text-align: center;
@@ -1005,6 +1161,18 @@ export default function CbtManagement() {
             color: #334155;
             background: #f8fafc;
           }
+          .topic-section-header {
+            background: #f1f5f9;
+            border-left: 4px solid #334155;
+            padding: 5px 10px;
+            margin: 14px 0 10px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #1e293b;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            page-break-after: avoid;
+          }
           .question-item {
             margin-bottom: 14px;
             page-break-inside: avoid;
@@ -1034,13 +1202,24 @@ export default function CbtManagement() {
           }
           .q-content {
             flex: 1;
+            min-width: 0;
+          }
+          .q-body-row {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+          }
+          .q-text {
+            flex: 1;
+            min-width: 0;
           }
           .q-points {
-            display: inline-block;
+            flex-shrink: 0;
+            white-space: nowrap;
             font-size: 11px;
             font-weight: bold;
             color: #475569;
-            margin-left: 6px;
           }
           .options-grid {
             margin-left: 28px;
@@ -1061,6 +1240,20 @@ export default function CbtManagement() {
           .option-label {
             min-width: 16px;
           }
+          .option-body {
+            flex: 1;
+            min-width: 0;
+          }
+          .option-text-row {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 6px;
+          }
+          .option-text.md-render p {
+            display: inline;
+            margin: 0;
+          }
           .option-item.correct-key {
             color: #166534;
             font-weight: 600;
@@ -1071,7 +1264,6 @@ export default function CbtManagement() {
             font-size: 10px;
             padding: 1px 4px;
             border-radius: 3px;
-            margin-left: 6px;
             font-weight: bold;
           }
           .essay-box {
@@ -1115,6 +1307,11 @@ export default function CbtManagement() {
           .ljk-num {
             font-weight: bold;
             min-width: 22px;
+          }
+          .ljk-note {
+            color: #64748b;
+            font-style: italic;
+            font-size: 10px;
           }
           .ljk-bubbles {
             display: flex;
@@ -1209,14 +1406,22 @@ export default function CbtManagement() {
     `;
 
     const printWin = window.open('', '_blank', 'width=900,height=800');
-    if (printWin) {
-      printWin.document.write(fullHtml);
-      printWin.document.close();
-      printWin.focus();
-      setTimeout(() => {
-        printWin.print();
-      }, 500);
+    if (!printWin) {
+      cbtDialog.alert({
+        title: 'Pop-up Cetak Diblokir',
+        message:
+          'Browser memblokir jendela cetak baru. Izinkan pop-up untuk situs ini lalu klik Buka Lembar Cetak kembali.',
+        variant: 'warning',
+      });
+      return;
     }
+    printWin.document.open();
+    printWin.document.write(fullHtml);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      printWin.print();
+    }, 500);
   };
 
   // Generate PIN acak untuk peserta non-SIMAK
@@ -2658,8 +2863,9 @@ export default function CbtManagement() {
     setShowExamPreviewModal(true);
 
     if (selectedExamForQuestions()?.id === exam.id && (examQuestions() || []).length > 0) {
-      setPreviewBaseQuestions(examQuestions());
-      setPreviewQuestions(examQuestions());
+      const consolidated = consolidateItemsByGroup(examQuestions(), (q) => resolveQuestionGroupMeta(q).key);
+      setPreviewBaseQuestions(consolidated);
+      setPreviewQuestions(consolidated);
       return;
     }
 
@@ -2712,8 +2918,9 @@ export default function CbtManagement() {
             kunciIsianSingkat: q.kunciIsianSingkat,
           };
         });
-        setPreviewBaseQuestions(normalized);
-        setPreviewQuestions(normalized);
+        const consolidated = consolidateItemsByGroup(normalized, (q) => resolveQuestionGroupMeta(q).key);
+        setPreviewBaseQuestions(consolidated);
+        setPreviewQuestions(consolidated);
       }
     } catch (err: unknown) {
       console.error('Error fetching questions for preview:', err);
@@ -4750,9 +4957,22 @@ export default function CbtManagement() {
                               <span>Soal Sebelumnya</span>
                             </button>
 
-                            <div class="text-xs text-secondary-500 font-medium">
-                              {previewActiveIndex() + 1} / {totalQ()}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowPreviewPalette(!showPreviewPalette())}
+                              aria-expanded={showPreviewPalette()}
+                              class={`px-3 py-1.5 rounded-full text-xs font-semibold border transition active:scale-95 flex items-center gap-1.5 ${
+                                showPreviewPalette()
+                                  ? 'bg-action/10 text-action border-action/30 dark:text-action-ondark'
+                                  : 'bg-secondary-100 text-secondary-700 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 dark:border-secondary-700'
+                              }`}
+                              title="Tampilkan atau sembunyikan panel navigasi nomor soal"
+                            >
+                              <span>🧭</span>
+                              <span>
+                                {previewActiveIndex() + 1} / {totalQ()}
+                              </span>
+                            </button>
 
                             <button
                               type="button"
@@ -4770,21 +4990,32 @@ export default function CbtManagement() {
                         <Show when={showPreviewPalette()}>
                           <div class="w-full lg:w-72 xl:w-80 shrink-0 max-h-[34vh] lg:max-h-none min-h-0 border-t lg:border-t-0 border-secondary-200 dark:border-secondary-800 bg-secondary-50/90 dark:bg-secondary-850/80 p-4 sm:p-5 flex flex-col justify-between overflow-y-auto space-y-4">
                             <div class="space-y-4">
-                              <div class="flex items-center justify-between border-b border-secondary-200 dark:border-secondary-700/80 pb-2.5">
+                              <div class="flex items-center justify-between gap-2 border-b border-secondary-200 dark:border-secondary-700/80 pb-2.5">
                                 <span class="font-bold text-secondary-800 dark:text-secondary-200 text-xs flex items-center gap-1.5">
                                   <span>🧭</span> Palet Navigasi Soal
                                 </span>
-                                <span class="text-[11px] text-secondary-400 font-semibold font-mono">
-                                  {totalQ()} Soal
-                                </span>
+                                <div class="flex items-center gap-2 shrink-0">
+                                  <span class="text-[11px] text-secondary-400 font-semibold font-mono">
+                                    {totalQ()} Soal
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowPreviewPalette(false)}
+                                    class="px-2 py-0.5 rounded-full text-[11px] font-semibold text-secondary-500 hover:text-secondary-800 dark:hover:text-secondary-200 bg-white hover:bg-secondary-100 dark:bg-secondary-800 dark:hover:bg-secondary-700 border border-secondary-200 dark:border-secondary-700 transition active:scale-95"
+                                    title="Sembunyikan panel navigasi soal"
+                                  >
+                                    ✕ Tutup
+                                  </button>
+                                </div>
                               </div>
 
-                              {/* Grid Nomor Soal (Tergrup per Wacana bila ada) */}
+                              {/* Grid Nomor Soal (Tersegmentasi per Kelompok/Topik & Wacana bila ada) */}
                               {(() => {
                                 const renderPreviewNavBtn = (qItem: CbtQuestionItem, qIdx: number) => {
                                   const isActive = () => previewActiveIndex() === qIdx;
                                   const isAnswered = () => (previewAnswers()[qItem.id] || '').trim().length > 0;
                                   const isFlagged = () => previewFlagged()[qItem.id];
+                                  const groupLabel = qItem.topicNama || qItem.passageJudul || qItem.tipeSoal;
 
                                   return (
                                     <button
@@ -4799,11 +5030,7 @@ export default function CbtManagement() {
                                               ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200'
                                               : 'bg-white dark:bg-secondary-800 border border-secondary-200 dark:border-secondary-700 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-100'
                                       }`}
-                                      title={
-                                        qItem.passageJudul
-                                          ? `Soal No. ${qIdx + 1} (${qItem.passageJudul}, ${qItem.bobot} Poin)`
-                                          : `Soal No. ${qIdx + 1} (${qItem.tipeSoal}, ${qItem.bobot} Poin)`
-                                      }
+                                      title={`Soal No. ${qIdx + 1} (${groupLabel}, ${qItem.bobot} Poin)`}
                                     >
                                       <span>{qIdx + 1}</span>
                                       <Show when={isFlagged()}>
@@ -4814,15 +5041,7 @@ export default function CbtManagement() {
                                 };
 
                                 const grouped = () =>
-                                  groupQuestionsForPalette(previewQuestions(), (q) =>
-                                    q.passageId != null || q.passageJudul
-                                      ? {
-                                          key:
-                                            q.passageId != null ? `passage-${q.passageId}` : `title-${q.passageJudul}`,
-                                          title: q.passageJudul || 'Grup Wacana',
-                                        }
-                                      : { key: null, title: null },
-                                  );
+                                  groupQuestionsForPalette(previewQuestions(), (q) => resolveQuestionGroupMeta(q));
 
                                 return (
                                   <Show
@@ -4837,38 +5056,66 @@ export default function CbtManagement() {
                                   >
                                     <div class="space-y-2.5">
                                       <For each={grouped().groups}>
-                                        {(group) => (
-                                          <div
-                                            class={`rounded-2xl p-2 border ${
-                                              group.isPassageGroup
-                                                ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-900/50'
-                                                : 'bg-white/70 dark:bg-secondary-800/40 border-secondary-200/80 dark:border-secondary-700/70'
-                                            }`}
-                                          >
-                                            <div class="flex items-center justify-between gap-2 mb-1.5 px-0.5">
-                                              <span
-                                                class={`text-[10px] font-bold uppercase tracking-wide truncate ${
-                                                  group.isPassageGroup
-                                                    ? 'text-amber-900 dark:text-amber-300'
-                                                    : 'text-secondary-500 dark:text-secondary-400'
-                                                }`}
-                                                title={group.title}
-                                              >
-                                                {group.isPassageGroup ? `📖 ${group.title}` : group.title}
-                                              </span>
-                                              <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
-                                                {group.startNumber === group.endNumber
-                                                  ? `No. ${group.startNumber}`
-                                                  : `No. ${group.startNumber}–${group.endNumber}`}
-                                              </span>
+                                        {(group) => {
+                                          const isActiveGroup = () =>
+                                            group.items.some((entry) => entry.globalIndex === previewActiveIndex());
+                                          const answeredInGroup = () =>
+                                            group.items.filter(
+                                              (entry) => (previewAnswers()[entry.item.id] || '').trim().length > 0,
+                                            ).length;
+                                          const rangeLabel = group.isContiguous
+                                            ? group.startNumber === group.endNumber
+                                              ? `No. ${group.startNumber}`
+                                              : `No. ${group.startNumber}–${group.endNumber}`
+                                            : `${group.items.length} Soal`;
+                                          const groupIcon =
+                                            group.groupType === 'passage'
+                                              ? '📖'
+                                              : group.groupType === 'topic'
+                                                ? '📂'
+                                                : '📝';
+
+                                          return (
+                                            <div
+                                              class={`rounded-2xl p-2 border transition ${
+                                                group.groupType === 'passage'
+                                                  ? isActiveGroup()
+                                                    ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-400 dark:border-amber-700 shadow-xs'
+                                                    : 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-900/50'
+                                                  : group.groupType === 'topic'
+                                                    ? isActiveGroup()
+                                                      ? 'bg-indigo-50 dark:bg-indigo-950/35 border-indigo-400 dark:border-indigo-700 shadow-xs'
+                                                      : 'bg-indigo-50/50 dark:bg-indigo-950/15 border-indigo-200/80 dark:border-indigo-900/40'
+                                                    : isActiveGroup()
+                                                      ? 'bg-white dark:bg-secondary-800 border-action/50 shadow-xs'
+                                                      : 'bg-white/70 dark:bg-secondary-800/40 border-secondary-200/80 dark:border-secondary-700/70'
+                                              }`}
+                                            >
+                                              <div class="flex items-center justify-between gap-2 mb-1.5 px-0.5">
+                                                <span
+                                                  class={`text-[10px] font-bold uppercase tracking-wide truncate ${
+                                                    group.groupType === 'passage'
+                                                      ? 'text-amber-900 dark:text-amber-300'
+                                                      : group.groupType === 'topic'
+                                                        ? 'text-indigo-900 dark:text-indigo-300'
+                                                        : 'text-secondary-500 dark:text-secondary-400'
+                                                  }`}
+                                                  title={group.title}
+                                                >
+                                                  {groupIcon} {group.title}
+                                                </span>
+                                                <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
+                                                  {answeredInGroup()}/{group.items.length} • {rangeLabel}
+                                                </span>
+                                              </div>
+                                              <div class="grid grid-cols-5 gap-1.5">
+                                                <For each={group.items}>
+                                                  {(entry) => renderPreviewNavBtn(entry.item, entry.globalIndex)}
+                                                </For>
+                                              </div>
                                             </div>
-                                            <div class="grid grid-cols-5 gap-1.5">
-                                              <For each={group.items}>
-                                                {(entry) => renderPreviewNavBtn(entry.item, entry.globalIndex)}
-                                              </For>
-                                            </div>
-                                          </div>
-                                        )}
+                                          );
+                                        }}
                                       </For>
                                     </div>
                                   </Show>

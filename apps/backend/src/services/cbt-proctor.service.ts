@@ -18,6 +18,7 @@ import {
 } from '../models/cbt-schema';
 import { kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, userRoles, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
 import { isSuperAdminOrAdmin } from '../utils/role';
 import type { UserPayload } from '../utils/types';
@@ -3308,8 +3309,11 @@ export class CbtProctorService {
         urutan: cbtExamQuestions.urutan,
         bobot: cbtExamQuestions.bobot,
         scoringMode: cbtExamQuestions.scoringMode,
+        passageId: cbtQuestions.passageId,
+        topicId: cbtQuestions.topicId,
       })
       .from(cbtExamQuestions)
+      .leftJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
       .where(eq(cbtExamQuestions.examId, examId))
       .orderBy(cbtExamQuestions.urutan);
 
@@ -3321,9 +3325,11 @@ export class CbtProctorService {
             .select({
               q: cbtQuestions,
               passage: cbtQuestionPassages,
+              topic: cbtQuestionTopics,
             })
             .from(cbtQuestions)
             .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
+            .leftJoin(cbtQuestionTopics, eq(cbtQuestions.topicId, cbtQuestionTopics.id))
             .where(inArray(cbtQuestions.id, questionIds))
         : [];
 
@@ -3337,6 +3343,7 @@ export class CbtProctorService {
         : [];
 
     const questionMap = new Map(questionsData.map((r) => [r.q.id, r]));
+    const eqMetaMap = new Map(examQuestionRows.map((r) => [r.questionId, r]));
     const optionsByQ = new Map<number, typeof optionsData>();
     for (const opt of optionsData) {
       const list = optionsByQ.get(opt.questionId) || [];
@@ -3344,13 +3351,17 @@ export class CbtProctorService {
       optionsByQ.set(opt.questionId, list);
     }
 
+    // Konsolidasikan urutan soal cetak berdasarkan kelompok/topik & wacana tanpa mengacak
+    const orderedQuestionIds = buildGroupedQuestionOrder(examQuestionRows, false);
+
     let totalPoints = 0;
     const questions = [];
 
-    for (let i = 0; i < examQuestionRows.length; i++) {
-      const eqMeta = examQuestionRows[i];
-      const qRow = questionMap.get(eqMeta.questionId);
-      if (!qRow) continue;
+    for (let i = 0; i < orderedQuestionIds.length; i++) {
+      const qId = orderedQuestionIds[i];
+      const eqMeta = eqMetaMap.get(qId);
+      const qRow = questionMap.get(qId);
+      if (!eqMeta || !qRow) continue;
 
       const bobot = Number.parseFloat(eqMeta.bobot || qRow.q.bobotDefault) || 1.0;
       if (eqMeta.scoringMode !== 'VOID') {
@@ -3360,7 +3371,7 @@ export class CbtProctorService {
       const opts = optionsByQ.get(eqMeta.questionId) || [];
 
       questions.push({
-        urutan: i + 1,
+        urutan: questions.length + 1,
         questionId: qRow.q.id,
         tipeSoal: qRow.q.tipeSoal,
         tingkatKesulitan: qRow.q.tingkatKesulitan,
@@ -3368,6 +3379,8 @@ export class CbtProctorService {
         mediaUrl: qRow.q.mediaUrl,
         bobot,
         scoringMode: eqMeta.scoringMode,
+        topicId: qRow.q.topicId ?? null,
+        topicNama: qRow.topic?.namaTopik || null,
         passage: qRow.passage
           ? {
               id: qRow.passage.id,

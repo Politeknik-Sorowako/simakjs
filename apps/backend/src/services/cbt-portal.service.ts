@@ -10,6 +10,7 @@ import {
   cbtQuestionOptions,
   cbtQuestionPassages,
   cbtQuestions,
+  cbtQuestionTopics,
   cbtSchedules,
 } from '../models/cbt-schema';
 import { mahasiswa, users } from '../models/schema';
@@ -26,6 +27,8 @@ export interface CbtClientQuestion {
   pertanyaanMarkdown: string;
   mediaUrl: string | null;
   bobot: number;
+  topicId?: number | null;
+  topicNama?: string | null;
   passage?: {
     id?: number;
     judul: string;
@@ -505,7 +508,7 @@ export class CbtExamPortalService {
     let attempt = existingAttempt;
 
     if (!attempt) {
-      // Ambil daftar butir soal ujian (beserta passageId untuk grouping & shuffle dalam grup)
+      // Ambil daftar butir soal ujian (beserta passageId & topicId untuk grouping & shuffle dalam grup)
       const examQuestionRows = await cbtDb
         .select({
           eqId: cbtExamQuestions.id,
@@ -513,6 +516,7 @@ export class CbtExamPortalService {
           urutan: cbtExamQuestions.urutan,
           bobot: cbtExamQuestions.bobot,
           passageId: cbtQuestions.passageId,
+          topicId: cbtQuestions.topicId,
         })
         .from(cbtExamQuestions)
         .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
@@ -589,9 +593,11 @@ export class CbtExamPortalService {
       .select({
         q: cbtQuestions,
         passage: cbtQuestionPassages,
+        topic: cbtQuestionTopics,
       })
       .from(cbtQuestions)
       .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
+      .leftJoin(cbtQuestionTopics, eq(cbtQuestions.topicId, cbtQuestionTopics.id))
       .where(inArray(cbtQuestions.id, questionIds));
 
     const optionsData = await cbtDb
@@ -639,6 +645,8 @@ export class CbtExamPortalService {
         pertanyaanMarkdown: qRow.q.pertanyaanMarkdown,
         mediaUrl: qRow.q.mediaUrl,
         bobot: Number.parseFloat(qRow.q.bobotDefault),
+        topicId: qRow.q.topicId ?? null,
+        topicNama: qRow.topic?.namaTopik || null,
         passage: qRow.passage
           ? {
               id: qRow.passage.id,

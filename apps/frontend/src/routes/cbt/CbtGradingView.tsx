@@ -4,6 +4,7 @@ import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogM
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { API_URL } from '../../utils/api';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
@@ -328,7 +329,6 @@ export default function CbtGradingView() {
   const [syncTargetType, setSyncTargetType] = createSignal<'AUTO' | 'AKADEMIK' | 'PMB'>('AUTO');
   const [academicPeriods, setAcademicPeriods] = createSignal<AcademicPeriodOption[]>([]);
   const [selectedPeriodeId, setSelectedPeriodeId] = createSignal<string>('');
-  const [kelasSearchQuery, setKelasSearchQuery] = createSignal<string>('');
   const [academicTargets, setAcademicTargets] = createSignal<AcademicTargetItem[]>([]);
   const [loadingTargets, setLoadingTargets] = createSignal(false);
   const [targetsError, setTargetsError] = createSignal('');
@@ -344,17 +344,10 @@ export default function CbtGradingView() {
 
   const effectiveKelasId = () => selectedKelasId() || data()?.schedule.kelasKuliahId || null;
 
-  const filteredAcademicTargets = () => {
-    const query = kelasSearchQuery().trim().toLowerCase();
-    const list = academicTargets();
-    if (!query) return list;
-    return list.filter(
-      (t) =>
-        (t.kodeMk || '').toLowerCase().includes(query) ||
-        (t.namaMk || '').toLowerCase().includes(query) ||
-        (t.nama || t.namaKelas || '').toLowerCase().includes(query) ||
-        (t.prodiNama || '').toLowerCase().includes(query),
-    );
+  const formatSyncClassLabel = (target: AcademicTargetItem): string => {
+    const rawKelas = (target.namaKelas || target.nama || '').trim();
+    const kodeKelas = rawKelas ? rawKelas.replace(/^kelas\s+/i, '').trim() : target.kodeMk || '-';
+    return `[${kodeKelas}] ${target.namaMk}`;
   };
 
   const selectedTargetClass = () => {
@@ -389,7 +382,7 @@ export default function CbtGradingView() {
     }
   };
 
-  const fetchAcademicTargets = async (includeKelasId?: number, periodeIdOverride?: string, qOverride?: string) => {
+  const fetchAcademicTargets = async (includeKelasId?: number, periodeIdOverride?: string) => {
     setLoadingTargets(true);
     setTargetsError('');
     try {
@@ -401,10 +394,6 @@ export default function CbtGradingView() {
       const pId = periodeIdOverride !== undefined ? periodeIdOverride : selectedPeriodeId();
       if (pId) {
         params.set('periodeId', pId);
-      }
-      const qVal = (qOverride !== undefined ? qOverride : kelasSearchQuery()).trim();
-      if (qVal) {
-        params.set('q', qVal);
       }
       const qs = params.toString();
       const res = await fetch(`${API_URL}/cbt/academic-targets${qs ? `?${qs}` : ''}`, {
@@ -2595,43 +2584,29 @@ export default function CbtGradingView() {
                     </Show>
                   </div>
 
-                  {/* Filter Semester & Pencarian Kode / Nama Mata Kuliah */}
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">Filter Semester:</label>
-                      <select
-                        value={selectedPeriodeId()}
-                        onChange={(e) => {
-                          const nextPeriode = e.currentTarget.value;
-                          setSelectedPeriodeId(nextPeriode);
-                          void fetchAcademicTargets(data()?.schedule.kelasKuliahId || undefined, nextPeriode);
-                        }}
-                        class="w-full px-2.5 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                      >
-                        <option value="">Semester Aktif</option>
-                        <option value="ALL">Semua Semester</option>
-                        <For each={academicPeriods()}>
-                          {(p) => (
-                            <option value={p.id}>
-                              {p.nama}
-                              {p.aktif ? ' (Aktif)' : ''}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Cari Kode / Nama Mata Kuliah:
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Misal: MK101 atau Matematika"
-                        value={kelasSearchQuery()}
-                        onInput={(e) => setKelasSearchQuery(e.currentTarget.value)}
-                        class="w-full px-2.5 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                      />
-                    </div>
+                  {/* Filter Semester */}
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600 mb-1">Filter Semester:</label>
+                    <select
+                      value={selectedPeriodeId()}
+                      onChange={(e) => {
+                        const nextPeriode = e.currentTarget.value;
+                        setSelectedPeriodeId(nextPeriode);
+                        void fetchAcademicTargets(data()?.schedule.kelasKuliahId || undefined, nextPeriode);
+                      }}
+                      class="w-full px-2.5 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    >
+                      <option value="">Semester Aktif</option>
+                      <option value="ALL">Semua Semester</option>
+                      <For each={academicPeriods()}>
+                        {(p) => (
+                          <option value={p.id}>
+                            {p.nama}
+                            {p.aktif ? ' (Aktif)' : ''}
+                          </option>
+                        )}
+                      </For>
+                    </select>
                   </div>
 
                   <Show when={targetsError()}>
@@ -2647,52 +2622,40 @@ export default function CbtGradingView() {
                     </div>
                   </Show>
 
-                  {/* Dropdown Kelas Kuliah */}
+                  {/* Searchable Dropdown Kelas Kuliah */}
                   <div>
                     <label class="block text-[11px] font-semibold text-slate-700 mb-1">Pilih Kelas Perkuliahan:</label>
-                    <select
-                      value={selectedKelasId() || ''}
-                      onChange={(e) => {
-                        const val = e.currentTarget.value ? Number(e.currentTarget.value) : null;
-                        setSelectedKelasId(val);
+                    <SearchableSelect
+                      options={[
+                        {
+                          value: '',
+                          label: data()?.schedule.kelasKuliahId
+                            ? `-- Kelas Bawaan Sesi (${data()?.schedule.namaSesi}) --`
+                            : '-- Pilih Kelas Perkuliahan Target --',
+                        },
+                        ...academicTargets().map((target) => ({
+                          value: target.id,
+                          label: formatSyncClassLabel(target),
+                        })),
+                      ]}
+                      value={selectedKelasId() ?? ''}
+                      onChange={(val) => {
+                        const nextVal = val ? Number(val) : null;
+                        setSelectedKelasId(nextVal);
                         setSelectedComponentId(null);
                         setSelectedSubComponentId(null);
                       }}
-                      class="w-full px-3 py-1.5 rounded-xl text-xs border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                    >
-                      <option value="">
-                        {data()?.schedule.kelasKuliahId
-                          ? `-- Gunakan Kelas Bawaan Sesi (${data()?.schedule.namaSesi}) --`
-                          : '-- Pilih Kelas & Kode Mata Kuliah Target --'}
-                      </option>
-                      <For each={filteredAcademicTargets()}>
-                        {(target) => {
-                          const rawKelas = (target.nama || target.namaKelas || '').trim();
-                          const kelasDisplay = rawKelas
-                            ? rawKelas.toLowerCase().startsWith('kelas')
-                              ? rawKelas
-                              : `Kelas ${rawKelas}`
-                            : '';
-                          return (
-                            <option value={target.id}>
-                              [{target.kodeMk || '-'}] {target.namaMk}
-                              {kelasDisplay ? ` - ${kelasDisplay}` : ''} ({target.prodiNama})
-                              {target.tahunAjaran || target.semester
-                                ? ` • ${target.tahunAjaran || target.semester}`
-                                : ''}
-                            </option>
-                          );
-                        }}
-                      </For>
-                    </select>
+                      placeholder={
+                        data()?.schedule.kelasKuliahId
+                          ? `-- Kelas Bawaan Sesi (${data()?.schedule.namaSesi}) --`
+                          : 'Cari [kode kelas] atau nama mata kuliah...'
+                      }
+                      isLoading={loadingTargets()}
+                    />
 
-                    <Show when={!loadingTargets() && !targetsError() && filteredAcademicTargets().length === 0}>
+                    <Show when={!loadingTargets() && !targetsError() && academicTargets().length === 0}>
                       <div class="mt-1.5 p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          {kelasSearchQuery().trim()
-                            ? `Tidak ada kelas yang cocok dengan "${kelasSearchQuery().trim()}".`
-                            : 'Tidak ada kelas ditemukan pada filter semester saat ini.'}
-                        </span>
+                        <span>Tidak ada kelas ditemukan pada filter semester saat ini.</span>
                         <Show when={selectedPeriodeId() !== 'ALL'}>
                           <button
                             type="button"

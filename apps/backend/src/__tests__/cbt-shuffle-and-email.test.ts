@@ -83,4 +83,35 @@ describe('CBT Grouped Question Ordering & Intra-Group Shuffle', () => {
     ];
     expect(buildGroupedQuestionOrder(standalone, true)).toEqual([1, 2]);
   });
+
+  it('mengonsolidasikan dan mengacak soal per kelompok/topik (topicId) saat passageId kosong', () => {
+    const topicItems = [
+      { questionId: 11, passageId: null, topicId: 1, urutan: 1 },
+      { questionId: 12, passageId: null, topicId: 1, urutan: 2 },
+      { questionId: 21, passageId: null, topicId: 2, urutan: 3 },
+      { questionId: 13, passageId: null, topicId: 1, urutan: 4 },
+      { questionId: 31, passageId: null, topicId: null, urutan: 5 },
+      { questionId: 22, passageId: null, topicId: 2, urutan: 6 },
+    ];
+
+    expect(buildGroupedQuestionOrder(topicItems, false)).toEqual([11, 12, 13, 21, 22, 31]);
+
+    const seenPermutations = new Set<string>();
+    for (let run = 0; run < 30; run++) {
+      let step = run + 1;
+      const seededRng = () => {
+        step = (step * 1664525 + 1013904223) % 4294967296;
+        return step / 4294967296;
+      };
+      const ordered = buildGroupedQuestionOrder(topicItems, true, seededRng);
+      seenPermutations.add(ordered.join(','));
+
+      expect(ordered).toHaveLength(6);
+      expect(new Set(ordered.slice(0, 3))).toEqual(new Set([11, 12, 13]));
+      expect(new Set(ordered.slice(3, 5))).toEqual(new Set([21, 22]));
+      expect(ordered[5]).toBe(31);
+    }
+
+    expect(seenPermutations.size).toBeGreaterThan(1);
+  });
 });
