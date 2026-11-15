@@ -212,14 +212,21 @@ export default function BapPresensi() {
   // Praktikum (Rombel) state
   const initialRombelId = searchParams.rombel ? Number(searchParams.rombel) || null : null;
   const [selectedRombelId, setSelectedRombelId] = createSignal<number | null>(initialRombelId);
+  const [selectedBapPrakIds, setSelectedBapPrakIds] = createSignal<number[]>([]);
+  const [bulkActionLoading, setBulkActionLoading] = createSignal<'generate' | 'sync' | 'delete' | null>(null);
   const [syncLoadingPresensiId, setSyncLoadingPresensiId] = createSignal<number | null>(null);
   const [syncLoadingNilai, setSyncLoadingNilai] = createSignal(false);
+
+  createEffect(() => {
+    selectedRombelId();
+    setSelectedBapPrakIds([]);
+  });
 
   // Dosen Profile lookup for scoping
   const [dosenProfile] = createResource(
     () => user()?.email,
     async (email) => {
-      if (!email || !auth.hasRole(['dosen'])) return null;
+      if (!email || !auth.hasRole(['dosen', 'instruktur'])) return null;
       const res = await dosenController.getAll(email, 1, 1);
       return res.data[0] || null;
     },
@@ -454,10 +461,157 @@ export default function BapPresensi() {
         'success',
       );
       refetchBap();
+      refetchBapPraktikum();
     } catch (e: unknown) {
       toast.showToast(e instanceof Error ? e.message : 'Gagal sinkronisasi presensi', 'error');
     } finally {
       setSyncLoadingPresensiId(null);
+    }
+  };
+
+  const getBapPrakAttendanceSummary = (bap: BapPraktikum) => {
+    const activeMembers = (currentRombel()?.mahasiswaList || []).filter(
+      (m) => (m.mahasiswa?.status || '').toLowerCase() !== 'cuti',
+    );
+    const presensiList = bap.presensiList || [];
+    let hadir = 0;
+    let telat = 0;
+    let sakit = 0;
+    let izin = 0;
+    let alpa = 0;
+    for (const p of presensiList) {
+      if (p.status === 'hadir') hadir++;
+      else if (p.status === 'telat' || p.status === 'terlambat') telat++;
+      else if (p.status === 'sakit') sakit++;
+      else if (p.status === 'izin') izin++;
+      else if (p.status === 'alpa' || p.status === 'unknown') alpa++;
+    }
+    const recordedCount = presensiList.length;
+    const memberCount = activeMembers.length > 0 ? activeMembers.length : recordedCount;
+    const presentCount = hadir + telat;
+    const excusedCount = sakit + izin;
+    const percentage = memberCount > 0 ? Math.round(((presentCount + excusedCount) / memberCount) * 100) : 0;
+
+    let state: 'empty' | 'partial' | 'complete' = 'complete';
+    if (recordedCount === 0) {
+      state = 'empty';
+    } else if (memberCount > 0 && recordedCount < memberCount) {
+      state = 'partial';
+    }
+
+    const breakdownParts: string[] = [];
+    if (hadir > 0) breakdownParts.push(`${hadir}H`);
+    if (telat > 0) breakdownParts.push(`${telat}T`);
+    if (izin > 0) breakdownParts.push(`${izin}I`);
+    if (sakit > 0) breakdownParts.push(`${sakit}S`);
+    if (alpa > 0) breakdownParts.push(`${alpa}A`);
+
+    return {
+      state,
+      hadir,
+      telat,
+      sakit,
+      izin,
+      alpa,
+      presentCount,
+      excusedCount,
+      recordedCount,
+      memberCount,
+      percentage,
+      breakdown: breakdownParts.join(' · '),
+    };
+  };
+
+  const isAllBapPrakSelected = () => {
+    const list = bapPraktikumData() || [];
+    if (list.length === 0) return false;
+    const selectedSet = new Set(selectedBapPrakIds());
+    return list.every((b) => selectedSet.has(b.id));
+  };
+
+  const toggleSelectBapPrak = (id: number) => {
+    setSelectedBapPrakIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAllBapPrak = () => {
+    const list = bapPraktikumData() || [];
+    if (isAllBapPrakSelected()) {
+      setSelectedBapPrakIds([]);
+    } else {
+      setSelectedBapPrakIds(list.map((b) => b.id));
+    }
+  };
+
+  const selectUnsyncedBapPrak = () => {
+    const list = bapPraktikumData() || [];
+    const syncedDates = syncedTanggalSet();
+    setSelectedBapPrakIds(list.filter((b) => !syncedDates.has(b.tanggal)).map((b) => b.id));
+  };
+
+  const selectUnpresensiedBapPrak = () => {
+    const list = bapPraktikumData() || [];
+    setSelectedBapPrakIds(list.filter((b) => getBapPrakAttendanceSummary(b).state !== 'complete').map((b) => b.id));
+  };
+
+  const handleBulkGeneratePresensi = async (overwrite = false) => {
+    const rombelId = selectedRombelId();
+    const ids = selectedBapPrakIds();
+    if (!rombelId || ids.length === 0 || bulkActionLoading()) return;
+    setBulkActionLoading('generate');
+    try {
+      const res = await rombelPraktikumController.generatePresensiBulk(rombelId, ids, overwrite);
+      toast.showToast(
+        `Presensi default (100% hadir) berhasil diinisialisasi untuk ${res.sessionCount} sesi (${res.initializedCount} entri baru)`,
+        'success',
+      );
+      await refetchBapPraktikum();
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal generate presensi massal', 'error');
+    } finally {
+      setBulkActionLoading(null);
+    }
+  };
+
+  const handleBulkSyncPresensi = async () => {
+    const rombelId = selectedRombelId();
+    const ids = selectedBapPrakIds();
+    if (!rombelId || ids.length === 0 || bulkActionLoading()) return;
+    setBulkActionLoading('sync');
+    try {
+      const res = await rombelPraktikumController.syncPresensiBulkToKelas(rombelId, ids);
+      toast.showToast(
+        `${res.sessionCount} sesi berhasil disinkronkan ke kelas induk (${res.totalSyncedCount} entri mahasiswa)`,
+        'success',
+      );
+      await refetchBapPraktikum();
+      refetchBap();
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal sinkronisasi presensi massal', 'error');
+    } finally {
+      setBulkActionLoading(null);
+    }
+  };
+
+  const handleBulkDeleteBapPrak = async () => {
+    const rombelId = selectedRombelId();
+    const ids = selectedBapPrakIds();
+    if (!rombelId || ids.length === 0 || bulkActionLoading()) return;
+    const confirmMsg = `Hapus ${ids.length} sesi BAP Praktikum terpilih?\nSeluruh data presensi praktikum pada sesi terpilih akan ikut terhapus.`;
+    if (!window.confirm(confirmMsg)) return;
+    setBulkActionLoading('delete');
+    try {
+      const res = await rombelPraktikumController.deleteBapBulk(rombelId, ids);
+      setSelectedBapPrakIds([]);
+      const currentSelected = selectedBapPrak();
+      if (currentSelected && res.deletedIds.includes(currentSelected.id)) {
+        setSelectedBapPrak(null);
+      }
+      toast.showToast(`${res.deletedCount} sesi BAP Praktikum berhasil dihapus`, 'success');
+      await refetchBapPraktikum();
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal menghapus BAP Praktikum secara massal', 'error');
+    } finally {
+      setBulkActionLoading(null);
     }
   };
 
@@ -557,6 +711,7 @@ export default function BapPresensi() {
       toast.showToast(`Berhasil menyimpan ${ids.length} anggota Rombel`, 'success');
       setShowAssignMhsModal(false);
       await refetchRombel();
+      refetchBapPraktikum();
     } catch (err: unknown) {
       toast.showToast(err instanceof Error ? err.message : 'Gagal menyimpan anggota rombel', 'error');
     } finally {
@@ -958,6 +1113,7 @@ export default function BapPresensi() {
     if (!window.confirm(confirmMsg)) return;
     try {
       await rombelPraktikumController.deleteBap(bapPrakId);
+      setSelectedBapPrakIds((prev) => prev.filter((id) => id !== bapPrakId));
       toast.showToast('BAP Praktikum berhasil dihapus', 'success');
       refetchBapPraktikum();
       if (selectedBapPrak()?.id === bapPrakId) {
@@ -1655,93 +1811,215 @@ export default function BapPresensi() {
                   </div>
                 </div>
 
+                <Show when={(bapPraktikumData() || []).length > 0}>
+                  <div class="bg-secondary-50/80 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 rounded-2xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Badge variant={selectedBapPrakIds().length > 0 ? 'accent' : 'default'}>
+                        {selectedBapPrakIds().length} dari {(bapPraktikumData() || []).length} sesi dipilih
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedBapPrakIds((bapPraktikumData() || []).map((b) => b.id))}
+                        class="px-3 py-1 rounded-full text-caption font-medium border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 hover:border-action hover:text-action transition-colors active:scale-95"
+                      >
+                        Pilih Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={selectUnsyncedBapPrak}
+                        class="px-3 py-1 rounded-full text-caption font-medium border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 hover:border-action hover:text-action transition-colors active:scale-95"
+                      >
+                        Pilih Belum Sync
+                      </button>
+                      <button
+                        type="button"
+                        onClick={selectUnpresensiedBapPrak}
+                        class="px-3 py-1 rounded-full text-caption font-medium border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 hover:border-action hover:text-action transition-colors active:scale-95"
+                      >
+                        Pilih Belum Presensi
+                      </button>
+                      <Show when={selectedBapPrakIds().length > 0}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBapPrakIds([])}
+                          class="px-3 py-1 rounded-full text-caption font-medium text-secondary-500 hover:text-danger-600 dark:text-secondary-300 dark:hover:text-danger-400 transition-colors active:scale-95"
+                        >
+                          Reset Pilihan
+                        </button>
+                      </Show>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={selectedBapPrakIds().length === 0 || bulkActionLoading() !== null}
+                        loading={bulkActionLoading() === 'generate'}
+                        onClick={() => handleBulkGeneratePresensi(false)}
+                      >
+                        Generate Presensi (100%)
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={selectedBapPrakIds().length === 0 || bulkActionLoading() !== null}
+                        loading={bulkActionLoading() === 'sync'}
+                        onClick={handleBulkSyncPresensi}
+                      >
+                        Sync Presensi Massal
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={selectedBapPrakIds().length === 0 || bulkActionLoading() !== null}
+                        loading={bulkActionLoading() === 'delete'}
+                        onClick={handleBulkDeleteBapPrak}
+                      >
+                        Hapus Terpilih
+                      </Button>
+                    </div>
+                  </div>
+                </Show>
+
                 <div class="overflow-x-auto">
                   <table class="w-full text-left text-base border-collapse">
                     <thead>
                       <tr class="border-b border-secondary-100 dark:border-secondary-800 text-secondary-400 dark:text-secondary-200 uppercase text-caption font-semibold">
+                        <th class="py-3 px-3 w-10">
+                          <input
+                            type="checkbox"
+                            checked={isAllBapPrakSelected()}
+                            onChange={toggleSelectAllBapPrak}
+                            aria-label="Pilih semua sesi BAP praktikum"
+                            class="w-4 h-4 rounded border-secondary-300 text-action focus:ring-action cursor-pointer"
+                          />
+                        </th>
                         <th class="py-3 px-4">Sesi</th>
                         <th class="py-3 px-4">Tanggal</th>
                         <th class="py-3 px-4">Materi</th>
                         <th class="py-3 px-4">Instruktur</th>
                         <th class="py-3 px-4">Durasi</th>
+                        <th class="py-3 px-4">Kehadiran</th>
                         <th class="py-3 px-4">Status Sync</th>
                         <th class="py-3 px-4 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
                       <For each={bapPraktikumData() || []}>
-                        {(bap) => (
-                          <tr class="border-b border-secondary-50 dark:border-secondary-800/60 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/40">
-                            <td class="py-3 px-4 font-bold text-action">Sesi {bap.sesiKe}</td>
-                            <td class="py-3 px-4 text-secondary-700 dark:text-secondary-200">{bap.tanggal}</td>
-                            <td class="py-3 px-4 text-secondary-800 dark:text-white">
-                              <Show when={bap.tema} fallback={bap.materi}>
-                                {(t) => (
-                                  <div>
-                                    <span class="font-semibold text-action">{t()}</span>
-                                    <div class="text-caption text-secondary-500 dark:text-secondary-300">
-                                      {bap.materi}
+                        {(bap) => {
+                          const summary = () => getBapPrakAttendanceSummary(bap);
+                          return (
+                            <tr class="border-b border-secondary-50 dark:border-secondary-800/60 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/40">
+                              <td class="py-3 px-3">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedBapPrakIds().includes(bap.id)}
+                                  onChange={() => toggleSelectBapPrak(bap.id)}
+                                  aria-label={`Pilih Sesi ${bap.sesiKe}`}
+                                  class="w-4 h-4 rounded border-secondary-300 text-action focus:ring-action cursor-pointer"
+                                />
+                              </td>
+                              <td class="py-3 px-4 font-bold text-action">Sesi {bap.sesiKe}</td>
+                              <td class="py-3 px-4 text-secondary-700 dark:text-secondary-200">{bap.tanggal}</td>
+                              <td class="py-3 px-4 text-secondary-800 dark:text-white">
+                                <Show when={bap.tema} fallback={bap.materi}>
+                                  {(t) => (
+                                    <div>
+                                      <span class="font-semibold text-action">{t()}</span>
+                                      <div class="text-caption text-secondary-500 dark:text-secondary-300">
+                                        {bap.materi}
+                                      </div>
                                     </div>
-                                  </div>
-                                )}
-                              </Show>
-                            </td>
-                            <td class="py-3 px-4 text-secondary-700 dark:text-secondary-200">
-                              <Show
-                                when={bap.instruktur?.nama}
-                                fallback={
-                                  <span class="italic text-secondary-400 dark:text-secondary-300">
-                                    Instruktur rombel
-                                  </span>
-                                }
-                              >
-                                {bap.instruktur?.nama}
-                              </Show>
-                            </td>
-                            <td class="py-3 px-4 text-secondary-700 dark:text-secondary-200">{bap.durasiMenit} mnt</td>
-                            <td class="py-3 px-4">
-                              <Show
-                                when={syncedTanggalSet().has(bap.tanggal)}
-                                fallback={<Badge variant="warning">Belum sync</Badge>}
-                              >
-                                <Badge variant="success">Sudah sync</Badge>
-                              </Show>
-                            </td>
-                            <td class="py-3 px-4 text-right">
-                              <div class="flex items-center justify-end gap-2">
-                                <Button
-                                  onClick={() => openEditBapPrakModal(bap)}
-                                  variant="secondary"
-                                  class="text-caption py-1.5 px-3"
+                                  )}
+                                </Show>
+                              </td>
+                              <td class="py-3 px-4 text-secondary-700 dark:text-secondary-200">
+                                <Show
+                                  when={bap.instruktur?.nama}
+                                  fallback={
+                                    <span class="italic text-secondary-400 dark:text-secondary-300">
+                                      Instruktur rombel
+                                    </span>
+                                  }
                                 >
-                                  Edit
-                                </Button>
-                                <Button
-                                  onClick={() => openPresensiPrakModal(bap)}
-                                  variant="secondary"
-                                  class="text-caption py-1.5 px-3"
+                                  {bap.instruktur?.nama}
+                                </Show>
+                              </td>
+                              <td class="py-3 px-4 text-secondary-700 dark:text-secondary-200">
+                                {bap.durasiMenit} mnt
+                              </td>
+                              <td class="py-3 px-4">
+                                <div class="flex flex-col items-start gap-1">
+                                  <Show
+                                    when={summary().state === 'empty'}
+                                    fallback={
+                                      <Show
+                                        when={summary().state === 'partial'}
+                                        fallback={
+                                          <Badge variant={summary().alpa > 0 ? 'warning' : 'success'}>
+                                            {summary().presentCount}/{summary().memberCount} Hadir (
+                                            {summary().percentage}%)
+                                          </Badge>
+                                        }
+                                      >
+                                        <Badge variant="warning">
+                                          Belum Lengkap ({summary().recordedCount}/{summary().memberCount})
+                                        </Badge>
+                                      </Show>
+                                    }
+                                  >
+                                    <Badge variant="danger">Belum Presensi (0/{summary().memberCount})</Badge>
+                                  </Show>
+                                  <Show when={summary().breakdown}>
+                                    <span class="text-fine text-secondary-500 dark:text-secondary-300">
+                                      {summary().breakdown}
+                                    </span>
+                                  </Show>
+                                </div>
+                              </td>
+                              <td class="py-3 px-4">
+                                <Show
+                                  when={syncedTanggalSet().has(bap.tanggal)}
+                                  fallback={<Badge variant="warning">Belum sync</Badge>}
                                 >
-                                  Isi Presensi
-                                </Button>
-                                <Button
-                                  onClick={() => handleSyncPresensi(selectedRombelId()!, bap.id)}
-                                  loading={syncLoadingPresensiId() === bap.id}
-                                  variant="primary"
-                                  class="text-caption py-1.5 px-3"
-                                >
-                                  Sync Presensi
-                                </Button>
-                                <Button
-                                  onClick={() => handleDeleteBapPrak(bap.id)}
-                                  variant="danger"
-                                  class="text-caption py-1.5 px-3"
-                                >
-                                  Hapus
-                                </Button>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
+                                  <Badge variant="success">Sudah sync</Badge>
+                                </Show>
+                              </td>
+                              <td class="py-3 px-4 text-right">
+                                <div class="flex items-center justify-end gap-2">
+                                  <Button
+                                    onClick={() => openEditBapPrakModal(bap)}
+                                    variant="secondary"
+                                    class="text-caption py-1.5 px-3"
+                                  >
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    onClick={() => openPresensiPrakModal(bap)}
+                                    variant="secondary"
+                                    class="text-caption py-1.5 px-3"
+                                  >
+                                    Isi Presensi
+                                  </Button>
+                                  <Button
+                                    onClick={() => handleSyncPresensi(selectedRombelId()!, bap.id)}
+                                    loading={syncLoadingPresensiId() === bap.id}
+                                    variant="primary"
+                                    class="text-caption py-1.5 px-3"
+                                  >
+                                    Sync Presensi
+                                  </Button>
+                                  <Button
+                                    onClick={() => handleDeleteBapPrak(bap.id)}
+                                    variant="danger"
+                                    class="text-caption py-1.5 px-3"
+                                  >
+                                    Hapus
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        }}
                       </For>
                     </tbody>
                   </table>

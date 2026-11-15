@@ -43,7 +43,8 @@ const MENU_ITEM_CLASS =
 export default function LaporanBKD() {
   const auth = useAuth();
   const toast = useToast();
-  const isDosenRole = () => auth.hasRole(['dosen']);
+  const isDosenRole = () =>
+    auth.hasRole(['dosen', 'instruktur']) && !auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi']);
 
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   const [selectedDosen, setSelectedDosen] = createSignal('');

@@ -983,7 +983,7 @@ function AppContent() {
           <Route
             path="/laporan/bkd"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen']}>
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'instruktur']}>
                 <LaporanBKD />
               </ProtectedRoute>
             }
@@ -991,7 +991,7 @@ function AppContent() {
           <Route
             path="/bkd/cetak"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen']}>
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'instruktur']}>
                 <BkdCetak />
               </ProtectedRoute>
             }

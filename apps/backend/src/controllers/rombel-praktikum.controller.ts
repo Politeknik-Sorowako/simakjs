@@ -362,6 +362,70 @@ export class RombelPraktikumController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async generatePresensiBulk({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'instruktur'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+      const rombelId = Number.parseInt(params.id, 10);
+      if (!Number.isFinite(rombelId)) {
+        set.status = 400;
+        return { error: 'ID rombel tidak valid.' };
+      }
+      return await RombelPraktikumService.generatePresensiBulk(
+        rombelId,
+        body.bapPraktikumIds,
+        Boolean(body.overwriteExisting),
+      );
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Unknown error' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async syncPresensiBulk({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'instruktur'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+      const rombelId = Number.parseInt(params.id, 10);
+      if (!Number.isFinite(rombelId)) {
+        set.status = 400;
+        return { error: 'ID rombel tidak valid.' };
+      }
+      return await RombelPraktikumService.syncPresensiPraktikumBulkToKelas(rombelId, body.bapPraktikumIds);
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Unknown error' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async deleteBapBulk({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'instruktur'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak.' };
+      }
+      const rombelId = Number.parseInt(params.id, 10);
+      if (!Number.isFinite(rombelId)) {
+        set.status = 400;
+        return { error: 'ID rombel tidak valid.' };
+      }
+      return await RombelPraktikumService.deleteBapBulk(rombelId, body.bapPraktikumIds);
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Unknown error' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   static async syncNilai({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
