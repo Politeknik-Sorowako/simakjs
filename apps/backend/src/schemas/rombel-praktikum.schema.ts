@@ -62,6 +62,11 @@ export const syncBapPraktikumBody = t.Object({
   bapPraktikumId: t.Integer(),
 });
 
+export const bulkBapPraktikumIdsBody = t.Object({
+  bapPraktikumIds: t.Array(t.Integer(), { minItems: 1 }),
+  overwriteExisting: t.Optional(t.Boolean()),
+});
+
 export const generateEnrollmentTokenSchema = {
   detail: {
     tags: ['Rombel Praktikum'],

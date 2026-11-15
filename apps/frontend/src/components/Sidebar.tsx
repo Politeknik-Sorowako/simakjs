@@ -1558,7 +1558,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Akademik
                   </A>
                 </Show>
-                <Show when={isAdmin() || isProdi() || isDosen()}>
+                <Show when={isAdmin() || isProdi() || isDosen() || isInstruktur()}>
                   <A
                     href="/laporan/bkd"
                     onClick={() => props.onClose()}

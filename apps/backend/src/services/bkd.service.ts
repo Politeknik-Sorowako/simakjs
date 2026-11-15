@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, notLike, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notLike, or, type SQL, sql } from 'drizzle-orm';
 import {
   bap,
   bapPraktikum,
   dosen,
+  dosenPengajarKelas,
   kelasKuliah,
   mahasiswa,
   mataKuliah,
@@ -11,7 +12,9 @@ import {
   presensiPraktikum,
   programStudi,
   rombelPraktikum,
+  rombelPraktikumMahasiswa,
 } from '../models/schema';
+import { isCutiGlobal } from '../utils/cuti-guard';
 import { db } from '../utils/db';
 import { BimbinganService } from './bimbingan.service';
 import { DosenPengajarService } from './dosen-pengajar.service';
@@ -315,6 +318,26 @@ export class BkdService {
       .where(and(eq(bapPraktikum.instrukturId, dosenId), eq(kelasKuliah.periodeId, periodeId)));
     const bapRombelIdSet = new Set(bapRombelIds.map((r) => r.rombelPraktikumId));
 
+    // Kelas induk yang diampu dosen pada periode ini (fallback jika instrukturId rombel/BAP kosong).
+    const taughtKelasRows = await db
+      .select({ kelasId: dosenPengajarKelas.kelasKuliahId })
+      .from(dosenPengajarKelas)
+      .innerJoin(kelasKuliah, eq(dosenPengajarKelas.kelasKuliahId, kelasKuliah.id))
+      .where(and(eq(dosenPengajarKelas.dosenId, dosenId), eq(kelasKuliah.periodeId, periodeId)));
+    const taughtKelasIdSet = new Set(taughtKelasRows.map((k) => k.kelasId));
+
+    const ownershipFilters: SQL<unknown>[] = [eq(rombelPraktikum.instrukturId, dosenId)];
+    if (bapRombelIdSet.size > 0) {
+      ownershipFilters.push(inArray(rombelPraktikum.id, [...bapRombelIdSet]));
+    }
+    if (taughtKelasIdSet.size > 0) {
+      const taughtCond = and(
+        isNull(rombelPraktikum.instrukturId),
+        inArray(rombelPraktikum.kelasKuliahId, [...taughtKelasIdSet]),
+      );
+      if (taughtCond) ownershipFilters.push(taughtCond);
+    }
+
     const rombelRows = await db
       .select({
         rombelId: rombelPraktikum.id,
@@ -330,19 +353,19 @@ export class BkdService {
       .from(rombelPraktikum)
       .innerJoin(kelasKuliah, eq(rombelPraktikum.kelasKuliahId, kelasKuliah.id))
       .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
-      .where(
-        and(
-          eq(kelasKuliah.periodeId, periodeId),
-          or(eq(rombelPraktikum.instrukturId, dosenId), inArray(rombelPraktikum.id, [...bapRombelIdSet])),
-        ),
-      )
+      .where(and(eq(kelasKuliah.periodeId, periodeId), or(...ownershipFilters)))
       .orderBy(asc(kelasKuliah.namaKelas), asc(rombelPraktikum.namaGroup));
 
     const rombelIds = rombelRows.map((r) => r.rombelId);
-    const rombelInstrukturByRombel = new Map<number, number | null>();
+    const rombelMetaByRombel = new Map<number, { instrukturId: number | null; kelasId: number }>();
     for (const r of rombelRows) {
-      rombelInstrukturByRombel.set(r.rombelId, r.rombelInstrukturId);
+      rombelMetaByRombel.set(r.rombelId, { instrukturId: r.rombelInstrukturId, kelasId: r.kelasId });
     }
+
+    const isBapAttributed = (b: typeof bapPraktikum.$inferSelect, rombelInstrukturId: number | null, kelasId: number) =>
+      b.instrukturId === dosenId ||
+      rombelInstrukturId === dosenId ||
+      (b.instrukturId === null && rombelInstrukturId === null && taughtKelasIdSet.has(kelasId));
 
     // Batch: semua BAP praktikum rombel dosen.
     let allBapPrak: (typeof bapPraktikum.$inferSelect)[] = [];
@@ -351,7 +374,7 @@ export class BkdService {
         .select()
         .from(bapPraktikum)
         .where(inArray(bapPraktikum.rombelPraktikumId, rombelIds))
-        .orderBy(asc(bapPraktikum.tanggal), asc(bapPraktikum.sesiKe));
+        .orderBy(asc(bapPraktikum.tanggal), asc(bapPraktikum.sesiKe), asc(bapPraktikum.id));
     }
     const bapPrakByRombel = new Map<number, typeof allBapPrak>();
     for (const b of allBapPrak) {
@@ -360,75 +383,78 @@ export class BkdService {
       bapPrakByRombel.set(b.rombelPraktikumId, arr);
     }
 
-    // Sesi yang dikreditkan ke dosen (hindari klaim menit milik pengisi sesi lain).
-    const attributedBapIds = allBapPrak
-      .filter((b) => b.instrukturId === dosenId || rombelInstrukturByRombel.get(b.rombelPraktikumId) === dosenId)
-      .map((b) => b.id);
-
-    // Batch: presensi praktikum untuk sesi-sesi yang dikreditkan.
-    const presensiPrakByBapId = new Map<number, { status: string }[]>();
-    if (attributedBapIds.length > 0) {
-      const presensiRows = await db
-        .select({ bapId: presensiPraktikum.bapPraktikumId, status: presensiPraktikum.status })
-        .from(presensiPraktikum)
-        .where(inArray(presensiPraktikum.bapPraktikumId, attributedBapIds));
-      for (const pr of presensiRows) {
-        const arr = presensiPrakByBapId.get(pr.bapId) || [];
-        arr.push({ status: pr.status });
-        presensiPrakByBapId.set(pr.bapId, arr);
-      }
-    }
-
-    const ringkasanPerBapPrak = (bapId: number) => hitungStatusPresensi(presensiPrakByBapId.get(bapId) || []);
-
-    // Agregat rekap presensi praktikum per mahasiswa per rombel (batch, satu query).
-    const rekapPresensiPrakByRombel = new Map<
-      number,
-      {
-        mahasiswaId: number;
-        nim: string;
-        nama: string;
-        hadir: number;
-        sakit: number;
-        izin: number;
-        alpa: number;
-        telat: number;
-      }[]
-    >();
-    if (attributedBapIds.length > 0) {
-      const rekapRows = await db
+    // Batch: anggota aktif tiap rombel (non-cuti) sebagai dasar default hadir 100%.
+    const activeMembersByRombel = new Map<number, { mahasiswaId: number; nim: string; nama: string }[]>();
+    if (rombelIds.length > 0) {
+      const memberRows = await db
         .select({
-          rombelPraktikumId: bapPraktikum.rombelPraktikumId,
-          mahasiswaId: presensiPraktikum.mahasiswaId,
+          rombelPraktikumId: rombelPraktikumMahasiswa.rombelPraktikumId,
+          mahasiswaId: rombelPraktikumMahasiswa.mahasiswaId,
           nim: mahasiswa.nim,
           nama: mahasiswa.nama,
-          hadir: sql<number>`COALESCE(SUM(CASE WHEN ${presensiPraktikum.status} IN ('hadir', 'telat', 'terlambat') THEN 1 ELSE 0 END), 0)`,
-          sakit: sql<number>`COALESCE(SUM(CASE WHEN ${presensiPraktikum.status} = 'sakit' THEN 1 ELSE 0 END), 0)`,
-          izin: sql<number>`COALESCE(SUM(CASE WHEN ${presensiPraktikum.status} = 'izin' THEN 1 ELSE 0 END), 0)`,
-          alpa: sql<number>`COALESCE(SUM(CASE WHEN ${presensiPraktikum.status} IN ('alpa', 'unknown') THEN 1 ELSE 0 END), 0)`,
-          telat: sql<number>`0`,
+          status: mahasiswa.status,
         })
-        .from(presensiPraktikum)
-        .innerJoin(bapPraktikum, eq(presensiPraktikum.bapPraktikumId, bapPraktikum.id))
-        .innerJoin(mahasiswa, eq(presensiPraktikum.mahasiswaId, mahasiswa.id))
-        .where(inArray(bapPraktikum.id, attributedBapIds))
-        .groupBy(bapPraktikum.rombelPraktikumId, presensiPraktikum.mahasiswaId, mahasiswa.nim, mahasiswa.nama)
-        .orderBy(bapPraktikum.rombelPraktikumId, asc(mahasiswa.nama));
-      for (const row of rekapRows) {
-        const arr = rekapPresensiPrakByRombel.get(row.rombelPraktikumId) || [];
-        arr.push({
-          mahasiswaId: row.mahasiswaId,
-          nim: row.nim,
-          nama: row.nama,
-          hadir: Number(row.hadir),
-          sakit: Number(row.sakit),
-          izin: Number(row.izin),
-          alpa: Number(row.alpa),
-          telat: Number(row.telat),
-        });
-        rekapPresensiPrakByRombel.set(row.rombelPraktikumId, arr);
+        .from(rombelPraktikumMahasiswa)
+        .innerJoin(mahasiswa, eq(rombelPraktikumMahasiswa.mahasiswaId, mahasiswa.id))
+        .where(inArray(rombelPraktikumMahasiswa.rombelPraktikumId, rombelIds))
+        .orderBy(asc(mahasiswa.nama), asc(mahasiswa.nim));
+
+      for (const m of memberRows) {
+        if (isCutiGlobal(m.status)) continue;
+        const arr = activeMembersByRombel.get(m.rombelPraktikumId) || [];
+        arr.push({ mahasiswaId: m.mahasiswaId, nim: m.nim, nama: m.nama });
+        activeMembersByRombel.set(m.rombelPraktikumId, arr);
       }
     }
+
+    // Sesi yang dikreditkan ke dosen (hindari klaim menit milik pengisi sesi lain).
+    const attributedBapIds = allBapPrak
+      .filter((b) => {
+        const meta = rombelMetaByRombel.get(b.rombelPraktikumId);
+        if (!meta) return false;
+        return isBapAttributed(b, meta.instrukturId, meta.kelasId);
+      })
+      .map((b) => b.id);
+
+    // Batch: presensi praktikum tercatat untuk sesi-sesi yang dikreditkan.
+    const presensiByBapId = new Map<number, Map<number, string>>();
+    const extraStudentMeta = new Map<number, { nim: string; nama: string }>();
+    if (attributedBapIds.length > 0) {
+      const presensiRows = await db
+        .select({
+          bapId: presensiPraktikum.bapPraktikumId,
+          mahasiswaId: presensiPraktikum.mahasiswaId,
+          status: presensiPraktikum.status,
+          nim: mahasiswa.nim,
+          nama: mahasiswa.nama,
+        })
+        .from(presensiPraktikum)
+        .innerJoin(mahasiswa, eq(presensiPraktikum.mahasiswaId, mahasiswa.id))
+        .where(inArray(presensiPraktikum.bapPraktikumId, attributedBapIds));
+      for (const pr of presensiRows) {
+        let map = presensiByBapId.get(pr.bapId);
+        if (!map) {
+          map = new Map<number, string>();
+          presensiByBapId.set(pr.bapId, map);
+        }
+        map.set(pr.mahasiswaId, pr.status);
+        if (!extraStudentMeta.has(pr.mahasiswaId)) {
+          extraStudentMeta.set(pr.mahasiswaId, { nim: pr.nim, nama: pr.nama });
+        }
+      }
+    }
+
+    const ringkasanPerBapPrak = (bapId: number, rombelId: number) => {
+      const explicitMap = presensiByBapId.get(bapId);
+      const entries: { status: string }[] = explicitMap ? [...explicitMap.values()].map((status) => ({ status })) : [];
+      const activeMembers = activeMembersByRombel.get(rombelId) || [];
+      for (const m of activeMembers) {
+        if (!explicitMap?.has(m.mahasiswaId)) {
+          entries.push({ status: 'hadir' });
+        }
+      }
+      return hitungStatusPresensi(entries);
+    };
 
     const mengajarPraktikum: {
       rombelId: number;
@@ -473,9 +499,11 @@ export class BkdService {
     }[] = [];
 
     for (const r of rombelRows) {
-      const bapList = (bapPrakByRombel.get(r.rombelId) || []).filter(
-        (b) => b.instrukturId === dosenId || r.rombelInstrukturId === dosenId,
-      );
+      const allRombelBaps = bapPrakByRombel.get(r.rombelId) || [];
+      const bapList = allRombelBaps.filter((b) => isBapAttributed(b, r.rombelInstrukturId, r.kelasId));
+      if (bapList.length === 0 && r.rombelInstrukturId === null && allRombelBaps.length > 0) {
+        continue;
+      }
 
       const pertemuan = bapList.map((b) => ({
         bapId: b.id,
@@ -485,12 +513,12 @@ export class BkdService {
         materi: b.materi,
         catatan: b.catatan,
         durasiMenit: b.durasiMenit,
-        presensiRingkasan: ringkasanPerBapPrak(b.id),
+        presensiRingkasan: ringkasanPerBapPrak(b.id, r.rombelId),
       }));
       const jumlahPertemuan = bapList.length;
       const totalMenitRombel = bapList.reduce((s, b) => s + (b.durasiMenit || 0), 0);
 
-      const total = jumlahRingkasan(bapList.map((b) => ringkasanPerBapPrak(b.id)));
+      const total = jumlahRingkasan(pertemuan.map((p) => p.presensiRingkasan));
       const presensi = {
         hadir: total.hadir,
         sakit: total.sakit,
@@ -500,18 +528,54 @@ export class BkdService {
         persen: total.total > 0 ? Math.round((total.hadir / total.total) * 100) : 0,
       };
 
-      const mhsRekap = (rekapPresensiPrakByRombel.get(r.rombelId) || []).map((m) => ({
-        mahasiswaId: m.mahasiswaId,
-        nim: m.nim,
-        nama: m.nama,
-        hadir: m.hadir,
-        sakit: m.sakit,
-        izin: m.izin,
-        alpa: m.alpa,
-        telat: m.telat,
-        totalKehadiran: m.hadir + m.sakit + m.izin,
-        persentaseHadir: jumlahPertemuan > 0 ? Math.round(((m.hadir + m.sakit + m.izin) / jumlahPertemuan) * 100) : 0,
-      }));
+      const activeMembers = activeMembersByRombel.get(r.rombelId) || [];
+      const activeMemberIds = new Set(activeMembers.map((m) => m.mahasiswaId));
+      const extraMhsIds = new Set<number>();
+      for (const b of bapList) {
+        const mMap = presensiByBapId.get(b.id);
+        if (!mMap) continue;
+        for (const mhsId of mMap.keys()) {
+          if (!activeMemberIds.has(mhsId)) {
+            extraMhsIds.add(mhsId);
+          }
+        }
+      }
+      const extraMembers = [...extraMhsIds]
+        .map((id) => ({
+          mahasiswaId: id,
+          nim: extraStudentMeta.get(id)?.nim || '-',
+          nama: extraStudentMeta.get(id)?.nama || '-',
+          isActiveMember: false,
+        }))
+        .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+
+      const studentParticipants = [...activeMembers.map((m) => ({ ...m, isActiveMember: true })), ...extraMembers];
+
+      const mhsRekap = studentParticipants.map((m) => {
+        const entries: { status: string }[] = [];
+        for (const b of bapList) {
+          const explicit = presensiByBapId.get(b.id)?.get(m.mahasiswaId);
+          if (explicit !== undefined) {
+            entries.push({ status: explicit });
+          } else if (m.isActiveMember) {
+            entries.push({ status: 'hadir' });
+          }
+        }
+        const stat = hitungStatusPresensi(entries);
+        const totalKehadiran = stat.hadir + stat.sakit + stat.izin;
+        return {
+          mahasiswaId: m.mahasiswaId,
+          nim: m.nim,
+          nama: m.nama,
+          hadir: stat.hadir,
+          sakit: stat.sakit,
+          izin: stat.izin,
+          alpa: stat.alpa,
+          telat: stat.telat,
+          totalKehadiran,
+          persentaseHadir: jumlahPertemuan > 0 ? Math.round((totalKehadiran / jumlahPertemuan) * 100) : 0,
+        };
+      });
 
       const mataKuliahInfo = {
         kode: r.kode || '-',

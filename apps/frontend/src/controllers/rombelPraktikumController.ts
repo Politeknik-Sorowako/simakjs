@@ -27,6 +27,7 @@ export interface BapPraktikum {
   durasiMenit: number;
   instrukturId?: number | null;
   instruktur?: { id: number; nama: string } | null;
+  presensiList?: PresensiPraktikumItem[];
 }
 
 export interface PresensiPraktikumItem {
@@ -216,6 +217,31 @@ export const rombelPraktikumController = {
     });
   },
 
+  async generatePresensiBulk(
+    rombelId: number,
+    bapPraktikumIds: number[],
+    overwriteExisting = false,
+  ): Promise<GeneratePresensiBulkResult> {
+    return fetchApi<GeneratePresensiBulkResult>(`/rombel-praktikum/${rombelId}/generate-presensi-bulk`, {
+      method: 'POST',
+      body: JSON.stringify({ bapPraktikumIds, overwriteExisting }),
+    });
+  },
+
+  async syncPresensiBulkToKelas(rombelId: number, bapPraktikumIds: number[]): Promise<SyncPresensiBulkResult> {
+    return fetchApi<SyncPresensiBulkResult>(`/rombel-praktikum/${rombelId}/sync-presensi-bulk`, {
+      method: 'POST',
+      body: JSON.stringify({ bapPraktikumIds }),
+    });
+  },
+
+  async deleteBapBulk(rombelId: number, bapPraktikumIds: number[]): Promise<DeleteBapBulkResult> {
+    return fetchApi<DeleteBapBulkResult>(`/rombel-praktikum/${rombelId}/delete-bap-bulk`, {
+      method: 'POST',
+      body: JSON.stringify({ bapPraktikumIds }),
+    });
+  },
+
   async syncNilaiToKelas(rombelId: number): Promise<SyncResult> {
     return fetchApi<SyncResult>(`/rombel-praktikum/${rombelId}/sync-nilai`, {
       method: 'POST',
@@ -254,6 +280,26 @@ export interface SyncResult {
   success: boolean;
   syncedCount: number;
   bapTeoriId?: number;
+}
+
+export interface GeneratePresensiBulkResult {
+  success: boolean;
+  initializedCount: number;
+  sessionCount: number;
+}
+
+export interface SyncPresensiBulkResult {
+  success: boolean;
+  sessionCount: number;
+  totalSyncedCount: number;
+  bapTeoriIds: number[];
+  results: Array<{ bapPraktikumId: number; syncedCount: number; bapTeoriId: number }>;
+}
+
+export interface DeleteBapBulkResult {
+  success: boolean;
+  deletedCount: number;
+  deletedIds: number[];
 }
 
 export interface EnrollmentMember {

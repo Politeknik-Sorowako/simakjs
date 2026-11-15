@@ -30,7 +30,8 @@ const PRESENSI_LABEL: {
 
 export default function BkdCetak() {
   const auth = useAuth();
-  const isDosenRole = () => auth.hasRole(['dosen']);
+  const isDosenRole = () =>
+    auth.hasRole(['dosen', 'instruktur']) && !auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi']);
   const [searchParams] = useSearchParams();
   const [hasPrinted, setHasPrinted] = createSignal(false);
   // Kop surat global — untuk popup print string & print-area JSX.

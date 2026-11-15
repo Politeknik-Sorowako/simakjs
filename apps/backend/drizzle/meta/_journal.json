@@ -785,6 +785,13 @@
       "when": 1790002000000,
       "tag": "0111_cleanup_cbt_portal_audit_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1790003000000,
+      "tag": "0112_backfill_empty_bap_praktikum_presensi",
+      "breakpoints": true
     }
   ]
 }
