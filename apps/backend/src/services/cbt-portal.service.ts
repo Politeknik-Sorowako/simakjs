@@ -16,7 +16,7 @@ import {
 import { krs, mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
-import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
+import { buildGroupedQuestionOrder, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
 import { normalizeEmailInput } from '../utils/email-normalize';
 
@@ -535,6 +535,8 @@ export class CbtExamPortalService {
         requireFullscreen: e.requireFullscreen,
         navigationMode: e.navigationMode,
         passingGrade: Number.parseFloat(e.passingGrade),
+        shuffleQuestions: Boolean(e.shuffleQuestions),
+        shuffleOptions: Boolean(e.shuffleOptions),
       },
       proctorSettings: activeProctorSettings,
     };
@@ -709,7 +711,7 @@ export class CbtExamPortalService {
 
       let opts = optionsByQuestion.get(qId) || [];
       if (exam.shuffleOptions && ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal)) {
-        opts = [...opts].sort(() => Math.random() - 0.5);
+        opts = shuffleOptionsForAttempt(opts, attempt.id, attempt.participantId, qId);
       }
 
       clientQuestions.push({

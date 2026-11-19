@@ -127,45 +127,130 @@ export function consolidateItemsByGroup<T>(items: T[], getGroupKey: (item: T) =>
 }
 
 /**
- * Mengacak butir soal hanya di dalam masing-masing grup wacana (`passageKey` sama)
- * dengan menjaga urutan antar-grup tetap konstan (untuk simulasi pratinjau paket soal).
+ * Mengacak array menggunakan algoritma Fisher-Yates
+ */
+export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
+/**
+ * Mendeteksi apakah teks opsi jawaban merupakan opsi yang wajib ditahan di posisi paling bawah
+ * (misalnya "Semua benar", "Semua salah", "Tidak ada yang benar", "All of the above", dsb.)
+ */
+export function isPinnedOption(text: string | null | undefined): boolean {
+  if (!text) return false;
+
+  // Bersihkan format markdown (bold, italic, code, dsb.)
+  const raw = text.replace(/[*_~`#]/g, '').trim();
+
+  // Bersihkan awalan huruf label seperti "A. ", "d) ", "E: ", "(A) "
+  const strippedPrefix = raw.replace(/^\(?[a-zA-Z0-9]\)?[\.\)\:\-]\s*/, '').trim();
+
+  // Bersihkan tanda baca di akhir seperti ".", "!", ";", ":"
+  const cleaned = strippedPrefix
+    .replace(/[.;:,!?]+$/, '')
+    .trim()
+    .toLowerCase();
+
+  return (
+    // Pola 1: Semua (jawaban / pilihan / opsi / pernyataan) (di atas) (benar / salah)
+    /^(semua(\s+(jawaban|pilihan|opsi|pernyataan))?(\s+di\s*atas(nya)?)?\s+(benar|salah))$/i.test(cleaned) ||
+    // Pola 2: Semua di atas benar / Semua di atas salah
+    /^(semua\s+di\s*atas(nya)?\s+(benar|salah))$/i.test(cleaned) ||
+    // Pola 3: Tidak ada (jawaban / pilihan / opsi / satupun) (yang) (benar / salah)
+    /^(tidak\s+ada(\s+(jawaban|pilihan|opsi|satupun))?(\s*yang)?\s+(benar|salah))$/i.test(cleaned) ||
+    // Pola 4: Bukan salah satu di atas
+    /^(bukan\s+salah\s+satu(\s+(jawaban|pilihan))?\s+di\s*atas(nya)?)$/i.test(cleaned) ||
+    // Pola 5: All / None of the above
+    /^(all\s+(of\s+)?the\s+above(\s+are\s+(correct|true))?)$/i.test(cleaned) ||
+    /^(none\s+(of\s+)?the\s+above(\s+is\s+correct)?)$/i.test(cleaned)
+  );
+}
+
+/**
+ * Mengacak pilihan jawaban dengan menahan opsi seperti "Semua benar" di urutan paling bawah
+ */
+export function shuffleOptionsWithPinned<T extends { text?: string | null; teksMarkdown?: string | null }>(
+  options: T[],
+  rng: () => number = Math.random,
+): T[] {
+  if (options.length <= 1) return [...options];
+
+  const regularOptions: T[] = [];
+  const pinnedOptions: T[] = [];
+
+  for (const opt of options) {
+    const text = opt.teksMarkdown ?? opt.text ?? '';
+    if (isPinnedOption(text)) {
+      pinnedOptions.push(opt);
+    } else {
+      regularOptions.push(opt);
+    }
+  }
+
+  if (regularOptions.length <= 1) {
+    return [...regularOptions, ...pinnedOptions];
+  }
+
+  const shuffledRegular = shuffleArray(regularOptions, rng);
+  return [...shuffledRegular, ...pinnedOptions];
+}
+
+/**
+ * Mengacak butir soal berbasis grup wacana/topik (Opsi A) untuk simulasi pratinjau:
+ * - Soal dalam grup wacana/topik yang sama diacak hanya di dalam grupnya.
+ * - Seluruh butir soal mandiri (tanpa grup) diacak bersama dan mengisi slot-slot mandiri.
+ * - Urutan blok antar-grup tetap dipertahankan.
  */
 export function shuffleItemsWithinGroups<T>(
   items: T[],
   getGroupKey: (item: T) => string | null,
   rng: () => number = Math.random,
 ): T[] {
-  type Bucket = { key: string | null; items: T[] };
+  type Bucket = { type: 'group'; key: string; items: T[] } | { type: 'standalone'; item: T };
+
   const buckets: Bucket[] = [];
-  const keyedBuckets = new Map<string, Bucket>();
+  const keyedBuckets = new Map<string, { type: 'group'; key: string; items: T[] }>();
 
   for (const item of items) {
     const key = getGroupKey(item);
     if (key !== null) {
       let existing = keyedBuckets.get(key);
       if (!existing) {
-        existing = { key, items: [] };
+        existing = { type: 'group', key, items: [] };
         keyedBuckets.set(key, existing);
         buckets.push(existing);
       }
       existing.items.push(item);
     } else {
-      buckets.push({ key: null, items: [item] });
+      buckets.push({ type: 'standalone', item });
     }
   }
 
+  // Kumpulkan seluruh item mandiri dan acak bersama
+  const standaloneItems = buckets
+    .filter((b): b is { type: 'standalone'; item: T } => b.type === 'standalone')
+    .map((b) => b.item);
+  const shuffledStandalone = standaloneItems.length > 1 ? shuffleArray(standaloneItems, rng) : [...standaloneItems];
+
+  let standaloneIdx = 0;
   const result: T[] = [];
+
   for (const bucket of buckets) {
-    const arr = [...bucket.items];
-    if (arr.length > 1) {
-      for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(rng() * (i + 1));
-        const tmp = arr[i];
-        arr[i] = arr[j];
-        arr[j] = tmp;
-      }
+    if (bucket.type === 'group') {
+      const arr = bucket.items.length > 1 ? shuffleArray(bucket.items, rng) : [...bucket.items];
+      result.push(...arr);
+    } else {
+      result.push(shuffledStandalone[standaloneIdx++]);
     }
-    result.push(...arr);
   }
+
   return result;
 }
