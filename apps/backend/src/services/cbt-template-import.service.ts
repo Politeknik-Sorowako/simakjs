@@ -523,6 +523,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
         let effectiveLine = trimmed;
         if (lineIdx === 0) {
           effectiveLine = trimmed.replace(/^(?:NO\.?\s*|SOAL\s+)?\d+[\.\)]\s*/i, '').trim();
+          if (!effectiveLine) continue;
         }
 
         // 1. Cek Tag Tipe Tunggal (mis. '#SINGLE_CHOICE' atau '#ESSAY')
@@ -747,15 +748,16 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       }
     }
 
-    // 2. Petakan relationship ID rId ke URL gambar
+    // 2. Petakan relationship ID rId ke URL gambar (tidak bergantung pada urutan atribut Id & Target)
     if (relsFile) {
       const relsXml = await relsFile.async('string');
-      const relMatches = relsXml.matchAll(/Id="([^"]+)"[^>]+Target="([^"]+)"/g);
+      const relMatches = relsXml.matchAll(/<Relationship\s+([^>]+?)\/?>/g);
       for (const m of relMatches) {
-        const rId = m[1];
-        const target = m[2];
-        const fname = target.split('/').pop();
-        if (fname && imageFilenameToUrl.has(fname)) {
+        const attrs = m[1];
+        const rId = /\bId="([^"]+)"/.exec(attrs)?.[1];
+        const target = /\bTarget="([^"]+)"/.exec(attrs)?.[1];
+        const fname = target?.split('/').pop();
+        if (rId && fname && imageFilenameToUrl.has(fname)) {
           rIdToPublicUrl.set(rId, imageFilenameToUrl.get(fname)!);
         }
       }
@@ -866,31 +868,82 @@ CONTOH FORMAT SOAL FLEKSIBEL:
 
     // Jika tidak ditemukan butir soal dari format tabel, coba ekstrak dari format naskah bebas bernomor di dokumen Word
     if (questions.length === 0) {
-      const pMatches = docXml.matchAll(/<w:p[\s\S]*?<\/w:p>/g);
-      let fullDocText = '';
+      const numberingDefs = await this.parseNumberingDefinitions(zip);
+      const listCounters = new Map<string, Map<number, number>>();
+      const pMatches = docXml.matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g);
+
+      const docLines: string[] = [];
+      let currentOptions: Array<{ label: string; isStyled: boolean }> = [];
+      let currentHasExplicitKey = false;
+
+      const flushQuestionKeyIfStyled = () => {
+        if (!currentHasExplicitKey && currentOptions.length >= 2) {
+          const styledOptions = currentOptions.filter((opt) => opt.isStyled);
+          if (styledOptions.length === 1) {
+            docLines.push(`#Kunci: ${styledOptions[0].label}`);
+          }
+        }
+        currentOptions = [];
+        currentHasExplicitKey = false;
+      };
 
       for (const p of pMatches) {
-        let pText = '';
-        const runs = p[0].matchAll(/<w:r[\s\S]*?<\/w:r>/g);
+        const pXml = p[0];
+        const pPr = /<w:pPr(?:\s[^>]*)?>([\s\S]*?)<\/w:pPr>/.exec(pXml)?.[1] || '';
+        const rawNumId = /<w:numId\s+w:val="([^"]+)"/.exec(pPr)?.[1];
+        const numId = rawNumId && rawNumId !== '0' ? rawNumId : undefined;
+        const ilvl = Number.parseInt(/<w:ilvl\s+w:val="(\d+)"/.exec(pPr)?.[1] || '0', 10);
 
-        for (const r of runs) {
-          const rXml = r[0];
-          // Cek gambar <a:blip r:embed="rIdX"/>
-          const blipMatch = /r:embed="([^"]+)"/.exec(rXml);
-          if (blipMatch && rIdToPublicUrl.has(blipMatch[1])) {
-            pText += `\n![Gambar](${rIdToPublicUrl.get(blipMatch[1])})\n`;
-          }
-          // Cek teks <w:t>
-          const tMatches = rXml.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g);
-          for (const t of tMatches) {
-            pText += t[1];
+        const { text, images, isStyled } = this.extractParagraphContent(pXml, rIdToPublicUrl);
+        if (!text && images.length === 0) continue;
+
+        if (/^#?(?:KUNCI|KUNCI_ISIAN|ANSWER)\s*[:=]/im.test(text)) {
+          currentHasExplicitKey = true;
+        }
+
+        const paragraphLines = [...images, ...(text ? [text] : [])];
+
+        if (numId) {
+          const def = numberingDefs.get(numId)?.get(ilvl) ?? {
+            numFmt: ilvl === 0 ? 'decimal' : 'lowerLetter',
+            start: 1,
+          };
+
+          if (def.numFmt !== 'bullet' && def.numFmt !== 'none') {
+            let levelMap = listCounters.get(numId);
+            if (!levelMap) {
+              levelMap = new Map<number, number>();
+              listCounters.set(numId, levelMap);
+            }
+            for (const existingLvl of levelMap.keys()) {
+              if (existingLvl > ilvl) {
+                levelMap.delete(existingLvl);
+              }
+            }
+            const nextVal = levelMap.has(ilvl) ? levelMap.get(ilvl)! + 1 : def.start;
+            levelMap.set(ilvl, nextVal);
+
+            const marker = this.formatListMarker(def.numFmt, nextVal);
+            if (marker) {
+              if (ilvl === 0) {
+                flushQuestionKeyIfStyled();
+              } else if (ilvl === 1 && (def.numFmt === 'lowerLetter' || def.numFmt === 'upperLetter')) {
+                currentOptions.push({
+                  label: marker.replace('.', '').toUpperCase(),
+                  isStyled,
+                });
+              }
+              paragraphLines[0] = `${marker} ${paragraphLines[0]}`;
+            }
           }
         }
-        if (pText.trim()) {
-          fullDocText += `${pText.trim()}\n`;
-        }
+
+        docLines.push(...paragraphLines);
       }
 
+      flushQuestionKeyIfStyled();
+
+      const fullDocText = docLines.join('\n');
       const flexibleResult = this.parseFlexibleNumberedText(fullDocText, imageFilenameToUrl.size);
       if (flexibleResult.questions.length > 0) {
         return flexibleResult;
@@ -914,32 +967,219 @@ CONTOH FORMAT SOAL FLEKSIBEL:
   }
 
   /**
+   * Decode entitas XML standar dan numerik pada teks OOXML
+   */
+  private static decodeXmlEntities(text: string): string {
+    return text
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number.parseInt(dec, 10)))
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+  }
+
+  /**
+   * Parsing definisi numbering multilevel dari word/numbering.xml
+   */
+  private static async parseNumberingDefinitions(
+    zip: JSZip,
+  ): Promise<Map<string, Map<number, { numFmt: string; start: number }>>> {
+    const result = new Map<string, Map<number, { numFmt: string; start: number }>>();
+    const numFile = zip.file('word/numbering.xml');
+    if (!numFile) return result;
+
+    const numXml = await numFile.async('string');
+    const abstractDefs = new Map<string, Map<number, { numFmt: string; start: number }>>();
+
+    const abstractMatches = numXml.matchAll(/<w:abstractNum\b([^>]*)>([\s\S]*?)<\/w:abstractNum>/g);
+    for (const am of abstractMatches) {
+      const abstractId = /\bw:abstractNumId="([^"]+)"/.exec(am[1])?.[1];
+      if (!abstractId) continue;
+
+      const levels = new Map<number, { numFmt: string; start: number }>();
+      const lvlMatches = am[2].matchAll(/<w:lvl\b([^>]*)>([\s\S]*?)<\/w:lvl>/g);
+      for (const lm of lvlMatches) {
+        const ilvlStr = /\bw:ilvl="(\d+)"/.exec(lm[1])?.[1];
+        if (!ilvlStr) continue;
+        const ilvl = Number.parseInt(ilvlStr, 10);
+        const numFmt = /<w:numFmt\s+w:val="([^"]+)"/.exec(lm[2])?.[1] || 'decimal';
+        const start = Number.parseInt(/<w:start\s+w:val="(\d+)"/.exec(lm[2])?.[1] || '1', 10);
+        levels.set(ilvl, { numFmt, start });
+      }
+      abstractDefs.set(abstractId, levels);
+    }
+
+    const numMatches = numXml.matchAll(/<w:num\b([^>]*)>([\s\S]*?)<\/w:num>/g);
+    for (const nm of numMatches) {
+      const numId = /\bw:numId="([^"]+)"/.exec(nm[1])?.[1];
+      const abstractId = /<w:abstractNumId\s+w:val="([^"]+)"/.exec(nm[2])?.[1];
+      if (!numId || !abstractId) continue;
+
+      const baseLevels = abstractDefs.get(abstractId);
+      const clonedLevels = new Map<number, { numFmt: string; start: number }>();
+      if (baseLevels) {
+        for (const [lvl, cfg] of baseLevels.entries()) {
+          clonedLevels.set(lvl, { ...cfg });
+        }
+      }
+
+      const overrideMatches = nm[2].matchAll(/<w:lvlOverride\b([^>]*)>([\s\S]*?)<\/w:lvlOverride>/g);
+      for (const om of overrideMatches) {
+        const ilvlStr = /\bw:ilvl="(\d+)"/.exec(om[1])?.[1];
+        if (!ilvlStr) continue;
+        const ilvl = Number.parseInt(ilvlStr, 10);
+        const startOverride = /<w:startOverride\s+w:val="(\d+)"/.exec(om[2])?.[1];
+        if (startOverride) {
+          const existing = clonedLevels.get(ilvl) ?? { numFmt: ilvl === 0 ? 'decimal' : 'lowerLetter', start: 1 };
+          clonedLevels.set(ilvl, {
+            ...existing,
+            start: Number.parseInt(startOverride, 10),
+          });
+        }
+      }
+
+      result.set(numId, clonedLevels);
+    }
+
+    return result;
+  }
+
+  private static toRoman(value: number): string {
+    if (value <= 0) return String(value);
+    const numerals: Array<[number, string]> = [
+      [1000, 'M'],
+      [900, 'CM'],
+      [500, 'D'],
+      [400, 'CD'],
+      [100, 'C'],
+      [90, 'XC'],
+      [50, 'L'],
+      [40, 'XL'],
+      [10, 'X'],
+      [9, 'IX'],
+      [5, 'V'],
+      [4, 'IV'],
+      [1, 'I'],
+    ];
+    let remaining = value;
+    let out = '';
+    for (const [num, sym] of numerals) {
+      while (remaining >= num) {
+        out += sym;
+        remaining -= num;
+      }
+    }
+    return out;
+  }
+
+  private static formatListMarker(numFmt: string, value: number): string {
+    if (numFmt === 'bullet' || numFmt === 'none') return '';
+    if (numFmt === 'lowerLetter') {
+      return `${String.fromCharCode(96 + (((value - 1) % 26) + 1))}.`;
+    }
+    if (numFmt === 'upperLetter') {
+      return `${String.fromCharCode(64 + (((value - 1) % 26) + 1))}.`;
+    }
+    if (numFmt === 'lowerRoman') {
+      return `${this.toRoman(value).toLowerCase()}.`;
+    }
+    if (numFmt === 'upperRoman') {
+      return `${this.toRoman(value)}.`;
+    }
+    return `${value}.`;
+  }
+
+  /**
+   * Ekstrak teks bersih, gambar (bebas duplikat mc:Fallback), serta info styling dari satu tag <w:p>
+   */
+  private static extractParagraphContent(
+    pXml: string,
+    rIdMap: Map<string, string>,
+  ): { text: string; images: string[]; isStyled: boolean } {
+    const cleanedPXml = pXml
+      .replace(/<w:pPr(?:\s[^>]*)?>[\s\S]*?<\/w:pPr>/g, '')
+      .replace(/<mc:Fallback(?:\s[^>]*)?>[\s\S]*?<\/mc:Fallback>/g, '');
+
+    let rawText = '';
+    const images: string[] = [];
+    let hasTextRun = false;
+    let allTextRunsStyled = true;
+
+    const runs = cleanedPXml.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g);
+    for (const r of runs) {
+      const rXml = r[0];
+      const rPr = /<w:rPr(?:\s[^>]*)?>([\s\S]*?)<\/w:rPr>/.exec(rXml)?.[1] || '';
+
+      const hasHighlight = /<w:highlight\b(?![^>]*w:val="none")/i.test(rPr);
+      const hasUnderline = /<w:u\b[^>]*w:val="(?!none)[^"]+"/i.test(rPr) || /<w:u\s*\/>/i.test(rPr);
+      const hasBold = /<w:b(?:\s+w:val="(?:true|1)")?\s*\/?>/i.test(rPr) && !/<w:b\s+w:val="(?:false|0)"/i.test(rPr);
+      const isRunStyled = hasHighlight || hasUnderline || hasBold;
+
+      // Ekstrak gambar DrawingML (<a:blip r:embed="..."/>), fallback ke VML (<v:imagedata r:id="..."/>) bila belum ada
+      let runHasEmbed = false;
+      const blipMatches = rXml.matchAll(/\br:embed="([^"]+)"/g);
+      for (const bm of blipMatches) {
+        runHasEmbed = true;
+        if (rIdMap.has(bm[1])) {
+          images.push(`![Gambar](${rIdMap.get(bm[1])})`);
+        }
+      }
+      if (!runHasEmbed) {
+        const vmlMatches = rXml.matchAll(/<v:imagedata\b[^>]*\br:id="([^"]+)"/g);
+        for (const vm of vmlMatches) {
+          if (rIdMap.has(vm[1])) {
+            images.push(`![Gambar](${rIdMap.get(vm[1])})`);
+          }
+        }
+      }
+
+      // Ekstrak teks dari <w:t> dengan batas tag yang tepat agar <w:tab/> tidak tertangkap
+      let runText = '';
+      const tokenMatches = rXml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:br(?:\s[^>]*)?\/>/g);
+      for (const tm of tokenMatches) {
+        if (tm[0].startsWith('<w:br')) {
+          runText += '\n';
+        } else {
+          runText += this.decodeXmlEntities(tm[1]);
+        }
+      }
+
+      if (runText) {
+        rawText += runText;
+        if (runText.trim().length > 0) {
+          hasTextRun = true;
+          if (!isRunStyled) {
+            allTextRunsStyled = false;
+          }
+        }
+      }
+    }
+
+    const cleanText = rawText.trim();
+    return {
+      text: cleanText,
+      images,
+      isStyled: cleanText.length > 0 && hasTextRun && allTextRunsStyled,
+    };
+  }
+
+  /**
    * Helper ekstraksi teks & gambar dari tag cell table Word <w:tc>
    */
   private static extractTextAndMediaFromTc(tcXml: string, rIdMap: Map<string, string>): string {
-    let result = '';
-    const pMatches = tcXml.matchAll(/<w:p[\s\S]*?<\/w:p>/g);
+    const lines: string[] = [];
+    const pMatches = tcXml.matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g);
 
     for (const p of pMatches) {
-      let pText = '';
-      const runs = p[0].matchAll(/<w:r[\s\S]*?<\/w:r>/g);
-
-      for (const r of runs) {
-        const rXml = r[0];
-        // Cek gambar <a:blip r:embed="rIdX"/>
-        const blipMatch = /r:embed="([^"]+)"/.exec(rXml);
-        if (blipMatch && rIdMap.has(blipMatch[1])) {
-          pText += `\n![Gambar](${rIdMap.get(blipMatch[1])})\n`;
-        }
-        // Cek teks <w:t>
-        const tMatches = rXml.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g);
-        for (const t of tMatches) {
-          pText += t[1];
-        }
+      const { text, images } = this.extractParagraphContent(p[0], rIdMap);
+      lines.push(...images);
+      if (text) {
+        lines.push(text);
       }
-      result += `${pText.trim()}\n`;
     }
 
-    return result.trim();
+    return lines.join('\n').trim();
   }
 }
