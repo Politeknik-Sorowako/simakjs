@@ -1306,7 +1306,7 @@ export default function CbtPortalExam() {
 
       {/* 3. Layar Terkunci (Screen Lock Modal) */}
       <Show when={isLocked() && !isFinished()}>
-        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6 text-center">
+        <div class="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-6 text-center">
           <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-rose-500 shadow-2xl">
             <div class="w-16 h-16 rounded-full bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 mx-auto flex items-center justify-center mb-4 animate-pulse">
               <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1349,7 +1349,7 @@ export default function CbtPortalExam() {
 
       {/* Modal Peringatan Pelanggaran Real-Time */}
       <Show when={cheatWarning() && !isLocked() && !isFinished()}>
-        <div class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
+        <div class="fixed inset-0 z-[105] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
           <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border-2 border-amber-500 shadow-2xl">
             <div class="w-14 h-14 rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400 mx-auto flex items-center justify-center mb-3">
               <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">

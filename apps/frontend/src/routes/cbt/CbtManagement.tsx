@@ -4883,7 +4883,7 @@ export default function CbtManagement() {
                                             <MarkdownViewer content={op.text} imagePreset="option" />
                                           </div>
                                           <Show when={isKey()}>
-                                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 shrink-0 self-center">
+                                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 shrink-0 self-start mt-1">
                                               ✓ Kunci Jawaban
                                             </span>
                                           </Show>

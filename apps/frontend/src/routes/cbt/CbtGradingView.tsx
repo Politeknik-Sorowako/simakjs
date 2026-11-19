@@ -2089,15 +2089,15 @@ export default function CbtGradingView() {
                               <For each={item.optionStats}>
                                 {(opt) => (
                                   <div
-                                    class={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                                    class={`p-2.5 rounded-xl border text-xs flex items-start justify-between gap-3 ${
                                       opt.isCorrect
                                         ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800/80 font-semibold'
                                         : 'bg-white dark:bg-secondary-800 border-secondary-200/80 dark:border-secondary-700/60'
                                     }`}
                                   >
-                                    <div class="flex items-center gap-2 flex-1 min-w-0">
+                                    <div class="flex items-start gap-2 flex-1 min-w-0">
                                       <span
-                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5 ${
                                           opt.isCorrect
                                             ? 'bg-emerald-600 text-white'
                                             : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200'
@@ -2105,21 +2105,21 @@ export default function CbtGradingView() {
                                       >
                                         {opt.label}
                                       </span>
-                                      <div class="truncate">
+                                      <div class="flex-1 min-w-0">
                                         <MarkdownViewer
                                           content={opt.teksMarkdown}
-                                          class="inline text-xs"
+                                          class="text-xs"
                                           imagePreset="option"
                                         />
                                       </div>
                                       <Show when={opt.isCorrect}>
-                                        <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full shrink-0">
+                                        <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full shrink-0 mt-0.5">
                                           ★ Kunci
                                         </span>
                                       </Show>
                                     </div>
 
-                                    <div class="flex items-center gap-3 shrink-0">
+                                    <div class="flex items-center gap-3 shrink-0 mt-1">
                                       <div class="w-24 sm:w-32 bg-secondary-100 dark:bg-secondary-700 h-2 rounded-full overflow-hidden">
                                         <div
                                           class={`h-full rounded-full ${
