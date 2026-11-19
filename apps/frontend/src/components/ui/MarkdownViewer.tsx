@@ -3,11 +3,13 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import '../../utils/cbtMathScale';
 import { marked } from 'marked';
-import { createMemo } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 
 export interface MarkdownViewerProps {
   content?: string | null;
   class?: string;
+  imagePreset?: 'default' | 'question' | 'option';
+  enableZoom?: boolean;
 }
 
 export function stripMarkdown(markdown?: string | null): string {
@@ -114,16 +116,95 @@ export function renderMarkdown(markdown: string): string {
 }
 
 export function MarkdownViewer(props: MarkdownViewerProps) {
+  const [zoomImage, setZoomImage] = createSignal<{ src: string; alt?: string } | null>(null);
+
   const renderedHtml = createMemo(() => {
     const raw = props.content || '';
     if (!raw.trim()) return '';
     return renderMarkdown(raw);
   });
 
+  const isZoomEnabled = () => props.enableZoom !== false;
+
+  const imagePresetClasses = createMemo(() => {
+    const preset = props.imagePreset || 'default';
+    if (preset === 'question') {
+      return '[&_img]:max-w-full [&_img]:sm:max-w-[560px] [&_img]:h-auto [&_img]:max-h-[420px] [&_img]:object-contain';
+    }
+    if (preset === 'option') {
+      return '[&_img]:max-w-full [&_img]:sm:max-w-[340px] [&_img]:h-auto [&_img]:max-h-[260px] [&_img]:object-contain';
+    }
+    return '[&_img]:max-w-full [&_img]:h-auto [&_img]:max-h-[360px] [&_img]:object-contain';
+  });
+
+  const zoomInteractiveClasses = createMemo(() => {
+    return isZoomEnabled()
+      ? '[&_img]:cursor-zoom-in hover:[&_img]:opacity-90 active:[&_img]:scale-[0.99] transition-all'
+      : '';
+  });
+
+  const handleViewerClick = (e: MouseEvent) => {
+    if (!isZoomEnabled()) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.tagName === 'IMG') {
+      const img = target as HTMLImageElement;
+      if (img.src) {
+        setZoomImage({ src: img.src, alt: img.alt || 'Gambar Pratinjau' });
+      }
+    }
+  };
+
+  createEffect(() => {
+    if (!zoomImage()) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomImage(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKeyDown);
+    });
+  });
+
   return (
-    <div
-      class={`markdown-content markdown-viewer prose dark:prose-invert max-w-none text-secondary-800 dark:text-secondary-100 text-[15px] leading-relaxed break-words [&_img]:max-w-full [&_img]:h-auto [&_img]:max-h-[360px] [&_img]:rounded-lg [&_img]:my-1.5 [&_img]:object-contain [&_img]:border [&_img]:border-secondary-200/60 dark:[&_img]:border-secondary-700/60 ${props.class || ''}`}
-      innerHTML={renderedHtml()}
-    />
+    <>
+      <div
+        class={`markdown-content markdown-viewer prose dark:prose-invert max-w-none text-secondary-800 dark:text-secondary-100 text-[15px] leading-relaxed break-words [&_img]:rounded-lg [&_img]:my-1.5 [&_img]:border [&_img]:border-secondary-200/60 dark:[&_img]:border-secondary-700/60 ${imagePresetClasses()} ${zoomInteractiveClasses()} ${props.class || ''}`}
+        innerHTML={renderedHtml()}
+        onClick={handleViewerClick}
+      />
+
+      <Show when={zoomImage()}>
+        <div
+          class="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-150"
+          onClick={() => setZoomImage(null)}
+        >
+          <div
+            class="relative max-w-5xl max-h-[92vh] flex flex-col items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              class="absolute -top-12 right-0 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-xs font-medium backdrop-blur-md transition-colors shadow-sm"
+              onClick={() => setZoomImage(null)}
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+              <span>Tutup (Esc)</span>
+            </button>
+            <img
+              src={zoomImage()?.src}
+              alt={zoomImage()?.alt || 'Gambar'}
+              class="max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl border border-white/20 bg-secondary-900/30"
+            />
+            <Show when={zoomImage()?.alt && zoomImage()?.alt !== 'Gambar' && zoomImage()?.alt !== 'Gambar Pratinjau'}>
+              <p class="mt-2.5 text-center text-xs text-white/80 max-w-xl truncate">{zoomImage()?.alt}</p>
+            </Show>
+          </div>
+        </div>
+      </Show>
+    </>
   );
 }

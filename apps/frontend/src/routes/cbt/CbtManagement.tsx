@@ -4244,7 +4244,7 @@ export default function CbtManagement() {
                           </div>
 
                           <div class="text-xs text-secondary-900 dark:text-secondary-100 font-medium">
-                            <MarkdownViewer content={q.pertanyaan} />
+                            <MarkdownViewer content={q.pertanyaan} imagePreset="question" />
                           </div>
 
                           {/* Pilihan Ganda Options */}
@@ -4265,7 +4265,7 @@ export default function CbtManagement() {
                                         when={op.text.includes('![') || op.text.includes('$') || op.text.includes('**')}
                                         fallback={<span class="truncate block">{op.text}</span>}
                                       >
-                                        <MarkdownViewer content={op.text} class="text-xs inline" />
+                                        <MarkdownViewer content={op.text} class="text-xs" imagePreset="option" />
                                       </Show>
                                     </div>
                                     <Show when={q.kunciJawaban === op.label}>
@@ -4284,7 +4284,7 @@ export default function CbtManagement() {
                             <div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px] border border-amber-200 dark:border-amber-900/50 space-y-1">
                               <span class="font-bold">Pedoman Penskoran:</span>
                               <div class="prose prose-xs dark:prose-invert max-w-none text-amber-900 dark:text-amber-200 leading-relaxed">
-                                <MarkdownViewer content={q.rubrikPenskoran!} />
+                                <MarkdownViewer content={q.rubrikPenskoran!} imagePreset="question" />
                               </div>
                             </div>
                           </Show>
@@ -4824,7 +4824,7 @@ export default function CbtManagement() {
                                   <span>Wacana Stimulus: {currentQ()?.passageJudul}</span>
                                 </div>
                                 <div class="text-xs text-secondary-800 dark:text-secondary-200 leading-relaxed bg-white/70 dark:bg-secondary-900/70 p-3 rounded-xl border border-amber-100 dark:border-amber-950">
-                                  <MarkdownViewer content={currentQ()?.passageKonten || ''} />
+                                  <MarkdownViewer content={currentQ()?.passageKonten || ''} imagePreset="question" />
                                 </div>
                               </div>
                             </Show>
@@ -4834,7 +4834,7 @@ export default function CbtManagement() {
                               <div class="font-semibold text-secondary-400 uppercase text-[10px] tracking-wider">
                                 Isi Pertanyaan:
                               </div>
-                              <MarkdownViewer content={currentQ()?.pertanyaan || ''} />
+                              <MarkdownViewer content={currentQ()?.pertanyaan || ''} imagePreset="question" />
                             </div>
 
                             {/* Lembar Jawaban Interaktif */}
@@ -4844,52 +4844,54 @@ export default function CbtManagement() {
                                 <div class="font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
                                   Pilihan Jawaban Peserta:
                                 </div>
-                                <For each={currentQ()?.opsi || []}>
-                                  {(op) => {
-                                    const isSelected = () => previewAnswers()[currentQ()!.id] === op.label;
-                                    const isKey = () =>
-                                      previewShowTeacherKey() &&
-                                      (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase();
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                  <For each={currentQ()?.opsi || []}>
+                                    {(op) => {
+                                      const isSelected = () => previewAnswers()[currentQ()!.id] === op.label;
+                                      const isKey = () =>
+                                        previewShowTeacherKey() &&
+                                        (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase();
 
-                                    return (
-                                      <div
-                                        onClick={() => {
-                                          setPreviewAnswers({
-                                            ...previewAnswers(),
-                                            [currentQ()!.id]: op.label,
-                                          });
-                                        }}
-                                        class={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex items-start gap-3 ${
-                                          isKey()
-                                            ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/40'
-                                            : isSelected()
-                                              ? 'border-action bg-action/5 dark:bg-action/10 shadow-sm'
-                                              : 'border-secondary-200 dark:border-secondary-700/80 bg-white dark:bg-secondary-800/40 hover:bg-secondary-50'
-                                        }`}
-                                      >
+                                      return (
                                         <div
-                                          class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition ${
+                                          onClick={() => {
+                                            setPreviewAnswers({
+                                              ...previewAnswers(),
+                                              [currentQ()!.id]: op.label,
+                                            });
+                                          }}
+                                          class={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex items-start gap-3 ${
                                             isKey()
-                                              ? 'bg-emerald-600 text-white'
+                                              ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/40'
                                               : isSelected()
-                                                ? 'bg-action text-white'
-                                                : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
+                                                ? 'border-action bg-action/5 dark:bg-action/10 shadow-sm'
+                                                : 'border-secondary-200 dark:border-secondary-700/80 bg-white dark:bg-secondary-800/40 hover:bg-secondary-50'
                                           }`}
                                         >
-                                          {op.label}
+                                          <div
+                                            class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 transition mt-0.5 ${
+                                              isKey()
+                                                ? 'bg-emerald-600 text-white'
+                                                : isSelected()
+                                                  ? 'bg-action text-white'
+                                                  : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
+                                            }`}
+                                          >
+                                            {op.label}
+                                          </div>
+                                          <div class="flex-1 min-w-0 text-xs text-secondary-900 dark:text-secondary-100">
+                                            <MarkdownViewer content={op.text} imagePreset="option" />
+                                          </div>
+                                          <Show when={isKey()}>
+                                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 shrink-0 self-center">
+                                              ✓ Kunci Jawaban
+                                            </span>
+                                          </Show>
                                         </div>
-                                        <div class="flex-1 text-xs text-secondary-900 dark:text-secondary-100 self-center">
-                                          <MarkdownViewer content={op.text} />
-                                        </div>
-                                        <Show when={isKey()}>
-                                          <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 shrink-0 self-center">
-                                            ✓ Kunci Jawaban
-                                          </span>
-                                        </Show>
-                                      </div>
-                                    );
-                                  }}
-                                </For>
+                                      );
+                                    }}
+                                  </For>
+                                </div>
                               </div>
                             </Show>
 
@@ -4964,7 +4966,10 @@ export default function CbtManagement() {
                                       }
                                     >
                                       <div class="bg-white/80 dark:bg-secondary-900/60 p-3 rounded-xl border border-purple-200 dark:border-purple-800 leading-relaxed text-secondary-800 dark:text-secondary-200">
-                                        <MarkdownViewer content={currentQ()?.rubrikPenskoran || ''} />
+                                        <MarkdownViewer
+                                          content={currentQ()?.rubrikPenskoran || ''}
+                                          imagePreset="question"
+                                        />
                                       </div>
                                     </Show>
                                   </div>
@@ -5522,7 +5527,7 @@ export default function CbtManagement() {
                                 Pratinjau Tampilan Peserta:
                               </span>
                               <div class="prose dark:prose-invert max-w-none text-xs">
-                                <MarkdownViewer content={newPassageKonten()} />
+                                <MarkdownViewer content={newPassageKonten()} imagePreset="question" />
                               </div>
                             </div>
                           </Show>
@@ -5772,7 +5777,7 @@ export default function CbtManagement() {
                           when={qPertanyaan().trim()}
                           fallback={<p class="text-xs text-secondary-400 italic">Belum ada isi pertanyaan...</p>}
                         >
-                          <MarkdownViewer content={qPertanyaan()} />
+                          <MarkdownViewer content={qPertanyaan()} imagePreset="question" />
                         </Show>
                       </div>
                     </Show>
@@ -6005,7 +6010,10 @@ export default function CbtManagement() {
                                   <div class="text-[10px] font-bold text-secondary-400 uppercase tracking-wider mb-1">
                                     Pratinjau Tampilan Siswa ({op().label}):
                                   </div>
-                                  <MarkdownViewer content={op().text || `*Pilihan ${op().label} masih kosong*`} />
+                                  <MarkdownViewer
+                                    content={op().text || `*Pilihan ${op().label} masih kosong*`}
+                                    imagePreset="option"
+                                  />
                                 </div>
                               </Show>
                             </div>
@@ -6251,7 +6259,7 @@ export default function CbtManagement() {
                             }
                           >
                             <div class="text-xs text-secondary-800 dark:text-secondary-200 prose prose-xs dark:prose-invert max-w-none">
-                              <MarkdownViewer content={qRubrik()} />
+                              <MarkdownViewer content={qRubrik()} imagePreset="question" />
                             </div>
                           </Show>
                         </div>

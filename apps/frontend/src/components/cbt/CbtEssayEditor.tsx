@@ -483,7 +483,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
                 <div class="text-caption font-semibold text-secondary-500 uppercase tracking-wider mb-2">
                   Pratinjau Hasil Jawaban:
                 </div>
-                <MarkdownViewer content={content()} class="text-body" />
+                <MarkdownViewer content={content()} class="text-body" imagePreset="question" />
               </Show>
             </div>
           </Show>
