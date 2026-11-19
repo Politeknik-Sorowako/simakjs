@@ -326,3 +326,7 @@ export const cbtBulkUpdateQuestionWeightsSchema = t.Object({
     ),
   ),
 });
+
+export const cbtBulkDeleteQuestionsSchema = t.Object({
+  questionIds: t.Array(t.Numeric({ minimum: 1 }), { minItems: 1, maxItems: 500 }),
+});

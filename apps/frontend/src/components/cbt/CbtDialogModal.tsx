@@ -184,7 +184,9 @@ export function CbtDialogModal(props: CbtDialogModalProps) {
       if (d.onConfirm) {
         await d.onConfirm(d.type === 'prompt' ? inputText().trim() : undefined);
       }
-      props.onClose();
+      if (props.dialog === d) {
+        props.onClose();
+      }
     } catch {
       // Biarkan dialog tetap terbuka atau ditangani oleh callback
     } finally {

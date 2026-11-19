@@ -331,6 +331,7 @@ export default function CbtManagement() {
   const [selectedQuestionIdsForBulk, setSelectedQuestionIdsForBulk] = createSignal<number[]>([]);
   const [customWeightsMap, setCustomWeightsMap] = createSignal<Record<number, number>>({});
   const [isSavingBulkWeights, setIsSavingBulkWeights] = createSignal(false);
+  const [showQuestionToolsMenu, setShowQuestionToolsMenu] = createSignal(false);
 
   // ==================== STATE SIMULASI / PRATINJAU PAKET SOAL ====================
   const [showExamPreviewModal, setShowExamPreviewModal] = createSignal(false);
@@ -2182,6 +2183,8 @@ export default function CbtManagement() {
 
   const handleOpenQuestionsModal = async (exam: CbtExamItem) => {
     setSelectedExamForQuestions(exam);
+    setSelectedQuestionIdsForBulk([]);
+    setShowQuestionToolsMenu(false);
     setShowQuestionsModal(true);
     await Promise.all([fetchExamQuestions(exam.id), fetchTopicsAndPassages(exam.id)]);
   };
@@ -2718,6 +2721,7 @@ export default function CbtManagement() {
           });
           const json = await res.json();
           if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal.');
+          setSelectedQuestionIdsForBulk((prev) => prev.filter((id) => id !== questionId));
           await fetchExamQuestions(exam.id);
           refetchExams();
         } catch (err: unknown) {
@@ -2726,6 +2730,56 @@ export default function CbtManagement() {
             message: err instanceof Error ? err.message : 'Gagal menghapus butir soal.',
             variant: 'danger',
           });
+        }
+      },
+    });
+  };
+
+  const handleBulkDeleteQuestions = () => {
+    const exam = selectedExamForQuestions();
+    const ids = selectedQuestionIdsForBulk();
+    if (!exam || ids.length === 0 || exam.isUsed) return;
+
+    const count = ids.length;
+    const isAll = count === (examQuestions() || []).length;
+
+    cbtDialog.confirm({
+      title: isAll ? `Kosongkan Seluruh ${count} Butir Soal` : `Hapus ${count} Butir Soal Terpilih`,
+      message: `Apakah Anda yakin ingin menghapus ${count} butir soal dari paket "${exam.judul}"?`,
+      submessage:
+        'Butir soal terpilih akan dihapus dari paket ini dan tidak dapat dibatalkan. Paket soal lain hasil duplikasi tidak akan terpengaruh.',
+      variant: 'danger',
+      confirmText: isAll ? 'Ya, Kosongkan Semua' : `Ya, Hapus ${count} Soal`,
+      onConfirm: async () => {
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-delete`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ questionIds: ids }),
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal secara massal.');
+
+          setSelectedQuestionIdsForBulk([]);
+          await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+
+          cbtDialog.alert({
+            title: 'Butir Soal Berhasil Dihapus',
+            message: json.message || `${count} butir soal berhasil dihapus dari paket.`,
+            variant: 'success',
+          });
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Menghapus Soal',
+            message: err instanceof Error ? err.message : 'Gagal menghapus butir soal massal.',
+            variant: 'danger',
+          });
+          refetchExams();
         }
       },
     });
@@ -3978,8 +4032,8 @@ export default function CbtManagement() {
         {/* MODAL: KELOLA BUTIR SOAL DALAM PAKET                     */}
         {/* ======================================================== */}
         <Show when={showQuestionsModal() && selectedExamForQuestions()}>
-          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="max-w-4xl w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-4xl w-full max-h-[94vh] sm:max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
               <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
                 <div>
                   <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
@@ -3987,7 +4041,16 @@ export default function CbtManagement() {
                   </h3>
                   <p class="text-xs text-secondary-500">
                     Kode: {selectedExamForQuestions()?.kode || selectedExamForQuestions()?.kodeUjian} • Total{' '}
-                    {(examQuestions() || []).length} butir soal terdaftar
+                    {(examQuestions() || []).length} butir soal • Total Bobot:{' '}
+                    <strong class="text-secondary-800 dark:text-secondary-200 font-bold">
+                      {Array.isArray(examQuestions())
+                        ? examQuestions()
+                            .filter((q) => q.scoringMode !== 'VOID')
+                            .reduce((sum, q) => sum + (Number(q.bobot) || 0), 0)
+                            .toFixed(1)
+                        : '0.0'}{' '}
+                      Poin
+                    </strong>
                   </p>
                 </div>
                 <button
@@ -4011,138 +4074,259 @@ export default function CbtManagement() {
                 </div>
               </Show>
 
-              {/* Bar Tombol Aksi Tambah Soal, Impor, & Bobot Massal */}
-              <div class="flex items-center justify-between gap-2 py-3 shrink-0 border-b border-secondary-100 dark:border-secondary-800">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <Button
-                    disabled={selectedExamForQuestions()?.isUsed}
-                    onClick={handleOpenCreateQuestionModal}
-                    class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-3.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={
-                      selectedExamForQuestions()?.isUsed
-                        ? 'Terkunci karena paket sudah digunakan di sesi ujian'
-                        : undefined
-                    }
-                  >
-                    + Tambah Soal Manual
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    disabled={selectedExamForQuestions()?.isUsed}
-                    onClick={() => handleOpenImportModalForExam(selectedExamForQuestions()?.bankId)}
-                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={
-                      selectedExamForQuestions()?.isUsed
-                        ? 'Terkunci karena paket sudah digunakan di sesi ujian'
-                        : undefined
-                    }
-                  >
-                    <span>📥</span> Impor dari Word / ZIP / CSV
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={handleOpenBulkWeightModal}
-                    disabled={(examQuestions() || []).length === 0}
-                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 disabled:opacity-50"
-                    title="Kelola & atur bobot butir soal secara seragam atau massal"
-                  >
-                    <span>⚖️</span> Atur Bobot Massal
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => setShowBulkKeyModal(true)}
-                    disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
-                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title={
-                      selectedExamForQuestions()?.isUsed
-                        ? 'Terkunci karena paket sudah digunakan di sesi ujian'
-                        : 'Impor atau perbarui kunci jawaban secara massal dari teks atau berkas'
-                    }
-                  >
-                    <span>🔑</span> Impor Kunci Jawaban
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      if (selectedExamForQuestions()) {
-                        handleOpenExamPreview(selectedExamForQuestions()!);
+              {/* Bar Tombol Aksi Tambah Soal, Impor, & Alat CBT */}
+              <div class="py-2.5 shrink-0 border-b border-secondary-100 dark:border-secondary-800">
+                {/* Desktop Toolbar (md:flex) */}
+                <div class="hidden md:flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={selectedExamForQuestions()?.isUsed}
+                      onClick={handleOpenCreateQuestionModal}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1 shadow-2xs"
+                      title={
+                        selectedExamForQuestions()?.isUsed
+                          ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                          : 'Tambah butir soal manual'
                       }
-                    }}
-                    disabled={(examQuestions() || []).length === 0}
-                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-200 dark:border-indigo-800 disabled:opacity-50"
-                    title="Pratinjau & simulasikan lembar pengerjaan soal ujian peserta"
-                  >
-                    <span>👁️</span> Pratinjau / Simulasi Ujian
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      if (selectedExamForQuestions()) {
-                        handleOpenPrintModal(selectedExamForQuestions()!.id);
+                    >
+                      <span>+</span>
+                      <span>Tambah Soal</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedExamForQuestions()?.isUsed}
+                      onClick={() => handleOpenImportModalForExam(selectedExamForQuestions()?.bankId)}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-white dark:bg-secondary-800 hover:bg-secondary-50 dark:hover:bg-secondary-700 text-secondary-700 dark:text-secondary-200 border border-secondary-200 dark:border-secondary-700 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title={
+                        selectedExamForQuestions()?.isUsed
+                          ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                          : 'Impor dari Word / ZIP / CSV'
                       }
-                    }}
-                    disabled={(examQuestions() || []).length === 0}
-                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 disabled:opacity-50"
-                    title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
-                  >
-                    <span>📄</span> Cetak Naskah (PBT)
-                  </Button>
+                    >
+                      <span>📥</span>
+                      <span>Impor</span>
+                    </button>
+
+                    <span class="h-4 w-px bg-secondary-200 dark:bg-secondary-700 mx-1" />
+
+                    <button
+                      type="button"
+                      onClick={handleOpenBulkWeightModal}
+                      disabled={(examQuestions() || []).length === 0}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title="Kelola & atur bobot butir soal secara seragam atau massal"
+                    >
+                      <span>⚖️</span>
+                      <span>Atur Bobot</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowBulkKeyModal(true)}
+                      disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title={
+                        selectedExamForQuestions()?.isUsed
+                          ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                          : 'Impor atau perbarui kunci jawaban secara massal dari teks atau berkas'
+                      }
+                    >
+                      <span>🔑</span>
+                      <span>Impor Kunci</span>
+                    </button>
+
+                    <span class="h-4 w-px bg-secondary-200 dark:bg-secondary-700 mx-1" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedExamForQuestions()) {
+                          handleOpenExamPreview(selectedExamForQuestions()!);
+                        }
+                      }}
+                      disabled={(examQuestions() || []).length === 0}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-200 dark:border-indigo-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title="Pratinjau & simulasikan lembar pengerjaan soal ujian peserta"
+                    >
+                      <span>👁️</span>
+                      <span>Simulasi</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedExamForQuestions()) {
+                          handleOpenPrintModal(selectedExamForQuestions()!.id);
+                        }
+                      }}
+                      disabled={(examQuestions() || []).length === 0}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
+                    >
+                      <span>📄</span>
+                      <span>Cetak (PBT)</span>
+                    </button>
+                  </div>
                 </div>
-                <div class="flex items-center gap-3">
-                  <Show when={selectedQuestionIdsForBulk().length > 0}>
-                    <span class="text-xs bg-action/10 text-action dark:text-action-light px-2.5 py-0.5 rounded-full font-bold">
-                      {selectedQuestionIdsForBulk().length} butir dipilih
-                    </span>
-                  </Show>
-                  <span class="text-xs text-secondary-500 font-semibold">
-                    Total Bobot:{' '}
-                    <strong class="text-secondary-900 dark:text-secondary-100 font-bold">
-                      {Array.isArray(examQuestions())
-                        ? examQuestions()
-                            .filter((q) => q.scoringMode !== 'VOID')
-                            .reduce((sum, q) => sum + (Number(q.bobot) || 0), 0)
-                            .toFixed(1)
-                        : '0.0'}{' '}
-                      Poin
-                    </strong>
-                  </span>
+
+                {/* Mobile Toolbar (< md:flex) */}
+                <div class="flex md:hidden items-center justify-between gap-1.5 w-full">
+                  <div class="flex items-center gap-1.5 flex-1 min-w-0">
+                    <button
+                      type="button"
+                      disabled={selectedExamForQuestions()?.isUsed}
+                      onClick={handleOpenCreateQuestionModal}
+                      class="h-8 px-2.5 rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1 shadow-2xs"
+                      title={selectedExamForQuestions()?.isUsed ? 'Terkunci' : 'Tambah Soal'}
+                    >
+                      <span>+</span>
+                      <span>Soal</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedExamForQuestions()?.isUsed}
+                      onClick={() => handleOpenImportModalForExam(selectedExamForQuestions()?.bankId)}
+                      class="h-8 px-2.5 rounded-full text-xs font-semibold bg-white dark:bg-secondary-800 hover:bg-secondary-50 text-secondary-700 dark:text-secondary-200 border border-secondary-200 dark:border-secondary-700 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 flex items-center gap-1 shadow-2xs"
+                      title="Impor Soal"
+                    >
+                      <span>📥</span>
+                      <span>Impor</span>
+                    </button>
+                  </div>
+
+                  {/* Mobile Popover Menu Button */}
+                  <div class="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuestionToolsMenu(!showQuestionToolsMenu())}
+                      class="h-8 px-2.5 rounded-full text-xs font-semibold bg-secondary-100 hover:bg-secondary-200 dark:bg-secondary-800 dark:hover:bg-secondary-700 text-secondary-800 dark:text-secondary-100 border border-secondary-200 dark:border-secondary-700 flex items-center gap-1 transition active:scale-95 shadow-2xs"
+                    >
+                      <span>⚙️ Alat</span>
+                      <span class="text-[10px] leading-none">▾</span>
+                    </button>
+
+                    <Show when={showQuestionToolsMenu()}>
+                      <div class="fixed inset-0 z-40" onClick={() => setShowQuestionToolsMenu(false)} />
+                      <div class="absolute right-0 top-full mt-1.5 w-56 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 shadow-2xl py-1.5 z-50 animate-fade-in text-caption divide-y divide-secondary-100 dark:divide-secondary-800">
+                        <div class="py-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowQuestionToolsMenu(false);
+                              handleOpenBulkWeightModal();
+                            }}
+                            disabled={(examQuestions() || []).length === 0}
+                            class="w-full text-left px-3.5 py-2 text-xs flex items-center gap-2 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-900 dark:text-amber-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <span>⚖️</span>
+                            <span>Atur Bobot Massal</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowQuestionToolsMenu(false);
+                              setShowBulkKeyModal(true);
+                            }}
+                            disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
+                            class="w-full text-left px-3.5 py-2 text-xs flex items-center gap-2 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-sky-900 dark:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <span>🔑</span>
+                            <span>Impor Kunci Jawaban</span>
+                          </button>
+                        </div>
+                        <div class="py-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowQuestionToolsMenu(false);
+                              if (selectedExamForQuestions()) {
+                                handleOpenExamPreview(selectedExamForQuestions()!);
+                              }
+                            }}
+                            disabled={(examQuestions() || []).length === 0}
+                            class="w-full text-left px-3.5 py-2 text-xs flex items-center gap-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <span>👁️</span>
+                            <span>Pratinjau / Simulasi Ujian</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowQuestionToolsMenu(false);
+                              if (selectedExamForQuestions()) {
+                                handleOpenPrintModal(selectedExamForQuestions()!.id);
+                              }
+                            }}
+                            disabled={(examQuestions() || []).length === 0}
+                            class="w-full text-left px-3.5 py-2 text-xs flex items-center gap-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <span>📄</span>
+                            <span>Cetak Naskah (PBT)</span>
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+                  </div>
                 </div>
               </div>
 
-              {/* Sub-bar Pilihan Seleksi Soal */}
+              {/* Sub-bar Pilihan Seleksi Soal & Hapus Massal */}
               <Show when={(examQuestions() || []).length > 0}>
-                <div class="flex items-center justify-between text-xs py-1.5 px-1 text-secondary-500 border-b border-secondary-100 dark:border-secondary-800/60">
-                  <label class="flex items-center gap-2 cursor-pointer select-none hover:text-secondary-700">
-                    <input
-                      type="checkbox"
-                      checked={
-                        (examQuestions() || []).length > 0 &&
-                        selectedQuestionIdsForBulk().length === (examQuestions() || []).length
-                      }
-                      onChange={(e) => {
-                        if (e.currentTarget.checked) {
-                          setSelectedQuestionIdsForBulk((examQuestions() || []).map((q) => q.id));
-                        } else {
-                          setSelectedQuestionIdsForBulk([]);
+                <div class="flex items-center justify-between text-xs py-2 px-1 text-secondary-500 border-b border-secondary-100 dark:border-secondary-800/60">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <label class="flex items-center gap-2 cursor-pointer select-none hover:text-secondary-700">
+                      <input
+                        type="checkbox"
+                        checked={
+                          (examQuestions() || []).length > 0 &&
+                          selectedQuestionIdsForBulk().length === (examQuestions() || []).length
                         }
-                      }}
-                      class="w-3.5 h-3.5 text-action rounded border-secondary-300 focus:ring-action"
-                    />
-                    <span>
-                      {selectedQuestionIdsForBulk().length === (examQuestions() || []).length
-                        ? 'Batal Pilih Semua'
-                        : 'Pilih Semua Butir Soal'}
-                    </span>
-                  </label>
-                  <Show when={selectedQuestionIdsForBulk().length > 0}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedQuestionIdsForBulk([])}
-                      class="text-xs text-secondary-400 hover:text-secondary-600 underline"
-                    >
-                      Reset Seleksi
-                    </button>
-                  </Show>
+                        onChange={(e) => {
+                          if (e.currentTarget.checked) {
+                            setSelectedQuestionIdsForBulk((examQuestions() || []).map((q) => q.id));
+                          } else {
+                            setSelectedQuestionIdsForBulk([]);
+                          }
+                        }}
+                        class="w-3.5 h-3.5 text-action rounded border-secondary-300 focus:ring-action cursor-pointer"
+                      />
+                      <span class="truncate">
+                        {selectedQuestionIdsForBulk().length === (examQuestions() || []).length
+                          ? 'Batal'
+                          : 'Pilih Semua'}
+                      </span>
+                    </label>
+                    <Show when={selectedQuestionIdsForBulk().length > 0}>
+                      <span class="text-[11px] bg-action/10 text-action dark:text-action-light px-2 py-0.5 rounded-full font-bold whitespace-nowrap">
+                        {selectedQuestionIdsForBulk().length} dipilih
+                      </span>
+                    </Show>
+                  </div>
+
+                  <div class="flex items-center gap-2 shrink-0">
+                    <Show when={selectedQuestionIdsForBulk().length > 0}>
+                      <button
+                        type="button"
+                        disabled={selectedExamForQuestions()?.isUsed}
+                        onClick={handleBulkDeleteQuestions}
+                        class="h-7 px-2.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-300 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 shadow-2xs"
+                        title={
+                          selectedExamForQuestions()?.isUsed
+                            ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                            : 'Hapus butir soal terpilih secara massal dari paket ujian'
+                        }
+                      >
+                        <span>🗑️</span>
+                        <span>Hapus ({selectedQuestionIdsForBulk().length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedQuestionIdsForBulk([])}
+                        class="text-xs text-secondary-400 hover:text-secondary-600 underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </Show>
+                  </div>
                 </div>
               </Show>
 
@@ -4182,7 +4366,7 @@ export default function CbtManagement() {
                                   }
                                 }}
                                 class="w-4 h-4 text-action rounded border-secondary-300 focus:ring-action cursor-pointer"
-                                title="Pilih butir soal ini untuk pengaturan bobot massal"
+                                title="Pilih butir soal ini untuk penghapusan atau pengaturan bobot massal"
                               />
                               <span class="w-6 h-6 rounded-full bg-secondary-100 dark:bg-secondary-700 text-secondary-800 dark:text-secondary-200 flex items-center justify-center font-bold text-xs shrink-0">
                                 {idx() + 1}

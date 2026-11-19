@@ -1047,6 +1047,48 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Menghapus butir soal secara massal dari paket ujian (hanya jika paket belum terpakai di sesi ujian)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async bulkDeleteExamQuestions({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      if (!examId || Number.isNaN(examId) || examId <= 0) {
+        set.status = 400;
+        return { error: 'ID paket ujian tidak valid.' };
+      }
+
+      const questionIds = Array.isArray(body?.questionIds)
+        ? body.questionIds.map((id: unknown) => Number(id)).filter((id: number) => Number.isInteger(id) && id > 0)
+        : [];
+
+      if (questionIds.length === 0) {
+        set.status = 400;
+        return { error: 'Daftar ID butir soal yang akan dihapus tidak boleh kosong.' };
+      }
+
+      const result = await CbtProctorService.bulkDeleteExamQuestions(examId, questionIds, user);
+      return result;
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Gagal menghapus butir soal secara massal.';
+      if (msg.includes('tidak ditemukan')) {
+        set.status = 404;
+      } else if (msg.includes('Akses ditolak')) {
+        set.status = 403;
+      } else {
+        set.status = 400;
+      }
+      return { error: msg };
+    }
+  }
+
+  /**
    * Menghapus butir soal dari paket ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

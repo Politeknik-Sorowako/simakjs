@@ -1851,6 +1851,17 @@ export class CbtProctorService {
   static async getExamQuestions(examId: number, user?: UserPayload) {
     const exam = await CbtProctorService.verifyExamAccess(examId, user);
 
+    const [sched] = await cbtDb
+      .select({ id: cbtSchedules.id })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.examId, examId))
+      .limit(1);
+
+    const examWithUsage = {
+      ...exam,
+      isUsed: Boolean(sched),
+    };
+
     // Ambil butir soal dari cbtExamQuestions join cbtQuestions join topics & passages
     const questions = await cbtDb
       .select({
@@ -1880,7 +1891,7 @@ export class CbtProctorService {
 
     if (questions.length === 0) {
       return {
-        exam,
+        exam: examWithUsage,
         questions: [],
       };
     }
@@ -1913,7 +1924,7 @@ export class CbtProctorService {
     }));
 
     return {
-      exam,
+      exam: examWithUsage,
       questions: mapped,
     };
   }
@@ -2350,38 +2361,109 @@ export class CbtProctorService {
   }
 
   /**
-   * Menghapus butir soal dari paket ujian
+   * Menghapus butir soal secara massal dari paket ujian (hanya jika paket belum terpakai di jadwal sesi ujian)
    */
-  static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
+  static async bulkDeleteExamQuestions(examId: number, questionIds: number[], user?: UserPayload) {
     await CbtProctorService.verifyExamAccess(examId, user);
 
-    const [existingAttempt] = await cbtDb
-      .select({ id: cbtAttempts.id })
-      .from(cbtAttempts)
-      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+    const [usedSchedule] = await cbtDb
+      .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+      .from(cbtSchedules)
       .where(eq(cbtSchedules.examId, examId))
       .limit(1);
 
-    if (existingAttempt) {
+    if (usedSchedule) {
       throw new Error(
-        'Butir soal tidak dapat dihapus karena sudah ada peserta yang mengerjakan ujian pada sesi paket ini. Silakan ubah status butir soal menjadi "Diabaikan (VOID)" agar nilainya dinolkan, atau gunakan fitur "Duplikat Paket Soal".',
+        `Paket soal ini sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Penghapusan butir soal dikunci untuk menjaga integritas ujian.`,
       );
     }
 
-    await cbtDb
-      .delete(cbtExamQuestions)
-      .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
+    const uniqueIds = Array.from(new Set(questionIds.map((id) => Number(id)))).filter(
+      (id) => Number.isInteger(id) && id > 0,
+    );
 
-    await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.questionId, questionId));
-    await cbtDb.delete(cbtQuestions).where(eq(cbtQuestions.id, questionId));
-
-    try {
-      await CbtGradingService.regradeExamAttempts(examId);
-    } catch (err) {
-      console.error('Auto-regrade after question delete error:', err);
+    if (uniqueIds.length === 0) {
+      throw new Error('Daftar ID butir soal yang akan dihapus tidak boleh kosong.');
     }
 
-    return { success: true, message: 'Butir soal berhasil dihapus dari paket ujian.' };
+    let deletedCount = 0;
+    let orphansRemovedCount = 0;
+    let remainingCount = 0;
+
+    await cbtDb.transaction(async (tx) => {
+      // 1. Anti-IDOR: pastikan hanya butir soal yang benar-benar ditautkan pada paket ujian ini yang dihapus
+      const targetRows = await tx
+        .select({ questionId: cbtExamQuestions.questionId })
+        .from(cbtExamQuestions)
+        .where(and(eq(cbtExamQuestions.examId, examId), inArray(cbtExamQuestions.questionId, uniqueIds)));
+
+      const targetIds = targetRows.map((r) => r.questionId);
+      if (targetIds.length === 0) {
+        throw new Error('Tidak ada butir soal yang cocok pada paket ujian ini.');
+      }
+
+      // 2. Hapus tautan cbtExamQuestions untuk targetIds pada examId ini
+      await tx
+        .delete(cbtExamQuestions)
+        .where(and(eq(cbtExamQuestions.examId, examId), inArray(cbtExamQuestions.questionId, targetIds)));
+
+      deletedCount = targetIds.length;
+
+      // 3. Orphan-safe check: Cek apakah butir soal masih dipakai di paket lain (duplicateExam) atau cbtAttemptAnswers
+      const otherExamRows = await tx
+        .select({ questionId: cbtExamQuestions.questionId })
+        .from(cbtExamQuestions)
+        .where(inArray(cbtExamQuestions.questionId, targetIds));
+      const referencedInOtherExams = new Set(otherExamRows.map((r) => r.questionId));
+
+      const attemptRows = await tx
+        .select({ questionId: cbtAttemptAnswers.questionId })
+        .from(cbtAttemptAnswers)
+        .where(inArray(cbtAttemptAnswers.questionId, targetIds));
+      const referencedInAttempts = new Set(attemptRows.map((r) => r.questionId));
+
+      const orphanIds = targetIds.filter((id) => !referencedInOtherExams.has(id) && !referencedInAttempts.has(id));
+
+      if (orphanIds.length > 0) {
+        await tx.delete(cbtQuestionOptions).where(inArray(cbtQuestionOptions.questionId, orphanIds));
+        await tx.delete(cbtQuestions).where(inArray(cbtQuestions.id, orphanIds));
+        orphansRemovedCount = orphanIds.length;
+      }
+
+      // 4. Re-index urutan 1..N untuk sisa butir soal di paket ini
+      const remainingQuestions = await tx
+        .select({ id: cbtExamQuestions.id, urutan: cbtExamQuestions.urutan })
+        .from(cbtExamQuestions)
+        .where(eq(cbtExamQuestions.examId, examId))
+        .orderBy(cbtExamQuestions.urutan, cbtExamQuestions.id);
+
+      remainingCount = remainingQuestions.length;
+
+      for (let i = 0; i < remainingQuestions.length; i++) {
+        const expectedUrutan = i + 1;
+        if (remainingQuestions[i].urutan !== expectedUrutan) {
+          await tx
+            .update(cbtExamQuestions)
+            .set({ urutan: expectedUrutan })
+            .where(eq(cbtExamQuestions.id, remainingQuestions[i].id));
+        }
+      }
+    });
+
+    return {
+      success: true,
+      message: `${deletedCount} butir soal berhasil dihapus dari paket ujian.`,
+      deletedCount,
+      orphansRemovedCount,
+      remainingCount,
+    };
+  }
+
+  /**
+   * Menghapus butir soal dari paket ujian
+   */
+  static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
+    return await CbtProctorService.bulkDeleteExamQuestions(examId, [questionId], user);
   }
 
   /**
