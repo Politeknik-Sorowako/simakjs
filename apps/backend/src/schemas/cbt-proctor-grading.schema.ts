@@ -235,6 +235,8 @@ export const cbtCreateScheduleSchema = t.Object({
   autoEnrollClass: t.Optional(t.Boolean()),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  shuffleQuestions: t.Optional(t.Boolean()),
+  shuffleOptions: t.Optional(t.Boolean()),
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   proctorSettings: cbtProctorSettingsSchema,
   proctorUserIds: t.Optional(t.Array(t.Numeric())),
@@ -257,6 +259,8 @@ export const cbtUpdateScheduleSchema = t.Object({
   subKomponenNilaiId: t.Optional(t.Numeric()),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
+  shuffleQuestions: t.Optional(t.Boolean()),
+  shuffleOptions: t.Optional(t.Boolean()),
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   proctorSettings: cbtProctorSettingsSchema,
   proctorUserIds: t.Optional(t.Array(t.Numeric())),
@@ -325,4 +329,8 @@ export const cbtBulkUpdateQuestionWeightsSchema = t.Object({
       }),
     ),
   ),
+});
+
+export const cbtBulkDeleteQuestionsSchema = t.Object({
+  questionIds: t.Array(t.Numeric({ minimum: 1 }), { minItems: 1, maxItems: 500 }),
 });

@@ -111,6 +111,7 @@ const PUBLIC_NO_SESSION_PATHS = [
   '/payments/webhook',
   '/cbt/templates',
   '/cbt/portal',
+  '/cbt/media',
   '/api/cbt/media',
   '/storage/cbt-attachments',
   '/api/storage/cbt-attachments',
@@ -118,6 +119,29 @@ const PUBLIC_NO_SESSION_PATHS = [
 
 function isPublicNoSessionPath(path: string): boolean {
   return PUBLIC_NO_SESSION_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+}
+
+async function serveCbtMedia({
+  params,
+  set,
+}: {
+  params: { filename?: string };
+  set: { status?: number | string; headers: Record<string, string | number> };
+}) {
+  const raw = String(params.filename || '');
+  const filename = basename(raw);
+  if (filename !== raw || !/\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(filename)) {
+    set.status = 404;
+    return { error: 'Berkas tidak ditemukan' };
+  }
+  const file = Bun.file(join(process.cwd(), 'storage', 'cbt-media', filename));
+  if (!(await file.exists())) {
+    set.status = 404;
+    return { error: 'Berkas tidak ditemukan' };
+  }
+  set.headers['Content-Type'] = file.type || 'application/octet-stream';
+  set.headers['Cache-Control'] = 'public, max-age=86400';
+  return file;
 }
 
 function extractToken(
@@ -138,6 +162,7 @@ mkdirSync(join(process.cwd(), 'storage', 'status-mahasiswa'), { recursive: true 
 mkdirSync(join(process.cwd(), 'storage', 'skpi'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'pengumuman'), { recursive: true });
 mkdirSync(join(process.cwd(), 'storage', 'cbt-attachments'), { recursive: true });
+mkdirSync(join(process.cwd(), 'storage', 'cbt-media'), { recursive: true });
 // Logo kop surat global (satu berkas logo.<ext> untuk semua dokumen cetak).
 mkdirSync(join(process.cwd(), 'storage', 'kop'), { recursive: true });
 
@@ -460,6 +485,8 @@ export const app = new Elysia()
     set.headers['Cache-Control'] = 'public, max-age=86400';
     return file;
   })
+  .get('/cbt/media/:filename', serveCbtMedia)
+  .get('/api/cbt/media/:filename', serveCbtMedia)
   .use(authMiddleware)
   .onBeforeHandle(auditBeforeHandle)
   .onBeforeHandle(async ({ jwt, set, cookie, headers, path }) => {

@@ -1306,7 +1306,7 @@ export default function CbtPortalExam() {
 
       {/* 3. Layar Terkunci (Screen Lock Modal) */}
       <Show when={isLocked() && !isFinished()}>
-        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6 text-center">
+        <div class="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-6 text-center">
           <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-rose-500 shadow-2xl">
             <div class="w-16 h-16 rounded-full bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 mx-auto flex items-center justify-center mb-4 animate-pulse">
               <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1349,7 +1349,7 @@ export default function CbtPortalExam() {
 
       {/* Modal Peringatan Pelanggaran Real-Time */}
       <Show when={cheatWarning() && !isLocked() && !isFinished()}>
-        <div class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
+        <div class="fixed inset-0 z-[105] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6 text-center animate-fade-in">
           <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border-2 border-amber-500 shadow-2xl">
             <div class="w-14 h-14 rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400 mx-auto flex items-center justify-center mb-3">
               <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1622,7 +1622,7 @@ export default function CbtPortalExam() {
                           {pas().judul}
                         </h4>
                         <div class="prose dark:prose-invert max-w-none text-body">
-                          <MarkdownViewer content={pas().kontenMarkdown} />
+                          <MarkdownViewer content={pas().kontenMarkdown} imagePreset="question" />
                         </div>
                         <Show when={pas().audioUrl}>
                           <div class="mt-3">
@@ -1635,14 +1635,14 @@ export default function CbtPortalExam() {
 
                   {/* Pertanyaan */}
                   <div class="prose dark:prose-invert max-w-none text-body mb-8">
-                    <MarkdownViewer content={q().pertanyaanMarkdown} />
+                    <MarkdownViewer content={q().pertanyaanMarkdown} imagePreset="question" />
                   </div>
 
                   {/* Opsi Jawaban (Pilihan Ganda) */}
                   <Show
                     when={['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE'].includes(q().tipeSoal)}
                   >
-                    <div class="space-y-3 mb-8">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-8">
                       <For each={q().opsi}>
                         {(opt, idx) => {
                           const isSelected = () => currentAnswer()?.selectedOptionIds.includes(opt.id) || false;
@@ -1650,14 +1650,14 @@ export default function CbtPortalExam() {
                           return (
                             <div
                               onClick={() => handleSelectOption(opt.id)}
-                              class={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-4 ${
+                              class={`p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5 ${
                                 isSelected()
                                   ? 'bg-action/5 border-action ring-2 ring-action/20 text-action-dark dark:text-action-ondark'
                                   : 'bg-white dark:bg-secondary-800 border-secondary-200 dark:border-secondary-700 hover:border-secondary-300 dark:hover:border-secondary-600'
                               }`}
                             >
                               <div
-                                class={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-caption transition-colors ${
+                                class={`w-7 h-7 shrink-0 rounded-full flex items-center justify-center font-bold text-caption transition-colors mt-0.5 ${
                                   isSelected()
                                     ? 'bg-action text-white'
                                     : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
@@ -1665,8 +1665,8 @@ export default function CbtPortalExam() {
                               >
                                 {fixedLetter()}
                               </div>
-                              <div class="flex-1 text-body">
-                                <MarkdownViewer content={opt.teksMarkdown} />
+                              <div class="flex-1 min-w-0 text-body">
+                                <MarkdownViewer content={opt.teksMarkdown} imagePreset="option" />
                               </div>
                             </div>
                           );

@@ -32,6 +32,8 @@ interface StudentSessionItem {
   isAssignmentMode?: boolean;
   deadlineOnly?: boolean;
   tokenRuang?: string;
+  canEnterExam?: boolean;
+  isWindowExpired?: boolean;
 }
 
 interface StudentSessionsData {
@@ -62,12 +64,10 @@ export default function CbtStudentDashboard() {
   const fetchStudentSessions = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/student/sessions`, {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
 
@@ -112,6 +112,7 @@ export default function CbtStudentDashboard() {
 
       const res = await fetch(`${API_URL}/cbt/portal/auth/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });

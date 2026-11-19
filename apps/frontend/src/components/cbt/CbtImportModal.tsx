@@ -1,5 +1,11 @@
 import { createSignal, For, Show } from 'solid-js';
 import { API_URL } from '../../utils/api';
+import {
+  type ParsedAnswerKeyResult,
+  parseAnswerKeyFileClient,
+  parseAnswerKeyText,
+  resolveKeyLabelsForQuestion,
+} from '../../utils/cbtAnswerKeyParser';
 import { Button } from '../ui/Button';
 import { MarkdownViewer } from '../ui/MarkdownViewer';
 import { Modal } from '../ui/Modal';
@@ -20,6 +26,7 @@ export interface ParsedQuestion {
   }>;
   kunciIsianSingkat?: string[];
   pedomanPenskoranMarkdown?: string;
+  isDefaultKey?: boolean;
   errors?: string[];
 }
 
@@ -47,6 +54,158 @@ export function CbtImportModal(props: CbtImportModalProps) {
     mediaExtractedCount: number;
   } | null>(null);
 
+  const [showKeyImportPanel, setShowKeyImportPanel] = createSignal(false);
+  const [keyTextInput, setKeyTextInput] = createSignal('');
+  const [isParsingKeyFile, setIsParsingKeyFile] = createSignal(false);
+  const [keyImportFeedback, setKeyImportFeedback] = createSignal<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
+
+  const isChoiceType = (tipe: string) => ['SINGLE_CHOICE', 'TRUE_FALSE', 'MULTIPLE_CHOICE'].includes(tipe);
+  const defaultKeyCount = () => (parseResult()?.questions || []).filter((q) => q.isDefaultKey).length;
+  const hasChoiceQuestions = () => (parseResult()?.questions || []).some((q) => isChoiceType(q.tipeSoal));
+
+  const resetKeyImportState = () => {
+    setShowKeyImportPanel(false);
+    setKeyTextInput('');
+    setKeyImportFeedback(null);
+  };
+
+  const applyParsedKeysToPreview = (parsed: ParsedAnswerKeyResult) => {
+    if (parsed.totalDetected === 0) {
+      setKeyImportFeedback({
+        type: 'warning',
+        message: 'Tidak ditemukan pola kunci jawaban yang valid. Contoh format: "1. A, 2. C, 3. B" atau "A B C D".',
+      });
+      return;
+    }
+
+    let appliedCount = 0;
+    let remainingDefaultCount = 0;
+
+    setParseResult((prev) => {
+      if (!prev) return prev;
+      let choiceSeqIdx = 0;
+
+      const updatedQuestions = prev.questions.map((q, idx) => {
+        if (!isChoiceType(q.tipeSoal)) {
+          if (q.isDefaultKey) remainingDefaultCount++;
+          return q;
+        }
+
+        const matchedLabels = resolveKeyLabelsForQuestion(
+          parsed,
+          q.no,
+          idx + 1,
+          choiceSeqIdx,
+          q.opsi.map((o) => o.label),
+          q.tipeSoal === 'MULTIPLE_CHOICE',
+        );
+        choiceSeqIdx++;
+
+        if (!matchedLabels) {
+          if (q.isDefaultKey) remainingDefaultCount++;
+          return q;
+        }
+
+        const targetSet = new Set(matchedLabels);
+        const updatedOpsi = q.opsi.map((o) => {
+          const isCorrect = targetSet.has(o.label.toUpperCase());
+          return {
+            ...o,
+            isCorrect,
+            scoreWeight: isCorrect ? q.bobot : 0,
+          };
+        });
+
+        appliedCount++;
+        return {
+          ...q,
+          opsi: updatedOpsi,
+          isDefaultKey: false,
+        };
+      });
+
+      const validSoal = updatedQuestions.filter((q) => !q.errors || q.errors.length === 0).length;
+      return {
+        ...prev,
+        questions: updatedQuestions,
+        validSoal,
+        invalidSoal: updatedQuestions.length - validSoal,
+      };
+    });
+
+    setKeyImportFeedback({
+      type: appliedCount > 0 ? 'success' : 'warning',
+      message:
+        appliedCount > 0
+          ? `Berhasil menerapkan ${appliedCount} kunci jawaban dari ${parsed.totalDetected} kunci terdeteksi.${
+              remainingDefaultCount > 0 ? ` ${remainingDefaultCount} soal masih memakai kunci default A.` : ''
+            }`
+          : 'Tidak ada nomor soal/opsi yang cocok dengan daftar kunci yang diimpor.',
+    });
+  };
+
+  const handleApplyPastedKeys = () => {
+    const parsed = parseAnswerKeyText(keyTextInput());
+    applyParsedKeysToPreview(parsed);
+  };
+
+  const handleKeyFileUpload = async (e: Event) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    setIsParsingKeyFile(true);
+    setKeyImportFeedback(null);
+    try {
+      const parsed = await parseAnswerKeyFileClient(file, API_URL);
+      applyParsedKeysToPreview(parsed);
+    } catch (err: unknown) {
+      setKeyImportFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memproses berkas kunci jawaban.',
+      });
+    } finally {
+      setIsParsingKeyFile(false);
+    }
+  };
+
+  const handleSelectOptionKey = (questionIdx: number, optionLabel: string) => {
+    setParseResult((prev) => {
+      if (!prev) return prev;
+      const updatedQuestions = prev.questions.map((q, idx) => {
+        if (idx !== questionIdx) return q;
+        const isMulti = q.tipeSoal === 'MULTIPLE_CHOICE';
+        const updatedOpsi = q.opsi.map((o) => {
+          if (isMulti) {
+            if (o.label !== optionLabel) return o;
+            const nextCorrect = !o.isCorrect;
+            return { ...o, isCorrect: nextCorrect, scoreWeight: nextCorrect ? q.bobot : 0 };
+          }
+          const nextCorrect = o.label === optionLabel;
+          return { ...o, isCorrect: nextCorrect, scoreWeight: nextCorrect ? q.bobot : 0 };
+        });
+
+        return {
+          ...q,
+          opsi: updatedOpsi,
+          isDefaultKey: false,
+        };
+      });
+
+      const validSoal = updatedQuestions.filter((q) => !q.errors || q.errors.length === 0).length;
+      return {
+        ...prev,
+        questions: updatedQuestions,
+        validSoal,
+        invalidSoal: updatedQuestions.length - validSoal,
+      };
+    });
+  };
+
   const handleDownloadTemplate = (format: 'docx' | 'markdown' | 'csv') => {
     window.open(`${API_URL}/cbt/templates/${format}`, '_blank');
   };
@@ -57,6 +216,7 @@ export function CbtImportModal(props: CbtImportModalProps) {
       setSelectedFile(input.files[0]);
       setErrorMsg('');
       setParseResult(null);
+      resetKeyImportState();
     }
   };
 
@@ -90,6 +250,7 @@ export function CbtImportModal(props: CbtImportModalProps) {
         throw new Error(data.error || 'Gagal memproses berkas soal.');
       }
 
+      resetKeyImportState();
       setParseResult(data);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Terjadi kesalahan saat mem-parse berkas.');
@@ -261,9 +422,110 @@ export function CbtImportModal(props: CbtImportModalProps) {
                   </Button>
                 </div>
 
+                <Show when={hasChoiceQuestions()}>
+                  <div
+                    class={`p-3 rounded-xl border text-caption flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      defaultKeyCount() > 0
+                        ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 border-amber-200 dark:border-amber-900'
+                        : 'bg-secondary-50 text-secondary-700 dark:bg-secondary-800/40 dark:text-secondary-300 border-secondary-200 dark:border-secondary-800'
+                    }`}
+                  >
+                    <div class="flex-1">
+                      <Show
+                        when={defaultKeyCount() > 0}
+                        fallback={
+                          <span>
+                            Seluruh kunci jawaban pilihan ganda telah ditetapkan. Anda tetap dapat mengklik opsi pada
+                            kartu atau mengimpor daftar kunci massal untuk menggantinya.
+                          </span>
+                        }
+                      >
+                        <span class="font-semibold">{defaultKeyCount()} soal</span> belum menyertakan penanda{' '}
+                        <span class="font-semibold">#Kunci:</span> dan otomatis ditetapkan ke{' '}
+                        <span class="font-semibold">kunci default A</span>. Anda dapat langsung menyimpan, mengimpor
+                        daftar kunci massal, atau klik opsi jawaban langsung pada kartu soal.
+                      </Show>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      class="shrink-0 rounded-full text-xs font-semibold"
+                      onClick={() => setShowKeyImportPanel((prev) => !prev)}
+                    >
+                      🔑 {showKeyImportPanel() ? 'Tutup Panel Kunci' : 'Impor Kunci Jawaban'}
+                    </Button>
+                  </div>
+                </Show>
+
+                <Show when={showKeyImportPanel()}>
+                  <div class="p-4 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-800 flex flex-col gap-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h5 class="text-caption font-semibold text-secondary-900 dark:text-secondary-100">
+                          Impor Kunci Jawaban Massal
+                        </h5>
+                        <p class="text-[11px] text-secondary-500 dark:text-secondary-400">
+                          Tempel daftar kunci (contoh: <code class="font-mono">1. A, 2. C, 3. B</code> atau{' '}
+                          <code class="font-mono">A B C D</code>) atau unggah berkas{' '}
+                          <code class="font-mono">.txt / .csv / .docx</code>.
+                        </p>
+                      </div>
+                      <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-secondary-100 hover:bg-secondary-200 dark:bg-secondary-800 dark:hover:bg-secondary-700 text-secondary-700 dark:text-secondary-200 cursor-pointer transition active:scale-95 shrink-0">
+                        <span>{isParsingKeyFile() ? 'Memproses...' : '📄 Unggah File Kunci'}</span>
+                        <input
+                          type="file"
+                          accept=".txt,.csv,.md,.docx"
+                          disabled={isParsingKeyFile()}
+                          onChange={handleKeyFileUpload}
+                          class="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <textarea
+                      rows={3}
+                      value={keyTextInput()}
+                      onInput={(e) => setKeyTextInput(e.currentTarget.value)}
+                      placeholder={'Contoh format:\n1. B\n2. C\n3. D\natau sebaris: 1.B 2.C 3.D atau A, B, C, D'}
+                      class="w-full rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-950 px-3 py-2 text-caption font-mono text-secondary-900 dark:text-secondary-100 focus:outline-none focus:border-action-focus"
+                    />
+
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div class="flex-1">
+                        <Show when={keyImportFeedback()}>
+                          {(fb) => (
+                            <p
+                              class={`text-[11px] font-medium ${
+                                fb().type === 'success'
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : fb().type === 'error'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {fb().message}
+                            </p>
+                          )}
+                        </Show>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        disabled={!keyTextInput().trim()}
+                        onClick={handleApplyPastedKeys}
+                        class="rounded-full text-xs font-semibold"
+                      >
+                        Terapkan Kunci
+                      </Button>
+                    </div>
+                  </div>
+                </Show>
+
                 <div class="max-h-[380px] overflow-y-auto flex flex-col gap-3 pr-1">
                   <For each={pr().questions}>
-                    {(q) => (
+                    {(q, qIdx) => (
                       <div
                         class={`p-4 rounded-xl border text-caption flex flex-col gap-2 ${
                           q.errors && q.errors.length > 0
@@ -281,30 +543,48 @@ export function CbtImportModal(props: CbtImportModalProps) {
                         </div>
 
                         <div class="text-secondary-900 dark:text-secondary-100 font-medium">
-                          <MarkdownViewer content={q.pertanyaanMarkdown} />
+                          <MarkdownViewer content={q.pertanyaanMarkdown} imagePreset="question" />
                         </div>
 
                         <Show when={q.opsi && q.opsi.length > 0}>
                           <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-1">
                             <For each={q.opsi}>
                               {(o) => (
-                                <div
-                                  class={`p-2 rounded-lg border text-caption flex items-start gap-2 ${
+                                <button
+                                  type="button"
+                                  aria-pressed={o.isCorrect}
+                                  onClick={() => isChoiceType(q.tipeSoal) && handleSelectOptionKey(qIdx(), o.label)}
+                                  class={`w-full text-left p-2 rounded-lg border text-caption flex items-start gap-2 transition ${
+                                    isChoiceType(q.tipeSoal)
+                                      ? 'cursor-pointer hover:border-action/60'
+                                      : 'cursor-default'
+                                  } ${
                                     o.isCorrect
                                       ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 font-medium'
                                       : 'border-secondary-200 dark:border-secondary-800'
                                   }`}
                                 >
-                                  <span class="font-bold">{o.label}.</span>
-                                  <div class="flex-1">
-                                    <MarkdownViewer content={o.teksMarkdown} />
+                                  <span class="font-bold shrink-0 mt-0.5">{o.label}.</span>
+                                  <div class="flex-1 min-w-0">
+                                    <MarkdownViewer content={o.teksMarkdown} imagePreset="option" />
                                   </div>
+                                  <Show when={o.isCorrect && isChoiceType(q.tipeSoal)}>
+                                    <span
+                                      class={`shrink-0 text-[11px] px-1.5 py-0.5 rounded font-semibold ${
+                                        q.isDefaultKey
+                                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      }`}
+                                    >
+                                      {q.isDefaultKey ? `Default: ${o.label}` : '✓ Kunci'}
+                                    </span>
+                                  </Show>
                                   <Show when={o.scoreWeight > 0 && q.tipeSoal === 'WEIGHTED_CHOICE'}>
                                     <span class="text-[11px] px-1.5 py-0.5 rounded bg-action/10 text-action">
                                       +{o.scoreWeight}
                                     </span>
                                   </Show>
-                                </div>
+                                </button>
                               )}
                             </For>
                           </div>
@@ -410,13 +690,14 @@ export function CbtImportModal(props: CbtImportModalProps) {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-caption text-secondary-700 dark:text-secondary-300">
               <div class="p-3.5 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-800 space-y-1">
                 <span class="font-bold text-secondary-900 dark:text-secondary-100 block">
-                  🎯 Deteksi Kunci Otomatis
+                  🎯 Deteksi & Default Kunci Jawaban
                 </span>
                 <p class="text-[11px] text-secondary-500 leading-relaxed">
-                  Kunci jawaban dideteksi melalui tag{' '}
-                  <code class="font-mono text-emerald-600 dark:text-emerald-400">#Kunci: A</code> atau cukup dengan
-                  menebalkan teks opsi (<strong class="text-secondary-900 dark:text-secondary-100">bold</strong>) di
-                  dokumen Word.
+                  Kunci dideteksi via <code class="font-mono text-emerald-600 dark:text-emerald-400">#Kunci: A</code>,
+                  blok <code class="font-mono text-emerald-600 dark:text-emerald-400">KUNCI JAWABAN</code> di akhir
+                  naskah, teks opsi <strong class="text-secondary-900 dark:text-secondary-100">bold</strong> di Word,
+                  atau fitur <strong>🔑 Impor Kunci Jawaban</strong>. Jika tidak ditentukan, kunci default otomatis{' '}
+                  <strong class="text-secondary-900 dark:text-secondary-100">A</strong>.
                 </p>
               </div>
 

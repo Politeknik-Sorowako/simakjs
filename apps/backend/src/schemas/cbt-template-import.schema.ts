@@ -40,6 +40,23 @@ export const cbtImportBatchSaveBody = t.Object({
       ),
       kunciIsianSingkat: t.Optional(t.Array(t.String())),
       pedomanPenskoranMarkdown: t.Optional(t.String()),
+      isDefaultKey: t.Optional(t.Boolean()),
     }),
+  ),
+});
+
+export const cbtImportKeyFileBody = t.Object({
+  file: t.File({
+    maxSize: '10m',
+  }),
+});
+
+export const cbtBulkApplyKeysBody = t.Object({
+  updates: t.Array(
+    t.Object({
+      questionId: t.Integer(),
+      correctLabels: t.Array(t.String({ minLength: 1, maxLength: 10 }), { minItems: 1 }),
+    }),
+    { minItems: 1 },
   ),
 });

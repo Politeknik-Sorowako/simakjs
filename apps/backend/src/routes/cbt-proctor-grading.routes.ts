@@ -5,6 +5,7 @@ import {
   cbtAddExtraTimeSchema,
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
+  cbtBulkDeleteQuestionsSchema,
   cbtBulkUpdateQuestionWeightsSchema,
   cbtCreateExamSchema,
   cbtCreateFollowUpScheduleSchema,
@@ -79,6 +80,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .put('/exams/:examId/questions/bulk-weights', CbtProctorGradingController.bulkUpdateQuestionWeights, {
     body: cbtBulkUpdateQuestionWeightsSchema,
   })
+  .post('/exams/:examId/questions/bulk-delete', CbtProctorGradingController.bulkDeleteExamQuestions, {
+    body: cbtBulkDeleteQuestionsSchema,
+  })
   .post('/exams/:examId/questions', CbtProctorGradingController.saveExamQuestion, {
     body: cbtUpsertQuestionSchema,
   })
@@ -98,6 +102,13 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
 
   // 2. Mahasiswa & Target Akademik
   .get('/student/sessions', CbtProctorGradingController.getStudentSessions)
+  .get('/student-candidates', CbtProctorGradingController.getStudentCandidates, {
+    query: t.Optional(
+      t.Object({
+        q: t.Optional(t.String()),
+      }),
+    ),
+  })
   .get('/academic-targets', CbtProctorGradingController.getAcademicTargets, {
     query: t.Optional(
       t.Object({

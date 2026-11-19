@@ -16,7 +16,16 @@ import {
   cbtScheduleProctors,
   cbtSchedules,
 } from '../models/cbt-schema';
-import { kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, userRoles, users } from '../models/schema';
+import {
+  kelasKuliah,
+  krs,
+  mahasiswa,
+  mataKuliah,
+  periodeAkademik,
+  programStudi,
+  userRoles,
+  users,
+} from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
@@ -916,6 +925,74 @@ export class CbtProctorService {
   }
 
   /**
+   * Helper untuk mencocokkan identitas mahasiswa ke tabel mahasiswa dan users
+   */
+  static async resolveMahasiswaIdentity(identifier: string, mahasiswaId?: number) {
+    const cleanId = (identifier || '').trim();
+    if (!cleanId && !mahasiswaId) return null;
+
+    let targetMhs: typeof mahasiswa.$inferSelect | undefined;
+
+    if (mahasiswaId) {
+      const [m] = await db
+        .select()
+        .from(mahasiswa)
+        .where(eq(mahasiswa.id, Number(mahasiswaId)))
+        .limit(1);
+      targetMhs = m;
+    }
+
+    if (!targetMhs && cleanId) {
+      const isEmail = cleanId.includes('@');
+      const [m] = await db
+        .select()
+        .from(mahasiswa)
+        .where(
+          isEmail
+            ? sql`LOWER(TRIM(${mahasiswa.email})) = LOWER(TRIM(${cleanId}))`
+            : sql`UPPER(TRIM(${mahasiswa.nim})) = UPPER(TRIM(${cleanId}))`,
+        )
+        .limit(1);
+      targetMhs = m;
+    }
+
+    let userId: number | null = null;
+    if (targetMhs?.email) {
+      const [u] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`LOWER(TRIM(${users.email})) = LOWER(TRIM(${targetMhs.email}))`)
+        .limit(1);
+      if (u) userId = u.id;
+    } else if (cleanId.includes('@')) {
+      const [u] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`LOWER(TRIM(${users.email})) = LOWER(TRIM(${cleanId}))`)
+        .limit(1);
+      if (u) userId = u.id;
+    }
+
+    if (targetMhs) {
+      return {
+        mahasiswaId: targetMhs.id,
+        userId,
+        nim: targetMhs.nim.trim().toUpperCase(),
+        nama: targetMhs.nama.trim(),
+        email: targetMhs.email?.trim() || null,
+      };
+    }
+
+    return {
+      mahasiswaId: null,
+      userId,
+      nim: cleanId,
+      nama: null,
+      email: cleanId.includes('@') ? cleanId : null,
+    };
+  }
+
+  /**
    * Menambahkan Peserta Baru ke Sesi Ujian CBT
    */
   static async addParticipant(
@@ -929,23 +1006,49 @@ export class CbtProctorService {
       mahasiswaId?: number;
     },
   ) {
-    const nomor = data.nomorPeserta.trim();
-    const nama = data.namaLengkap.trim();
-    if (!nomor || !nama) {
+    const rawNomor = data.nomorPeserta.trim();
+    const rawNama = data.namaLengkap.trim();
+    if (!rawNomor || !rawNama) {
       throw new Error('Nomor peserta dan nama lengkap wajib diisi.');
     }
 
+    const pType = data.participantType || 'MAHASISWA';
+    let resolvedNomor = rawNomor;
+    let resolvedMahasiswaId = data.mahasiswaId ? Number(data.mahasiswaId) : null;
+    let resolvedUserId: number | null = null;
+    let resolvedEmail = data.email?.trim() || null;
+    let resolvedNama = rawNama;
+
+    if (pType === 'MAHASISWA') {
+      const resolved = await CbtProctorService.resolveMahasiswaIdentity(rawNomor, resolvedMahasiswaId || undefined);
+      if (resolved) {
+        resolvedNomor = resolved.nim;
+        resolvedMahasiswaId = resolved.mahasiswaId;
+        resolvedUserId = resolved.userId;
+        if (!resolvedEmail && resolved.email) resolvedEmail = resolved.email;
+        if (resolved.nama && (!rawNama || rawNama.startsWith('Peserta '))) resolvedNama = resolved.nama;
+      }
+    }
+
+    const upperNomor = resolvedNomor.toUpperCase();
+    const existingConds = [sql`UPPER(TRIM(${cbtParticipants.nomorPeserta})) = ${upperNomor}`];
+    if (resolvedMahasiswaId) {
+      existingConds.push(eq(cbtParticipants.mahasiswaId, resolvedMahasiswaId));
+    }
+    if (resolvedUserId) {
+      existingConds.push(eq(cbtParticipants.userId, resolvedUserId));
+    }
+
     const [existing] = await cbtDb
-      .select({ id: cbtParticipants.id })
+      .select({ id: cbtParticipants.id, nomorPeserta: cbtParticipants.nomorPeserta })
       .from(cbtParticipants)
-      .where(and(eq(cbtParticipants.scheduleId, scheduleId), eq(cbtParticipants.nomorPeserta, nomor)))
+      .where(and(eq(cbtParticipants.scheduleId, scheduleId), or(...existingConds)))
       .limit(1);
 
     if (existing) {
-      throw new Error(`Peserta dengan nomor "${nomor}" sudah terdaftar pada sesi ujian ini.`);
+      throw new Error(`Peserta "${resolvedNomor}" sudah terdaftar pada sesi ujian ini.`);
     }
 
-    const pType = data.participantType || 'MAHASISWA';
     const isNonSimak = pType === 'PMB' || pType === 'EXTERNAL';
     let pinPlain: string | null = null;
     let pinHash: string | null = null;
@@ -959,12 +1062,13 @@ export class CbtProctorService {
       .insert(cbtParticipants)
       .values({
         scheduleId,
-        nomorPeserta: nomor,
-        namaLengkap: nama,
+        nomorPeserta: resolvedNomor,
+        namaLengkap: resolvedNama,
         participantType: pType,
-        email: data.email?.trim() || null,
+        email: resolvedEmail,
         instansiAtauProdi: data.instansiAtauProdi?.trim() || null,
-        mahasiswaId: data.mahasiswaId ? Number(data.mahasiswaId) : null,
+        mahasiswaId: resolvedMahasiswaId,
+        userId: resolvedUserId,
         accessPinEncrypted: pinPlain,
         accessPinHash: pinHash,
         createdAt: now,
@@ -973,7 +1077,7 @@ export class CbtProctorService {
 
     return {
       success: true,
-      message: `Peserta ${nama} (${nomor}) berhasil didaftarkan ke ruang ujian.`,
+      message: `Peserta ${resolvedNama} (${resolvedNomor}) berhasil didaftarkan ke ruang ujian.`,
       participant: inserted,
     };
   }
@@ -993,6 +1097,7 @@ export class CbtProctorService {
         email?: string;
         instansiAtauProdi?: string;
         participantType?: 'MAHASISWA' | 'PMB' | 'EXTERNAL';
+        mahasiswaId?: number;
       }>;
     },
   ) {
@@ -1013,6 +1118,7 @@ export class CbtProctorService {
       instansiAtauProdi?: string;
       participantType: 'MAHASISWA' | 'PMB' | 'EXTERNAL';
       mahasiswaId?: number;
+      userId?: number;
     }> = [];
 
     // 1. Sumber dari Kelas Kuliah SIMAK
@@ -1027,76 +1133,181 @@ export class CbtProctorService {
           nim: mahasiswa.nim,
           nama: mahasiswa.nama,
           email: mahasiswa.email,
+          userId: users.id,
         })
         .from(krs)
         .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+        .leftJoin(users, sql`LOWER(TRIM(${users.email})) = LOWER(TRIM(${mahasiswa.email}))`)
         .where(eq(krs.kelasKuliahId, targetKelasId));
 
       for (const e of enrolled) {
         candidateList.push({
-          nomorPeserta: e.nim,
-          namaLengkap: e.nama,
-          email: e.email,
+          nomorPeserta: e.nim.trim().toUpperCase(),
+          namaLengkap: e.nama.trim(),
+          email: e.email || undefined,
           participantType: 'MAHASISWA',
           mahasiswaId: e.mahasiswaId,
+          userId: e.userId || undefined,
         });
       }
     }
 
     // 2. Sumber dari Raw Text (Multi-line paste: CSV / list NIM)
+    const rawItems: Array<{ nomor: string; nama?: string; email?: string; prodi?: string }> = [];
     if (params.rawText && params.rawText.trim().length > 0) {
       const lines = params.rawText
         .split('\n')
         .map((l) => l.trim())
         .filter((l) => l.length > 0);
-      for (const line of lines) {
-        if (line.toLowerCase().startsWith('nim') || line.toLowerCase().startsWith('nomor')) continue;
 
+      const HEADER_TOKEN_REGEX =
+        /^(nim|no\.?|no\.?\s*peserta|nomor|nomor[\s_-]*peserta|id[\s_-]*peserta|email|identifier)$/i;
+
+      for (const line of lines) {
         const parts = line.split(/[,;\t]/).map((p) => p.trim());
         const nomor = parts[0];
         if (!nomor) continue;
+        if (HEADER_TOKEN_REGEX.test(nomor)) continue;
 
-        let nama = parts[1];
-        let email = parts[2];
-
-        let mId: number | undefined;
-        if (!nama) {
-          const [m] = await db
-            .select({ id: mahasiswa.id, nama: mahasiswa.nama, email: mahasiswa.email })
-            .from(mahasiswa)
-            .where(eq(mahasiswa.nim, nomor))
-            .limit(1);
-          if (m) {
-            nama = m.nama;
-            email = m.email;
-            mId = m.id;
-          } else {
-            nama = `Peserta ${nomor}`;
-          }
-        }
-
-        candidateList.push({
-          nomorPeserta: nomor,
-          namaLengkap: nama,
-          email: email || undefined,
-          participantType: 'MAHASISWA',
-          mahasiswaId: mId,
+        rawItems.push({
+          nomor,
+          nama: parts[1] || undefined,
+          email: parts[2] || undefined,
+          prodi: parts[3] || undefined,
         });
       }
     }
 
-    // 3. Sumber dari Structured Array
-    if (params.participants && params.participants.length > 0) {
-      for (const p of params.participants) {
-        if (!p.nomorPeserta) continue;
-        candidateList.push({
-          nomorPeserta: p.nomorPeserta.trim(),
-          namaLengkap: p.namaLengkap?.trim() || `Peserta ${p.nomorPeserta}`,
-          email: p.email?.trim(),
-          instansiAtauProdi: p.instansiAtauProdi?.trim(),
-          participantType: p.participantType || 'MAHASISWA',
-        });
+    // Batch resolve mahasiswa & users untuk RAW_TEXT dan MANUAL_LIST
+    const manualItems = params.participants || [];
+    const allPendingNims: string[] = [];
+    const allPendingEmails: string[] = [];
+
+    for (const r of rawItems) {
+      if (r.nomor.includes('@')) {
+        allPendingEmails.push(r.nomor.toLowerCase());
+      } else {
+        allPendingNims.push(r.nomor.toUpperCase());
       }
+      if (r.email) allPendingEmails.push(r.email.toLowerCase());
+    }
+
+    for (const p of manualItems) {
+      const pNomor = p.nomorPeserta.trim();
+      if (pNomor.includes('@')) {
+        allPendingEmails.push(pNomor.toLowerCase());
+      } else {
+        allPendingNims.push(pNomor.toUpperCase());
+      }
+      if (p.email) allPendingEmails.push(p.email.trim().toLowerCase());
+    }
+
+    const mhsConditions = [];
+    if (allPendingNims.length > 0) {
+      mhsConditions.push(inArray(sql`UPPER(TRIM(${mahasiswa.nim}))`, allPendingNims));
+    }
+    if (allPendingEmails.length > 0) {
+      mhsConditions.push(inArray(sql`LOWER(TRIM(${mahasiswa.email}))`, allPendingEmails));
+    }
+
+    const mhsList =
+      mhsConditions.length > 0
+        ? await db
+            .select({
+              id: mahasiswa.id,
+              nim: mahasiswa.nim,
+              nama: mahasiswa.nama,
+              email: mahasiswa.email,
+            })
+            .from(mahasiswa)
+            .where(or(...mhsConditions))
+        : [];
+
+    const mhsByNim = new Map(mhsList.map((m) => [m.nim.trim().toUpperCase(), m]));
+    const mhsByEmail = new Map(mhsList.filter((m) => m.email).map((m) => [m.email!.trim().toLowerCase(), m]));
+
+    // Resolve user IDs dari email
+    const allEmailsToResolve = Array.from(
+      new Set([...allPendingEmails, ...mhsList.map((m) => m.email?.trim().toLowerCase()).filter(Boolean)] as string[]),
+    );
+
+    const userList =
+      allEmailsToResolve.length > 0
+        ? await db
+            .select({ id: users.id, email: users.email })
+            .from(users)
+            .where(inArray(sql`LOWER(TRIM(${users.email}))`, allEmailsToResolve))
+        : [];
+
+    const userByEmail = new Map(userList.map((u) => [u.email.toLowerCase(), u.id]));
+
+    // Proses RAW_TEXT
+    for (const item of rawItems) {
+      const upperNomor = item.nomor.toUpperCase();
+      const lowerNomor = item.nomor.toLowerCase();
+      const matchedMhs =
+        mhsByNim.get(upperNomor) ||
+        (item.nomor.includes('@') ? mhsByEmail.get(lowerNomor) : undefined) ||
+        (item.email ? mhsByEmail.get(item.email.toLowerCase()) : undefined);
+
+      const mId = matchedMhs?.id;
+      const canonicalNim = matchedMhs ? matchedMhs.nim.trim().toUpperCase() : item.nomor;
+      const resolvedNama = matchedMhs?.nama || item.nama || `Peserta ${canonicalNim}`;
+      const resolvedEmail = item.email || matchedMhs?.email || (item.nomor.includes('@') ? item.nomor : undefined);
+      const resolvedUserId = resolvedEmail ? userByEmail.get(resolvedEmail.toLowerCase()) : undefined;
+
+      candidateList.push({
+        nomorPeserta: canonicalNim,
+        namaLengkap: resolvedNama,
+        email: resolvedEmail,
+        participantType: 'MAHASISWA',
+        mahasiswaId: mId,
+        userId: resolvedUserId,
+        instansiAtauProdi: item.prodi,
+      });
+    }
+
+    // 3. Sumber dari Structured Array
+    for (const p of manualItems) {
+      if (!p.nomorPeserta) continue;
+      const cleanNomor = p.nomorPeserta.trim();
+      const upperNomor = cleanNomor.toUpperCase();
+      const lowerNomor = cleanNomor.toLowerCase();
+      const pType = p.participantType || 'MAHASISWA';
+
+      let mId = p.mahasiswaId ? Number(p.mahasiswaId) : undefined;
+      let canonicalNim = cleanNomor;
+      let resolvedNama = p.namaLengkap?.trim() || `Peserta ${cleanNomor}`;
+      let resolvedEmail = p.email?.trim();
+      let resolvedUserId: number | undefined;
+
+      if (pType === 'MAHASISWA') {
+        const matchedMhs =
+          (mId ? mhsList.find((m) => m.id === mId) : undefined) ||
+          mhsByNim.get(upperNomor) ||
+          (cleanNomor.includes('@') ? mhsByEmail.get(lowerNomor) : undefined) ||
+          (p.email ? mhsByEmail.get(p.email.toLowerCase()) : undefined);
+
+        if (matchedMhs) {
+          mId = matchedMhs.id;
+          canonicalNim = matchedMhs.nim.trim().toUpperCase();
+          resolvedNama = p.namaLengkap?.trim() || matchedMhs.nama;
+          resolvedEmail = resolvedEmail || matchedMhs.email || undefined;
+        }
+        if (resolvedEmail) {
+          resolvedUserId = userByEmail.get(resolvedEmail.toLowerCase());
+        }
+      }
+
+      candidateList.push({
+        nomorPeserta: canonicalNim,
+        namaLengkap: resolvedNama,
+        email: resolvedEmail,
+        instansiAtauProdi: p.instansiAtauProdi?.trim(),
+        participantType: pType,
+        mahasiswaId: mId,
+        userId: resolvedUserId,
+      });
     }
 
     if (candidateList.length === 0) {
@@ -1105,19 +1316,29 @@ export class CbtProctorService {
 
     // Ambil daftar peserta yang sudah terdaftar untuk sesi ini (deduplikasi)
     const existingParticipants = await cbtDb
-      .select({ nomorPeserta: cbtParticipants.nomorPeserta })
+      .select({
+        nomorPeserta: cbtParticipants.nomorPeserta,
+        mahasiswaId: cbtParticipants.mahasiswaId,
+        userId: cbtParticipants.userId,
+      })
       .from(cbtParticipants)
       .where(eq(cbtParticipants.scheduleId, scheduleId));
 
-    const existingSet = new Set(existingParticipants.map((p) => p.nomorPeserta.toUpperCase()));
+    const existingNomorSet = new Set(existingParticipants.map((p) => p.nomorPeserta.trim().toUpperCase()));
+    const existingMahasiswaIdSet = new Set(existingParticipants.map((p) => p.mahasiswaId).filter(Boolean) as number[]);
+    const existingUserIdSet = new Set(existingParticipants.map((p) => p.userId).filter(Boolean) as number[]);
 
     let addedCount = 0;
     let skippedCount = 0;
     const now = new Date();
 
     for (const c of candidateList) {
-      const upperNomor = c.nomorPeserta.toUpperCase();
-      if (existingSet.has(upperNomor)) {
+      const upperNomor = c.nomorPeserta.trim().toUpperCase();
+      if (
+        existingNomorSet.has(upperNomor) ||
+        (c.mahasiswaId && existingMahasiswaIdSet.has(c.mahasiswaId)) ||
+        (c.userId && existingUserIdSet.has(c.userId))
+      ) {
         skippedCount++;
         continue;
       }
@@ -1138,12 +1359,15 @@ export class CbtProctorService {
         email: c.email || null,
         instansiAtauProdi: c.instansiAtauProdi || null,
         mahasiswaId: c.mahasiswaId || null,
+        userId: c.userId || null,
         accessPinEncrypted: pinPlain,
         accessPinHash: pinHash,
         createdAt: now,
       });
 
-      existingSet.add(upperNomor);
+      existingNomorSet.add(upperNomor);
+      if (c.mahasiswaId) existingMahasiswaIdSet.add(c.mahasiswaId);
+      if (c.userId) existingUserIdSet.add(c.userId);
       addedCount++;
     }
 
@@ -1421,6 +1645,8 @@ export class CbtProctorService {
         examOwnerNamaSnapshot: cbtExams.ownerNamaSnapshot,
         durasiMenit: cbtExams.durasiMenit,
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        shuffleQuestions: cbtExams.shuffleQuestions,
+        shuffleOptions: cbtExams.shuffleOptions,
         resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
         proctorSettings: cbtSchedules.proctorSettings,
@@ -1851,6 +2077,17 @@ export class CbtProctorService {
   static async getExamQuestions(examId: number, user?: UserPayload) {
     const exam = await CbtProctorService.verifyExamAccess(examId, user);
 
+    const [sched] = await cbtDb
+      .select({ id: cbtSchedules.id })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.examId, examId))
+      .limit(1);
+
+    const examWithUsage = {
+      ...exam,
+      isUsed: Boolean(sched),
+    };
+
     // Ambil butir soal dari cbtExamQuestions join cbtQuestions join topics & passages
     const questions = await cbtDb
       .select({
@@ -1880,7 +2117,7 @@ export class CbtProctorService {
 
     if (questions.length === 0) {
       return {
-        exam,
+        exam: examWithUsage,
         questions: [],
       };
     }
@@ -1913,7 +2150,7 @@ export class CbtProctorService {
     }));
 
     return {
-      exam,
+      exam: examWithUsage,
       questions: mapped,
     };
   }
@@ -2350,38 +2587,109 @@ export class CbtProctorService {
   }
 
   /**
-   * Menghapus butir soal dari paket ujian
+   * Menghapus butir soal secara massal dari paket ujian (hanya jika paket belum terpakai di jadwal sesi ujian)
    */
-  static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
+  static async bulkDeleteExamQuestions(examId: number, questionIds: number[], user?: UserPayload) {
     await CbtProctorService.verifyExamAccess(examId, user);
 
-    const [existingAttempt] = await cbtDb
-      .select({ id: cbtAttempts.id })
-      .from(cbtAttempts)
-      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+    const [usedSchedule] = await cbtDb
+      .select({ id: cbtSchedules.id, namaSesi: cbtSchedules.namaSesi })
+      .from(cbtSchedules)
       .where(eq(cbtSchedules.examId, examId))
       .limit(1);
 
-    if (existingAttempt) {
+    if (usedSchedule) {
       throw new Error(
-        'Butir soal tidak dapat dihapus karena sudah ada peserta yang mengerjakan ujian pada sesi paket ini. Silakan ubah status butir soal menjadi "Diabaikan (VOID)" agar nilainya dinolkan, atau gunakan fitur "Duplikat Paket Soal".',
+        `Paket soal ini sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Penghapusan butir soal dikunci untuk menjaga integritas ujian.`,
       );
     }
 
-    await cbtDb
-      .delete(cbtExamQuestions)
-      .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
+    const uniqueIds = Array.from(new Set(questionIds.map((id) => Number(id)))).filter(
+      (id) => Number.isInteger(id) && id > 0,
+    );
 
-    await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.questionId, questionId));
-    await cbtDb.delete(cbtQuestions).where(eq(cbtQuestions.id, questionId));
-
-    try {
-      await CbtGradingService.regradeExamAttempts(examId);
-    } catch (err) {
-      console.error('Auto-regrade after question delete error:', err);
+    if (uniqueIds.length === 0) {
+      throw new Error('Daftar ID butir soal yang akan dihapus tidak boleh kosong.');
     }
 
-    return { success: true, message: 'Butir soal berhasil dihapus dari paket ujian.' };
+    let deletedCount = 0;
+    let orphansRemovedCount = 0;
+    let remainingCount = 0;
+
+    await cbtDb.transaction(async (tx) => {
+      // 1. Anti-IDOR: pastikan hanya butir soal yang benar-benar ditautkan pada paket ujian ini yang dihapus
+      const targetRows = await tx
+        .select({ questionId: cbtExamQuestions.questionId })
+        .from(cbtExamQuestions)
+        .where(and(eq(cbtExamQuestions.examId, examId), inArray(cbtExamQuestions.questionId, uniqueIds)));
+
+      const targetIds = targetRows.map((r) => r.questionId);
+      if (targetIds.length === 0) {
+        throw new Error('Tidak ada butir soal yang cocok pada paket ujian ini.');
+      }
+
+      // 2. Hapus tautan cbtExamQuestions untuk targetIds pada examId ini
+      await tx
+        .delete(cbtExamQuestions)
+        .where(and(eq(cbtExamQuestions.examId, examId), inArray(cbtExamQuestions.questionId, targetIds)));
+
+      deletedCount = targetIds.length;
+
+      // 3. Orphan-safe check: Cek apakah butir soal masih dipakai di paket lain (duplicateExam) atau cbtAttemptAnswers
+      const otherExamRows = await tx
+        .select({ questionId: cbtExamQuestions.questionId })
+        .from(cbtExamQuestions)
+        .where(inArray(cbtExamQuestions.questionId, targetIds));
+      const referencedInOtherExams = new Set(otherExamRows.map((r) => r.questionId));
+
+      const attemptRows = await tx
+        .select({ questionId: cbtAttemptAnswers.questionId })
+        .from(cbtAttemptAnswers)
+        .where(inArray(cbtAttemptAnswers.questionId, targetIds));
+      const referencedInAttempts = new Set(attemptRows.map((r) => r.questionId));
+
+      const orphanIds = targetIds.filter((id) => !referencedInOtherExams.has(id) && !referencedInAttempts.has(id));
+
+      if (orphanIds.length > 0) {
+        await tx.delete(cbtQuestionOptions).where(inArray(cbtQuestionOptions.questionId, orphanIds));
+        await tx.delete(cbtQuestions).where(inArray(cbtQuestions.id, orphanIds));
+        orphansRemovedCount = orphanIds.length;
+      }
+
+      // 4. Re-index urutan 1..N untuk sisa butir soal di paket ini
+      const remainingQuestions = await tx
+        .select({ id: cbtExamQuestions.id, urutan: cbtExamQuestions.urutan })
+        .from(cbtExamQuestions)
+        .where(eq(cbtExamQuestions.examId, examId))
+        .orderBy(cbtExamQuestions.urutan, cbtExamQuestions.id);
+
+      remainingCount = remainingQuestions.length;
+
+      for (let i = 0; i < remainingQuestions.length; i++) {
+        const expectedUrutan = i + 1;
+        if (remainingQuestions[i].urutan !== expectedUrutan) {
+          await tx
+            .update(cbtExamQuestions)
+            .set({ urutan: expectedUrutan })
+            .where(eq(cbtExamQuestions.id, remainingQuestions[i].id));
+        }
+      }
+    });
+
+    return {
+      success: true,
+      message: `${deletedCount} butir soal berhasil dihapus dari paket ujian.`,
+      deletedCount,
+      orphansRemovedCount,
+      remainingCount,
+    };
+  }
+
+  /**
+   * Menghapus butir soal dari paket ujian
+   */
+  static async deleteExamQuestion(examId: number, questionId: number, user?: UserPayload) {
+    return await CbtProctorService.bulkDeleteExamQuestions(examId, [questionId], user);
   }
 
   /**
@@ -2851,6 +3159,8 @@ export class CbtProctorService {
       autoEnrollClass?: boolean;
       durasiMenit?: number;
       passingGrade?: number;
+      shuffleQuestions?: boolean;
+      shuffleOptions?: boolean;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
       proctorUserIds?: number[];
@@ -2944,19 +3254,22 @@ export class CbtProctorService {
           nim: mahasiswa.nim,
           nama: mahasiswa.nama,
           email: mahasiswa.email,
+          userId: users.id,
         })
         .from(krs)
         .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+        .leftJoin(users, sql`LOWER(TRIM(${users.email})) = LOWER(TRIM(${mahasiswa.email}))`)
         .where(eq(krs.kelasKuliahId, Number(params.kelasKuliahId)));
 
       for (const m of mhsRows) {
         await cbtDb.insert(cbtParticipants).values({
           scheduleId: newSchedule.id,
           participantType: 'MAHASISWA',
-          nomorPeserta: m.nim,
-          namaLengkap: m.nama,
+          nomorPeserta: m.nim.trim().toUpperCase(),
+          namaLengkap: m.nama.trim(),
           email: m.email,
           mahasiswaId: m.mahasiswaId,
+          userId: m.userId || null,
         });
         enrolledCount++;
       }
@@ -2972,6 +3285,8 @@ export class CbtProctorService {
     if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
     if (params.passingGrade !== undefined) updateExam.passingGrade = Number(params.passingGrade).toFixed(2);
     if (params.resultVisibility !== undefined) updateExam.resultVisibility = params.resultVisibility;
+    if (params.shuffleQuestions !== undefined) updateExam.shuffleQuestions = Boolean(params.shuffleQuestions);
+    if (params.shuffleOptions !== undefined) updateExam.shuffleOptions = Boolean(params.shuffleOptions);
 
     if (Object.keys(updateExam).length > 0) {
       await cbtDb.update(cbtExams).set(updateExam).where(eq(cbtExams.id, exam.id));
@@ -3005,6 +3320,8 @@ export class CbtProctorService {
       subKomponenNilaiId?: number;
       durasiMenit?: number;
       passingGrade?: number;
+      shuffleQuestions?: boolean;
+      shuffleOptions?: boolean;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
       proctorUserIds?: number[];
@@ -3071,6 +3388,8 @@ export class CbtProctorService {
     if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
     if (params.passingGrade !== undefined) updateExam.passingGrade = Number(params.passingGrade).toFixed(2);
     if (params.resultVisibility !== undefined) updateExam.resultVisibility = params.resultVisibility;
+    if (params.shuffleQuestions !== undefined) updateExam.shuffleQuestions = Boolean(params.shuffleQuestions);
+    if (params.shuffleOptions !== undefined) updateExam.shuffleOptions = Boolean(params.shuffleOptions);
 
     if (Object.keys(updateExam).length > 0) {
       await cbtDb.update(cbtExams).set(updateExam).where(eq(cbtExams.id, schedule.examId));
@@ -3116,7 +3435,7 @@ export class CbtProctorService {
    * Mengambil daftar sesi CBT untuk Mahasiswa (Upcoming / Active & History yang pernah diikuti)
    */
   static async getStudentSessions(user: { id: number; email?: string }) {
-    // 1. Cari profil Mahasiswa berdasarkan email
+    // 1. Cari profil Mahasiswa berdasarkan email (case-insensitive & trimmed)
     const [mhs] = await db
       .select({
         id: mahasiswa.id,
@@ -3126,7 +3445,7 @@ export class CbtProctorService {
         programStudiId: mahasiswa.programStudiId,
       })
       .from(mahasiswa)
-      .where(eq(mahasiswa.email, user.email || ''))
+      .where(sql`LOWER(TRIM(${mahasiswa.email})) = LOWER(TRIM(${user.email || ''}))`)
       .limit(1);
 
     // 2. Ambil kelas kuliah yang diambil mahasiswa di KRS
@@ -3155,6 +3474,8 @@ export class CbtProctorService {
         examKode: cbtExams.kodeUjian,
         durasiMenit: cbtExams.durasiMenit,
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        shuffleQuestions: cbtExams.shuffleQuestions,
+        shuffleOptions: cbtExams.shuffleOptions,
         resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
         proctorSettings: cbtSchedules.proctorSettings,
@@ -3165,11 +3486,15 @@ export class CbtProctorService {
 
     // 4. Ambil catatan peserta dan attempt mahasiswa di cbtParticipants & cbtAttempts
     const participantConditions = [eq(cbtParticipants.userId, user.id)];
+    if (mhs?.id) {
+      participantConditions.push(eq(cbtParticipants.mahasiswaId, mhs.id));
+    }
     if (mhs?.nim) {
-      participantConditions.push(eq(cbtParticipants.nomorPeserta, mhs.nim));
+      participantConditions.push(sql`UPPER(TRIM(${cbtParticipants.nomorPeserta})) = UPPER(TRIM(${mhs.nim}))`);
     }
     if (user.email) {
-      participantConditions.push(eq(cbtParticipants.email, user.email));
+      participantConditions.push(sql`LOWER(TRIM(${cbtParticipants.email})) = LOWER(TRIM(${user.email}))`);
+      participantConditions.push(sql`LOWER(TRIM(${cbtParticipants.nomorPeserta})) = LOWER(TRIM(${user.email}))`);
     }
 
     const participantRows = await cbtDb
@@ -3218,22 +3543,25 @@ export class CbtProctorService {
       const pData = participantBySchedule.get(s.scheduleId);
       const attempt = pData?.attempt;
 
+      const isWindowExpired = s.waktuSelesai ? now.getTime() > new Date(s.waktuSelesai).getTime() : false;
       const isFinished =
         attempt?.status === 'SUBMITTED' ||
         attempt?.status === 'GRADED' ||
         attempt?.status === 'DISQUALIFIED' ||
         s.statusSesi === 'SELESAI' ||
-        s.statusSesi === 'DITUTUP';
+        s.statusSesi === 'DITUTUP' ||
+        isWindowExpired;
 
       // Hitung visibilitas nilai
       let isScoreVisible = false;
       if (s.resultVisibility === 'IMMEDIATE') {
         isScoreVisible = true;
       } else if (s.resultVisibility === 'AFTER_SESSION_END') {
-        isScoreVisible = s.statusSesi === 'SELESAI' || s.statusSesi === 'DITUTUP' || now > new Date(s.waktuSelesai);
+        isScoreVisible = s.statusSesi === 'SELESAI' || s.statusSesi === 'DITUTUP' || isWindowExpired;
       }
 
       const isAssignment = Boolean(s.proctorSettings?.isAssignmentMode || s.proctorSettings?.deadlineOnly);
+      const canEnterExam = !isFinished && !isWindowExpired && (s.statusSesi === 'BERLANGSUNG' || isAssignment);
       const maxScore = examQuestionsMap.get(s.examId) || 100;
       const rawFinal = attempt?.finalScore ? Number.parseFloat(attempt.finalScore) : null;
       const scaledScore =
@@ -3268,6 +3596,8 @@ export class CbtProctorService {
         scaledScore,
         isPassed: isScoreVisible ? attempt?.isPassed : null,
         isScoreVisible,
+        canEnterExam,
+        isWindowExpired,
       };
 
       if (isFinished) {
@@ -3285,6 +3615,47 @@ export class CbtProctorService {
       upcoming,
       history,
     };
+  }
+
+  /**
+   * Mencari kandidat mahasiswa aktif untuk form pencarian peserta ujian CBT
+   */
+  static async searchStudentCandidates(searchQuery?: string) {
+    const q = searchQuery?.trim();
+    const queryBuilder = db
+      .select({
+        mahasiswaId: mahasiswa.id,
+        nim: mahasiswa.nim,
+        nama: mahasiswa.nama,
+        email: mahasiswa.email,
+        angkatan: mahasiswa.angkatan,
+        prodiNama: programStudi.nama,
+        userId: users.id,
+      })
+      .from(mahasiswa)
+      .leftJoin(programStudi, eq(mahasiswa.programStudiId, programStudi.id))
+      .leftJoin(users, sql`LOWER(TRIM(${users.email})) = LOWER(TRIM(${mahasiswa.email}))`);
+
+    if (q && q.length > 0) {
+      const pattern = `%${q.toLowerCase()}%`;
+      queryBuilder.where(
+        or(
+          sql`LOWER(${mahasiswa.nim}) LIKE ${pattern}`,
+          sql`LOWER(${mahasiswa.nama}) LIKE ${pattern}`,
+          sql`LOWER(${mahasiswa.email}) LIKE ${pattern}`,
+        ),
+      );
+    }
+
+    const rows = await queryBuilder.limit(20);
+    return rows.map((r) => ({
+      mahasiswaId: r.mahasiswaId,
+      nim: r.nim,
+      nama: r.nama,
+      email: r.email,
+      prodi: r.prodiNama || 'Program Studi',
+      userId: r.userId || null,
+    }));
   }
 
   /**

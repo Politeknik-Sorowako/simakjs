@@ -6,22 +6,97 @@ export interface GroupShuffleItem {
 }
 
 /**
- * Menyusun urutan butir soal berbasis grup wacana (`passageId`) atau topik/kelompok (`topicId`):
+ * Hash string ke integer 32-bit unsigned menggunakan algoritma FNV-1a
+ */
+export function hashString(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Generator PRNG deterministik Mulberry32 berbasis seed 32-bit
+ */
+export function createSeededRng(seed: number | string): () => number {
+  let s = typeof seed === 'number' ? seed >>> 0 : hashString(seed);
+  return function () {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Mengacak array menggunakan algoritma Fisher-Yates shuffle
+ */
+export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
+/**
+ * Mendeteksi apakah teks opsi jawaban merupakan opsi yang wajib ditahan di urutan paling bawah
+ * (misalnya "Semua benar", "Semua jawaban benar", "Tidak ada yang benar", "All of the above", dsb.)
+ */
+export function isPinnedOption(text: string | null | undefined): boolean {
+  if (!text) return false;
+
+  // Bersihkan format markdown (bold, italic, code, dsb.)
+  const raw = text.replace(/[*_~`#]/g, '').trim();
+
+  // Bersihkan awalan huruf label seperti "A. ", "d) ", "E: ", "(A) "
+  const strippedPrefix = raw.replace(/^\(?[a-zA-Z0-9]\)?[\.\)\:\-]\s*/, '').trim();
+
+  // Bersihkan tanda baca di akhir seperti ".", "!", ";", ":"
+  const cleaned = strippedPrefix
+    .replace(/[.;:,!?]+$/, '')
+    .trim()
+    .toLowerCase();
+
+  return (
+    // Pola 1: Semua (jawaban / pilihan / opsi / pernyataan) (di atas) (benar / salah)
+    /^(semua(\s+(jawaban|pilihan|opsi|pernyataan))?(\s+di\s*atas(nya)?)?\s+(benar|salah))$/i.test(cleaned) ||
+    // Pola 2: Semua di atas benar / Semua di atas salah
+    /^(semua\s+di\s*atas(nya)?\s+(benar|salah))$/i.test(cleaned) ||
+    // Pola 3: Tidak ada (jawaban / pilihan / opsi / satupun) (yang) (benar / salah)
+    /^(tidak\s+ada(\s+(jawaban|pilihan|opsi|satupun))?(\s*yang)?\s+(benar|salah))$/i.test(cleaned) ||
+    // Pola 4: Bukan salah satu di atas
+    /^(bukan\s+salah\s+satu(\s+(jawaban|pilihan))?\s+di\s*atas(nya)?)$/i.test(cleaned) ||
+    // Pola 5: All / None of the above
+    /^(all\s+(of\s+)?the\s+above(\s+are\s+(correct|true))?)$/i.test(cleaned) ||
+    /^(none\s+(of\s+)?the\s+above(\s+is\s+correct)?)$/i.test(cleaned)
+  );
+}
+
+/**
+ * Menyusun urutan butir soal berbasis grup wacana (`passageId`) atau topik/kelompok (`topicId`) (Opsi A):
  * - Soal dengan grup yang sama (prioritas wacana, lalu topik/kelompok) dikonsolidasikan di posisi
  *   kemunculan pertama agar butir soal dalam satu grup tidak terpecah oleh soal lain.
- * - Soal tanpa wacana maupun topik diperlakukan sebagai grup tunggal pada posisinya.
+ * - Soal tanpa wacana maupun topik diperlakukan sebagai slot soal mandiri (standalone).
  * - Urutan antar-grup tetap sesuai susunan paket soal.
- * - Jika `shuffle === true`, hanya butir soal di dalam masing-masing grup yang diacak
- *   menggunakan Fisher-Yates (tidak pernah melintas ke grup lain).
+ * - Jika `shuffle === true`:
+ *   1. Butir soal di dalam masing-masing grup diacak menggunakan Fisher-Yates (tidak pernah melintas ke grup lain).
+ *   2. Seluruh butir soal mandiri (tanpa grup wacana/topik) diacak bersama dan ditempatkan ke slot-slot soal mandiri.
+ *   Jika ujian 100% soal mandiri, seluruh soal akan diacak penuh.
  */
 export function buildGroupedQuestionOrder(
   items: GroupShuffleItem[],
   shuffle: boolean,
   rng: () => number = Math.random,
 ): number[] {
-  type Bucket = { groupKey: string | null; questionIds: number[] };
+  type Bucket = { type: 'group'; groupKey: string; questionIds: number[] } | { type: 'standalone'; questionId: number };
+
   const buckets: Bucket[] = [];
-  const groupBucketMap = new Map<string, Bucket>();
+  const groupBucketMap = new Map<string, { type: 'group'; groupKey: string; questionIds: number[] }>();
 
   for (const item of items) {
     const groupKey =
@@ -30,28 +105,83 @@ export function buildGroupedQuestionOrder(
     if (groupKey !== null) {
       let existing = groupBucketMap.get(groupKey);
       if (!existing) {
-        existing = { groupKey, questionIds: [] };
+        existing = { type: 'group', groupKey, questionIds: [] };
         groupBucketMap.set(groupKey, existing);
         buckets.push(existing);
       }
       existing.questionIds.push(item.questionId);
     } else {
-      buckets.push({ groupKey: null, questionIds: [item.questionId] });
+      buckets.push({ type: 'standalone', questionId: item.questionId });
     }
   }
 
+  // Jika shuffle aktif, kumpulkan semua soal mandiri dan acak bersama
+  let shuffledStandaloneIds: number[] = [];
+  if (shuffle) {
+    const standaloneIds = buckets
+      .filter((b): b is { type: 'standalone'; questionId: number } => b.type === 'standalone')
+      .map((b) => b.questionId);
+    if (standaloneIds.length > 1) {
+      shuffledStandaloneIds = shuffleArray(standaloneIds, rng);
+    } else {
+      shuffledStandaloneIds = [...standaloneIds];
+    }
+  }
+
+  let standaloneIdx = 0;
   const result: number[] = [];
+
   for (const bucket of buckets) {
-    const ids = [...bucket.questionIds];
-    if (shuffle && ids.length > 1) {
-      for (let i = ids.length - 1; i > 0; i--) {
-        const j = Math.floor(rng() * (i + 1));
-        const tmp = ids[i];
-        ids[i] = ids[j];
-        ids[j] = tmp;
+    if (bucket.type === 'group') {
+      const ids =
+        shuffle && bucket.questionIds.length > 1 ? shuffleArray(bucket.questionIds, rng) : [...bucket.questionIds];
+      result.push(...ids);
+    } else {
+      if (shuffle) {
+        result.push(shuffledStandaloneIds[standaloneIdx++]);
+      } else {
+        result.push(bucket.questionId);
       }
     }
-    result.push(...ids);
   }
+
   return result;
+}
+
+/**
+ * Mengacak pilihan jawaban butir soal secara deterministik per attempt dan question:
+ * - Opsi yang bernilai "Semua benar", "Semua salah", "Tidak ada yang benar", dsb. ditahan di posisi paling bawah.
+ * - Sisa opsi reguler diacak secara merata menggunakan seeded Fisher-Yates PRNG.
+ * - Hasil acak konsisten pada reload/reconnect peserta dalam sesi attempt yang sama.
+ */
+export function shuffleOptionsForAttempt<T extends { teksMarkdown?: string | null; text?: string | null }>(
+  options: T[],
+  attemptId: number | string,
+  participantId: number | string,
+  questionId: number | string,
+): T[] {
+  if (options.length <= 1) return [...options];
+
+  const regularOptions: T[] = [];
+  const pinnedOptions: T[] = [];
+
+  for (const opt of options) {
+    const text = opt.teksMarkdown ?? opt.text ?? '';
+    if (isPinnedOption(text)) {
+      pinnedOptions.push(opt);
+    } else {
+      regularOptions.push(opt);
+    }
+  }
+
+  // Jika regular options <= 1, tidak perlu diacak
+  if (regularOptions.length <= 1) {
+    return [...regularOptions, ...pinnedOptions];
+  }
+
+  const seed = `attempt_${attemptId}_p_${participantId}_q_${questionId}`;
+  const rng = createSeededRng(seed);
+  const shuffledRegular = shuffleArray(regularOptions, rng);
+
+  return [...shuffledRegular, ...pinnedOptions];
 }
