@@ -1309,6 +1309,38 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Mengambil daftar kandidat mahasiswa untuk form pencarian peserta CBT
+   */
+  static async getStudentCandidates({
+    query,
+    set,
+    getCurrentUser,
+  }: AuthContext<unknown, { q?: string }>): Promise<unknown> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      // Hanya izinkan Admin, Super Admin, Dosen, atau Staff
+      const allowedRoles = ['SUPER_ADMIN', 'ADMIN', 'DOSEN', 'KAPRODI', 'SEKPRODI', 'OPERATOR', 'STAFF'];
+      const userRolesList = user.roles || [user.role];
+      const hasAccess = userRolesList.some((r) => allowedRoles.includes(r));
+      if (!hasAccess) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Fitur ini hanya untuk pengawas dan pengelola ujian.' };
+      }
+
+      const data = await CbtProctorService.searchStudentCandidates(query.q);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat kandidat mahasiswa.' };
+    }
+  }
+
+  /**
    * Mengambil daftar pengawas ruang yang ditugaskan pada sesi
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

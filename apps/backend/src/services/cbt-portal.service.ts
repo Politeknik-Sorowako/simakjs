@@ -13,7 +13,7 @@ import {
   cbtQuestionTopics,
   cbtSchedules,
 } from '../models/cbt-schema';
-import { mahasiswa, users } from '../models/schema';
+import { krs, mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
@@ -114,11 +114,27 @@ export class CbtExamPortalService {
       }
 
       // Ambil NIM mahasiswa jika user ini adalah mahasiswa
-      const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.email, simakUser.email)).limit(1);
+      const [mhs] = await db
+        .select()
+        .from(mahasiswa)
+        .where(sql`LOWER(TRIM(${mahasiswa.email})) = LOWER(TRIM(${simakUser.email}))`)
+        .limit(1);
       const possibleIds = [simakUser.email, mhs?.nim].filter(Boolean) as string[];
 
+      const participantMatchConditions = [
+        eq(cbtParticipants.userId, simakUser.id),
+        sql`LOWER(TRIM(${cbtParticipants.email})) = LOWER(TRIM(${simakUser.email}))`,
+      ];
+      if (mhs) {
+        participantMatchConditions.push(eq(cbtParticipants.mahasiswaId, mhs.id));
+        participantMatchConditions.push(sql`UPPER(TRIM(${cbtParticipants.nomorPeserta})) = UPPER(TRIM(${mhs.nim}))`);
+      }
+      for (const pid of possibleIds) {
+        participantMatchConditions.push(sql`LOWER(TRIM(${cbtParticipants.nomorPeserta})) = LOWER(TRIM(${pid}))`);
+      }
+
       // Cari peserta di jadwal ujian dengan token ruangan yang cocok
-      const candidates = await cbtDb
+      let candidates = await cbtDb
         .select({
           participant: cbtParticipants,
           schedule: cbtSchedules,
@@ -127,17 +143,53 @@ export class CbtExamPortalService {
         .from(cbtParticipants)
         .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
         .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-        .where(
-          and(
-            sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
-            or(
-              eq(cbtParticipants.userId, simakUser.id),
-              eq(cbtParticipants.email, simakUser.email),
-              inArray(cbtParticipants.nomorPeserta, possibleIds),
-            ),
-          ),
-        )
+        .where(and(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`, or(...participantMatchConditions)))
         .limit(1);
+
+      // Auto-enroll jika sesi berbasis kelas kuliah dan mahasiswa mengambil kelas ini di KRS
+      if (candidates.length === 0 && mhs) {
+        const [schedWithExam] = await cbtDb
+          .select({
+            schedule: cbtSchedules,
+            exam: cbtExams,
+          })
+          .from(cbtSchedules)
+          .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+          .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
+          .limit(1);
+
+        if (schedWithExam && schedWithExam.schedule.kelasKuliahId) {
+          const [krsRow] = await db
+            .select()
+            .from(krs)
+            .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, schedWithExam.schedule.kelasKuliahId)))
+            .limit(1);
+
+          if (krsRow) {
+            const [newPart] = await cbtDb
+              .insert(cbtParticipants)
+              .values({
+                scheduleId: schedWithExam.schedule.id,
+                participantType: 'MAHASISWA',
+                nomorPeserta: mhs.nim.trim().toUpperCase(),
+                namaLengkap: mhs.nama.trim(),
+                email: mhs.email,
+                mahasiswaId: mhs.id,
+                userId: simakUser.id,
+                createdAt: new Date(),
+              })
+              .returning();
+
+            candidates = [
+              {
+                participant: newPart,
+                schedule: schedWithExam.schedule,
+                exam: schedWithExam.exam,
+              },
+            ];
+          }
+        }
+      }
 
       if (candidates.length > 0) {
         authenticatedParticipant = candidates[0];
@@ -178,7 +230,11 @@ export class CbtExamPortalService {
         candidateUser = userByEmail;
       } else {
         // Cek berdasarkan NIM mahasiswa
-        const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.nim, effIdentifier)).limit(1);
+        const [mhs] = await db
+          .select()
+          .from(mahasiswa)
+          .where(sql`UPPER(TRIM(${mahasiswa.nim})) = ${effIdentifier.toUpperCase()}`)
+          .limit(1);
         if (mhs) {
           const [userByMhsEmail] = await db.select().from(users).where(eq(users.email, mhs.email)).limit(1);
           if (userByMhsEmail) candidateUser = userByMhsEmail;
@@ -199,8 +255,24 @@ export class CbtExamPortalService {
         }
 
         // Ambil kemungkinan identifier peserta (email atau NIM)
-        const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.email, candidateUser.email)).limit(1);
+        const [mhs] = await db
+          .select()
+          .from(mahasiswa)
+          .where(sql`LOWER(TRIM(${mahasiswa.email})) = LOWER(TRIM(${candidateUser.email}))`)
+          .limit(1);
         const possibleIds = [candidateUser.email, effIdentifier, mhs?.nim].filter(Boolean) as string[];
+
+        const participantMatchConditions = [
+          eq(cbtParticipants.userId, candidateUser.id),
+          sql`LOWER(TRIM(${cbtParticipants.email})) = LOWER(TRIM(${candidateUser.email}))`,
+        ];
+        if (mhs) {
+          participantMatchConditions.push(eq(cbtParticipants.mahasiswaId, mhs.id));
+          participantMatchConditions.push(sql`UPPER(TRIM(${cbtParticipants.nomorPeserta})) = UPPER(TRIM(${mhs.nim}))`);
+        }
+        for (const pid of possibleIds) {
+          participantMatchConditions.push(sql`LOWER(TRIM(${cbtParticipants.nomorPeserta})) = LOWER(TRIM(${pid}))`);
+        }
 
         // Cari peserta CBT yang cocok dengan jadwal token ruang ini
         const candidates = await cbtDb
@@ -212,16 +284,7 @@ export class CbtExamPortalService {
           .from(cbtParticipants)
           .innerJoin(cbtSchedules, eq(cbtParticipants.scheduleId, cbtSchedules.id))
           .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-          .where(
-            and(
-              sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
-              or(
-                eq(cbtParticipants.userId, candidateUser.id),
-                eq(cbtParticipants.email, candidateUser.email),
-                inArray(cbtParticipants.nomorPeserta, possibleIds),
-              ),
-            ),
-          )
+          .where(and(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`, or(...participantMatchConditions)))
           .limit(1);
 
         if (candidates.length > 0) {
@@ -258,7 +321,7 @@ export class CbtExamPortalService {
         .where(
           and(
             sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`,
-            eq(cbtParticipants.nomorPeserta, effIdentifier),
+            sql`UPPER(TRIM(${cbtParticipants.nomorPeserta})) = ${effIdentifier.toUpperCase()}`,
           ),
         )
         .limit(1);
@@ -318,6 +381,16 @@ export class CbtExamPortalService {
     // Validasi Status Sesi
     if (s.statusSesi === 'DITUTUP' || s.statusSesi === 'SELESAI') {
       throw new Error('Sesi ujian ini telah selesai atau ditutup oleh panitia.');
+    }
+
+    const isAssignment = Boolean(s.proctorSettings?.isAssignmentMode || s.proctorSettings?.deadlineOnly);
+    if (!isAssignment && s.statusSesi !== 'BERLANGSUNG') {
+      if (s.statusSesi === 'TERJADWAL') {
+        throw new Error(
+          'Sesi ujian belum dibuka oleh pengawas ruang. Silakan tunggu hingga pengawas membuka sesi ujian dengan menekan "Buka Sesi Ujian".',
+        );
+      }
+      throw new Error(`Sesi ujian tidak dapat dimasuki (status: ${s.statusSesi}).`);
     }
 
     const nowTime = new Date();
@@ -444,6 +517,7 @@ export class CbtExamPortalService {
         namaLengkap: p.namaLengkap,
         participantType: p.participantType,
         extraTimeMinutes: p.extraTimeMinutes,
+        mahasiswaId: p.mahasiswaId,
       },
       schedule: {
         id: s.id,
