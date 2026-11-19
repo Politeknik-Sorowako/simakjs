@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { unlinkSync } from 'node:fs';
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { app } from '../app';
@@ -286,45 +286,179 @@ E. Condition maintenance
     const bytes = await zip.generateAsync({ type: 'uint8array' });
     const res = await CbtTemplateImportService.parseDocx(bytes);
 
+    expect(res.totalSoal).toBe(2);
+    expect(res.validSoal).toBe(2);
+    expect(res.mediaExtractedCount).toBe(3);
+
+    // Soal 1: tab tidak menelan XML, &amp; terdecode, dan opsi bold tunggal terdeteksi sebagai kunci B
+    const q1 = res.questions[0];
+    expect(q1.no).toBe(1);
+    expect(q1.pertanyaanMarkdown).toBe('Di manakah felt & feeler gauge diletakkan?');
+    expect(q1.pertanyaanMarkdown).not.toContain('</w:r>');
+    expect(q1.opsi).toHaveLength(2);
+    expect(q1.opsi.find((o) => o.label === 'B')?.isCorrect).toBe(true);
+    expect(q1.isDefaultKey).toBe(false);
+
+    // Soal 2: gambar kecil (<= 512 KB) di-encode ke Data URI Base64 + mc:Fallback tidak menduplikasi gambar
+    const q2 = res.questions[1];
+    expect(q2.no).toBe(2);
+    expect(q2.pertanyaanMarkdown).toContain('Pilih diagram <benar> untuk metode di atas!');
+    expect(q2.pertanyaanMarkdown).toContain('![Gambar](data:image/png;base64,');
+    const q2ImgMatches = q2.pertanyaanMarkdown.match(/!\[Gambar\]/g) || [];
+    expect(q2ImgMatches).toHaveLength(1);
+    expect(q2.opsi).toHaveLength(2);
+    expect(q2.opsi[0].teksMarkdown).toContain('![Gambar](data:image/png;base64,');
+    expect(q2.opsi[0].isCorrect).toBe(true);
+    expect(q2.opsi[1].teksMarkdown).toContain('![Gambar](data:image/png;base64,');
+  });
+
+  it('harus menetapkan kunci default A secara otomatis bila kunci tidak ditentukan pada naskah & blok klasik', () => {
+    const flexibleNoKey = `1. Manakah yang termasuk alat ukur presisi?
+   a. Jangka sorong
+   b. Palu konde
+   c. Obeng plus
+   d. Kunci pas
+
+2. Hasil dari 2 + 2 adalah:
+   a. 4
+   b. 5
+`;
+    const flexRes = CbtTemplateImportService.parseFlexibleNumberedText(flexibleNoKey);
+    expect(flexRes.totalSoal).toBe(2);
+    expect(flexRes.validSoal).toBe(2);
+    expect(flexRes.invalidSoal).toBe(0);
+    for (const q of flexRes.questions) {
+      expect(q.isDefaultKey).toBe(true);
+      expect(q.opsi[0].label).toBe('A');
+      expect(q.opsi[0].isCorrect).toBe(true);
+      expect(q.opsi[0].scoreWeight).toBe(q.bobot);
+    }
+
+    const classicNoKey = `---
+NO: 1
+TIPE: SINGLE_CHOICE
+BOBOT: 2.0
+PERTANYAAN: Satuan SI untuk gaya adalah:
+OPSI_A: Newton
+OPSI_B: Joule
+OPSI_C: Watt
+`;
+    const classicRes = CbtTemplateImportService.parseMarkdownString(classicNoKey);
+    expect(classicRes.validSoal).toBe(1);
+    expect(classicRes.questions[0].isDefaultKey).toBe(true);
+    expect(classicRes.questions[0].opsi.find((o) => o.label === 'A')?.isCorrect).toBe(true);
+    expect(classicRes.questions[0].opsi.find((o) => o.label === 'A')?.scoreWeight).toBe(2.0);
+  });
+
+  it('harus mendeteksi blok KUNCI JAWABAN di akhir naskah dan memetakannya tanpa menghasilkan soal palsu', () => {
+    const textWithKeySection = `1. Komponen untuk memutus arus saat beban lebih disebut...
+   a. Sekring
+   b. Kapasitor
+   c. Induktor
+   d. Transformator
+
+2. Alat pengukur putaran poros mesin adalah...
+   a. Manometer
+   b. Tachometer
+   c. Termometer
+   d. Barometer
+
+KUNCI JAWABAN:
+1. A
+2. B
+`;
+    const res = CbtTemplateImportService.parseFlexibleNumberedText(textWithKeySection);
+    expect(res.totalSoal).toBe(2);
+    expect(res.validSoal).toBe(2);
+    expect(res.questions[0].isDefaultKey).toBe(false);
+    expect(res.questions[0].opsi.find((o) => o.label === 'A')?.isCorrect).toBe(true);
+    expect(res.questions[1].isDefaultKey).toBe(false);
+    expect(res.questions[1].opsi.find((o) => o.label === 'B')?.isCorrect).toBe(true);
+  });
+
+  it('parseAnswerKeyText & parseAnswerKeyFile harus mendukung format bernomor, sebaris, tab/CSV, multi-kunci, deret, dan .docx tabel', async () => {
+    const multiFormat = CbtTemplateImportService.parseAnswerKeyText('1. A\n2) B\n3: C\n4 - D');
+    expect(multiFormat.mode).toBe('numbered');
+    expect(multiFormat.keyed).toEqual({ 1: ['A'], 2: ['B'], 3: ['C'], 4: ['D'] });
+
+    const inline = CbtTemplateImportService.parseAnswerKeyText('1.A 2.C 3.B');
+    expect(inline.keyed).toEqual({ 1: ['A'], 2: ['C'], 3: ['B'] });
+
+    const tabularCsv = CbtTemplateImportService.parseAnswerKeyText('KUNCI JAWABAN\nNO,KUNCI\n1,D\n2,B\n3\tE');
+    expect(tabularCsv.keyed).toEqual({ 1: ['D'], 2: ['B'], 3: ['E'] });
+
+    const multiKey = CbtTemplateImportService.parseAnswerKeyText('1. A,C\n2. BD');
+    expect(multiKey.keyed).toEqual({ 1: ['A', 'C'], 2: ['B', 'D'] });
+
+    const seqComma = CbtTemplateImportService.parseAnswerKeyText('A, B, C, D');
+    expect(seqComma.mode).toBe('sequential');
+    expect(seqComma.sequential).toEqual([['A'], ['B'], ['C'], ['D']]);
+
+    const seqCompact = CbtTemplateImportService.parseAnswerKeyText('DCBA');
+    expect(seqCompact.mode).toBe('sequential');
+    expect(seqCompact.sequential).toEqual([['D'], ['C'], ['B'], ['A']]);
+
+    // Test .csv file buffer
+    const csvRes = await CbtTemplateImportService.parseAnswerKeyFile(
+      new TextEncoder().encode('NO,KUNCI\n1,C\n2,D'),
+      'kunci.csv',
+    );
+    expect(csvRes.keyed).toEqual({ 1: ['C'], 2: ['D'] });
+
+    // Test .docx file dengan tabel kunci jawaban
+    const zip = new JSZip();
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>KUNCI JAWABAN</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r><w:t>No</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Kunci</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>2</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>`,
+    );
+    const docxKeyBytes = await zip.generateAsync({ type: 'uint8array' });
+    const docxKeyRes = await CbtTemplateImportService.parseAnswerKeyFile(docxKeyBytes, 'kunci.docx');
+    expect(docxKeyRes.mode).toBe('numbered');
+    expect(docxKeyRes.keyed).toEqual({ 1: ['C'], 2: ['D'] });
+  });
+
+  it('endpoint GET /cbt/media/:filename & GET /api/cbt/media/:filename melayani media gambar valid dan menolak path invalid', async () => {
+    const mediaDir = join(process.cwd(), 'storage', 'cbt-media');
+    mkdirSync(mediaDir, { recursive: true });
+    const filename = `test_cbt_route_${Date.now()}.png`;
+    const filePath = join(mediaDir, filename);
+    const dummyPng = new Uint8Array([
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196,
+      137, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68,
+      174, 66, 96, 130,
+    ]);
+    writeFileSync(filePath, dummyPng);
+
     try {
-      expect(res.totalSoal).toBe(2);
-      expect(res.validSoal).toBe(2);
-      expect(res.mediaExtractedCount).toBe(3);
+      const res1 = await app.handle(new Request(`http://localhost/cbt/media/${filename}`));
+      expect(res1.status).toBe(200);
+      expect(res1.headers.get('content-type')).toContain('image/png');
 
-      // Soal 1: tab tidak menelan XML, &amp; terdecode, dan opsi bold tunggal terdeteksi sebagai kunci B
-      const q1 = res.questions[0];
-      expect(q1.no).toBe(1);
-      expect(q1.pertanyaanMarkdown).toBe('Di manakah felt & feeler gauge diletakkan?');
-      expect(q1.pertanyaanMarkdown).not.toContain('</w:r>');
-      expect(q1.opsi).toHaveLength(2);
-      expect(q1.opsi.find((o) => o.label === 'B')?.isCorrect).toBe(true);
+      const res2 = await app.handle(new Request(`http://localhost/api/cbt/media/${filename}`));
+      expect(res2.status).toBe(200);
 
-      // Soal 2: soal diawali gambar tanpa teks + mc:Fallback tidak menduplikasi gambar + opsi khusus gambar
-      const q2 = res.questions[1];
-      expect(q2.no).toBe(2);
-      expect(q2.pertanyaanMarkdown).toContain('Pilih diagram <benar> untuk metode di atas!');
-      const q2ImgMatches = q2.pertanyaanMarkdown.match(/!\[Gambar\]/g) || [];
-      expect(q2ImgMatches).toHaveLength(1);
-      expect(q2.opsi).toHaveLength(2);
-      expect(q2.opsi[0].teksMarkdown).toContain('![Gambar](/api/cbt/media/');
-      expect(q2.opsi[0].isCorrect).toBe(true);
-      expect(q2.opsi[1].teksMarkdown).toContain('![Gambar](/api/cbt/media/');
+      const resNotFound = await app.handle(new Request('http://localhost/api/cbt/media/does_not_exist_123.png'));
+      expect(resNotFound.status).toBe(404);
+
+      const resInvalidExt = await app.handle(new Request('http://localhost/api/cbt/media/evil.svg'));
+      expect(resInvalidExt.status).toBe(404);
+
+      const resTraversal = await app.handle(new Request('http://localhost/api/cbt/media/..%2F..%2Fpackage.json'));
+      expect(resTraversal.status).toBe(404);
     } finally {
-      const mediaDir = join(process.cwd(), 'storage', 'cbt-media');
-      for (const q of res.questions) {
-        for (const m of q.pertanyaanMarkdown.matchAll(/\/api\/cbt\/media\/([^\)\s]+)/g)) {
-          try {
-            unlinkSync(join(mediaDir, m[1]));
-          } catch {}
-        }
-        for (const o of q.opsi) {
-          for (const m of o.teksMarkdown.matchAll(/\/api\/cbt\/media\/([^\)\s]+)/g)) {
-            try {
-              unlinkSync(join(mediaDir, m[1]));
-            } catch {}
-          }
-        }
-      }
+      try {
+        unlinkSync(filePath);
+      } catch {}
     }
   });
 });

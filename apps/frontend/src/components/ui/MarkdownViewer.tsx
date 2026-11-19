@@ -122,7 +122,7 @@ export function MarkdownViewer(props: MarkdownViewerProps) {
 
   return (
     <div
-      class={`markdown-content markdown-viewer prose dark:prose-invert max-w-none text-secondary-800 dark:text-secondary-100 text-[15px] leading-relaxed break-words ${props.class || ''}`}
+      class={`markdown-content markdown-viewer prose dark:prose-invert max-w-none text-secondary-800 dark:text-secondary-100 text-[15px] leading-relaxed break-words [&_img]:max-w-full [&_img]:h-auto [&_img]:max-h-[360px] [&_img]:rounded-lg [&_img]:my-1.5 [&_img]:object-contain [&_img]:border [&_img]:border-secondary-200/60 dark:[&_img]:border-secondary-700/60 ${props.class || ''}`}
       innerHTML={renderedHtml()}
     />
   );

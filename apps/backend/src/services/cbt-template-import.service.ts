@@ -18,7 +18,15 @@ export interface ParsedQuestionItem {
   }>;
   kunciIsianSingkat?: string[];
   pedomanPenskoranMarkdown?: string;
+  isDefaultKey?: boolean;
   errors?: string[];
+}
+
+export interface ParsedAnswerKeyResult {
+  mode: 'numbered' | 'sequential';
+  keyed: Record<number, string[]>;
+  sequential: string[][];
+  totalDetected: number;
 }
 
 export interface ParseResult {
@@ -31,12 +39,332 @@ export interface ParseResult {
   errors: string[];
 }
 
+const VALID_OPTION_LABELS = new Set(['A', 'B', 'C', 'D', 'E']);
+
 export class CbtTemplateImportService {
   private static cbtStorageDir = join(process.cwd(), 'storage', 'cbt-media');
+  private static readonly INLINE_MEDIA_MAX_BYTES = 512 * 1024;
 
   static ensureMediaDir(): string {
     mkdirSync(this.cbtStorageDir, { recursive: true });
     return this.cbtStorageDir;
+  }
+
+  /**
+   * Deteksi MIME raster aman dari magic bytes dengan fallback ekstensi file.
+   * Mengembalikan null untuk format non-raster / berpotensi aktif seperti SVG.
+   */
+  private static detectSafeImageMime(bytes: Uint8Array, filename: string): string | null {
+    if (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    ) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+      return 'image/gif';
+    }
+    if (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    ) {
+      return 'image/webp';
+    }
+    if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+      return 'image/bmp';
+    }
+
+    const ext = filename.split('.').pop()?.toLowerCase() || '';
+    const extMimeMap: Record<string, string> = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      bmp: 'image/bmp',
+    };
+    return extMimeMap[ext] ?? null;
+  }
+
+  /**
+   * Encode gambar raster <= 512 KB menjadi Base64 Data URI agar mandiri dan bebas broken image;
+   * simpan ke disk lokal hanya untuk berkas media berukuran besar (> 512 KB).
+   */
+  private static async encodeOrStoreMedia(fileData: Uint8Array, originalFilename: string): Promise<string> {
+    const safeMime = this.detectSafeImageMime(fileData, originalFilename);
+    if (safeMime && fileData.byteLength <= this.INLINE_MEDIA_MAX_BYTES) {
+      return `data:${safeMime};base64,${Buffer.from(fileData).toString('base64')}`;
+    }
+
+    const mediaDir = this.ensureMediaDir();
+    const ext = originalFilename.split('.').pop()?.toLowerCase() || 'png';
+    const uniqueName = `cbt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const targetPath = join(mediaDir, uniqueName);
+    await Bun.write(targetPath, fileData);
+    return `/api/cbt/media/${uniqueName}`;
+  }
+
+  /**
+   * Tetapkan kunci jawaban default 'A' (atau opsi pertama yang tersedia) bila butir pilihan ganda
+   * belum memiliki kunci eksplisit.
+   */
+  private static applyDefaultAnswerKeyIfMissing(item: ParsedQuestionItem): void {
+    if (!['SINGLE_CHOICE', 'TRUE_FALSE'].includes(item.tipeSoal) || item.opsi.length < 2) {
+      return;
+    }
+    if (item.opsi.some((o) => o.isCorrect)) {
+      if (item.isDefaultKey === undefined) {
+        item.isDefaultKey = false;
+      }
+      return;
+    }
+
+    const target = item.opsi.find((o) => o.label === 'A') ?? item.opsi[0];
+    target.isCorrect = true;
+    target.scoreWeight = item.bobot;
+    item.isDefaultKey = true;
+  }
+
+  private static normalizeAnswerTokens(rawToken: string): string[] {
+    const cleaned = rawToken.trim();
+    if (!cleaned) return [];
+    const parts =
+      cleaned.includes(',') || cleaned.includes('+') || cleaned.includes('&') || cleaned.includes('/')
+        ? cleaned.split(/[,+&/]+/).map((p) => p.trim().toUpperCase())
+        : cleaned.length === 1
+          ? [cleaned.toUpperCase()]
+          : cleaned.split('').map((c) => c.toUpperCase());
+
+    const unique: string[] = [];
+    for (const label of parts) {
+      if (VALID_OPTION_LABELS.has(label) && !unique.includes(label)) {
+        unique.push(label);
+      }
+    }
+    return unique;
+  }
+
+  /**
+   * Parsing teks daftar kunci jawaban dari berbagai format umum:
+   * - Bernomor: "1. A", "2) B", "3: C", "4 - D", "1.A 2.B", CSV "1,A", tab "1\tA", multi-kunci "5. A,C"
+   * - Berurutan tanpa nomor: "A, B, C, D", "A B C D", "ABCD", atau satu huruf per baris
+   */
+  static parseAnswerKeyText(rawText: string): ParsedAnswerKeyResult {
+    const normalized = rawText
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(
+        (l) =>
+          l.length > 0 &&
+          !/^(?:#{1,3}\s*)?(?:\*\*|__)?(?:KUNCI\s+JAWABAN(?:\s+PILIHAN\s+GANDA)?|DAFTAR\s+KUNCI(?:\s+JAWABAN)?|ANSWER\s+KEY|KUNCI)(?:\*\*|__)?\s*[:\-]?$/i.test(
+            l,
+          ) &&
+          !/^(?:NO|NOMOR)\s*[,;\t|\s]+\s*(?:KUNCI|JAWABAN|ANSWER)(?:\s*[,;\t|\s]+.*)?$/i.test(l),
+      )
+      .join('\n');
+
+    if (!normalized.trim()) {
+      return { mode: 'numbered', keyed: {}, sequential: [], totalDetected: 0 };
+    }
+
+    const numberedRegex =
+      /(?:^|[\s,;|(]+)(?:NO\.?\s*|SOAL\s+)?(\d{1,4})\s*(?:[\.\):\-\t,;|\s]+)\s*([A-Ea-e](?:\s*[,+&/]\s*[A-Ea-e](?![A-Za-z0-9]))*|[A-E]{2,5})(?=$|[\s,.;|)])/g;
+
+    const keyed: Record<number, string[]> = {};
+    let m: RegExpExecArray | null;
+    while ((m = numberedRegex.exec(normalized)) !== null) {
+      const qNo = Number.parseInt(m[1], 10);
+      const labels = this.normalizeAnswerTokens(m[2]);
+      if (qNo > 0 && labels.length > 0) {
+        keyed[qNo] = labels;
+      }
+    }
+
+    const keyedCount = Object.keys(keyed).length;
+    if (keyedCount > 0) {
+      return {
+        mode: 'numbered',
+        keyed,
+        sequential: [],
+        totalDetected: keyedCount,
+      };
+    }
+
+    // Fallback: deret berurutan tanpa nomor
+    const tokens = normalized
+      .split(/[\s,;|\t\n]+/)
+      .map((t) => t.replace(/^\.+|\.+$/g, '').trim())
+      .filter(Boolean);
+
+    if (tokens.length === 0) {
+      return { mode: 'sequential', keyed: {}, sequential: [], totalDetected: 0 };
+    }
+
+    if (tokens.length === 1 && /^[A-Ea-e]{2,}$/.test(tokens[0]) && !/[+&/,]/.test(tokens[0])) {
+      const chars = tokens[0]
+        .toUpperCase()
+        .split('')
+        .filter((c) => VALID_OPTION_LABELS.has(c))
+        .map((c) => [c]);
+      return {
+        mode: 'sequential',
+        keyed: {},
+        sequential: chars,
+        totalDetected: chars.length,
+      };
+    }
+
+    const sequential: string[][] = [];
+    for (const tok of tokens) {
+      if (!/^[A-Ea-e](?:[,+&/][A-Ea-e])*$/i.test(tok) && !/^[A-E]{2,5}$/.test(tok)) {
+        return { mode: 'sequential', keyed: {}, sequential: [], totalDetected: 0 };
+      }
+      const labels = this.normalizeAnswerTokens(tok);
+      if (labels.length === 0) {
+        return { mode: 'sequential', keyed: {}, sequential: [], totalDetected: 0 };
+      }
+      sequential.push(labels);
+    }
+
+    return {
+      mode: 'sequential',
+      keyed: {},
+      sequential,
+      totalDetected: sequential.length,
+    };
+  }
+
+  /**
+   * Ekstrak teks kunci jawaban dari berkas terpisah (.txt, .csv, .md, atau .docx).
+   */
+  static async parseAnswerKeyFile(buffer: ArrayBuffer | Uint8Array, fileName: string): Promise<ParsedAnswerKeyResult> {
+    const lower = fileName.toLowerCase();
+    if (lower.endsWith('.txt') || lower.endsWith('.csv') || lower.endsWith('.md')) {
+      const content = new TextDecoder().decode(buffer);
+      return this.parseAnswerKeyText(content);
+    }
+
+    if (lower.endsWith('.docx')) {
+      const zip = await JSZip.loadAsync(buffer);
+      const docFile = zip.file('word/document.xml');
+      if (!docFile) {
+        throw new Error('Berkas .docx tidak valid: tidak ditemukan word/document.xml');
+      }
+      const docXml = await docFile.async('string');
+      const numberingDefs = await this.parseNumberingDefinitions(zip);
+      const listCounters = new Map<string, Map<number, number>>();
+      const emptyRelMap = new Map<string, string>();
+      const extractedLines: string[] = [];
+
+      const formatParagraphWithList = (pXml: string): string => {
+        const pPr = /<w:pPr(?:\s[^>]*)?>([\s\S]*?)<\/w:pPr>/.exec(pXml)?.[1] || '';
+        const rawNumId = /<w:numId\s+w:val="([^"]+)"/.exec(pPr)?.[1];
+        const numId = rawNumId && rawNumId !== '0' ? rawNumId : undefined;
+        const ilvl = Number.parseInt(/<w:ilvl\s+w:val="(\d+)"/.exec(pPr)?.[1] || '0', 10);
+        const { text } = this.extractParagraphContent(pXml, emptyRelMap);
+        if (!text) return '';
+
+        if (numId) {
+          const def = numberingDefs.get(numId)?.get(ilvl) ?? { numFmt: 'decimal', start: 1 };
+          if (def.numFmt !== 'bullet' && def.numFmt !== 'none') {
+            let levelMap = listCounters.get(numId);
+            if (!levelMap) {
+              levelMap = new Map<number, number>();
+              listCounters.set(numId, levelMap);
+            }
+            for (const existingLvl of levelMap.keys()) {
+              if (existingLvl > ilvl) levelMap.delete(existingLvl);
+            }
+            const nextVal = levelMap.has(ilvl) ? levelMap.get(ilvl)! + 1 : def.start;
+            levelMap.set(ilvl, nextVal);
+            const marker = this.formatListMarker(def.numFmt, nextVal);
+            if (marker) return `${marker} ${text}`;
+          }
+        }
+        return text;
+      };
+
+      const tokens = docXml.matchAll(/<w:tbl(?:\s[^>]*)?>[\s\S]*?<\/w:tbl>|<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g);
+      for (const tok of tokens) {
+        const chunk = tok[0];
+        if (chunk.startsWith('<w:tbl')) {
+          for (const row of chunk.matchAll(/<w:tr(?:\s[^>]*)?>[\s\S]*?<\/w:tr>/g)) {
+            const cellTexts: string[] = [];
+            for (const cell of row[0].matchAll(/<w:tc(?:\s[^>]*)?>[\s\S]*?<\/w:tc>/g)) {
+              const pTexts: string[] = [];
+              for (const p of cell[0].matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)) {
+                const line = formatParagraphWithList(p[0]);
+                if (line) pTexts.push(line);
+              }
+              cellTexts.push(pTexts.join(' ').trim());
+            }
+            const rowLine = cellTexts.filter(Boolean).join('\t');
+            if (rowLine) extractedLines.push(rowLine);
+          }
+        } else {
+          const line = formatParagraphWithList(chunk);
+          if (line) extractedLines.push(line);
+        }
+      }
+
+      return this.parseAnswerKeyText(extractedLines.join('\n'));
+    }
+
+    throw new Error('Format berkas kunci tidak didukung. Gunakan .txt, .csv, atau .docx');
+  }
+
+  /**
+   * Pisahkan blok rekap KUNCI JAWABAN di bagian akhir naskah soal bila tersedia.
+   */
+  private static extractTrailingAnswerKeyBlock(normalizedText: string): {
+    bodyText: string;
+    extractedKeys: ParsedAnswerKeyResult | null;
+  } {
+    const headingRegex =
+      /(?:^|\n)\s*(?:\*\*|__)?(?:#{1,3}\s*)?(?:KUNCI\s+JAWABAN(?:\s+PILIHAN\s+GANDA)?|DAFTAR\s+KUNCI(?:\s+JAWABAN)?|ANSWER\s+KEY)(?:\*\*|__)?\s*[:\-]?\s*(?=\n|$)/gi;
+
+    let lastMatch: RegExpExecArray | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = headingRegex.exec(normalizedText)) !== null) {
+      lastMatch = m;
+    }
+
+    if (!lastMatch) {
+      return { bodyText: normalizedText, extractedKeys: null };
+    }
+
+    const bodyText = normalizedText.slice(0, lastMatch.index).trim();
+    const keySectionText = normalizedText.slice(lastMatch.index + lastMatch[0].length).trim();
+
+    if (!bodyText || !keySectionText || /^\s*[a-dA-D][\.\)]\s+\S/m.test(keySectionText)) {
+      return { bodyText: normalizedText, extractedKeys: null };
+    }
+
+    const parsedKeys = this.parseAnswerKeyText(keySectionText);
+    if (parsedKeys.totalDetected === 0) {
+      return { bodyText: normalizedText, extractedKeys: null };
+    }
+
+    return { bodyText, extractedKeys: parsedKeys };
   }
 
   /**
@@ -205,23 +533,19 @@ CONTOH FORMAT SOAL FLEKSIBEL:
    */
   static async parseMarkdownZip(zipBuffer: ArrayBuffer | Uint8Array): Promise<ParseResult> {
     const zip = await JSZip.loadAsync(zipBuffer);
-    const mediaDir = this.ensureMediaDir();
 
-    // 1. Ekstrak dan simpan gambar lokal ke /storage/cbt-media
+    // 1. Ekstrak gambar lokal (encode Data URI <= 512 KB, simpan ke disk jika lebih besar)
     const imageMap = new Map<string, string>();
+    let mediaCount = 0;
     for (const [relativePath, file] of Object.entries(zip.files)) {
       if (!file.dir && relativePath.startsWith('images/')) {
         const fileData = await file.async('uint8array');
         const filename = relativePath.split('/').pop() || 'media.png';
-        const ext = filename.split('.').pop() || 'png';
-        const uniqueName = `cbt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const targetPath = join(mediaDir, uniqueName);
-        await Bun.write(targetPath, fileData);
-
-        const publicUrl = `/api/cbt/media/${uniqueName}`;
-        imageMap.set(relativePath, publicUrl);
+        const publicUrl = await this.encodeOrStoreMedia(fileData, filename);
         imageMap.set(`./${relativePath}`, publicUrl);
+        imageMap.set(relativePath, publicUrl);
         imageMap.set(filename, publicUrl);
+        mediaCount++;
       }
     }
 
@@ -241,7 +565,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
         validSoal: 0,
         invalidSoal: 0,
         questions: [],
-        mediaExtractedCount: imageMap.size,
+        mediaExtractedCount: mediaCount,
         errors: ['Tidak ditemukan berkas soal (*.md atau *.txt) di dalam arsip ZIP.'],
       };
     }
@@ -251,7 +575,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       mdContent = mdContent.replaceAll(oldPath, newUrl);
     }
 
-    return this.parseMarkdownString(mdContent, imageMap.size);
+    return this.parseMarkdownString(mdContent, mediaCount);
   }
 
   /**
@@ -398,9 +722,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       if (['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE'].includes(item.tipeSoal) && item.opsi.length < 2) {
         item.errors?.push('Pilihan ganda minimal memiliki 2 opsi jawaban.');
       }
-      if (item.tipeSoal === 'SINGLE_CHOICE' && !item.opsi.some((o) => o.isCorrect)) {
-        item.errors?.push('Kunci jawaban pilihan ganda belum ditentukan.');
-      }
+      this.applyDefaultAnswerKeyIfMissing(item);
 
       questions.push(item);
     }
@@ -430,7 +752,8 @@ CONTOH FORMAT SOAL FLEKSIBEL:
    * #Opsi: SEDANG, BOBOT=2.5 (opsional)
    */
   static parseFlexibleNumberedText(text: string, mediaExtractedCount = 0): ParseResult {
-    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const normalizedRaw = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const { bodyText: normalized, extractedKeys } = this.extractTrailingAnswerKeyBlock(normalizedRaw);
     const questions: ParsedQuestionItem[] = [];
 
     // Deteksi awal setiap butir soal: nomor diikuti titik atau kurung tutup, misal '1.' atau '1)'
@@ -494,6 +817,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       }
     }
 
+    let sequentialChoiceIdx = 0;
     for (let i = 0; i < chunks.length; i++) {
       const { no, content } = chunks[i];
       const lines = content.split('\n');
@@ -658,6 +982,26 @@ CONTOH FORMAT SOAL FLEKSIBEL:
           .filter(Boolean),
       );
 
+      // Terapkan blok rekap KUNCI JAWABAN di akhir dokumen bila butir belum memiliki kunci eksplisit
+      const isChoiceKind = ['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE'].includes(
+        item.tipeSoal,
+      );
+      if (kunciSet.size === 0 && extractedKeys && isChoiceKind) {
+        const matchedLabels =
+          extractedKeys.mode === 'numbered'
+            ? (extractedKeys.keyed[item.no ?? i + 1] ?? extractedKeys.keyed[i + 1])
+            : extractedKeys.sequential[sequentialChoiceIdx];
+        if (matchedLabels && matchedLabels.length > 0) {
+          for (const lbl of matchedLabels) {
+            kunciSet.add(lbl);
+          }
+          item.isDefaultKey = false;
+        }
+      }
+      if (isChoiceKind) {
+        sequentialChoiceIdx++;
+      }
+
       // Bila opsi jawaban tidak memiliki prefix huruf (mis. 'A.', 'B.') pada Word/naskah bebas,
       // ekstraksi baris-baris opsi yang terletak di akhir teks pertanyaan sebelum tag Kunci
       if (optionMap.size === 0 && kunciSet.size > 0) {
@@ -702,9 +1046,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       if (['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE'].includes(item.tipeSoal) && item.opsi.length < 2) {
         item.errors?.push('Pilihan ganda minimal memiliki 2 opsi jawaban.');
       }
-      if (item.tipeSoal === 'SINGLE_CHOICE' && !item.opsi.some((o) => o.isCorrect)) {
-        item.errors?.push('Kunci jawaban pilihan ganda belum ditentukan.');
-      }
+      this.applyDefaultAnswerKeyIfMissing(item);
 
       questions.push(item);
     }
@@ -727,9 +1069,8 @@ CONTOH FORMAT SOAL FLEKSIBEL:
    */
   static async parseDocx(docxBuffer: ArrayBuffer | Uint8Array): Promise<ParseResult> {
     const zip = await JSZip.loadAsync(docxBuffer);
-    const mediaDir = this.ensureMediaDir();
 
-    // 1. Ekstrak gambar dari word/media/*
+    // 1. Ekstrak gambar dari word/media/* (encode Data URI <= 512 KB, simpan ke disk jika lebih besar)
     const rIdToPublicUrl = new Map<string, string>();
     const relsFile = zip.file('word/_rels/document.xml.rels');
     const imageFilenameToUrl = new Map<string, string>();
@@ -738,12 +1079,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       if (!file.dir && path.startsWith('word/media/')) {
         const fileData = await file.async('uint8array');
         const originalFilename = path.split('/').pop() || 'image.png';
-        const ext = originalFilename.split('.').pop() || 'png';
-        const uniqueName = `cbt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const targetPath = join(mediaDir, uniqueName);
-        await Bun.write(targetPath, fileData);
-
-        const publicUrl = `/api/cbt/media/${uniqueName}`;
+        const publicUrl = await this.encodeOrStoreMedia(fileData, originalFilename);
         imageFilenameToUrl.set(originalFilename, publicUrl);
       }
     }
@@ -861,6 +1197,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
         if (['SINGLE_CHOICE', 'WEIGHTED_CHOICE', 'MULTIPLE_CHOICE'].includes(item.tipeSoal) && item.opsi.length < 2) {
           item.errors?.push('Pilihan ganda minimal memiliki 2 opsi jawaban.');
         }
+        this.applyDefaultAnswerKeyIfMissing(item);
 
         questions.push(item);
       }

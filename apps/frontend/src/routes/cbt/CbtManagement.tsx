@@ -1,5 +1,6 @@
 import { A, useSearchParams } from '@solidjs/router';
 import { createMemo, createResource, createSignal, For, Index, onMount, Show } from 'solid-js';
+import { CbtBulkKeyImportModal } from '../../components/cbt/CbtBulkKeyImportModal';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { CbtImportModal } from '../../components/cbt/CbtImportModal';
 import { MainLayout } from '../../components/MainLayout';
@@ -95,6 +96,7 @@ interface CbtExamItem {
 interface CbtQuestionItem {
   id: number;
   tipeSoal: 'PILIHAN_GANDA' | 'ESAI' | 'ISIAN_SINGKAT';
+  rawTipeSoal?: string;
   pertanyaan: string;
   bobot: number;
   kunciJawaban: string | null;
@@ -363,6 +365,7 @@ export default function CbtManagement() {
   const [showImportModal, setShowImportModal] = createSignal(false);
   const [importBankId, setImportBankId] = createSignal<number | undefined>(undefined);
   const [importModalInitialTab, setImportModalInitialTab] = createSignal<'upload' | 'guide'>('upload');
+  const [showBulkKeyModal, setShowBulkKeyModal] = createSignal(false);
 
   // ==================== STATE CETAK NASKAH SOAL (PBT FALLBACK) ====================
   interface PrintExamPackageData {
@@ -2111,10 +2114,15 @@ export default function CbtManagement() {
               }))
             : [];
 
-          const correctOpt = Array.isArray(q.opsi) ? q.opsi.find((o: SafeAny) => o.isCorrect) : undefined;
+          const correctLabels = Array.isArray(q.opsi)
+            ? q.opsi
+                .filter((o: SafeAny) => o.isCorrect)
+                .map((o: SafeAny) => o.label)
+                .filter(Boolean)
+            : [];
           const kunci =
             q.kunciJawaban ||
-            (correctOpt ? correctOpt.label : null) ||
+            (correctLabels.length > 0 ? correctLabels.join(', ') : null) ||
             (Array.isArray(q.kunciIsianSingkat) ? q.kunciIsianSingkat.join(', ') : null);
 
           let tipe: 'PILIHAN_GANDA' | 'ESAI' | 'ISIAN_SINGKAT' = 'PILIHAN_GANDA';
@@ -2125,6 +2133,7 @@ export default function CbtManagement() {
             id: q.id,
             nomorUrut: q.urutan ?? idx + 1,
             tipeSoal: tipe,
+            rawTipeSoal: q.tipeSoal,
             pertanyaan: q.pertanyaanMarkdown || q.pertanyaan || '',
             bobot: Number(q.bobot) || 1,
             kunciJawaban: kunci,
@@ -2890,10 +2899,15 @@ export default function CbtManagement() {
                 text: op.teksMarkdown || op.text || '',
               }))
             : [];
-          const correctOpt = Array.isArray(q.opsi) ? q.opsi.find((o: SafeAny) => o.isCorrect) : undefined;
+          const correctLabels = Array.isArray(q.opsi)
+            ? q.opsi
+                .filter((o: SafeAny) => o.isCorrect)
+                .map((o: SafeAny) => o.label)
+                .filter(Boolean)
+            : [];
           const kunci =
             q.kunciJawaban ||
-            (correctOpt ? correctOpt.label : null) ||
+            (correctLabels.length > 0 ? correctLabels.join(', ') : null) ||
             (Array.isArray(q.kunciIsianSingkat) ? q.kunciIsianSingkat.join(', ') : null);
 
           let tipe: 'PILIHAN_GANDA' | 'ESAI' | 'ISIAN_SINGKAT' = 'PILIHAN_GANDA';
@@ -2904,6 +2918,7 @@ export default function CbtManagement() {
             id: q.id,
             nomorUrut: q.urutan ?? idx + 1,
             tipeSoal: tipe,
+            rawTipeSoal: q.tipeSoal,
             pertanyaan: q.pertanyaanMarkdown || q.pertanyaan || '',
             bobot: Number(q.bobot) || 1,
             kunciJawaban: kunci,
@@ -4032,6 +4047,19 @@ export default function CbtManagement() {
                     title="Kelola & atur bobot butir soal secara seragam atau massal"
                   >
                     <span>⚖️</span> Atur Bobot Massal
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => setShowBulkKeyModal(true)}
+                    disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
+                    class="rounded-full text-xs font-semibold flex items-center gap-1.5 px-3.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={
+                      selectedExamForQuestions()?.isUsed
+                        ? 'Terkunci karena paket sudah digunakan di sesi ujian'
+                        : 'Impor atau perbarui kunci jawaban secara massal dari teks atau berkas'
+                    }
+                  >
+                    <span>🔑</span> Impor Kunci Jawaban
                   </Button>
                   <Button
                     variant="secondary"
@@ -7219,6 +7247,31 @@ export default function CbtManagement() {
             }}
             onClose={() => setShowImportModal(false)}
           />
+        </Show>
+
+        {/* Modal Impor Kunci Jawaban Massal (Pasca-Simpan) */}
+        <Show when={showBulkKeyModal() && selectedExamForQuestions()}>
+          {(exam) => (
+            <CbtBulkKeyImportModal
+              show={showBulkKeyModal()}
+              examId={exam().id}
+              examTitle={exam().judul}
+              questions={(examQuestions() || []).map((q, idx) => ({
+                id: q.id,
+                nomorUrut: q.nomorUrut ?? idx + 1,
+                tipeSoal: q.tipeSoal,
+                rawTipeSoal: q.rawTipeSoal,
+                pertanyaan: q.pertanyaan,
+                kunciJawaban: q.kunciJawaban,
+                opsi: q.opsi,
+              }))}
+              onClose={() => setShowBulkKeyModal(false)}
+              onSuccess={() => {
+                setShowBulkKeyModal(false);
+                fetchExamQuestions(exam().id);
+              }}
+            />
+          )}
         </Show>
 
         {/* Modal Buka Akses / Reset Ujian Peserta */}
