@@ -10,7 +10,7 @@ import {
 } from '../models/cbt-schema';
 import { CbtTemplateImportService, type ParsedQuestionItem } from '../services/cbt-template-import.service';
 import { cbtDb } from '../utils/cbt-db';
-import { isSuperAdminOrAdmin } from '../utils/role';
+import { isStaff, isSuperAdminOrAdmin } from '../utils/role';
 import type { AuthContext } from '../utils/types';
 
 export class CbtTemplateImportController {
@@ -233,6 +233,10 @@ export class CbtTemplateImportController {
       if (!user) {
         set.status = 401;
         return { error: 'Sesi tidak valid' };
+      }
+      if (!isStaff(user)) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Hanya pengelola ujian yang dapat mengimpor kunci jawaban.' };
       }
 
       const { file } = body as { file: File };

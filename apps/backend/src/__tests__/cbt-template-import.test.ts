@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
 import { app } from '../app';
+import { CbtTemplateImportController } from '../controllers/cbt-template-import.controller';
 import { CbtTemplateImportService } from '../services/cbt-template-import.service';
+import type { UserPayload } from '../utils/types';
 
 describe('CBT Template Import & Generator', () => {
   it('harus sukses menghasilkan template Markdown (.zip)', async () => {
@@ -460,5 +462,66 @@ KUNCI JAWABAN:
         unlinkSync(filePath);
       } catch {}
     }
+  });
+
+  it('parseDocx mengabaikan media non-raster (evil.svg) tanpa menulis ke disk dan aman terhadap entitas XML out-of-range', async () => {
+    const mediaDir = join(process.cwd(), 'storage', 'cbt-media');
+    mkdirSync(mediaDir, { recursive: true });
+    const filesBefore = new Set(readdirSync(mediaDir));
+
+    const zip = new JSZip();
+    zip.file('word/media/evil.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    zip.file(
+      'word/_rels/document.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdSvg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/evil.svg"/>
+</Relationships>`,
+    );
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>1. Pengukuran aman &#99999999; dan &#x110000;?</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rIdSvg"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:t>a. Mikrometer</w:t></w:r></w:p>
+    <w:p><w:r><w:t>b. Vernier caliper</w:t></w:r></w:p>
+    <w:p><w:r><w:t>#Kunci: A</w:t></w:r></w:p>
+  </w:body>
+</w:document>`,
+    );
+
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    const res = await CbtTemplateImportService.parseDocx(bytes);
+
+    const filesAfter = readdirSync(mediaDir).filter((f) => !filesBefore.has(f));
+    expect(filesAfter).toEqual([]);
+    expect(res.mediaExtractedCount).toBe(0);
+    expect(res.questions).toHaveLength(1);
+    expect(res.questions[0].pertanyaanMarkdown).toContain('&#99999999;');
+    expect(res.questions[0].pertanyaanMarkdown).toContain('&#x110000;');
+    expect(res.questions[0].pertanyaanMarkdown).not.toContain('evil.svg');
+    expect(res.questions[0].pertanyaanMarkdown).not.toContain('<svg');
+  });
+
+  it('controller parseAnswerKeys menolak role non-staff seperti mahasiswa dengan HTTP 403', async () => {
+    const set = { status: 200 };
+    const mhsUser: UserPayload = {
+      id: 9991,
+      email: 'mhs_forbidden@politekniksorowako.ac.id',
+      nama: 'Mahasiswa Test',
+      role: 'mahasiswa',
+      roles: ['mahasiswa'],
+    };
+
+    const res = (await CbtTemplateImportController.parseAnswerKeys({
+      body: { file: new File(['1. A'], 'keys.txt', { type: 'text/plain' }) },
+      set,
+      getCurrentUser: async () => mhsUser,
+    } as unknown as Parameters<typeof CbtTemplateImportController.parseAnswerKeys>[0])) as { error?: string };
+
+    expect(set.status).toBe(403);
+    expect(res.error).toContain('Akses ditolak');
   });
 });

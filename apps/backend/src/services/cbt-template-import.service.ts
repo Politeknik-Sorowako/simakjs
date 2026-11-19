@@ -106,15 +106,26 @@ export class CbtTemplateImportService {
   /**
    * Encode gambar raster <= 512 KB menjadi Base64 Data URI agar mandiri dan bebas broken image;
    * simpan ke disk lokal hanya untuk berkas media berukuran besar (> 512 KB).
+   * Mengembalikan null untuk format non-raster / tidak didukung agar tidak menulis berkas berbahaya ke disk.
    */
-  private static async encodeOrStoreMedia(fileData: Uint8Array, originalFilename: string): Promise<string> {
+  private static async encodeOrStoreMedia(fileData: Uint8Array, originalFilename: string): Promise<string | null> {
     const safeMime = this.detectSafeImageMime(fileData, originalFilename);
-    if (safeMime && fileData.byteLength <= this.INLINE_MEDIA_MAX_BYTES) {
+    if (!safeMime) {
+      return null;
+    }
+    if (fileData.byteLength <= this.INLINE_MEDIA_MAX_BYTES) {
       return `data:${safeMime};base64,${Buffer.from(fileData).toString('base64')}`;
     }
 
+    const mimeToExt: Record<string, string> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/gif': 'gif',
+      'image/webp': 'webp',
+      'image/bmp': 'bmp',
+    };
+    const ext = mimeToExt[safeMime] ?? 'png';
     const mediaDir = this.ensureMediaDir();
-    const ext = originalFilename.split('.').pop()?.toLowerCase() || 'png';
     const uniqueName = `cbt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const targetPath = join(mediaDir, uniqueName);
     await Bun.write(targetPath, fileData);
@@ -542,6 +553,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
         const fileData = await file.async('uint8array');
         const filename = relativePath.split('/').pop() || 'media.png';
         const publicUrl = await this.encodeOrStoreMedia(fileData, filename);
+        if (!publicUrl) continue;
         imageMap.set(`./${relativePath}`, publicUrl);
         imageMap.set(relativePath, publicUrl);
         imageMap.set(filename, publicUrl);
@@ -1080,6 +1092,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
         const fileData = await file.async('uint8array');
         const originalFilename = path.split('/').pop() || 'image.png';
         const publicUrl = await this.encodeOrStoreMedia(fileData, originalFilename);
+        if (!publicUrl) continue;
         imageFilenameToUrl.set(originalFilename, publicUrl);
       }
     }
@@ -1308,8 +1321,14 @@ CONTOH FORMAT SOAL FLEKSIBEL:
    */
   private static decodeXmlEntities(text: string): string {
     return text
-      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-      .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number.parseInt(dec, 10)))
+      .replace(/&#x([0-9a-fA-F]+);/g, (match, hex) => {
+        const cp = Number.parseInt(hex, 16);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      })
+      .replace(/&#(\d+);/g, (match, dec) => {
+        const cp = Number.parseInt(dec, 10);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      })
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&quot;/g, '"')

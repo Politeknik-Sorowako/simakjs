@@ -67,6 +67,64 @@ export interface CbtAttemptDetail {
 
 export class CbtExamPortalService {
   /**
+   * Auto-enroll mahasiswa KRS ke dalam peserta sesi ujian CBT apabila jadwal terkait kelas kuliahnya
+   * dan mahasiswa belum memiliki baris peserta pada sesi tersebut.
+   */
+  private static async autoEnrollKrsStudentIfEligible(
+    cleanTokenRuang: string,
+    mhs: typeof mahasiswa.$inferSelect,
+    userId: number,
+  ): Promise<{
+    participant: typeof cbtParticipants.$inferSelect;
+    schedule: typeof cbtSchedules.$inferSelect;
+    exam: typeof cbtExams.$inferSelect;
+  } | null> {
+    const [schedWithExam] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
+      .limit(1);
+
+    if (!schedWithExam?.schedule.kelasKuliahId) {
+      return null;
+    }
+
+    const [krsRow] = await db
+      .select()
+      .from(krs)
+      .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, schedWithExam.schedule.kelasKuliahId)))
+      .limit(1);
+
+    if (!krsRow) {
+      return null;
+    }
+
+    const [newPart] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedWithExam.schedule.id,
+        participantType: 'MAHASISWA',
+        nomorPeserta: mhs.nim.trim().toUpperCase(),
+        namaLengkap: mhs.nama.trim(),
+        email: mhs.email,
+        mahasiswaId: mhs.id,
+        userId,
+        createdAt: new Date(),
+      })
+      .returning();
+
+    return {
+      participant: newPart,
+      schedule: schedWithExam.schedule,
+      exam: schedWithExam.exam,
+    };
+  }
+
+  /**
    * Otentikasi Peserta Ujian (Login Portal CBT)
    * Mendukung:
    * 1. Akun SIMAK (Username / Email / NIM + Password Akun SIMAK)
@@ -148,46 +206,13 @@ export class CbtExamPortalService {
 
       // Auto-enroll jika sesi berbasis kelas kuliah dan mahasiswa mengambil kelas ini di KRS
       if (candidates.length === 0 && mhs) {
-        const [schedWithExam] = await cbtDb
-          .select({
-            schedule: cbtSchedules,
-            exam: cbtExams,
-          })
-          .from(cbtSchedules)
-          .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
-          .where(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`)
-          .limit(1);
-
-        if (schedWithExam && schedWithExam.schedule.kelasKuliahId) {
-          const [krsRow] = await db
-            .select()
-            .from(krs)
-            .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, schedWithExam.schedule.kelasKuliahId)))
-            .limit(1);
-
-          if (krsRow) {
-            const [newPart] = await cbtDb
-              .insert(cbtParticipants)
-              .values({
-                scheduleId: schedWithExam.schedule.id,
-                participantType: 'MAHASISWA',
-                nomorPeserta: mhs.nim.trim().toUpperCase(),
-                namaLengkap: mhs.nama.trim(),
-                email: mhs.email,
-                mahasiswaId: mhs.id,
-                userId: simakUser.id,
-                createdAt: new Date(),
-              })
-              .returning();
-
-            candidates = [
-              {
-                participant: newPart,
-                schedule: schedWithExam.schedule,
-                exam: schedWithExam.exam,
-              },
-            ];
-          }
+        const autoEnrolled = await CbtExamPortalService.autoEnrollKrsStudentIfEligible(
+          cleanTokenRuang,
+          mhs,
+          simakUser.id,
+        );
+        if (autoEnrolled) {
+          candidates = [autoEnrolled];
         }
       }
 
@@ -236,7 +261,11 @@ export class CbtExamPortalService {
           .where(sql`UPPER(TRIM(${mahasiswa.nim})) = ${effIdentifier.toUpperCase()}`)
           .limit(1);
         if (mhs) {
-          const [userByMhsEmail] = await db.select().from(users).where(eq(users.email, mhs.email)).limit(1);
+          const [userByMhsEmail] = await db
+            .select()
+            .from(users)
+            .where(sql`LOWER(TRIM(${users.email})) = LOWER(TRIM(${mhs.email}))`)
+            .limit(1);
           if (userByMhsEmail) candidateUser = userByMhsEmail;
         }
       }
@@ -275,7 +304,7 @@ export class CbtExamPortalService {
         }
 
         // Cari peserta CBT yang cocok dengan jadwal token ruang ini
-        const candidates = await cbtDb
+        let candidates = await cbtDb
           .select({
             participant: cbtParticipants,
             schedule: cbtSchedules,
@@ -286,6 +315,18 @@ export class CbtExamPortalService {
           .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
           .where(and(sql`UPPER(${cbtSchedules.tokenRuang}) = ${cleanTokenRuang}`, or(...participantMatchConditions)))
           .limit(1);
+
+        // Auto-enroll jika sesi berbasis kelas kuliah dan mahasiswa mengambil kelas ini di KRS
+        if (candidates.length === 0 && mhs) {
+          const autoEnrolled = await CbtExamPortalService.autoEnrollKrsStudentIfEligible(
+            cleanTokenRuang,
+            mhs,
+            candidateUser.id,
+          );
+          if (autoEnrolled) {
+            candidates = [autoEnrolled];
+          }
+        }
 
         if (candidates.length > 0) {
           authenticatedParticipant = candidates[0];

@@ -182,6 +182,10 @@ export default function CbtLiveProctor() {
     }, 250);
   };
 
+  onCleanup(() => {
+    if (searchTimer) clearTimeout(searchTimer);
+  });
+
   const selectStudentCandidate = (cand: {
     mahasiswaId: number;
     nim: string;
@@ -1022,7 +1026,6 @@ export default function CbtLiveProctor() {
       setNewProdi('');
       setNewMahasiswaId(null);
       setStudentCandidates([]);
-      setNewProdi('');
       await fetchRoomData();
     } catch (err: unknown) {
       cbtDialog.alert({
@@ -2781,6 +2784,7 @@ export default function CbtLiveProctor() {
                           onInput={(e) => {
                             const val = e.currentTarget.value;
                             setNewNomorPeserta(val);
+                            setNewMahasiswaId(null);
                             if (newTipePeserta() === 'MAHASISWA') {
                               searchStudents(val);
                             }

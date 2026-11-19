@@ -86,6 +86,7 @@ interface CbtExamItem {
   ownerNamaSnapshot?: string | null;
   shuffleQuestions?: boolean;
   shuffleOptions?: boolean;
+  resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
   totalQuestions?: number;
   totalSoal?: number;
   totalBobot?: number;
@@ -1654,12 +1655,23 @@ export default function CbtManagement() {
   });
 
   // ==================== CRUD SESI UJIAN ====================
+  const syncScheduleFormFromExam = (examId: number | null) => {
+    const selectedExam = (exams() || []).find((ex) => ex.id === examId);
+    if (!selectedExam) return;
+    setFormDurasiMenit(selectedExam.durasiMenit || 90);
+    setFormPassingGrade(selectedExam.passingGrade ?? 60);
+    setFormResultVisibility(selectedExam.resultVisibility || 'AFTER_SESSION_END');
+    setFormScheduleShuffleQuestions(selectedExam.shuffleQuestions !== false);
+    setFormScheduleShuffleOptions(selectedExam.shuffleOptions !== false);
+  };
+
   const handleOpenCreateScheduleModal = () => {
     setIsEditingSchedule(false);
     setEditingScheduleId(null);
     setScheduleModalTab('general');
     setFormModePelaksanaan('SERENTAK');
-    setFormExamId(exams() && exams()!.length > 0 ? exams()![0].id : null);
+    const initialExamId = exams() && exams()!.length > 0 ? exams()![0].id : null;
+    setFormExamId(initialExamId);
     setFormNamaSesi('Sesi Ujian Semester');
     setFormRuangan('Lab Komputer / Online');
 
@@ -1671,6 +1683,7 @@ export default function CbtManagement() {
     setFormResultVisibility('AFTER_SESSION_END');
     setFormScheduleShuffleQuestions(true);
     setFormScheduleShuffleOptions(true);
+    syncScheduleFormFromExam(initialExamId);
     setFormTokenRuang('');
     setFormKelasKuliahId(null);
     setFormAutoEnrollClass(true);
@@ -4459,30 +4472,42 @@ export default function CbtManagement() {
                           <Show when={q.tipeSoal === 'PILIHAN_GANDA' && q.opsi && q.opsi.length > 0}>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
                               <For each={q.opsi}>
-                                {(op) => (
-                                  <div
-                                    class={`p-2 rounded-xl text-xs flex items-start gap-2 ${
-                                      q.kunciJawaban === op.label
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 font-semibold'
-                                        : 'bg-secondary-50 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300'
-                                    }`}
-                                  >
-                                    <span class="font-bold shrink-0">{op.label}.</span>
-                                    <div class="flex-1 min-w-0 break-words">
-                                      <Show
-                                        when={op.text.includes('![') || op.text.includes('$') || op.text.includes('**')}
-                                        fallback={<span class="truncate block">{op.text}</span>}
-                                      >
-                                        <MarkdownViewer content={op.text} class="text-xs" imagePreset="option" />
+                                {(op) => {
+                                  const isOptionKey =
+                                    op.isCorrect !== undefined
+                                      ? Boolean(op.isCorrect)
+                                      : (q.kunciJawaban || '')
+                                          .split(',')
+                                          .map((s) => s.trim().toUpperCase())
+                                          .includes(op.label.toUpperCase());
+
+                                  return (
+                                    <div
+                                      class={`p-2 rounded-xl text-xs flex items-start gap-2 ${
+                                        isOptionKey
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 font-semibold'
+                                          : 'bg-secondary-50 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300'
+                                      }`}
+                                    >
+                                      <span class="font-bold shrink-0">{op.label}.</span>
+                                      <div class="flex-1 min-w-0 break-words">
+                                        <Show
+                                          when={
+                                            op.text.includes('![') || op.text.includes('$') || op.text.includes('**')
+                                          }
+                                          fallback={<span class="truncate block">{op.text}</span>}
+                                        >
+                                          <MarkdownViewer content={op.text} class="text-xs" imagePreset="option" />
+                                        </Show>
+                                      </div>
+                                      <Show when={isOptionKey}>
+                                        <span class="ml-auto text-[10px] text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
+                                          ✓ KUNCI
+                                        </span>
                                       </Show>
                                     </div>
-                                    <Show when={q.kunciJawaban === op.label}>
-                                      <span class="ml-auto text-[10px] text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
-                                        ✓ KUNCI
-                                      </span>
-                                    </Show>
-                                  </div>
-                                )}
+                                  );
+                                }}
                               </For>
                             </div>
                           </Show>
@@ -5060,12 +5085,15 @@ export default function CbtManagement() {
                                       const isSelected = () =>
                                         previewAnswers()[currentQ()!.id] === optionAnswerValue() ||
                                         previewAnswers()[currentQ()!.id] === op.label;
-                                      const isKey = () =>
-                                        previewShowTeacherKey() &&
-                                        (Boolean(op.isCorrect) ||
-                                          (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase() ||
-                                          (currentQ()?.kunciJawaban || '').toUpperCase() ===
-                                            displayLetter().toUpperCase());
+                                      const isKey = () => {
+                                        if (!previewShowTeacherKey()) return false;
+                                        if (op.isCorrect !== undefined) return Boolean(op.isCorrect);
+                                        const keys = (currentQ()?.kunciJawaban || '')
+                                          .split(',')
+                                          .map((s) => s.trim().toUpperCase())
+                                          .filter(Boolean);
+                                        return keys.includes(op.label.toUpperCase());
+                                      };
 
                                       return (
                                         <div
@@ -6619,7 +6647,13 @@ export default function CbtManagement() {
                           } (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
                         }))}
                         value={formExamId() ?? ''}
-                        onChange={(val) => setFormExamId(val ? Number(val) : null)}
+                        onChange={(val) => {
+                          const nextId = val ? Number(val) : null;
+                          setFormExamId(nextId);
+                          if (!isEditingSchedule()) {
+                            syncScheduleFormFromExam(nextId);
+                          }
+                        }}
                         placeholder="Cari kode atau judul paket soal..."
                         required
                       />
