@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import JSZip from 'jszip';
 import { app } from '../app';
 import { CbtTemplateImportService } from '../services/cbt-template-import.service';
 
@@ -209,5 +212,119 @@ E. Condition maintenance
     const resZip = await app.handle(new Request('http://localhost/cbt/templates/markdown'));
     expect(resZip.status).toBe(200);
     expect(resZip.headers.get('content-type')).toContain('application/zip');
+  });
+
+  it('harus sukses mem-parse .docx dengan Word auto-numbering (<w:numPr>), <w:tab/>, entitas XML, dan gambar <mc:AlternateContent>', async () => {
+    const zip = new JSZip();
+    const dummyPng = new Uint8Array([
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196,
+      137, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68,
+      174, 66, 96, 130,
+    ]);
+    zip.file('word/media/image1.png', dummyPng);
+    zip.file('word/media/image2.png', dummyPng);
+    zip.file('word/media/image3.png', dummyPng);
+
+    zip.file(
+      '[Content_Types].xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`,
+    );
+
+    zip.file(
+      '_rels/.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`,
+    );
+
+    zip.file(
+      'word/_rels/document.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="media/image1.png" Id="rId10" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"/>
+  <Relationship Id="rId11" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>
+  <Relationship Id="rId12" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image3.png"/>
+</Relationships>`,
+    );
+
+    zip.file(
+      'word/numbering.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="41">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+    <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2."/></w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="42"><w:abstractNumId w:val="41"/></w:num>
+</w:numbering>`,
+    );
+
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:body>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><w:tab/></w:r><w:r><w:t>Di manakah felt &amp; feeler gauge diletakkan?</w:t></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><w:t>Antara sisi kopling</w:t></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Permukaan kopling</w:t></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><mc:AlternateContent><mc:Choice><w:drawing><a:blip r:embed="rId10"/></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape><v:imagedata r:id="rId10"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
+    <w:p><w:r><w:t>Pilih diagram &lt;benar&gt; untuk metode di atas!</w:t></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><w:drawing><a:blip r:embed="rId11"/></w:drawing></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><w:drawing><a:blip r:embed="rId12"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:t>#Kunci: A</w:t></w:r></w:p>
+  </w:body>
+</w:document>`,
+    );
+
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    const res = await CbtTemplateImportService.parseDocx(bytes);
+
+    try {
+      expect(res.totalSoal).toBe(2);
+      expect(res.validSoal).toBe(2);
+      expect(res.mediaExtractedCount).toBe(3);
+
+      // Soal 1: tab tidak menelan XML, &amp; terdecode, dan opsi bold tunggal terdeteksi sebagai kunci B
+      const q1 = res.questions[0];
+      expect(q1.no).toBe(1);
+      expect(q1.pertanyaanMarkdown).toBe('Di manakah felt & feeler gauge diletakkan?');
+      expect(q1.pertanyaanMarkdown).not.toContain('</w:r>');
+      expect(q1.opsi).toHaveLength(2);
+      expect(q1.opsi.find((o) => o.label === 'B')?.isCorrect).toBe(true);
+
+      // Soal 2: soal diawali gambar tanpa teks + mc:Fallback tidak menduplikasi gambar + opsi khusus gambar
+      const q2 = res.questions[1];
+      expect(q2.no).toBe(2);
+      expect(q2.pertanyaanMarkdown).toContain('Pilih diagram <benar> untuk metode di atas!');
+      const q2ImgMatches = q2.pertanyaanMarkdown.match(/!\[Gambar\]/g) || [];
+      expect(q2ImgMatches).toHaveLength(1);
+      expect(q2.opsi).toHaveLength(2);
+      expect(q2.opsi[0].teksMarkdown).toContain('![Gambar](/api/cbt/media/');
+      expect(q2.opsi[0].isCorrect).toBe(true);
+      expect(q2.opsi[1].teksMarkdown).toContain('![Gambar](/api/cbt/media/');
+    } finally {
+      const mediaDir = join(process.cwd(), 'storage', 'cbt-media');
+      for (const q of res.questions) {
+        for (const m of q.pertanyaanMarkdown.matchAll(/\/api\/cbt\/media\/([^\)\s]+)/g)) {
+          try {
+            unlinkSync(join(mediaDir, m[1]));
+          } catch {}
+        }
+        for (const o of q.opsi) {
+          for (const m of o.teksMarkdown.matchAll(/\/api\/cbt\/media\/([^\)\s]+)/g)) {
+            try {
+              unlinkSync(join(mediaDir, m[1]));
+            } catch {}
+          }
+        }
+      }
+    }
   });
 });

@@ -47,6 +47,50 @@ export function CbtImportModal(props: CbtImportModalProps) {
     mediaExtractedCount: number;
   } | null>(null);
 
+  const MISSING_KEY_ERROR = 'Kunci jawaban pilihan ganda belum ditentukan.';
+  const isChoiceType = (tipe: string) => ['SINGLE_CHOICE', 'TRUE_FALSE', 'MULTIPLE_CHOICE'].includes(tipe);
+  const hasMissingKeyQuestions = () =>
+    (parseResult()?.questions || []).some((q) => q.errors?.includes(MISSING_KEY_ERROR));
+
+  const handleSelectOptionKey = (questionIdx: number, optionLabel: string) => {
+    setParseResult((prev) => {
+      if (!prev) return prev;
+      const updatedQuestions = prev.questions.map((q, idx) => {
+        if (idx !== questionIdx) return q;
+        const isMulti = q.tipeSoal === 'MULTIPLE_CHOICE';
+        const updatedOpsi = q.opsi.map((o) => {
+          if (isMulti) {
+            if (o.label !== optionLabel) return o;
+            const nextCorrect = !o.isCorrect;
+            return { ...o, isCorrect: nextCorrect, scoreWeight: nextCorrect ? q.bobot : 0 };
+          }
+          const nextCorrect = o.label === optionLabel;
+          return { ...o, isCorrect: nextCorrect, scoreWeight: nextCorrect ? q.bobot : 0 };
+        });
+
+        const hasAnyCorrect = updatedOpsi.some((o) => o.isCorrect);
+        const filteredErrors = (q.errors || []).filter((err) => err !== MISSING_KEY_ERROR);
+        if (q.tipeSoal === 'SINGLE_CHOICE' && !hasAnyCorrect) {
+          filteredErrors.push(MISSING_KEY_ERROR);
+        }
+
+        return {
+          ...q,
+          opsi: updatedOpsi,
+          errors: filteredErrors,
+        };
+      });
+
+      const validSoal = updatedQuestions.filter((q) => !q.errors || q.errors.length === 0).length;
+      return {
+        ...prev,
+        questions: updatedQuestions,
+        validSoal,
+        invalidSoal: updatedQuestions.length - validSoal,
+      };
+    });
+  };
+
   const handleDownloadTemplate = (format: 'docx' | 'markdown' | 'csv') => {
     window.open(`${API_URL}/cbt/templates/${format}`, '_blank');
   };
@@ -261,9 +305,17 @@ export function CbtImportModal(props: CbtImportModalProps) {
                   </Button>
                 </div>
 
+                <Show when={hasMissingKeyQuestions()}>
+                  <div class="p-3 rounded-xl bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 border border-amber-200 dark:border-amber-900 text-caption">
+                    Berkas soal belum menyertakan penanda <span class="font-semibold">#Kunci:</span>. Klik langsung
+                    pilihan jawaban (<span class="font-semibold">A/B/C/D</span>) pada masing-masing kartu soal di bawah
+                    ini untuk menetapkan kunci jawaban sebelum menyimpan ke bank soal.
+                  </div>
+                </Show>
+
                 <div class="max-h-[380px] overflow-y-auto flex flex-col gap-3 pr-1">
                   <For each={pr().questions}>
-                    {(q) => (
+                    {(q, qIdx) => (
                       <div
                         class={`p-4 rounded-xl border text-caption flex flex-col gap-2 ${
                           q.errors && q.errors.length > 0
@@ -288,23 +340,35 @@ export function CbtImportModal(props: CbtImportModalProps) {
                           <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-1">
                             <For each={q.opsi}>
                               {(o) => (
-                                <div
-                                  class={`p-2 rounded-lg border text-caption flex items-start gap-2 ${
+                                <button
+                                  type="button"
+                                  aria-pressed={o.isCorrect}
+                                  onClick={() => isChoiceType(q.tipeSoal) && handleSelectOptionKey(qIdx(), o.label)}
+                                  class={`w-full text-left p-2 rounded-lg border text-caption flex items-start gap-2 transition ${
+                                    isChoiceType(q.tipeSoal)
+                                      ? 'cursor-pointer hover:border-action/60'
+                                      : 'cursor-default'
+                                  } ${
                                     o.isCorrect
                                       ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 font-medium'
                                       : 'border-secondary-200 dark:border-secondary-800'
                                   }`}
                                 >
                                   <span class="font-bold">{o.label}.</span>
-                                  <div class="flex-1">
+                                  <div class="flex-1 min-w-0">
                                     <MarkdownViewer content={o.teksMarkdown} />
                                   </div>
+                                  <Show when={o.isCorrect && isChoiceType(q.tipeSoal)}>
+                                    <span class="shrink-0 text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                      ✓ Kunci
+                                    </span>
+                                  </Show>
                                   <Show when={o.scoreWeight > 0 && q.tipeSoal === 'WEIGHTED_CHOICE'}>
                                     <span class="text-[11px] px-1.5 py-0.5 rounded bg-action/10 text-action">
                                       +{o.scoreWeight}
                                     </span>
                                   </Show>
-                                </div>
+                                </button>
                               )}
                             </For>
                           </div>
