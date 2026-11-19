@@ -102,6 +102,13 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
 
   // 2. Mahasiswa & Target Akademik
   .get('/student/sessions', CbtProctorGradingController.getStudentSessions)
+  .get('/student-candidates', CbtProctorGradingController.getStudentCandidates, {
+    query: t.Optional(
+      t.Object({
+        q: t.Optional(t.String()),
+      }),
+    ),
+  })
   .get('/academic-targets', CbtProctorGradingController.getAcademicTargets, {
     query: t.Optional(
       t.Object({

@@ -144,6 +144,58 @@ export default function CbtLiveProctor() {
   const [newTipePeserta, setNewTipePeserta] = createSignal<'MAHASISWA' | 'PMB' | 'EXTERNAL'>('MAHASISWA');
   const [newEmail, setNewEmail] = createSignal('');
   const [newProdi, setNewProdi] = createSignal('');
+  const [newMahasiswaId, setNewMahasiswaId] = createSignal<number | null>(null);
+  const [studentCandidates, setStudentCandidates] = createSignal<
+    Array<{
+      mahasiswaId: number;
+      nim: string;
+      nama: string;
+      email: string | null;
+      prodi: string;
+      userId: number | null;
+    }>
+  >([]);
+  const [isSearchingStudents, setIsSearchingStudents] = createSignal(false);
+
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  const searchStudents = (query: string) => {
+    if (searchTimer) clearTimeout(searchTimer);
+    if (!query || query.trim().length < 2) {
+      setStudentCandidates([]);
+      setIsSearchingStudents(false);
+      return;
+    }
+    setIsSearchingStudents(true);
+    searchTimer = setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_URL}/cbt/student-candidates?q=${encodeURIComponent(query.trim())}`, {
+          credentials: 'include',
+        });
+        if (!res.ok) return;
+        const resJson = await res.json();
+        setStudentCandidates(resJson.data || []);
+      } catch {
+        setStudentCandidates([]);
+      } finally {
+        setIsSearchingStudents(false);
+      }
+    }, 250);
+  };
+
+  const selectStudentCandidate = (cand: {
+    mahasiswaId: number;
+    nim: string;
+    nama: string;
+    email: string | null;
+    prodi: string;
+  }) => {
+    setNewNomorPeserta(cand.nim);
+    setNewNamaPeserta(cand.nama);
+    setNewEmail(cand.email || '');
+    setNewProdi(cand.prodi);
+    setNewMahasiswaId(cand.mahasiswaId);
+    setStudentCandidates([]);
+  };
 
   // Dropdown Komando Pengawas
   const [isActionsDropdownOpen, setIsActionsDropdownOpen] = createSignal(false);
@@ -951,6 +1003,7 @@ export default function CbtLiveProctor() {
           participantType: newTipePeserta(),
           email: newEmail().trim() || undefined,
           instansiAtauProdi: newProdi().trim() || undefined,
+          mahasiswaId: newMahasiswaId() || undefined,
         }),
       });
 
@@ -966,6 +1019,9 @@ export default function CbtLiveProctor() {
       setNewNomorPeserta('');
       setNewNamaPeserta('');
       setNewEmail('');
+      setNewProdi('');
+      setNewMahasiswaId(null);
+      setStudentCandidates([]);
       setNewProdi('');
       await fetchRoomData();
     } catch (err: unknown) {
@@ -2624,7 +2680,7 @@ export default function CbtLiveProctor() {
                       </label>
                       <textarea
                         rows={7}
-                        placeholder={`2101001\n2101002\n2101003\n\natau format CSV (NIM, Nama, Email):\n2101001, Budi Santoso, budi@politekniksorowako.ac.id\n2101002, Siti Rahma, siti@politekniksorowako.ac.id`}
+                        placeholder={`NIM202400306\nNIM202400307\n\natau format CSV (NIM, Nama, Email):\nNIM202400306, Mahasiswa 306, mhs306@politekniksorowako.ac.id\nNIM202400307, Mahasiswa 307, mhs307@politekniksorowako.ac.id`}
                         value={bulkRawText()}
                         onInput={(e) => setBulkRawText(e.currentTarget.value)}
                         class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-2xl font-mono focus:ring-2 focus:ring-blue-500/20 focus:outline-none leading-relaxed"
@@ -2705,15 +2761,64 @@ export default function CbtLiveProctor() {
                 <Show when={addParticipantMode() === 'single'}>
                   <form onSubmit={handleAddParticipant} class="space-y-3 text-xs">
                     <div>
-                      <label class="block font-semibold text-slate-700 mb-1">NIM / Nomor Peserta:</label>
-                      <input
-                        type="text"
-                        placeholder="Contoh: 2101002 atau PMB-2026-09"
-                        value={newNomorPeserta()}
-                        onInput={(e) => setNewNomorPeserta(e.currentTarget.value)}
-                        class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-blue-500/20"
-                        required
-                      />
+                      <label class="block font-semibold text-slate-700 mb-1">
+                        NIM / Nomor Peserta:
+                        <Show when={newTipePeserta() === 'MAHASISWA'}>
+                          <span class="text-slate-400 font-normal ml-1">
+                            (Ketik NIM / nama untuk pencarian otomatis)
+                          </span>
+                        </Show>
+                      </label>
+                      <div class="relative">
+                        <input
+                          type="text"
+                          placeholder={
+                            newTipePeserta() === 'MAHASISWA'
+                              ? 'Contoh: NIM202400306 atau nama'
+                              : 'Contoh: 2101002 atau PMB-2026-09'
+                          }
+                          value={newNomorPeserta()}
+                          onInput={(e) => {
+                            const val = e.currentTarget.value;
+                            setNewNomorPeserta(val);
+                            if (newTipePeserta() === 'MAHASISWA') {
+                              searchStudents(val);
+                            }
+                          }}
+                          class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-mono focus:ring-2 focus:ring-blue-500/20"
+                          required
+                        />
+                        <Show when={isSearchingStudents()}>
+                          <div class="absolute right-3 top-2.5 text-xs text-slate-400">⏳</div>
+                        </Show>
+
+                        {/* Dropdown Hasil Pencarian Mahasiswa */}
+                        <Show when={newTipePeserta() === 'MAHASISWA' && studentCandidates().length > 0}>
+                          <div class="absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg z-30 divide-y divide-slate-100">
+                            <For each={studentCandidates()}>
+                              {(cand) => (
+                                <button
+                                  type="button"
+                                  onClick={() => selectStudentCandidate(cand)}
+                                  class="w-full text-left px-3.5 py-2 hover:bg-blue-50 transition flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <div class="font-bold text-slate-900 text-xs">
+                                      {cand.nim} — {cand.nama}
+                                    </div>
+                                    <div class="text-[11px] text-slate-500">
+                                      {cand.prodi} • {cand.email || 'Tanpa Email'}
+                                    </div>
+                                  </div>
+                                  <span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold shrink-0">
+                                    Pilih
+                                  </span>
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      </div>
                     </div>
 
                     <div>
@@ -2732,7 +2837,11 @@ export default function CbtLiveProctor() {
                       <label class="block font-semibold text-slate-700 mb-1">Tipe Peserta:</label>
                       <select
                         value={newTipePeserta()}
-                        onChange={(e) => setNewTipePeserta(e.currentTarget.value as 'MAHASISWA' | 'PMB' | 'EXTERNAL')}
+                        onChange={(e) => {
+                          setNewTipePeserta(e.currentTarget.value as 'MAHASISWA' | 'PMB' | 'EXTERNAL');
+                          setStudentCandidates([]);
+                          setNewMahasiswaId(null);
+                        }}
                         class="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
                       >
                         <option value="MAHASISWA">Mahasiswa (Akademik SIMAK)</option>
