@@ -543,7 +543,7 @@ export function CbtImportModal(props: CbtImportModalProps) {
                         </div>
 
                         <div class="text-secondary-900 dark:text-secondary-100 font-medium">
-                          <MarkdownViewer content={q.pertanyaanMarkdown} />
+                          <MarkdownViewer content={q.pertanyaanMarkdown} imagePreset="question" />
                         </div>
 
                         <Show when={q.opsi && q.opsi.length > 0}>
@@ -564,9 +564,9 @@ export function CbtImportModal(props: CbtImportModalProps) {
                                       : 'border-secondary-200 dark:border-secondary-800'
                                   }`}
                                 >
-                                  <span class="font-bold">{o.label}.</span>
+                                  <span class="font-bold shrink-0 mt-0.5">{o.label}.</span>
                                   <div class="flex-1 min-w-0">
-                                    <MarkdownViewer content={o.teksMarkdown} />
+                                    <MarkdownViewer content={o.teksMarkdown} imagePreset="option" />
                                   </div>
                                   <Show when={o.isCorrect && isChoiceType(q.tipeSoal)}>
                                     <span

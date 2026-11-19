@@ -1607,7 +1607,11 @@ export default function CbtGradingView() {
                                   </Show>
                                 </div>
                                 <div class="text-sm text-slate-900 leading-relaxed">
-                                  <MarkdownViewer content={item.pertanyaanMarkdown} class="text-sm leading-relaxed" />
+                                  <MarkdownViewer
+                                    content={item.pertanyaanMarkdown}
+                                    class="text-sm leading-relaxed"
+                                    imagePreset="question"
+                                  />
                                 </div>
                                 <Show when={item.rubrikPenskoran}>
                                   <div class="pt-2 mt-2 border-t border-slate-200/60 text-xs text-slate-600 flex items-start gap-1.5 flex-wrap">
@@ -1615,7 +1619,8 @@ export default function CbtGradingView() {
                                     <div class="flex-1 min-w-[200px]">
                                       <MarkdownViewer
                                         content={item.rubrikPenskoran}
-                                        class="text-xs inline leading-normal"
+                                        class="text-xs leading-normal"
+                                        imagePreset="question"
                                       />
                                     </div>
                                   </div>
@@ -1726,7 +1731,11 @@ export default function CbtGradingView() {
                                           </span>
                                         }
                                       >
-                                        <MarkdownViewer content={item.answerText} class="text-sm leading-relaxed" />
+                                        <MarkdownViewer
+                                          content={item.answerText}
+                                          class="text-sm leading-relaxed"
+                                          imagePreset="question"
+                                        />
                                       </Show>
                                     </div>
                                   }
@@ -2067,7 +2076,7 @@ export default function CbtGradingView() {
 
                         {/* Pertanyaan Markdown */}
                         <div class="p-4 rounded-2xl bg-slate-50 dark:bg-secondary-800/50 border border-secondary-200/60 dark:border-secondary-800 text-sm leading-relaxed">
-                          <MarkdownViewer content={item.pertanyaanMarkdown} />
+                          <MarkdownViewer content={item.pertanyaanMarkdown} imagePreset="question" />
                         </div>
 
                         {/* Distribusi Opsi & Pengecoh */}
@@ -2080,15 +2089,15 @@ export default function CbtGradingView() {
                               <For each={item.optionStats}>
                                 {(opt) => (
                                   <div
-                                    class={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                                    class={`p-2.5 rounded-xl border text-xs flex items-start justify-between gap-3 ${
                                       opt.isCorrect
                                         ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800/80 font-semibold'
                                         : 'bg-white dark:bg-secondary-800 border-secondary-200/80 dark:border-secondary-700/60'
                                     }`}
                                   >
-                                    <div class="flex items-center gap-2 flex-1 min-w-0">
+                                    <div class="flex items-start gap-2 flex-1 min-w-0">
                                       <span
-                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5 ${
                                           opt.isCorrect
                                             ? 'bg-emerald-600 text-white'
                                             : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200'
@@ -2096,17 +2105,21 @@ export default function CbtGradingView() {
                                       >
                                         {opt.label}
                                       </span>
-                                      <div class="truncate">
-                                        <MarkdownViewer content={opt.teksMarkdown} class="inline text-xs" />
+                                      <div class="flex-1 min-w-0">
+                                        <MarkdownViewer
+                                          content={opt.teksMarkdown}
+                                          class="text-xs"
+                                          imagePreset="option"
+                                        />
                                       </div>
                                       <Show when={opt.isCorrect}>
-                                        <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full shrink-0">
+                                        <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full shrink-0 mt-0.5">
                                           ★ Kunci
                                         </span>
                                       </Show>
                                     </div>
 
-                                    <div class="flex items-center gap-3 shrink-0">
+                                    <div class="flex items-center gap-3 shrink-0 mt-1">
                                       <div class="w-24 sm:w-32 bg-secondary-100 dark:bg-secondary-700 h-2 rounded-full overflow-hidden">
                                         <div
                                           class={`h-full rounded-full ${
@@ -2336,18 +2349,18 @@ export default function CbtGradingView() {
                         <Show when={q.passage}>
                           <div class="p-3.5 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40 text-xs space-y-1.5">
                             <div class="font-bold text-blue-900 dark:text-blue-300">📖 {q.passage?.judul}</div>
-                            <MarkdownViewer content={q.passage?.kontenMarkdown || ''} />
+                            <MarkdownViewer content={q.passage?.kontenMarkdown || ''} imagePreset="question" />
                           </div>
                         </Show>
 
                         {/* Pertanyaan */}
                         <div class="text-sm text-secondary-900 dark:text-secondary-100 leading-relaxed">
-                          <MarkdownViewer content={q.pertanyaanMarkdown} />
+                          <MarkdownViewer content={q.pertanyaanMarkdown} imagePreset="question" />
                         </div>
 
                         {/* Pilihan Opsi Ganda */}
                         <Show when={q.options && q.options.length > 0}>
-                          <div class="space-y-1.5 pt-1">
+                          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
                             <For each={q.options}>
                               {(opt) => {
                                 const isSelected = opt.isSelected;
@@ -2368,11 +2381,11 @@ export default function CbtGradingView() {
 
                                 return (
                                   <div
-                                    class={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${bgClass} ${borderClass}`}
+                                    class={`p-3 rounded-xl border text-xs flex items-start justify-between gap-2.5 ${bgClass} ${borderClass}`}
                                   >
-                                    <div class="flex items-center gap-2 flex-1 min-w-0">
+                                    <div class="flex items-start gap-2 flex-1 min-w-0">
                                       <span
-                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                                        class={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5 ${
                                           isSelected
                                             ? isKey
                                               ? 'bg-emerald-600 text-white'
@@ -2384,8 +2397,8 @@ export default function CbtGradingView() {
                                       >
                                         {opt.label}
                                       </span>
-                                      <div class="truncate">
-                                        <MarkdownViewer content={opt.teksMarkdown} class="inline text-xs" />
+                                      <div class="flex-1 min-w-0">
+                                        <MarkdownViewer content={opt.teksMarkdown} imagePreset="option" />
                                       </div>
                                     </div>
 
@@ -2438,7 +2451,11 @@ export default function CbtGradingView() {
                             <Show when={q.pedomanPenskoranMarkdown}>
                               <div class="text-[11px] text-secondary-600 pt-1 border-t border-secondary-200 dark:border-secondary-700">
                                 <strong>Pedoman / Rubrik Penskoran:</strong>
-                                <MarkdownViewer content={q.pedomanPenskoranMarkdown!} class="inline text-xs ml-1" />
+                                <MarkdownViewer
+                                  content={q.pedomanPenskoranMarkdown!}
+                                  class="text-xs mt-1"
+                                  imagePreset="question"
+                                />
                               </div>
                             </Show>
 
