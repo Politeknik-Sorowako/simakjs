@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { CbtProctorGradingController } from '../controllers/cbt-proctor-grading.controller';
 import {
   cbtExamQuestions,
   cbtExams,
@@ -13,6 +14,7 @@ import { CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
 import { db } from '../utils/db';
+import type { UserPayload } from '../utils/types';
 
 describe('CBT Student Sessions Matching & Participant Resolution', () => {
   it('harus memproses bulk paste dengan NIM2024... tanpa terbuang sebagai header dan menyelesaikan mahasiswaId & userId', async () => {
@@ -289,5 +291,186 @@ NIM9999999, Peserta Eksternal`;
     expect(searchResults.length).toBeGreaterThan(0);
     expect(searchResults[0].nim).toBe(nimKrs);
     expect(searchResults[0].nama).toBe(`Mhs KRS ${timestamp}`);
+  });
+
+  it('controller getStudentCandidates mengizinkan staff (dosen/admin/super_admin) dan menolak mahasiswa (403)', async () => {
+    const timestamp = Date.now() + 2;
+    const [prodi] = await db
+      .insert(programStudi)
+      .values({
+        kode: `PRODI_CAND_${timestamp}`,
+        nama: `Teknik Mesin Cand ${timestamp}`,
+        jenjang: 'D3',
+      })
+      .returning();
+
+    const nimCand = `NIM2026${String(timestamp).slice(-5)}`;
+    await db.insert(mahasiswa).values({
+      nim: nimCand,
+      nama: `Mhs Kandidat ${timestamp}`,
+      email: `cand_${timestamp}@politekniksorowako.ac.id`,
+      programStudiId: prodi.id,
+      angkatan: '2026',
+      status: 'AKTIF',
+      jenisKelamin: 'P',
+      tanggalLahir: '2006-03-03',
+    });
+
+    type CandCtx = Parameters<typeof CbtProctorGradingController.getStudentCandidates>[0];
+    const makeCtx = (user: UserPayload | null) => {
+      const set = { status: 200 };
+      const ctx = {
+        query: { q: nimCand },
+        set,
+        getCurrentUser: async () => user,
+      } as unknown as CandCtx;
+      return { ctx, set };
+    };
+
+    for (const role of ['dosen', 'admin', 'super_admin'] as const) {
+      const staffUser: UserPayload = {
+        id: 1001,
+        email: `${role}_${timestamp}@politekniksorowako.ac.id`,
+        nama: `Staff ${role}`,
+        role,
+        roles: [role],
+      };
+      const { ctx, set } = makeCtx(staffUser);
+      const res = (await CbtProctorGradingController.getStudentCandidates(ctx)) as {
+        success?: boolean;
+        data?: Array<{ nim: string; nama: string }>;
+      };
+      expect(set.status).toBe(200);
+      expect(res.success).toBe(true);
+      expect(res.data?.some((c) => c.nim === nimCand)).toBe(true);
+    }
+
+    const mhsUser: UserPayload = {
+      id: 1002,
+      email: `mhs_deny_${timestamp}@politekniksorowako.ac.id`,
+      nama: 'Mahasiswa Biasa',
+      role: 'mahasiswa',
+      roles: ['mahasiswa'],
+    };
+    const { ctx: denyCtx, set: denySet } = makeCtx(mhsUser);
+    const denyRes = (await CbtProctorGradingController.getStudentCandidates(denyCtx)) as { error?: string };
+    expect(denySet.status).toBe(403);
+    expect(denyRes.error).toContain('Akses ditolak');
+  });
+
+  it('login JALUR 2 (NIM + password) otomatis melakukan auto-enroll mahasiswa KRS kelas kuliah', async () => {
+    const timestamp = Date.now() + 3;
+    const periodId = `J2_${String(timestamp).slice(-2)}`;
+
+    const [prodi] = await db
+      .insert(programStudi)
+      .values({
+        kode: `PRODI_J2_${timestamp}`,
+        nama: `Teknik Mesin J2 ${timestamp}`,
+        jenjang: 'D3',
+      })
+      .returning();
+
+    const [periode] = await db
+      .insert(periodeAkademik)
+      .values({
+        id: periodId,
+        nama: `2026/2027 J2 ${periodId}`,
+        aktif: false,
+      })
+      .returning();
+
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({
+        kode: `MKJ2_${timestamp}`,
+        nama: `Termodinamika J2 ${timestamp}`,
+        sksTotal: 2,
+        programStudiId: prodi.id,
+      })
+      .returning();
+
+    const [kelas] = await db
+      .insert(kelasKuliah)
+      .values({
+        mataKuliahId: mk.id,
+        periodeId: periode.id,
+        namaKelas: '1B',
+      })
+      .returning();
+
+    const [mhsUser] = await db
+      .insert(users)
+      .values({
+        email: `j2_${timestamp}@politekniksorowako.ac.id`,
+        password: await Bun.password.hash('Rahasia123!'),
+        nama: `Mhs J2 ${timestamp}`,
+        role: 'mahasiswa',
+      })
+      .returning();
+
+    const nimJalur2 = `NIMJ2${String(timestamp).slice(-5)}`;
+    const [mhsRow] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: nimJalur2,
+        nama: `Mhs J2 ${timestamp}`,
+        email: `  ${mhsUser.email.toUpperCase()}  `,
+        programStudiId: prodi.id,
+        angkatan: '2026',
+        status: 'AKTIF',
+        jenisKelamin: 'L',
+        tanggalLahir: '2006-04-04',
+      })
+      .returning();
+
+    await db.insert(krs).values({
+      mahasiswaId: mhsRow.id,
+      kelasKuliahId: kelas.id,
+      status: 'DISETUJUI',
+    });
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_J2_${timestamp}`,
+        judul: `UTS Termodinamika ${timestamp}`,
+        ownerUserId: mhsUser.id,
+        durasiMenit: 60,
+      })
+      .returning();
+
+    const tokenRuang = `J2T${String(timestamp).slice(-3)}`;
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi UTS J2 ${timestamp}`,
+        tokenRuang,
+        kelasKuliahId: kelas.id,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    // Login lewat JALUR 2 menggunakan NIM + password (tanpa simakUserId)
+    const loginResult = await CbtExamPortalService.loginParticipant({
+      identifier: nimJalur2,
+      passwordOrPin: 'Rahasia123!',
+      tokenRuang,
+    });
+
+    expect(loginResult.participant.mahasiswaId).toBe(mhsRow.id);
+    expect(loginResult.sessionToken).toBeDefined();
+
+    const [createdParticipant] = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(and(eq(cbtParticipants.scheduleId, schedule.id), eq(cbtParticipants.mahasiswaId, mhsRow.id)))
+      .limit(1);
+    expect(createdParticipant).toBeDefined();
+    expect(createdParticipant?.userId).toBe(mhsUser.id);
   });
 });

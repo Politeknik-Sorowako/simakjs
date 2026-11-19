@@ -1,6 +1,7 @@
 import { CbtGradingService } from '../services/cbt-grading.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { CbtSyncService } from '../services/cbt-sync.service';
+import { isStaff } from '../utils/role';
 import type { AuthContext } from '../utils/types';
 
 export class CbtProctorGradingController {
@@ -1323,11 +1324,7 @@ export class CbtProctorGradingController {
         return { error: 'Sesi pengguna tidak valid.' };
       }
 
-      // Hanya izinkan Admin, Super Admin, Dosen, atau Staff
-      const allowedRoles = ['SUPER_ADMIN', 'ADMIN', 'DOSEN', 'KAPRODI', 'SEKPRODI', 'OPERATOR', 'STAFF'];
-      const userRolesList = user.roles || [user.role];
-      const hasAccess = userRolesList.some((r) => allowedRoles.includes(r));
-      if (!hasAccess) {
+      if (!isStaff(user)) {
         set.status = 403;
         return { error: 'Akses ditolak. Fitur ini hanya untuk pengawas dan pengelola ujian.' };
       }
