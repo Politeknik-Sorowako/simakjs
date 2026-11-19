@@ -1645,6 +1645,8 @@ export class CbtProctorService {
         examOwnerNamaSnapshot: cbtExams.ownerNamaSnapshot,
         durasiMenit: cbtExams.durasiMenit,
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        shuffleQuestions: cbtExams.shuffleQuestions,
+        shuffleOptions: cbtExams.shuffleOptions,
         resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
         proctorSettings: cbtSchedules.proctorSettings,
@@ -3157,6 +3159,8 @@ export class CbtProctorService {
       autoEnrollClass?: boolean;
       durasiMenit?: number;
       passingGrade?: number;
+      shuffleQuestions?: boolean;
+      shuffleOptions?: boolean;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
       proctorUserIds?: number[];
@@ -3281,6 +3285,8 @@ export class CbtProctorService {
     if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
     if (params.passingGrade !== undefined) updateExam.passingGrade = Number(params.passingGrade).toFixed(2);
     if (params.resultVisibility !== undefined) updateExam.resultVisibility = params.resultVisibility;
+    if (params.shuffleQuestions !== undefined) updateExam.shuffleQuestions = Boolean(params.shuffleQuestions);
+    if (params.shuffleOptions !== undefined) updateExam.shuffleOptions = Boolean(params.shuffleOptions);
 
     if (Object.keys(updateExam).length > 0) {
       await cbtDb.update(cbtExams).set(updateExam).where(eq(cbtExams.id, exam.id));
@@ -3314,6 +3320,8 @@ export class CbtProctorService {
       subKomponenNilaiId?: number;
       durasiMenit?: number;
       passingGrade?: number;
+      shuffleQuestions?: boolean;
+      shuffleOptions?: boolean;
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       proctorSettings?: CbtProctorSettings;
       proctorUserIds?: number[];
@@ -3380,6 +3388,8 @@ export class CbtProctorService {
     if (params.durasiMenit !== undefined) updateExam.durasiMenit = Number(params.durasiMenit);
     if (params.passingGrade !== undefined) updateExam.passingGrade = Number(params.passingGrade).toFixed(2);
     if (params.resultVisibility !== undefined) updateExam.resultVisibility = params.resultVisibility;
+    if (params.shuffleQuestions !== undefined) updateExam.shuffleQuestions = Boolean(params.shuffleQuestions);
+    if (params.shuffleOptions !== undefined) updateExam.shuffleOptions = Boolean(params.shuffleOptions);
 
     if (Object.keys(updateExam).length > 0) {
       await cbtDb.update(cbtExams).set(updateExam).where(eq(cbtExams.id, schedule.examId));
@@ -3464,6 +3474,8 @@ export class CbtProctorService {
         examKode: cbtExams.kodeUjian,
         durasiMenit: cbtExams.durasiMenit,
         passingGrade: sql<number>`${cbtExams.passingGrade}::float`,
+        shuffleQuestions: cbtExams.shuffleQuestions,
+        shuffleOptions: cbtExams.shuffleOptions,
         resultVisibility: cbtExams.resultVisibility,
         contextType: cbtExams.contextType,
         proctorSettings: cbtSchedules.proctorSettings,

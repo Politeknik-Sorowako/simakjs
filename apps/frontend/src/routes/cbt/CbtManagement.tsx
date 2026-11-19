@@ -16,6 +16,7 @@ import {
   groupQuestionsForPalette,
   resolveQuestionGroupMeta,
   shuffleItemsWithinGroups,
+  shuffleOptionsWithPinned,
 } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
@@ -38,6 +39,8 @@ interface CbtScheduleItem {
   examOwnerNamaSnapshot?: string | null;
   durasiMenit: number;
   passingGrade?: number;
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
   resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
   contextType: string;
   totalPeserta: number;
@@ -100,7 +103,7 @@ interface CbtQuestionItem {
   pertanyaan: string;
   bobot: number;
   kunciJawaban: string | null;
-  opsi: Array<{ label: string; text: string }>;
+  opsi: Array<{ id?: number; label: string; text: string; isCorrect?: boolean }>;
   rubrikPenskoran: string | null;
   scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
   kunciIsianSingkat?: string[] | string | null;
@@ -187,6 +190,8 @@ export default function CbtManagement() {
   const [formResultVisibility, setFormResultVisibility] = createSignal<'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN'>(
     'AFTER_SESSION_END',
   );
+  const [formScheduleShuffleQuestions, setFormScheduleShuffleQuestions] = createSignal(true);
+  const [formScheduleShuffleOptions, setFormScheduleShuffleOptions] = createSignal(true);
   const [formTokenRuang, setFormTokenRuang] = createSignal('');
   const [formKelasKuliahId, setFormKelasKuliahId] = createSignal<number | null>(null);
   const [formAutoEnrollClass, setFormAutoEnrollClass] = createSignal(true);
@@ -350,7 +355,10 @@ export default function CbtManagement() {
     const currentId = previewQuestions()[previewActiveIndex()]?.id;
     const nextShuffled = !previewShuffled();
     const nextList = nextShuffled
-      ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) => resolveQuestionGroupMeta(q).key)
+      ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) => resolveQuestionGroupMeta(q).key).map((q) => ({
+          ...q,
+          opsi: previewExam()?.shuffleOptions !== false ? shuffleOptionsWithPinned(q.opsi) : [...q.opsi],
+        }))
       : [...previewBaseQuestions()];
     setPreviewQuestions(nextList);
     setPreviewShuffled(nextShuffled);
@@ -1661,6 +1669,8 @@ export default function CbtManagement() {
     setFormDurasiMenit(90);
     setFormPassingGrade(60);
     setFormResultVisibility('AFTER_SESSION_END');
+    setFormScheduleShuffleQuestions(true);
+    setFormScheduleShuffleOptions(true);
     setFormTokenRuang('');
     setFormKelasKuliahId(null);
     setFormAutoEnrollClass(true);
@@ -1689,6 +1699,8 @@ export default function CbtManagement() {
     setFormDurasiMenit(item.durasiMenit || 90);
     setFormPassingGrade(item.passingGrade ?? 60);
     setFormResultVisibility(item.resultVisibility || 'AFTER_SESSION_END');
+    setFormScheduleShuffleQuestions(item.shuffleQuestions !== false);
+    setFormScheduleShuffleOptions(item.shuffleOptions !== false);
     setFormTokenRuang(item.tokenRuang);
     setFormKelasKuliahId(item.kelasKuliahId);
     setFormAutoEnrollClass(false);
@@ -1754,6 +1766,8 @@ export default function CbtManagement() {
         durasiMenit: Number(formDurasiMenit()) || 90,
         passingGrade: Number(formPassingGrade()) || 60,
         resultVisibility: formResultVisibility(),
+        shuffleQuestions: formScheduleShuffleQuestions(),
+        shuffleOptions: formScheduleShuffleOptions(),
         tokenRuang: formTokenRuang().trim() || undefined,
         kelasKuliahId: formKelasKuliahId() || undefined,
         proctorUserIds: formProctorUserIds().length > 0 ? formProctorUserIds() : undefined,
@@ -2110,8 +2124,10 @@ export default function CbtManagement() {
         const normalized: CbtQuestionItem[] = rawList.map((q: SafeAny, idx: number) => {
           const opsiList = Array.isArray(q.opsi)
             ? q.opsi.map((op: SafeAny) => ({
+                id: op.id,
                 label: op.label || '',
                 text: op.teksMarkdown || op.text || '',
+                isCorrect: Boolean(op.isCorrect),
               }))
             : [];
 
@@ -2949,8 +2965,10 @@ export default function CbtManagement() {
         const normalized: CbtQuestionItem[] = rawList.map((q: SafeAny, idx: number) => {
           const opsiList = Array.isArray(q.opsi)
             ? q.opsi.map((op: SafeAny) => ({
+                id: op.id,
                 label: op.label || '',
                 text: op.teksMarkdown || op.text || '',
+                isCorrect: Boolean(op.isCorrect),
               }))
             : [];
           const correctLabels = Array.isArray(q.opsi)
@@ -3408,6 +3426,12 @@ export default function CbtManagement() {
                                           ? 'Disembunyikan'
                                           : 'Selesai Sesi'}
                                     </strong>
+                                  </span>
+
+                                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs bg-secondary-100/60 dark:bg-secondary-800/60 text-secondary-600 dark:text-secondary-400 font-medium">
+                                    <span>{item.shuffleQuestions !== false ? '🔀 Soal Acak' : '⏹️ Soal Tetap'}</span>
+                                    <span>•</span>
+                                    <span>{item.shuffleOptions !== false ? '🔀 Opsi Acak' : '⏹️ Opsi Tetap'}</span>
                                   </span>
 
                                   <Show when={(item.proctors || []).length > 0}>
@@ -5030,18 +5054,25 @@ export default function CbtManagement() {
                                 </div>
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                                   <For each={currentQ()?.opsi || []}>
-                                    {(op) => {
-                                      const isSelected = () => previewAnswers()[currentQ()!.id] === op.label;
+                                    {(op, idx) => {
+                                      const displayLetter = () => String.fromCharCode(65 + idx());
+                                      const optionAnswerValue = () => (op.id ? String(op.id) : op.label);
+                                      const isSelected = () =>
+                                        previewAnswers()[currentQ()!.id] === optionAnswerValue() ||
+                                        previewAnswers()[currentQ()!.id] === op.label;
                                       const isKey = () =>
                                         previewShowTeacherKey() &&
-                                        (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase();
+                                        (Boolean(op.isCorrect) ||
+                                          (currentQ()?.kunciJawaban || '').toUpperCase() === op.label.toUpperCase() ||
+                                          (currentQ()?.kunciJawaban || '').toUpperCase() ===
+                                            displayLetter().toUpperCase());
 
                                       return (
                                         <div
                                           onClick={() => {
                                             setPreviewAnswers({
                                               ...previewAnswers(),
-                                              [currentQ()!.id]: op.label,
+                                              [currentQ()!.id]: optionAnswerValue(),
                                             });
                                           }}
                                           class={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex items-start gap-3 ${
@@ -5061,7 +5092,7 @@ export default function CbtManagement() {
                                                   : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-300'
                                             }`}
                                           >
-                                            {op.label}
+                                            {displayLetter()}
                                           </div>
                                           <div class="flex-1 min-w-0 text-xs text-secondary-900 dark:text-secondary-100">
                                             <MarkdownViewer content={op.text} imagePreset="option" />
@@ -6936,6 +6967,33 @@ export default function CbtManagement() {
                       <span class="text-[11px] text-secondary-500 block">
                         Peserta dengan skor akhir di bawah nilai ini akan berstatus "BELUM MEMENUHI AMBANG BATAS".
                       </span>
+                    </div>
+
+                    {/* Pengaturan Pengacakan (Shuffling) Sesi */}
+                    <div class="p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/50 border border-secondary-200 dark:border-secondary-700/60 space-y-2">
+                      <span class="text-[10px] font-bold text-secondary-500 uppercase tracking-wider block">
+                        Pengacakan Soal & Pilihan Jawaban Sesi
+                      </span>
+                      <label class="flex items-center gap-2.5 cursor-pointer text-xs text-secondary-800 dark:text-secondary-200 font-medium select-none">
+                        <input
+                          type="checkbox"
+                          checked={formScheduleShuffleQuestions()}
+                          onChange={(e) => setFormScheduleShuffleQuestions(e.currentTarget.checked)}
+                          class="rounded text-action focus:ring-action"
+                        />
+                        <span>🔀 Acak Urutan Butir Soal untuk Tiap Peserta</span>
+                      </label>
+                      <label class="flex items-center gap-2.5 cursor-pointer text-xs text-secondary-800 dark:text-secondary-200 font-medium select-none">
+                        <input
+                          type="checkbox"
+                          checked={formScheduleShuffleOptions()}
+                          onChange={(e) => setFormScheduleShuffleOptions(e.currentTarget.checked)}
+                          class="rounded text-action focus:ring-action"
+                        />
+                        <span>
+                          🔀 Acak Urutan Opsi Pilihan (A-E) untuk Tiap Butir PG (Tahan "Semua Benar" di Bawah)
+                        </span>
+                      </label>
                     </div>
 
                     {/* Catatan Profesional Koreksi Esai */}
