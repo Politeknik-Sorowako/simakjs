@@ -122,7 +122,7 @@ export default function CbtPortalExam() {
   // Timer & Security
   const [remainingSeconds, setRemainingSeconds] = createSignal(0);
   const [violationCount, setViolationCount] = createSignal(0);
-  const [maxViolations, setMaxViolations] = createSignal(3);
+  const [maxViolations, setMaxViolations] = createSignal(5);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
   const [showTimeoutModal, setShowTimeoutModal] = createSignal(false);
   const [isTimeoutSubmitted, setIsTimeoutSubmitted] = createSignal(false);
@@ -142,7 +142,36 @@ export default function CbtPortalExam() {
   const [isOffline, setIsOffline] = createSignal(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const [pendingViolationCount, setPendingViolationCount] = createSignal(0);
   const [deviceConflictError, setDeviceConflictError] = createSignal<string | null>(null);
+  const CAMERA_PANEL_POS_KEY = 'cbt_camera_panel_pos';
+  const [cameraPanelPos, setCameraPanelPos] = createSignal<{ x: number; y: number } | null>(null);
+  const [isCameraMinimized, setIsCameraMinimized] = createSignal(false);
+  let cameraPanelRef: HTMLDivElement | undefined;
   let webcamVideoRef: HTMLVideoElement | undefined;
+
+  const clampCameraPanelPos = (x: number, y: number) => {
+    if (typeof window === 'undefined') return { x, y };
+    const panelWidth = cameraPanelRef?.offsetWidth || (isCameraMinimized() ? 160 : 184);
+    const panelHeight = cameraPanelRef?.offsetHeight || (isCameraMinimized() ? 40 : 160);
+    const padding = 8;
+    const maxX = Math.max(padding, window.innerWidth - panelWidth - padding);
+    const maxY = Math.max(padding, window.innerHeight - panelHeight - padding);
+    return {
+      x: Math.min(maxX, Math.max(padding, Math.round(x))),
+      y: Math.min(maxY, Math.max(padding, Math.round(y))),
+    };
+  };
+
+  const persistCameraPanelPos = (pos: { x: number; y: number } | null) => {
+    try {
+      if (pos) {
+        sessionStorage.setItem(CAMERA_PANEL_POS_KEY, JSON.stringify(pos));
+      } else {
+        sessionStorage.removeItem(CAMERA_PANEL_POS_KEY);
+      }
+    } catch {
+      // Abaikan error quota sessionStorage
+    }
+  };
 
   // Sinkronisasi cameraStream ke elemen video jika video sudah terpasang di DOM
   createEffect(() => {
@@ -554,6 +583,27 @@ export default function CbtPortalExam() {
       setIsOffline(true);
     };
 
+    try {
+      const savedCamPos = sessionStorage.getItem(CAMERA_PANEL_POS_KEY);
+      if (savedCamPos) {
+        const parsedPos = JSON.parse(savedCamPos) as { x?: unknown; y?: unknown };
+        if (typeof parsedPos.x === 'number' && typeof parsedPos.y === 'number') {
+          setCameraPanelPos(clampCameraPanelPos(parsedPos.x, parsedPos.y));
+        }
+      }
+    } catch {
+      // Abaikan jika posisi tersimpan tidak valid
+    }
+
+    const handleWindowResize = () => {
+      const curPos = cameraPanelPos();
+      if (curPos) {
+        const clamped = clampCameraPanelPos(curPos.x, curPos.y);
+        setCameraPanelPos(clamped);
+        persistCameraPanelPos(clamped);
+      }
+    };
+
     window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('copy', handleCopy);
     window.addEventListener('cut', handleCut);
@@ -561,6 +611,7 @@ export default function CbtPortalExam() {
     window.addEventListener('keyup', handleKeyUp, true);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('resize', handleWindowResize);
 
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
@@ -570,6 +621,7 @@ export default function CbtPortalExam() {
       window.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('resize', handleWindowResize);
       stopCamera();
       stopAllExamIntervals();
     });
@@ -1013,7 +1065,7 @@ export default function CbtPortalExam() {
           }
         }
         setViolationCount((data.violationCount as number) || 0);
-        setMaxViolations((data.maxCheatViolations as number) || 3);
+        setMaxViolations(typeof data.maxCheatViolations === 'number' ? data.maxCheatViolations : 5);
       }
     } catch {
       setIsOffline(true);
@@ -2219,30 +2271,109 @@ export default function CbtPortalExam() {
           </Show>
         </div>
 
-        {/* Floating Webcam Monitor Preview */}
+        {/* Floating Webcam Monitor Preview (Draggable & Collapsible) */}
         <Show when={proctorSettings()?.requireCamera && cameraStream()}>
-          <div class="fixed bottom-4 right-4 z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col items-center gap-1.5 w-44 animate-fade-in pointer-events-none">
-            <div class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800">
-              <video
-                ref={(el) => {
-                  webcamVideoRef = el;
-                  if (el && cameraStream()) {
-                    el.srcObject = cameraStream();
-                    el.play().catch(() => {});
+          {(() => {
+            let isDraggingCam = false;
+            let dragOffsetX = 0;
+            let dragOffsetY = 0;
+
+            const handleCamPointerDown = (e: PointerEvent) => {
+              if (e.target instanceof HTMLElement && e.target.closest('button')) return;
+              if (!cameraPanelRef) return;
+              isDraggingCam = true;
+              const rect = cameraPanelRef.getBoundingClientRect();
+              dragOffsetX = e.clientX - rect.left;
+              dragOffsetY = e.clientY - rect.top;
+              const clamped = clampCameraPanelPos(rect.left, rect.top);
+              setCameraPanelPos(clamped);
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            };
+
+            const handleCamPointerMove = (e: PointerEvent) => {
+              if (!isDraggingCam) return;
+              const nextPos = clampCameraPanelPos(e.clientX - dragOffsetX, e.clientY - dragOffsetY);
+              setCameraPanelPos(nextPos);
+            };
+
+            const handleCamPointerUp = () => {
+              if (!isDraggingCam) return;
+              isDraggingCam = false;
+              const pos = cameraPanelPos();
+              if (pos) persistCameraPanelPos(pos);
+            };
+
+            return (
+              <div
+                ref={cameraPanelRef}
+                style={
+                  cameraPanelPos() ? { left: `${cameraPanelPos()!.x}px`, top: `${cameraPanelPos()!.y}px` } : undefined
+                }
+                class={`fixed z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col gap-1.5 pointer-events-auto touch-none select-none transition-shadow ${
+                  cameraPanelPos() ? '' : 'bottom-4 right-4'
+                } ${isCameraMinimized() ? 'w-40' : 'w-44 sm:w-48'}`}
+              >
+                {/* Header Drag Handle */}
+                <div
+                  onPointerDown={handleCamPointerDown}
+                  onPointerMove={handleCamPointerMove}
+                  onPointerUp={handleCamPointerUp}
+                  onPointerCancel={handleCamPointerUp}
+                  class="flex items-center justify-between gap-1.5 px-1 py-0.5 rounded-lg cursor-grab active:cursor-grabbing text-[10px] text-white"
+                  title="Seret untuk memindahkan posisi panel kamera"
+                >
+                  <span class="flex items-center gap-1 font-mono font-bold">
+                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                    <span>⠿ LIVE</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCameraMinimized((prev) => !prev);
+                      window.requestAnimationFrame(() => {
+                        const pos = cameraPanelPos();
+                        if (pos) {
+                          const clamped = clampCameraPanelPos(pos.x, pos.y);
+                          setCameraPanelPos(clamped);
+                          persistCameraPanelPos(clamped);
+                        }
+                      });
+                    }}
+                    class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-[10px] font-semibold text-slate-200 transition active:scale-95"
+                  >
+                    {isCameraMinimized() ? 'Perbesar' : 'Perkecil'}
+                  </button>
+                </div>
+
+                {/* Video tetap ter-mount agar captureWebcamSnapshot() tetap bekerja saat panel diperkecil */}
+                <div
+                  class={
+                    isCameraMinimized()
+                      ? 'w-px h-px opacity-0 pointer-events-none overflow-hidden absolute -z-10'
+                      : 'relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800'
                   }
-                }}
-                autoplay
-                playsinline
-                muted
-                class="w-full h-full object-cover -scale-x-100"
-              />
-              <div class="absolute top-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[9px] text-white font-mono font-bold">
-                <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
-                <span>LIVE</span>
+                >
+                  <video
+                    ref={(el) => {
+                      webcamVideoRef = el;
+                      if (el && cameraStream()) {
+                        el.srcObject = cameraStream();
+                        el.play().catch(() => {});
+                      }
+                    }}
+                    autoplay
+                    playsinline
+                    muted
+                    class="w-full h-full object-cover -scale-x-100"
+                  />
+                </div>
+
+                <Show when={!isCameraMinimized()}>
+                  <span class="text-[10px] text-center text-slate-300 font-medium">📷 Pengawasan Kamera Aktif</span>
+                </Show>
               </div>
-            </div>
-            <span class="text-[10px] text-slate-300 font-medium">📷 Pengawasan Kamera Aktif</span>
-          </div>
+            );
+          })()}
         </Show>
       </Show>
 

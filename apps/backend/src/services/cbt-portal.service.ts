@@ -567,8 +567,8 @@ export class CbtExamPortalService {
 
     const baseProctorSettings: CbtProctorSettings = s.proctorSettings || {
       allowedBrowsers: e.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-      blockMobile: true,
-      maxCheatViolations: e.maxCheatViolations ?? 3,
+      blockMobile: false,
+      maxCheatViolations: e.maxCheatViolations ?? 5,
       requireFullscreen: e.requireFullscreen ?? true,
       disableRightClick: true,
       preventAppSwitch: true,
@@ -578,14 +578,14 @@ export class CbtExamPortalService {
 
     const activeProctorSettings: CbtProctorSettings = {
       ...baseProctorSettings,
-      blockMobile: bypassDevice ? false : (baseProctorSettings.blockMobile ?? true),
+      blockMobile: bypassDevice ? false : Boolean(baseProctorSettings.blockMobile),
       requireFullscreen: bypassDevice ? false : (baseProctorSettings.requireFullscreen ?? true),
       requireCamera: bypassCamera ? false : (baseProctorSettings.requireCamera ?? false),
       allowedBrowsers: bypassBrowser ? ['ALL'] : baseProctorSettings.allowedBrowsers || ['ALL'],
     };
 
     // Validasi Perangkat Seluler (Mobile Device Detection)
-    if (userAgent && activeProctorSettings.blockMobile !== false) {
+    if (userAgent && activeProctorSettings.blockMobile === true) {
       const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
       if (isMobile) {
         throw new Error(
@@ -902,8 +902,8 @@ export class CbtExamPortalService {
 
     const baseProctorSettings = scheduleRow.schedule.proctorSettings || {
       allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-      blockMobile: true,
-      maxCheatViolations: exam.maxCheatViolations ?? 3,
+      blockMobile: false,
+      maxCheatViolations: exam.maxCheatViolations ?? 5,
       requireFullscreen: exam.requireFullscreen ?? true,
       disableRightClick: true,
       preventAppSwitch: true,
@@ -913,7 +913,7 @@ export class CbtExamPortalService {
 
     const effectiveProctorSettings: CbtProctorSettings = {
       ...baseProctorSettings,
-      blockMobile: bypassDevice ? false : (baseProctorSettings.blockMobile ?? true),
+      blockMobile: bypassDevice ? false : Boolean(baseProctorSettings.blockMobile),
       requireFullscreen: bypassDevice ? false : (baseProctorSettings.requireFullscreen ?? true),
       requireCamera: bypassCamera ? false : (baseProctorSettings.requireCamera ?? false),
       allowedBrowsers: bypassBrowser ? ['ALL'] : baseProctorSettings.allowedBrowsers || ['ALL'],
@@ -1217,7 +1217,9 @@ export class CbtExamPortalService {
     const isAssignment = Boolean(
       schedule?.proctorSettings?.isAssignmentMode || schedule?.proctorSettings?.deadlineOnly,
     );
-    const maxViolations = isAssignment ? 0 : (exam.maxCheatViolations ?? 3);
+    const maxViolations = isAssignment
+      ? 0
+      : (schedule?.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 5);
 
     const incomingEvents: Array<{
       clientEventId?: string;
@@ -1355,7 +1357,7 @@ export class CbtExamPortalService {
       status: newStatus,
       remainingSeconds,
       violationCount,
-      maxCheatViolations: exam.maxCheatViolations,
+      maxCheatViolations: schedule?.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 5,
       isLocked: newStatus === 'LOCKED',
       lockReason,
       syncedEventIds,
