@@ -748,6 +748,56 @@ export default function CbtLiveProctor() {
     });
   };
 
+  // Handler Izinkan Pindah Perangkat (Reset Device Binding)
+  const handleResetDevice = (attemptId: number, nama: string) => {
+    cbtDialog.confirm({
+      title: 'Izinkan Peserta Pindah Perangkat',
+      message: `Konfirmasi Pengawas: Putuskan ikatan perangkat lama untuk ${nama}? Perangkat sebelumnya akan otomatis tertendang dan peserta dapat masuk kembali dari 1 perangkat baru.`,
+      variant: 'warning',
+      confirmText: 'Izinkan Pindah Perangkat',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/reset-device`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ attemptId, reason: 'Izin pindah perangkat oleh pengawas ruang' }),
+          });
+
+          let resJson: Record<string, unknown> | null = null;
+          try {
+            resJson = (await res.json()) as Record<string, unknown>;
+          } catch {
+            // non-json
+          }
+          if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal mengizinkan pindah perangkat.');
+
+          cbtDialog.alert({
+            title: 'Izin Pindah Perangkat Aktif',
+            message:
+              (resJson?.message as string) ||
+              `Perangkat lama ${nama} telah diputus. Peserta dapat login kembali dari perangkat baru.`,
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Pindah Perangkat',
+            message: err instanceof Error ? err.message : 'Gagal mengizinkan pindah perangkat.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
+  };
+
   // Handler Buka Modal Cheat Logs
   const handleViewCheatLogs = async (attemptId: number) => {
     setActiveCheatAttemptId(attemptId);
@@ -2218,6 +2268,18 @@ export default function CbtLiveProctor() {
                                       class="rounded-full text-xs px-2.5"
                                     >
                                       + Waktu
+                                    </Button>
+
+                                    {/* Tombol Pindah Perangkat */}
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => att && handleResetDevice(att.id, p.namaLengkap)}
+                                      disabled={isSubmittingAction()}
+                                      class="rounded-full text-xs px-2.5 text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                                      title="Putuskan perangkat lama agar peserta dapat pindah ke perangkat baru"
+                                    >
+                                      📱 Pindah Perangkat
                                     </Button>
 
                                     {/* Tombol Kumpulkan Paksa */}

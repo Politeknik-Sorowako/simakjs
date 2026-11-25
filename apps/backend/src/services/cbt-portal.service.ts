@@ -65,7 +65,82 @@ export interface CbtAttemptDetail {
   proctorSettings?: CbtProctorSettings;
 }
 
+export class CbtDeviceConflictError extends Error {
+  readonly code: 'DEVICE_MISMATCH' | 'SESSION_REVOKED';
+
+  constructor(code: 'DEVICE_MISMATCH' | 'SESSION_REVOKED', message: string) {
+    super(message);
+    this.name = 'CbtDeviceConflictError';
+    this.code = code;
+  }
+}
+
 export class CbtExamPortalService {
+  /**
+   * Memastikan attempt hanya diakses oleh perangkat & session token yang sah (1 perangkat per sesi)
+   */
+  private static async assertAttemptDeviceAndSession(
+    attempt: {
+      id: number;
+      deviceFingerprint: string | null;
+      activeSessionToken: string;
+    },
+    opts?: {
+      sessionToken?: string;
+      deviceFingerprint?: string;
+      stage?: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
+  ) {
+    const incomingDevice = opts?.deviceFingerprint?.trim() || undefined;
+    const incomingToken = opts?.sessionToken?.trim() || undefined;
+
+    if (attempt.deviceFingerprint && incomingDevice && incomingDevice !== attempt.deviceFingerprint) {
+      await cbtDb.insert(cbtCheatLogs).values({
+        attemptId: attempt.id,
+        eventType: 'MULTI_DEVICE_ATTEMPT',
+        keterangan: `Percobaan akses sesi ujian dari perangkat berbeda terdeteksi dan diblokir (${opts?.stage || 'API'}).`,
+        metadataJson: {
+          stage: opts?.stage || 'API',
+          incomingDeviceFingerprint: incomingDevice,
+          boundDeviceFingerprint: attempt.deviceFingerprint,
+          ipAddress: opts?.ipAddress || null,
+          userAgent: opts?.userAgent || null,
+        },
+      });
+      throw new CbtDeviceConflictError(
+        'DEVICE_MISMATCH',
+        'Sesi ujian Anda sedang aktif di perangkat lain. Satu sesi ujian hanya dapat dikerjakan dari 1 perangkat. Hubungi Pengawas Ruang jika perlu berpindah perangkat.',
+      );
+    }
+
+    if (attempt.deviceFingerprint && !incomingDevice && (opts?.stage === 'LOGIN' || opts?.stage === 'START_ATTEMPT')) {
+      await cbtDb.insert(cbtCheatLogs).values({
+        attemptId: attempt.id,
+        eventType: 'MULTI_DEVICE_ATTEMPT',
+        keterangan: `Percobaan akses sesi ujian tanpa identitas perangkat terikat diblokir (${opts.stage}).`,
+        metadataJson: {
+          stage: opts.stage,
+          incomingDeviceFingerprint: null,
+          boundDeviceFingerprint: attempt.deviceFingerprint,
+          ipAddress: opts?.ipAddress || null,
+          userAgent: opts?.userAgent || null,
+        },
+      });
+      throw new CbtDeviceConflictError(
+        'DEVICE_MISMATCH',
+        'Sesi ujian Anda sedang aktif di perangkat lain. Satu sesi ujian hanya dapat dikerjakan dari 1 perangkat. Hubungi Pengawas Ruang jika perlu berpindah perangkat.',
+      );
+    }
+
+    if (incomingToken && incomingToken !== attempt.activeSessionToken) {
+      throw new CbtDeviceConflictError(
+        'SESSION_REVOKED',
+        'Sesi perangkat ini telah dihentikan atau dipindahkan ke perangkat lain oleh Pengawas Ruang.',
+      );
+    }
+  }
   /**
    * Auto-enroll mahasiswa KRS ke dalam peserta sesi ujian CBT apabila jadwal terkait kelas kuliahnya
    * dan mahasiswa belum memiliki baris peserta pada sesi tersebut.
@@ -547,6 +622,27 @@ export class CbtExamPortalService {
       }
     }
 
+    // Cek pembatasan 1 perangkat per sesi sebelum menerbitkan sessionToken baru
+    const [activeAttempt] = await cbtDb
+      .select({
+        id: cbtAttempts.id,
+        status: cbtAttempts.status,
+        deviceFingerprint: cbtAttempts.deviceFingerprint,
+        activeSessionToken: cbtAttempts.activeSessionToken,
+      })
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, s.id), eq(cbtAttempts.participantId, p.id)))
+      .limit(1);
+
+    if (activeAttempt && (activeAttempt.status === 'IN_PROGRESS' || activeAttempt.status === 'LOCKED')) {
+      await CbtExamPortalService.assertAttemptDeviceAndSession(activeAttempt, {
+        deviceFingerprint,
+        stage: 'LOGIN',
+        ipAddress,
+        userAgent,
+      });
+    }
+
     // Buat Token Sesi Unik Peserta CBT
     const sessionToken = `cbt_sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -667,7 +763,7 @@ export class CbtExamPortalService {
           expiresAt,
           lastHeartbeatAt: startedAt,
           activeSessionToken,
-          deviceFingerprint,
+          deviceFingerprint: deviceFingerprint?.trim() || null,
           ipAddress,
           userAgent,
           questionOrderJson: questionOrder,
@@ -685,11 +781,25 @@ export class CbtExamPortalService {
         throw new Error('Status ujian Anda telah didiskualifikasi oleh pengawas.');
       }
       if (attempt.status === 'LOCKED') {
+        await CbtExamPortalService.assertAttemptDeviceAndSession(attempt, {
+          deviceFingerprint,
+          stage: 'START_ATTEMPT',
+          ipAddress,
+          userAgent,
+        });
         throw new Error(
           attempt.lockReason ||
             'Sesi ujian Anda sedang TERKUNCI karena pelanggaran integritas ujian. Harap hubungi Pengawas Ruang / Admin untuk membuka kunci.',
         );
       }
+
+      // Pastikan hanya perangkat yang sama (atau belum terikat / setelah reset-device) yang dapat melanjutkan
+      await CbtExamPortalService.assertAttemptDeviceAndSession(attempt, {
+        deviceFingerprint,
+        stage: 'START_ATTEMPT',
+        ipAddress,
+        userAgent,
+      });
 
       // Update session token & heartbeat
       await cbtDb
@@ -697,7 +807,7 @@ export class CbtExamPortalService {
         .set({
           activeSessionToken,
           lastHeartbeatAt: new Date(),
-          deviceFingerprint: deviceFingerprint || attempt.deviceFingerprint,
+          deviceFingerprint: deviceFingerprint?.trim() || attempt.deviceFingerprint,
           ipAddress: ipAddress || attempt.ipAddress,
           userAgent: userAgent || attempt.userAgent,
         })
@@ -844,8 +954,21 @@ export class CbtExamPortalService {
     }>;
     skipHeartbeatUpdate?: boolean;
     allowAfterExpiryGraceMs?: number;
+    sessionToken?: string;
+    deviceFingerprint?: string;
+    ipAddress?: string;
+    userAgent?: string;
   }) {
-    const { attemptId, answers, skipHeartbeatUpdate = false, allowAfterExpiryGraceMs = 0 } = params;
+    const {
+      attemptId,
+      answers,
+      skipHeartbeatUpdate = false,
+      allowAfterExpiryGraceMs = 0,
+      sessionToken,
+      deviceFingerprint,
+      ipAddress,
+      userAgent,
+    } = params;
 
     // Validasi status attempt (proyeksi kolom ringan tanpa JSON/snapshot besar)
     const [attempt] = await cbtDb
@@ -854,6 +977,8 @@ export class CbtExamPortalService {
         status: cbtAttempts.status,
         expiresAt: cbtAttempts.expiresAt,
         lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+        activeSessionToken: cbtAttempts.activeSessionToken,
+        deviceFingerprint: cbtAttempts.deviceFingerprint,
       })
       .from(cbtAttempts)
       .where(eq(cbtAttempts.id, attemptId))
@@ -862,6 +987,15 @@ export class CbtExamPortalService {
     if (!attempt) {
       throw new Error('Sesi pengerjaan ujian tidak ditemukan.');
     }
+
+    await CbtExamPortalService.assertAttemptDeviceAndSession(attempt, {
+      sessionToken,
+      deviceFingerprint,
+      stage: 'SAVE_ANSWERS',
+      ipAddress,
+      userAgent,
+    });
+
     if (attempt.status !== 'IN_PROGRESS') {
       throw new Error(`Ujian tidak dapat diubah karena berstatus ${attempt.status}.`);
     }
@@ -977,6 +1111,10 @@ export class CbtExamPortalService {
     selectedOptionIds?: number[];
     answerText?: string;
     isDoubtful?: boolean;
+    sessionToken?: string;
+    deviceFingerprint?: string;
+    ipAddress?: string;
+    userAgent?: string;
   }) {
     return CbtExamPortalService.saveAnswersBatch({
       attemptId: params.attemptId,
@@ -988,22 +1126,47 @@ export class CbtExamPortalService {
           isDoubtful: params.isDoubtful,
         },
       ],
+      sessionToken: params.sessionToken,
+      deviceFingerprint: params.deviceFingerprint,
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
     });
   }
 
   /**
-   * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools)
+   * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools, & Sync Offline)
    */
   static async heartbeat(params: {
     attemptId: number;
+    sessionToken?: string;
+    deviceFingerprint?: string;
+    ipAddress?: string;
+    userAgent?: string;
     cheatEvent?: {
       eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
       keterangan: string;
       metadata?: Record<string, unknown>;
     };
+    pendingCheatEvents?: Array<{
+      clientEventId: string;
+      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      keterangan: string;
+      occurredAt?: string;
+      wasOffline?: boolean;
+      metadata?: Record<string, unknown>;
+    }>;
     webcamSnapshot?: string;
   }) {
-    const { attemptId, cheatEvent, webcamSnapshot } = params;
+    const {
+      attemptId,
+      sessionToken,
+      deviceFingerprint,
+      ipAddress,
+      userAgent,
+      cheatEvent,
+      pendingCheatEvents,
+      webcamSnapshot,
+    } = params;
 
     const [row] = await cbtDb
       .select({
@@ -1014,6 +1177,8 @@ export class CbtExamPortalService {
           lockReason: cbtAttempts.lockReason,
           expiresAt: cbtAttempts.expiresAt,
           lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+          activeSessionToken: cbtAttempts.activeSessionToken,
+          deviceFingerprint: cbtAttempts.deviceFingerprint,
         },
         exam: {
           maxCheatViolations: cbtExams.maxCheatViolations,
@@ -1033,38 +1198,123 @@ export class CbtExamPortalService {
     }
 
     const { attempt, exam, schedule } = row;
+
+    await CbtExamPortalService.assertAttemptDeviceAndSession(attempt, {
+      sessionToken,
+      deviceFingerprint,
+      stage: 'HEARTBEAT',
+      ipAddress,
+      userAgent,
+    });
+
     const now = new Date();
     let violationCount = attempt.cheatViolationCount;
     let newStatus = attempt.status;
     let lockReason = attempt.lockReason;
+    const syncedEventIds: string[] = [];
+    let newEventsInserted = 0;
 
     const isAssignment = Boolean(
       schedule?.proctorSettings?.isAssignmentMode || schedule?.proctorSettings?.deadlineOnly,
     );
     const maxViolations = isAssignment ? 0 : (exam.maxCheatViolations ?? 3);
 
-    if (cheatEvent && attempt.status === 'IN_PROGRESS' && !isAssignment) {
-      // Catat log pelanggaran
-      await cbtDb.insert(cbtCheatLogs).values({
-        attemptId,
-        eventType: cheatEvent.eventType,
-        keterangan: cheatEvent.keterangan,
-        metadataJson: cheatEvent.metadata || null,
-      });
+    const incomingEvents: Array<{
+      clientEventId?: string;
+      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      keterangan: string;
+      occurredAt?: string;
+      wasOffline?: boolean;
+      metadata?: Record<string, unknown>;
+    }> = [];
 
-      if (maxViolations > 0) {
-        violationCount += 1;
+    if (cheatEvent) {
+      incomingEvents.push(cheatEvent);
+    }
+    if (pendingCheatEvents && pendingCheatEvents.length > 0) {
+      for (const ev of pendingCheatEvents) {
+        incomingEvents.push(ev);
+      }
+    }
 
-        // Jika pelanggaran melebihi batas toleransi ujian -> Lock layar
-        if (violationCount >= maxViolations) {
-          newStatus = 'LOCKED';
-          lockReason = `Layar terkunci otomatis karena terdeteksi ${violationCount} kali pelanggaran integritas ujian (misal pindah tab / keluar fullscreen). Hubungi Pengawas Ruang untuk membuka kunci.`;
+    if (
+      incomingEvents.length > 0 &&
+      (attempt.status === 'IN_PROGRESS' || attempt.status === 'LOCKED') &&
+      !isAssignment
+    ) {
+      const clientIds = incomingEvents
+        .map((ev) => ev.clientEventId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+      const existingClientIds = new Set<string>();
+      if (clientIds.length > 0) {
+        const existingRows = await cbtDb
+          .select({
+            clientEventId: sql<string | null>`${cbtCheatLogs.metadataJson}->>'clientEventId'`,
+          })
+          .from(cbtCheatLogs)
+          .where(
+            and(
+              eq(cbtCheatLogs.attemptId, attemptId),
+              sql`${cbtCheatLogs.metadataJson}->>'clientEventId' IN (${sql.join(
+                clientIds.map((id) => sql`${id}`),
+                sql`, `,
+              )})`,
+            ),
+          );
+        for (const r of existingRows) {
+          if (r.clientEventId) existingClientIds.add(r.clientEventId);
         }
+      }
+
+      for (const ev of incomingEvents) {
+        if (ev.clientEventId && existingClientIds.has(ev.clientEventId)) {
+          syncedEventIds.push(ev.clientEventId);
+          continue;
+        }
+
+        const mergedMetadata: Record<string, unknown> = {
+          ...(ev.metadata || {}),
+          ...(ev.clientEventId ? { clientEventId: ev.clientEventId } : {}),
+          ...(ev.occurredAt ? { occurredAt: ev.occurredAt } : {}),
+          ...(ev.wasOffline !== undefined ? { wasOffline: ev.wasOffline } : {}),
+        };
+
+        await cbtDb.insert(cbtCheatLogs).values({
+          attemptId,
+          eventType: ev.eventType,
+          keterangan: ev.keterangan,
+          metadataJson: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+        });
+
+        newEventsInserted += 1;
+        if (ev.clientEventId) {
+          existingClientIds.add(ev.clientEventId);
+          syncedEventIds.push(ev.clientEventId);
+        }
+
+        if (maxViolations > 0) {
+          violationCount += 1;
+
+          if (newStatus === 'IN_PROGRESS' && violationCount >= maxViolations) {
+            newStatus = 'LOCKED';
+            lockReason = `Layar terkunci otomatis karena terdeteksi ${violationCount} kali pelanggaran integritas ujian (misal pindah tab / keluar fullscreen). Hubungi Pengawas Ruang untuk membuka kunci.`;
+          }
+        }
+      }
+    } else if (pendingCheatEvents && pendingCheatEvents.length > 0) {
+      for (const ev of pendingCheatEvents) {
+        if (ev.clientEventId) syncedEventIds.push(ev.clientEventId);
       }
     }
 
     let expiresAt = attempt.expiresAt;
-    if (schedule?.proctorSettings?.autoFreezeIdleTimer && attempt.status === 'IN_PROGRESS' && attempt.lastHeartbeatAt) {
+    if (
+      newEventsInserted === 0 &&
+      schedule?.proctorSettings?.autoFreezeIdleTimer &&
+      attempt.status === 'IN_PROGRESS' &&
+      attempt.lastHeartbeatAt
+    ) {
       const gapSeconds = Math.floor((now.getTime() - attempt.lastHeartbeatAt.getTime()) / 1000);
       const idleThresh = schedule.proctorSettings.idleThresholdSeconds || 45;
       if (gapSeconds > idleThresh) {
@@ -1108,6 +1358,7 @@ export class CbtExamPortalService {
       maxCheatViolations: exam.maxCheatViolations,
       isLocked: newStatus === 'LOCKED',
       lockReason,
+      syncedEventIds,
     };
   }
 
@@ -1122,6 +1373,12 @@ export class CbtExamPortalService {
       answerText?: string;
       isDoubtful?: boolean;
     }>,
+    sessionContext?: {
+      sessionToken?: string;
+      deviceFingerprint?: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
   ) {
     const [row] = await cbtDb
       .select({
@@ -1139,6 +1396,14 @@ export class CbtExamPortalService {
     }
 
     const { attempt, exam } = row;
+
+    await CbtExamPortalService.assertAttemptDeviceAndSession(attempt, {
+      sessionToken: sessionContext?.sessionToken,
+      deviceFingerprint: sessionContext?.deviceFingerprint,
+      stage: 'FINISH',
+      ipAddress: sessionContext?.ipAddress,
+      userAgent: sessionContext?.userAgent,
+    });
 
     if (attempt.status === 'SUBMITTED' || attempt.status === 'GRADED') {
       const questionIds = (attempt.questionOrderJson as number[]) || [];
@@ -1182,6 +1447,10 @@ export class CbtExamPortalService {
           answers: pendingAnswers,
           skipHeartbeatUpdate: true,
           allowAfterExpiryGraceMs: 120_000,
+          sessionToken: sessionContext?.sessionToken,
+          deviceFingerprint: sessionContext?.deviceFingerprint,
+          ipAddress: sessionContext?.ipAddress,
+          userAgent: sessionContext?.userAgent,
         });
       }
     }

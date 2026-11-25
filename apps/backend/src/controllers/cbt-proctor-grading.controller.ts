@@ -279,6 +279,38 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Mengizinkan peserta berpindah perangkat (reset device binding)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async resetDevice({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      const attemptId = Number(body?.attemptId);
+      const reason = body?.reason;
+
+      const result = await CbtProctorService.resetParticipantDevice(
+        scheduleId,
+        attemptId,
+        user.id,
+        user.nama || user.email || 'Pengawas',
+        reason,
+      );
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuka izin pindah perangkat.' };
+    }
+  }
+
+  /**
    * Mengambil riwayat pelanggaran (Cheat Audit Log)
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

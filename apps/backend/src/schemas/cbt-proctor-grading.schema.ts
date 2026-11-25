@@ -75,6 +75,11 @@ export const cbtResetAttemptSchema = t.Object({
   reason: t.String({ minLength: 3 }),
 });
 
+export const cbtResetDeviceSchema = t.Object({
+  attemptId: t.Numeric(),
+  reason: t.Optional(t.String()),
+});
+
 export const cbtGradeEssaySchema = t.Object({
   attemptAnswerId: t.Numeric(),
   score: t.Numeric({ minimum: 0 }),

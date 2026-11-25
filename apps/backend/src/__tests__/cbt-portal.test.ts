@@ -4,6 +4,7 @@ import { app } from '../app';
 import {
   cbtAttemptAnswers,
   cbtAttempts,
+  cbtCheatLogs,
   cbtExamQuestions,
   cbtExams,
   cbtParticipants,
@@ -14,6 +15,7 @@ import {
   cbtSchedules,
 } from '../models/cbt-schema';
 import { CbtExamPortalService } from '../services/cbt-portal.service';
+import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
 
 describe('CBT Exam Portal & Security Guard', () => {
@@ -690,5 +692,385 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(q2Row?.answerText).toBe('H2O');
     expect(q2Row?.isCorrect).toBe(true);
     expect(q2Row?.scoreEarned).toBe('3.00');
+  });
+
+  it('harus menyinkronkan antrean pelanggaran offline dengan idempotency & menonaktifkan idle-timer freeze saat melanggar', async () => {
+    const timestamp = Date.now();
+    const now = new Date();
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_OFF_${timestamp}`,
+        judul: 'Bank Soal Offline Proctor',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'ESSAY',
+        pertanyaanMarkdown: 'Jelaskan konsep...',
+        bobotDefault: '10.00',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EX_OFF_${timestamp}`,
+        judul: 'Ujian Offline Proctor',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 60,
+        maxCheatViolations: 2,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({ examId: exam.id, questionId: q1.id, urutan: 1, bobot: '10.00' });
+
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Offline Proctor',
+        tokenRuang: `OF${String(timestamp).slice(-4)}`,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+        proctorSettings: {
+          autoFreezeIdleTimer: true,
+          idleThresholdSeconds: 10,
+        },
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `OFF_${timestamp}`,
+        namaLengkap: 'Peserta Offline',
+        participantType: 'EXTERNAL',
+      })
+      .returning();
+
+    const startRes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          participantId: participant.id,
+          scheduleId: schedule.id,
+          sessionToken: `SESS_OFF_${timestamp}`,
+          deviceFingerprint: `dev_off_${timestamp}`,
+        }),
+      }),
+    );
+    expect(startRes.status).toBe(200);
+    const startData = (await startRes.json()) as { attemptId: number };
+
+    const [initialAttempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, startData.attemptId));
+    // Simulasikan peserta offline/idle selama 120 detik
+    await cbtDb
+      .update(cbtAttempts)
+      .set({ lastHeartbeatAt: new Date(Date.now() - 120_000) })
+      .where(eq(cbtAttempts.id, startData.attemptId));
+
+    // 1. Kembali online & kirim 1 pelanggaran offline
+    const hb1 = await app.handle(
+      new Request('http://localhost/cbt/portal/session/heartbeat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': `SESS_OFF_${timestamp}`,
+          'x-cbt-device-id': `dev_off_${timestamp}`,
+        },
+        body: JSON.stringify({
+          attemptId: startData.attemptId,
+          pendingCheatEvents: [
+            {
+              clientEventId: 'ev_offline_1',
+              eventType: 'TAB_SWITCH',
+              keterangan: 'Pindah tab saat offline',
+              wasOffline: true,
+              occurredAt: new Date().toISOString(),
+            },
+          ],
+        }),
+      }),
+    );
+    expect(hb1.status).toBe(200);
+    const hb1Data = (await hb1.json()) as {
+      violationCount: number;
+      isLocked: boolean;
+      syncedEventIds: string[];
+    };
+    expect(hb1Data.syncedEventIds).toEqual(['ev_offline_1']);
+    expect(hb1Data.violationCount).toBe(1);
+    expect(hb1Data.isLocked).toBe(false);
+
+    // Pastikan autoFreezeIdleTimer tidak memperpanjang expiresAt saat ada pelanggaran offline
+    const [afterHb1] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, startData.attemptId));
+    expect(afterHb1.expiresAt.getTime()).toBe(initialAttempt.expiresAt.getTime());
+
+    // 2. Retry ev_offline_1 + ev_offline_2 -> ev_offline_1 harus dideduplikasi, total pelanggaran = 2 -> LOCKED
+    const hb2 = await app.handle(
+      new Request('http://localhost/cbt/portal/session/heartbeat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': `SESS_OFF_${timestamp}`,
+          'x-cbt-device-id': `dev_off_${timestamp}`,
+        },
+        body: JSON.stringify({
+          attemptId: startData.attemptId,
+          pendingCheatEvents: [
+            {
+              clientEventId: 'ev_offline_1',
+              eventType: 'TAB_SWITCH',
+              keterangan: 'Pindah tab saat offline',
+              wasOffline: true,
+            },
+            {
+              clientEventId: 'ev_offline_2',
+              eventType: 'EXIT_FULLSCREEN',
+              keterangan: 'Keluar fullscreen saat offline',
+              wasOffline: true,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(hb2.status).toBe(200);
+    const hb2Data = (await hb2.json()) as {
+      violationCount: number;
+      isLocked: boolean;
+      syncedEventIds: string[];
+    };
+    expect(hb2Data.syncedEventIds).toEqual(['ev_offline_1', 'ev_offline_2']);
+    expect(hb2Data.violationCount).toBe(2);
+    expect(hb2Data.isLocked).toBe(true);
+
+    const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, startData.attemptId));
+    expect(logs).toHaveLength(2);
+  });
+
+  it('membatasi peserta hanya bisa mengerjakan 1 sesi CBT dari 1 perangkat (anti-joki) & mendukung reset-device pengawas', async () => {
+    const timestamp = Date.now();
+    const now = new Date();
+    const tokenRuang = `SD${String(timestamp).slice(-4)}`;
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_SD_${timestamp}`,
+        judul: 'Bank Soal Single Device',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'ESSAY',
+        pertanyaanMarkdown: 'Pertanyaan 1',
+        bobotDefault: '10.00',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EX_SD_${timestamp}`,
+        judul: 'Ujian 1 Perangkat',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 60,
+        maxCheatViolations: 5,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({ examId: exam.id, questionId: q1.id, urutan: 1, bobot: '10.00' });
+
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Single Device',
+        tokenRuang,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+        proctorSettings: { allowedBrowsers: ['ALL'] },
+      })
+      .returning();
+
+    const nomorPeserta = `SD_${timestamp}`;
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta,
+        namaLengkap: 'Peserta Satu Perangkat',
+        participantType: 'EXTERNAL',
+        accessPinEncrypted: 'PINSD1',
+      })
+      .returning();
+
+    // 1. Perangkat A login & mulai ujian
+    const loginARes = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cbt-device-id': 'dev_A' },
+        body: JSON.stringify({
+          nomorPeserta,
+          accessPin: 'PINSD1',
+          tokenRuang,
+          deviceFingerprint: 'dev_A',
+        }),
+      }),
+    );
+    expect(loginARes.status).toBe(200);
+    const loginAData = (await loginARes.json()) as { sessionToken: string };
+
+    const startARes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/start', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': loginAData.sessionToken,
+          'x-cbt-device-id': 'dev_A',
+        },
+        body: JSON.stringify({
+          participantId: participant.id,
+          scheduleId: schedule.id,
+          sessionToken: loginAData.sessionToken,
+          deviceFingerprint: 'dev_A',
+        }),
+      }),
+    );
+    expect(startARes.status).toBe(200);
+    const { attemptId } = (await startARes.json()) as { attemptId: number };
+
+    // 2. Perangkat B (joki) ditolak pada login, start, maupun saveAnswers
+    const loginBRes = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cbt-device-id': 'dev_B' },
+        body: JSON.stringify({
+          nomorPeserta,
+          accessPin: 'PINSD1',
+          tokenRuang,
+          deviceFingerprint: 'dev_B',
+        }),
+      }),
+    );
+    expect(loginBRes.status).toBe(409);
+    expect((await loginBRes.json()).code).toBe('DEVICE_MISMATCH');
+
+    const startBRes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cbt-device-id': 'dev_B' },
+        body: JSON.stringify({
+          participantId: participant.id,
+          scheduleId: schedule.id,
+          sessionToken: 'fake_token_b',
+          deviceFingerprint: 'dev_B',
+        }),
+      }),
+    );
+    expect(startBRes.status).toBe(409);
+
+    const saveBRes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/answers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cbt-device-id': 'dev_B' },
+        body: JSON.stringify({
+          attemptId,
+          answers: [{ questionId: q1.id, answerText: 'Joki' }],
+          deviceFingerprint: 'dev_B',
+        }),
+      }),
+    );
+    expect(saveBRes.status).toBe(409);
+
+    // Log MULTI_DEVICE_ATTEMPT harus tercatat
+    const cheatLogs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attemptId));
+    expect(cheatLogs.filter((l) => l.eventType === 'MULTI_DEVICE_ATTEMPT').length).toBeGreaterThanOrEqual(3);
+
+    // 3. Perangkat A tetap berjalan normal
+    const saveARes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/answers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': loginAData.sessionToken,
+          'x-cbt-device-id': 'dev_A',
+        },
+        body: JSON.stringify({
+          attemptId,
+          answers: [{ questionId: q1.id, answerText: 'Jawaban Asli' }],
+        }),
+      }),
+    );
+    expect(saveARes.status).toBe(200);
+
+    // 4. Pengawas mengizinkan pindah perangkat -> Perangkat A tertendang, Perangkat B berhasil masuk
+    await CbtProctorService.resetParticipantDevice(schedule.id, attemptId, 1, 'Pengawas Ruang', 'Ganti perangkat');
+
+    const saveAAfterReset = await app.handle(
+      new Request('http://localhost/cbt/portal/session/answers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': loginAData.sessionToken,
+          'x-cbt-device-id': 'dev_A',
+        },
+        body: JSON.stringify({
+          attemptId,
+          answers: [{ questionId: q1.id, answerText: 'Setelah Reset' }],
+        }),
+      }),
+    );
+    expect(saveAAfterReset.status).toBe(409);
+    expect((await saveAAfterReset.json()).code).toBe('SESSION_REVOKED');
+
+    const loginBAfter = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cbt-device-id': 'dev_B' },
+        body: JSON.stringify({
+          nomorPeserta,
+          accessPin: 'PINSD1',
+          tokenRuang,
+          deviceFingerprint: 'dev_B',
+        }),
+      }),
+    );
+    expect(loginBAfter.status).toBe(200);
+    const loginBData = (await loginBAfter.json()) as { sessionToken: string };
+
+    const startBAfter = await app.handle(
+      new Request('http://localhost/cbt/portal/session/start', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': loginBData.sessionToken,
+          'x-cbt-device-id': 'dev_B',
+        },
+        body: JSON.stringify({
+          participantId: participant.id,
+          scheduleId: schedule.id,
+          sessionToken: loginBData.sessionToken,
+          deviceFingerprint: 'dev_B',
+        }),
+      }),
+    );
+    expect(startBAfter.status).toBe(200);
   });
 });
