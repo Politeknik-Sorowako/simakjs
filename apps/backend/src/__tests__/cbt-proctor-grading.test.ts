@@ -1425,4 +1425,44 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, att.id));
     expect(logs.some((l) => l.eventType === 'PROCTOR_UNLOCK')).toBe(true);
   });
+
+  it('menggunakan default blockMobile=false dan maxCheatViolations=5 saat membuat paket ujian dan jadwal baru', async () => {
+    const timestamp = Date.now();
+    const adminUser = { id: 9201, nama: 'Admin Default Proctor', email: `adm_${timestamp}@simak.id`, role: 'admin' };
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_DEF_${timestamp}`,
+        judul: 'Bank Soal Default Proctor',
+        ownerUserId: adminUser.id,
+      })
+      .returning();
+
+    const examRes = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EX_DEF_${timestamp}`,
+        judul: 'Ujian Default Proctor',
+        bankId: bank.id,
+        durasiMenit: 60,
+      },
+      adminUser,
+    );
+    expect(examRes.data.maxCheatViolations).toBe(5);
+
+    const now = new Date();
+    const schedRes = await CbtProctorService.createSchedule(
+      {
+        examId: examRes.data.id,
+        namaSesi: `Sesi Default ${timestamp}`,
+        ruangan: 'Online',
+        waktuMulai: now.toISOString(),
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000).toISOString(),
+      },
+      adminUser.id,
+      adminUser,
+    );
+    expect(schedRes.data.proctorSettings?.blockMobile).toBe(false);
+    expect(schedRes.data.proctorSettings?.maxCheatViolations).toBe(5);
+  });
 });

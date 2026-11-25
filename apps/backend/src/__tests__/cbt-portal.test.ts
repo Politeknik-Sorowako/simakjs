@@ -1073,4 +1073,124 @@ describe('CBT Exam Portal & Security Guard', () => {
     );
     expect(startBAfter.status).toBe(200);
   });
+
+  it('secara default mengizinkan smartphone/tablet (blockMobile: false) & toleransi 5 pelanggaran, serta tetap memblokir bila blockMobile: true', async () => {
+    const timestamp = Date.now();
+    const now = new Date();
+    const tokenDefault = `DF${String(timestamp).slice(-4)}`;
+    const tokenBlocked = `BK${String(timestamp).slice(-4)}`;
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_MOB_${timestamp}`,
+        judul: 'Bank Soal Mobile Default',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const examRes = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EX_MOB_${timestamp}`,
+        judul: 'Ujian Mobile Default',
+        bankId: bank.id,
+        durasiMenit: 60,
+      },
+      { id: 1, nama: 'Admin Test', email: 'admin@simak.id', role: 'admin' },
+    );
+    const exam = examRes.data;
+
+    expect(exam.maxCheatViolations).toBe(5);
+
+    const [schedDefault] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Default Allow Mobile',
+        tokenRuang: tokenDefault,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    const [schedBlocked] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi Explicit Block Mobile',
+        tokenRuang: tokenBlocked,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+        proctorSettings: { allowedBrowsers: ['CHROME'], blockMobile: true, maxCheatViolations: 5 },
+      })
+      .returning();
+
+    const nomorA = `MOB_A_${timestamp}`;
+    const nomorB = `MOB_B_${timestamp}`;
+
+    await cbtDb.insert(cbtParticipants).values([
+      {
+        scheduleId: schedDefault.id,
+        nomorPeserta: nomorA,
+        namaLengkap: 'Peserta Smartphone Default',
+        participantType: 'EXTERNAL',
+        accessPinEncrypted: 'PINM01',
+      },
+      {
+        scheduleId: schedBlocked.id,
+        nomorPeserta: nomorB,
+        namaLengkap: 'Peserta Smartphone Ditolak',
+        participantType: 'EXTERNAL',
+        accessPinEncrypted: 'PINM02',
+      },
+    ]);
+
+    const mobileUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
+
+    const allowRes = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'user-agent': mobileUa,
+          'x-cbt-device-id': `mob_dev_${timestamp}`,
+        },
+        body: JSON.stringify({
+          nomorPeserta: nomorA,
+          accessPin: 'PINM01',
+          tokenRuang: tokenDefault,
+          deviceFingerprint: `mob_dev_${timestamp}`,
+        }),
+      }),
+    );
+    expect(allowRes.status).toBe(200);
+    const allowData = (await allowRes.json()) as {
+      proctorSettings: { blockMobile?: boolean; maxCheatViolations?: number };
+    };
+    expect(allowData.proctorSettings.blockMobile).toBe(false);
+    expect(allowData.proctorSettings.maxCheatViolations).toBe(5);
+
+    const rejectRes = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'user-agent': mobileUa,
+          'x-cbt-device-id': `mob_dev_b_${timestamp}`,
+        },
+        body: JSON.stringify({
+          nomorPeserta: nomorB,
+          accessPin: 'PINM02',
+          tokenRuang: tokenBlocked,
+          deviceFingerprint: `mob_dev_b_${timestamp}`,
+        }),
+      }),
+    );
+    expect(rejectRes.status).toBe(400);
+    const rejectData = (await rejectRes.json()) as { error: string };
+    expect(rejectData.error).toContain('smartphone atau tablet');
+  });
 });
