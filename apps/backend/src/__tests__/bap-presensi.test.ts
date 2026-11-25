@@ -645,14 +645,16 @@ describe('BAP, Presensi & Kompensasi API', () => {
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
             body: JSON.stringify({
               bapId: bapData.id,
-              presensiList: [{ mahasiswaId: mhsId, status: statuses[i], durasiMangkir: 0 }],
+              presensiList: [
+                { mahasiswaId: mhsId, status: statuses[i], durasiMangkir: statuses[i] === 'telat' ? 15 : 0 },
+              ],
             }),
           }),
         );
         expect(presRes.status).toBe(200);
       }
 
-      // Rekap per kelas: Telat masuk pembilang %; unknown dikategorikan Alpa.
+      // Rekap per kelas: Telat digabung ke hadir & masuk pembilang %; unknown dikategorikan Alpa.
       const resKelas = await app.handle(
         new Request(`http://localhost/presensi/rekap-kehadiran?kelasKuliahId=${kelasId}`, {
           headers: { Authorization: `Bearer ${adminToken}` },
@@ -663,6 +665,8 @@ describe('BAP, Presensi & Kompensasi API', () => {
         totalPertemuan: number;
         mahasiswa: {
           hadir: number;
+          sakit: number;
+          izin: number;
           telat: number;
           alpa: number;
           totalKehadiran: number;
@@ -672,8 +676,8 @@ describe('BAP, Presensi & Kompensasi API', () => {
       expect(kelasBody.totalPertemuan).toBe(5);
       expect(kelasBody.mahasiswa).toHaveLength(1);
       const m = kelasBody.mahasiswa[0];
-      expect(m.hadir).toBe(1);
-      expect(m.telat).toBe(2);
+      expect(m.hadir).toBe(3);
+      expect(m.telat).toBe(0);
       expect(m.alpa).toBe(2);
       expect(m.totalKehadiran).toBe(3);
       expect(m.persentaseHadir).toBe(60);
@@ -681,7 +685,7 @@ describe('BAP, Presensi & Kompensasi API', () => {
       // KRS wajib agar kelas ikut terpilih oleh rekap-kehadiran-mahasiswa & filter periode.
       await db.insert(krs).values({ mahasiswaId: mhsId, kelasKuliahId: kelasId });
 
-      const assertSemuaRekap = async (ekspektasi: { alpa: number; persentase: number }) => {
+      const assertSemuaRekap = async (ekspektasi: { alpa: number; sakit: number; persentase: number }) => {
         // Rekap per mahasiswa per kelas.
         const resMhs = await app.handle(
           new Request(
@@ -721,22 +725,23 @@ describe('BAP, Presensi & Kompensasi API', () => {
         expect(mhsList).toHaveLength(1);
         expect(mhsList[0].rataPersentaseHadir).toBe(ekspektasi.persentase);
 
-        // Kolom Alpa rekap per kelas mencerminkan kategori terbaru.
+        // Kolom Alpa & Sakit rekap per kelas mencerminkan kategori terbaru.
         const resKelasAkhir = await app.handle(
           new Request(`http://localhost/presensi/rekap-kehadiran?kelasKuliahId=${kelasId}`, {
             headers: { Authorization: `Bearer ${adminToken}` },
           }),
         );
         const kelasAkhir = (await resKelasAkhir.json()) as {
-          mahasiswa: { alpa: number }[];
+          mahasiswa: { alpa: number; sakit: number }[];
         };
         expect(kelasAkhir.mahasiswa[0].alpa).toBe(ekspektasi.alpa);
+        expect(kelasAkhir.mahasiswa[0].sakit).toBe(ekspektasi.sakit);
       };
 
-      await assertSemuaRekap({ alpa: 2, persentase: 60 });
+      await assertSemuaRekap({ alpa: 2, sakit: 0, persentase: 60 });
 
       // Konfirmasi admin mengubah status sebenarnya: unknown -> SAKIT.
-      // Setelah konfirmasi, unknown tidak lagi dihitung sebagai alpa; % naik.
+      // Setelah konfirmasi, unknown berpindah ke sakit, tetapi % kehadiran tetap 60 (sakit mengurangi %).
       expect(unknownBapId).toBeDefined();
       const listBap = (await (
         await app.handle(
@@ -764,8 +769,16 @@ describe('BAP, Presensi & Kompensasi API', () => {
       );
       expect(verifRes.status).toBe(200);
 
-      // Setelah konfirmasi: alpa turun (1), % naik (80 dari 5 sesi).
-      await assertSemuaRekap({ alpa: 1, persentase: 80 });
+      // Setelah konfirmasi: alpa turun (1), sakit naik (1), % kehadiran tetap 60 (sakit tidak dihitung hadir).
+      await assertSemuaRekap({ alpa: 1, sakit: 1, persentase: 60 });
+
+      // Durasi keterlambatan tetap tercatat dalam kompensasi mahasiswa.
+      const { PresensiService } = await import('../services/presensi.service');
+      const kompen = await PresensiService.getKompensasiDetail(mhsId);
+      const telatItem = kompen.historyKompensasi.find((k) => k.status === 'terlambat');
+      expect(telatItem).toBeDefined();
+      expect(telatItem!.durasiMangkir).toBe(15);
+      expect(telatItem!.poinKompensasi).toBeGreaterThan(0);
     });
 
     it('BAP baru otomatis menginisialisasi presensi hadir untuk mahasiswa KRS aktif dan rekap presensi sinkron', async () => {

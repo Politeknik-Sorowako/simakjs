@@ -730,4 +730,139 @@ describe('BKD Rekap', () => {
       presensi: { hadir: 1, persen: 100 },
     });
   });
+
+  it('BKD rekap: sakit dan izin mengurangi persentase kehadiran, telat dihitung hadir', async () => {
+    // Tambah 3 BAP teori lagi (sehingga total 4 sesi: 1 hadir dari beforeEach + 1 telat + 1 sakit + 1 izin)
+    const [bap2] = await db
+      .insert(bap)
+      .values({
+        kelasKuliahId: kelasId,
+        tanggal: '2025-09-02',
+        pertemuanKe: 2,
+        materi: 'Materi Telat',
+        durasiMenit: 100,
+        dosenId,
+      })
+      .returning();
+    const [bap3] = await db
+      .insert(bap)
+      .values({
+        kelasKuliahId: kelasId,
+        tanggal: '2025-09-04',
+        pertemuanKe: 3,
+        materi: 'Materi Sakit',
+        durasiMenit: 100,
+        dosenId,
+      })
+      .returning();
+    const [bap4] = await db
+      .insert(bap)
+      .values({
+        kelasKuliahId: kelasId,
+        tanggal: '2025-09-05',
+        pertemuanKe: 4,
+        materi: 'Materi Izin',
+        durasiMenit: 100,
+        dosenId,
+      })
+      .returning();
+
+    await db.insert(presensi).values([
+      { bapId: bap2.id, mahasiswaId: mhsId, status: 'telat', durasiMangkir: 15 },
+      { bapId: bap3.id, mahasiswaId: mhsId, status: 'sakit', durasiMangkir: 100 },
+      { bapId: bap4.id, mahasiswaId: mhsId, status: 'izin', durasiMangkir: 100 },
+    ]);
+
+    // Tambah 3 BAP praktikum pada rombel dari beforeEach (total 4 sesi: 1 hadir + 1 telat + 1 sakit + 1 izin)
+    const rombel = await db.query.rombelPraktikum.findFirst();
+    expect(rombel).toBeDefined();
+    const [bp2] = await db
+      .insert(bapPraktikum)
+      .values({
+        rombelPraktikumId: rombel!.id,
+        tanggal: '2025-09-06',
+        sesiKe: 2,
+        materi: 'Prak Telat',
+        durasiMenit: 100,
+        instrukturId: dosenId,
+      })
+      .returning();
+    const [bp3] = await db
+      .insert(bapPraktikum)
+      .values({
+        rombelPraktikumId: rombel!.id,
+        tanggal: '2025-09-07',
+        sesiKe: 3,
+        materi: 'Prak Sakit',
+        durasiMenit: 100,
+        instrukturId: dosenId,
+      })
+      .returning();
+    const [bp4] = await db
+      .insert(bapPraktikum)
+      .values({
+        rombelPraktikumId: rombel!.id,
+        tanggal: '2025-09-08',
+        sesiKe: 4,
+        materi: 'Prak Izin',
+        durasiMenit: 100,
+        instrukturId: dosenId,
+      })
+      .returning();
+
+    await db.insert(presensiPraktikum).values([
+      { bapPraktikumId: bp2.id, mahasiswaId: mhsId, status: 'telat', durasiMangkir: 10 },
+      { bapPraktikumId: bp3.id, mahasiswaId: mhsId, status: 'sakit', durasiMangkir: 100 },
+      { bapPraktikumId: bp4.id, mahasiswaId: mhsId, status: 'izin', durasiMangkir: 100 },
+    ]);
+
+    const res = await app.handle(
+      new Request(`http://localhost/bkd/rekap?dosenId=${dosenId}&periodeId=${periodeId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: {
+        rekapPresensi: Array<{
+          mahasiswa: Array<{
+            hadir: number;
+            sakit: number;
+            izin: number;
+            telat: number;
+            totalKehadiran: number;
+            persentaseHadir: number;
+          }>;
+        }>;
+        rekapPresensiPraktikum: Array<{
+          mahasiswa: Array<{
+            hadir: number;
+            sakit: number;
+            izin: number;
+            telat: number;
+            totalKehadiran: number;
+            persentaseHadir: number;
+          }>;
+        }>;
+      };
+    };
+
+    expect(body.data.rekapPresensi[0].mahasiswa[0]).toMatchObject({
+      hadir: 2,
+      sakit: 1,
+      izin: 1,
+      telat: 0,
+      totalKehadiran: 2,
+      persentaseHadir: 50,
+    });
+    expect(body.data.rekapPresensiPraktikum[0].mahasiswa[0]).toMatchObject({
+      hadir: 2,
+      sakit: 1,
+      izin: 1,
+      telat: 0,
+      totalKehadiran: 2,
+      persentaseHadir: 50,
+    });
+  });
 });
