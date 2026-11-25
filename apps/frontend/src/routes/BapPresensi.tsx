@@ -490,7 +490,7 @@ export default function BapPresensi() {
     const memberCount = activeMembers.length > 0 ? activeMembers.length : recordedCount;
     const presentCount = hadir + telat;
     const excusedCount = sakit + izin;
-    const percentage = memberCount > 0 ? Math.round(((presentCount + excusedCount) / memberCount) * 100) : 0;
+    const percentage = memberCount > 0 ? Math.round((presentCount / memberCount) * 100) : 0;
 
     let state: 'empty' | 'partial' | 'complete' = 'complete';
     if (recordedCount === 0) {

@@ -1142,11 +1142,11 @@ export class PresensiService {
         nim: mahasiswa.nim,
         nama: mahasiswa.nama,
         foto: mahasiswa.foto,
-        hadir: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} = 'hadir' THEN 1 ELSE 0 END), 0)`,
+        hadir: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} IN ('hadir', 'telat', 'terlambat') THEN 1 ELSE 0 END), 0)`,
         sakit: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} = 'sakit' THEN 1 ELSE 0 END), 0)`,
         izin: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} = 'izin' THEN 1 ELSE 0 END), 0)`,
         alpa: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} IN ('alpa', 'unknown') THEN 1 ELSE 0 END), 0)`,
-        telat: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} IN ('telat', 'terlambat') THEN 1 ELSE 0 END), 0)`,
+        telat: sql<number>`0`,
       })
       .from(presensi)
       .innerJoin(mahasiswa, eq(presensi.mahasiswaId, mahasiswa.id))
@@ -1179,8 +1179,8 @@ export class PresensiService {
       const s = Number(summ?.sakit || 0);
       const i = Number(summ?.izin || 0);
       const a = Number(summ?.alpa || 0);
-      const t = Number(summ?.telat || 0);
-      const totalKehadiran = h + t + s + i;
+      const t = 0;
+      const totalKehadiran = h;
       const persentaseHadir = pt > 0 ? Math.round((totalKehadiran / pt) * 100) : 0;
 
       combinedMap.set(k.mahasiswaId, {
@@ -1204,8 +1204,8 @@ export class PresensiService {
         const s = Number(p.sakit);
         const i = Number(p.izin);
         const a = Number(p.alpa);
-        const t = Number(p.telat);
-        const totalKehadiran = h + t + s + i;
+        const t = 0;
+        const totalKehadiran = h;
         const persentaseHadir = pt > 0 ? Math.round((totalKehadiran / pt) * 100) : 0;
 
         combinedMap.set(p.mahasiswaId, {
@@ -1280,11 +1280,11 @@ export class PresensiService {
 
       const [p] = await db
         .select({
-          hadir: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} = 'hadir' THEN 1 ELSE 0 END), 0)`,
+          hadir: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} IN ('hadir', 'telat', 'terlambat') THEN 1 ELSE 0 END), 0)`,
           sakit: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} = 'sakit' THEN 1 ELSE 0 END), 0)`,
           izin: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} = 'izin' THEN 1 ELSE 0 END), 0)`,
           alpa: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} IN ('alpa', 'unknown') THEN 1 ELSE 0 END), 0)`,
-          telat: sql<number>`COALESCE(SUM(CASE WHEN ${presensi.status} IN ('telat', 'terlambat') THEN 1 ELSE 0 END), 0)`,
+          telat: sql<number>`0`,
         })
         .from(presensi)
         .where(and(eq(presensi.mahasiswaId, mahasiswaId), sql`${presensi.bapId} IN (${sql.join(bapIds, sql`, `)})`));
@@ -1301,14 +1301,8 @@ export class PresensiService {
         sakit: Number(p?.sakit || 0),
         izin: Number(p?.izin || 0),
         alpa: Number(p?.alpa || 0),
-        telat: Number(p?.telat || 0),
-        persentaseHadir:
-          pt > 0
-            ? Math.round(
-                ((Number(p?.hadir || 0) + Number(p?.telat || 0) + Number(p?.sakit || 0) + Number(p?.izin || 0)) / pt) *
-                  100,
-              )
-            : 0,
+        telat: 0,
+        persentaseHadir: pt > 0 ? Math.round((Number(p?.hadir || 0) / pt) * 100) : 0,
       });
     }
 
@@ -1381,10 +1375,9 @@ export class PresensiService {
         .select({
           kelasKuliahId: bap.kelasKuliahId,
           mahasiswaId: presensi.mahasiswaId,
-          hadirOk:
-            sql<number>`COUNT(CASE WHEN ${presensi.status} IN ('hadir', 'sakit', 'izin', 'telat', 'terlambat') THEN 1 END)`.as(
-              'hadir_ok',
-            ),
+          hadirOk: sql<number>`COUNT(CASE WHEN ${presensi.status} IN ('hadir', 'telat', 'terlambat') THEN 1 END)`.as(
+            'hadir_ok',
+          ),
         })
         .from(presensi)
         .innerJoin(bap, eq(presensi.bapId, bap.id))
@@ -1529,10 +1522,9 @@ export class PresensiService {
         .select({
           mahasiswaId: presensi.mahasiswaId,
           kelasKuliahId: bap.kelasKuliahId,
-          hadirOk:
-            sql<number>`COUNT(CASE WHEN ${presensi.status} IN ('hadir', 'sakit', 'izin', 'telat', 'terlambat') THEN 1 END)`.as(
-              'hadir_ok',
-            ),
+          hadirOk: sql<number>`COUNT(CASE WHEN ${presensi.status} IN ('hadir', 'telat', 'terlambat') THEN 1 END)`.as(
+            'hadir_ok',
+          ),
         })
         .from(presensi)
         .innerJoin(bap, eq(presensi.bapId, bap.id))

@@ -226,8 +226,8 @@ export class BkdService {
         izin: m.izin,
         alpa: m.alpa,
         telat: m.telat,
-        totalKehadiran: m.hadir + m.sakit + m.izin,
-        persentaseHadir: jumlahPertemuan > 0 ? Math.round(((m.hadir + m.sakit + m.izin) / jumlahPertemuan) * 100) : 0,
+        totalKehadiran: m.hadir,
+        persentaseHadir: jumlahPertemuan > 0 ? Math.round((m.hadir / jumlahPertemuan) * 100) : 0,
       }));
 
       mengajar.push({
@@ -562,7 +562,7 @@ export class BkdService {
           }
         }
         const stat = hitungStatusPresensi(entries);
-        const totalKehadiran = stat.hadir + stat.sakit + stat.izin;
+        const totalKehadiran = stat.hadir;
         return {
           mahasiswaId: m.mahasiswaId,
           nim: m.nim,

@@ -685,7 +685,6 @@ export default function LaporanPresensiKelas() {
  <th width="8%">Sakit</th>
  <th width="8%">Izin</th>
  <th width="8%">Alpa</th>
- <th width="8%">Telat</th>
  <th width="10%">% Hadir</th>
  </tr>
  </thead>
@@ -701,7 +700,6 @@ export default function LaporanPresensiKelas() {
  <td class="center">${m.sakit}</td>
  <td class="center">${m.izin}</td>
  <td class="center">${m.alpa}</td>
- <td class="center">${m.telat}</td>
  <td class="center"><strong>${m.persentaseHadir}%</strong></td>
  </tr>
  `,
@@ -760,7 +758,6 @@ export default function LaporanPresensiKelas() {
                                 <th class="py-2 px-3 text-center">Sakit</th>
                                 <th class="py-2 px-3 text-center">Izin</th>
                                 <th class="py-2 px-3 text-center text-rose-600">Alpa</th>
-                                <th class="py-2 px-3 text-center">Telat</th>
                                 <th class="py-2 px-3 text-center font-bold">% Hadir</th>
                               </tr>
                             </thead>
@@ -776,7 +773,6 @@ export default function LaporanPresensiKelas() {
                                     <td class="py-2 px-3 text-center">{m.sakit}</td>
                                     <td class="py-2 px-3 text-center">{m.izin}</td>
                                     <td class="py-2 px-3 text-center font-bold text-rose-600">{m.alpa}</td>
-                                    <td class="py-2 px-3 text-center">{m.telat}</td>
                                     <td class="py-2 px-3 text-center font-bold text-action">{m.persentaseHadir}%</td>
                                   </tr>
                                 )}
@@ -853,7 +849,6 @@ export default function LaporanPresensiKelas() {
                                 <th class="py-2 px-3 text-center">Sakit</th>
                                 <th class="py-2 px-3 text-center">Izin</th>
                                 <th class="py-2 px-3 text-center text-rose-600">Alpa</th>
-                                <th class="py-2 px-3 text-center">Telat</th>
                                 <th class="py-2 px-3 text-center font-bold">% Hadir</th>
                               </tr>
                             </thead>
@@ -875,7 +870,6 @@ export default function LaporanPresensiKelas() {
                                     <td class="py-2 px-3 text-center">{k.sakit}</td>
                                     <td class="py-2 px-3 text-center">{k.izin}</td>
                                     <td class="py-2 px-3 text-center font-bold text-rose-600">{k.alpa}</td>
-                                    <td class="py-2 px-3 text-center">{k.telat}</td>
                                     <td class="py-2 px-3 text-center font-bold text-action">{k.persentaseHadir}%</td>
                                   </tr>
                                 )}
