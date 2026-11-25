@@ -264,6 +264,9 @@ export default function CbtPortalExam() {
   let syncRetryTimer: number | undefined;
   let isFlushingAnswers = false;
   let needsReflush = false;
+  let isSendingHeartbeat = false;
+  let needsHeartbeatReflush = false;
+  let isProctoringAttached = false;
 
   interface PendingCheatEvent {
     clientEventId: string;
@@ -616,34 +619,51 @@ export default function CbtPortalExam() {
 
       const pendingFromStorage = readPendingViolations(data.attemptId);
       setPendingViolationCount(pendingFromStorage.length);
-      let persistedLocalLock: string | null = null;
-      try {
-        persistedLocalLock = localStorage.getItem(getLocalLockKey(data.attemptId));
-      } catch {
-        persistedLocalLock = null;
-      }
 
       const effectiveMaxViolations =
         data.proctorSettings?.maxCheatViolations ?? proctorSettings()?.maxCheatViolations ?? maxViolations();
       const projectedViolations = (data.cheatViolationCount || 0) + pendingFromStorage.length;
-      const shouldLockLocally =
-        Boolean(persistedLocalLock) ||
-        (effectiveMaxViolations > 0 &&
-          projectedViolations >= effectiveMaxViolations &&
-          !(data.proctorSettings?.isAssignmentMode || data.proctorSettings?.deadlineOnly));
 
-      if (shouldLockLocally) {
-        const reason =
-          persistedLocalLock ||
-          `Layar terkunci otomatis karena terdeteksi ${projectedViolations} kali pelanggaran integritas ujian. Hubungi Pengawas Ruang untuk membuka kunci.`;
-        setIsLocked(true);
-        setLockReason(reason);
-        sessionStorage.setItem('cbt_is_locked', 'true');
-        sessionStorage.setItem('cbt_lock_reason', reason);
-      } else {
-        setIsLocked(false);
+      // Jika antrean offline kosong dan server mengizinkan start/resume (attempt tidak LOCKED di backend),
+      // pastikan kunci lokal yang tersisa dibersihkan (mis. setelah dibuka oleh pengawas di ruang proctor)
+      let shouldLockLocally = false;
+      let lockReasonMessage = '';
+
+      if (pendingFromStorage.length === 0) {
+        try {
+          localStorage.removeItem(getLocalLockKey(data.attemptId));
+        } catch {
+          // Abaikan
+        }
         sessionStorage.removeItem('cbt_is_locked');
         sessionStorage.removeItem('cbt_lock_reason');
+        setIsLocked(false);
+      } else {
+        let persistedLocalLock: string | null = null;
+        try {
+          persistedLocalLock = localStorage.getItem(getLocalLockKey(data.attemptId));
+        } catch {
+          persistedLocalLock = null;
+        }
+
+        shouldLockLocally =
+          Boolean(persistedLocalLock) ||
+          (effectiveMaxViolations > 0 &&
+            projectedViolations >= effectiveMaxViolations &&
+            !(data.proctorSettings?.isAssignmentMode || data.proctorSettings?.deadlineOnly));
+
+        if (shouldLockLocally) {
+          lockReasonMessage =
+            persistedLocalLock ||
+            `Layar terkunci otomatis karena terdeteksi ${projectedViolations} kali pelanggaran integritas ujian. Hubungi Pengawas Ruang untuk membuka kunci.`;
+        }
+      }
+
+      if (shouldLockLocally) {
+        setIsLocked(true);
+        setLockReason(lockReasonMessage);
+        sessionStorage.setItem('cbt_is_locked', 'true');
+        sessionStorage.setItem('cbt_lock_reason', lockReasonMessage);
       }
 
       if (data.proctorSettings) {
@@ -801,6 +821,9 @@ export default function CbtPortalExam() {
   };
 
   const setupProctoringListeners = () => {
+    if (isProctoringAttached) return;
+    isProctoringAttached = true;
+
     let filePickerTimer: number | undefined;
 
     const handleFilePickerStart = () => {
@@ -894,6 +917,7 @@ export default function CbtPortalExam() {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     onCleanup(() => {
+      isProctoringAttached = false;
       if (filePickerTimer) clearTimeout(filePickerTimer);
       window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
       window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
@@ -910,11 +934,17 @@ export default function CbtPortalExam() {
     const sess = sessionData();
     if (!attId || isFinished() || deviceConflictError()) return;
 
-    const pendingQueue = readPendingViolations(attId);
-    const webcamSnapshot = await captureWebcamSnapshot();
-    const deviceId = getOrCreateCbtDeviceId();
+    if (isSendingHeartbeat) {
+      needsHeartbeatReflush = true;
+      return;
+    }
 
+    isSendingHeartbeat = true;
     try {
+      const pendingQueue = readPendingViolations(attId);
+      const webcamSnapshot = await captureWebcamSnapshot();
+      const deviceId = getOrCreateCbtDeviceId();
+
       const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
         method: 'POST',
         headers: {
@@ -987,6 +1017,12 @@ export default function CbtPortalExam() {
       }
     } catch {
       setIsOffline(true);
+    } finally {
+      isSendingHeartbeat = false;
+      if (needsHeartbeatReflush) {
+        needsHeartbeatReflush = false;
+        void sendHeartbeat();
+      }
     }
   };
 
