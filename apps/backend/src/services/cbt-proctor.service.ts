@@ -867,6 +867,66 @@ export class CbtProctorService {
   }
 
   /**
+   * Mengizinkan Peserta Berpindah Perangkat (Reset Device Binding oleh Pengawas)
+   */
+  static async resetParticipantDevice(
+    scheduleId: number,
+    attemptId: number,
+    proctorUserId: number,
+    proctorName: string,
+    reason?: string,
+  ) {
+    const [attempt] = await cbtDb
+      .select()
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.id, attemptId), eq(cbtAttempts.scheduleId, scheduleId)))
+      .limit(1);
+
+    if (!attempt) {
+      throw new Error('Sesi pengerjaan peserta tidak ditemukan.');
+    }
+
+    if (attempt.status !== 'IN_PROGRESS' && attempt.status !== 'LOCKED') {
+      throw new Error(
+        `Izin pindah perangkat hanya berlaku untuk sesi aktif atau terkunci (status: ${attempt.status}).`,
+      );
+    }
+
+    const now = new Date();
+    const revokedToken = `revoked_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await cbtDb
+      .update(cbtAttempts)
+      .set({
+        deviceFingerprint: null,
+        activeSessionToken: revokedToken,
+        updatedAt: now,
+      })
+      .where(eq(cbtAttempts.id, attemptId));
+
+    await cbtDb.insert(cbtCheatLogs).values({
+      attemptId,
+      eventType: 'PROCTOR_UNLOCK',
+      keterangan: `Pengawas ${proctorName} mengizinkan peserta berpindah perangkat.${reason ? ` Alasan: ${reason}.` : ''}`,
+      metadataJson: {
+        isDeviceReset: true,
+        previousDeviceFingerprint: attempt.deviceFingerprint || null,
+        proctorUserId,
+        proctorName,
+        reason: reason || null,
+        resetAt: now.toISOString(),
+      },
+      createdAt: now,
+    });
+
+    return {
+      success: true,
+      attemptId,
+      message: `Izin pindah perangkat untuk peserta telah dibuka oleh ${proctorName}. Perangkat lama otomatis diputus dan perangkat baru akan terikat saat login.`,
+    };
+  }
+
+  /**
    * Mengambil riwayat pelanggaran (Cheat Audit Log)
    */
   static async getCheatLogs(scheduleId: number, attemptId: number) {
@@ -3329,9 +3389,23 @@ export class CbtProctorService {
     },
     user?: UserPayload,
   ) {
-    const { schedule } = await CbtProctorService.verifyScheduleAccess(scheduleId, user, {
-      requireOwnerOrAdmin: true,
+    const nonStatusKeys = Object.entries(params).filter(([key, val]) => key !== 'statusSesi' && val !== undefined);
+    const isStatusOnlyUpdate = nonStatusKeys.length === 0 && params.statusSesi !== undefined;
+
+    const { schedule, accessRole } = await CbtProctorService.verifyScheduleAccess(scheduleId, user, {
+      requireOwnerOrAdmin: !isStatusOnlyUpdate,
     });
+
+    if (accessRole === 'PROCTOR') {
+      const allowedTransition =
+        (schedule.statusSesi === 'TERJADWAL' && params.statusSesi === 'BERLANGSUNG') ||
+        (schedule.statusSesi === 'BERLANGSUNG' && params.statusSesi === 'SELESAI');
+      if (!allowedTransition) {
+        throw new Error(
+          'Pengawas ruang hanya dapat membuka sesi yang terjadwal atau menyelesaikan sesi yang sedang berlangsung.',
+        );
+      }
+    }
     if (params.examId !== undefined) {
       await CbtProctorService.verifyExamAccess(Number(params.examId), user);
     }

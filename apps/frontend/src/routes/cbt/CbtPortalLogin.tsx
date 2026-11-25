@@ -3,6 +3,7 @@ import { createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
+import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 import { DEFAULT_EMAIL_DOMAIN } from '../../utils/email';
 
 export default function CbtPortalLogin() {
@@ -70,8 +71,10 @@ export default function CbtPortalLogin() {
     setIsLoading(true);
 
     try {
+      const deviceId = getOrCreateCbtDeviceId();
       const payload: Record<string, unknown> = {
         tokenRuang: token,
+        deviceFingerprint: deviceId,
       };
 
       const currentUser = auth.user();
@@ -99,7 +102,10 @@ export default function CbtPortalLogin() {
 
       const res = await fetch(`${API_URL}/cbt/portal/auth/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-device-id': deviceId,
+        },
         body: JSON.stringify(payload),
       });
 

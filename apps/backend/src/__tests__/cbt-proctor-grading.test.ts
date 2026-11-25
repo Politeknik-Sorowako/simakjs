@@ -1310,4 +1310,119 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     // Cleanup
     await CbtProctorService.deleteExam(examId, user);
   });
+
+  it('mengizinkan pengawas ditugaskan membuka & menyelesaikan sesi ujian serta reset-device peserta', async () => {
+    const timestamp = Date.now();
+    const ownerUser = { id: 9101, nama: 'Pembuat Soal', email: `owner_${timestamp}@simak.id`, role: 'dosen' };
+    const proctorUser = { id: 9102, nama: 'Pengawas Ruang', email: `proctor_${timestamp}@simak.id`, role: 'dosen' };
+    const outsiderUser = { id: 9103, nama: 'Dosen Lain', email: `outsider_${timestamp}@simak.id`, role: 'dosen' };
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_PR_${timestamp}`,
+        judul: 'Bank Soal Uji Pengawas Sesi',
+        ownerUserId: ownerUser.id,
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EX_PR_${timestamp}`,
+        judul: 'Ujian Pengawas Buka Sesi',
+        ownerUserId: ownerUser.id,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '60.00',
+      })
+      .returning();
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Pengawas ${timestamp}`,
+        tokenRuang: `PR${String(timestamp).slice(-4)}`,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000),
+        statusSesi: 'TERJADWAL',
+        createdBy: ownerUser.id,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtScheduleProctors).values({
+      scheduleId: schedule.id,
+      userId: proctorUser.id,
+      namaPengawasSnapshot: proctorUser.nama,
+      isKoordinator: true,
+    });
+
+    // 1. Dosen luar (bukan pengawas & bukan pemilik) ditolak
+    await expect(
+      CbtProctorService.updateSchedule(schedule.id, { statusSesi: 'BERLANGSUNG' }, outsiderUser),
+    ).rejects.toThrow('Akses ditolak');
+
+    // 2. Pengawas ditugaskan ditolak jika mengubah konfigurasi (namaSesi)
+    await expect(
+      CbtProctorService.updateSchedule(schedule.id, { namaSesi: 'Ubah Nama', statusSesi: 'BERLANGSUNG' }, proctorUser),
+    ).rejects.toThrow('Pemilik Sesi atau Administrator');
+
+    // 3. Pengawas ditugaskan ditolak jika langsung melompat TERJADWAL -> SELESAI
+    await expect(CbtProctorService.updateSchedule(schedule.id, { statusSesi: 'SELESAI' }, proctorUser)).rejects.toThrow(
+      'hanya dapat membuka sesi yang terjadwal atau menyelesaikan sesi yang sedang berlangsung',
+    );
+
+    // 4. Pengawas ditugaskan berhasil membuka sesi: TERJADWAL -> BERLANGSUNG
+    await CbtProctorService.updateSchedule(schedule.id, { statusSesi: 'BERLANGSUNG' }, proctorUser);
+    const [opened] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedule.id));
+    expect(opened.statusSesi).toBe('BERLANGSUNG');
+
+    // 5. Pengawas ditugaskan berhasil menyelesaikan sesi: BERLANGSUNG -> SELESAI
+    await CbtProctorService.updateSchedule(schedule.id, { statusSesi: 'SELESAI' }, proctorUser);
+    const [closed] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedule.id));
+    expect(closed.statusSesi).toBe('SELESAI');
+
+    // 6. Test resetParticipantDevice oleh pengawas
+    const [part] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `DEV_${timestamp}`,
+        namaLengkap: 'Peserta Pindah Perangkat',
+        participantType: 'EXTERNAL',
+      })
+      .returning();
+
+    const [att] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: part.id,
+        status: 'IN_PROGRESS',
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600 * 1000),
+        activeSessionToken: 'token_old_device',
+        deviceFingerprint: 'cbt_dev_old_123',
+        questionOrderJson: [1],
+      })
+      .returning();
+
+    const resetRes = await CbtProctorService.resetParticipantDevice(
+      schedule.id,
+      att.id,
+      proctorUser.id,
+      proctorUser.nama,
+      'Laptop mati mendadak',
+    );
+    expect(resetRes.success).toBe(true);
+
+    const [afterReset] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, att.id));
+    expect(afterReset.deviceFingerprint).toBeNull();
+    expect(afterReset.activeSessionToken).toStartWith('revoked_');
+
+    const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, att.id));
+    expect(logs.some((l) => l.eventType === 'PROCTOR_UNLOCK')).toBe(true);
+  });
 });

@@ -22,6 +22,7 @@ import {
   cbtRegenerateTokenSchema,
   cbtRegradeSchema,
   cbtResetAttemptSchema,
+  cbtResetDeviceSchema,
   cbtResumeExamSchema,
   cbtSyncScheduleProctorsSchema,
   cbtSyncScoreSchema,
@@ -142,6 +143,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   })
   .post('/schedules/:scheduleId/proctor/reset-attempt', CbtProctorGradingController.resetAttempt, {
     body: cbtResetAttemptSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/reset-device', CbtProctorGradingController.resetDevice, {
+    body: cbtResetDeviceSchema,
   })
   .get('/schedules/:scheduleId/proctor/attempts/:attemptId/cheat-logs', CbtProctorGradingController.getCheatLogs)
   .post('/schedules/:scheduleId/proctor/regenerate-token', CbtProctorGradingController.regenerateRoomToken, {
