@@ -78,8 +78,8 @@ export interface CbtParticipantProctorOverride {
 
 export interface CbtProctorSettings {
   allowedBrowsers?: string[]; // e.g. ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI', 'SEB'] or ['ALL']
-  blockMobile?: boolean; // default true
-  maxCheatViolations?: number; // default 3
+  blockMobile?: boolean; // default false
+  maxCheatViolations?: number; // default 5
   requireFullscreen?: boolean; // default true
   disableRightClick?: boolean; // default true
   preventAppSwitch?: boolean; // default true
@@ -247,7 +247,7 @@ export const cbtExams = pgTable(
     shuffleOptions: boolean('shuffle_options').default(true).notNull(),
     navigationMode: cbtNavigationModeEnum('navigation_mode').default('FREE').notNull(),
     penaltyWrongAnswer: numeric('penalty_wrong_answer', { precision: 5, scale: 2 }).default('0.00').notNull(),
-    maxCheatViolations: integer('max_cheat_violations').default(3).notNull(),
+    maxCheatViolations: integer('max_cheat_violations').default(5).notNull(),
     requireFullscreen: boolean('require_fullscreen').default(true).notNull(),
     requireSeb: boolean('require_seb').default(false).notNull(),
     sebConfigKeyHash: text('seb_config_key_hash'),

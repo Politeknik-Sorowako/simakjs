@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
+import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 
 interface StudentSessionItem {
   scheduleId: number;
@@ -101,8 +102,10 @@ export default function CbtStudentDashboard() {
     setEnteringScheduleId(schedule.scheduleId);
     try {
       const currentUser = auth.user();
+      const deviceId = getOrCreateCbtDeviceId();
       const payload: Record<string, unknown> = {
         tokenRuang: inputToken,
+        deviceFingerprint: deviceId,
       };
 
       if (currentUser) {
@@ -113,7 +116,10 @@ export default function CbtStudentDashboard() {
       const res = await fetch(`${API_URL}/cbt/portal/auth/login`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-device-id': deviceId,
+        },
         body: JSON.stringify(payload),
       });
 

@@ -1,8 +1,26 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { CbtExamPortalService } from '../services/cbt-portal.service';
+import { CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
 
 export class CbtExamPortalController {
+  private static extractPortalSession(
+    body?: { sessionToken?: string; deviceFingerprint?: string },
+    headers?: Record<string, string | undefined>,
+    request?: Request,
+  ) {
+    return {
+      sessionToken:
+        body?.sessionToken ||
+        headers?.['x-cbt-session-token'] ||
+        request?.headers.get('x-cbt-session-token') ||
+        undefined,
+      deviceFingerprint:
+        body?.deviceFingerprint || headers?.['x-cbt-device-id'] || request?.headers.get('x-cbt-device-id') || undefined,
+      ipAddress: request?.headers.get('x-forwarded-for') || '127.0.0.1',
+      userAgent: request?.headers.get('user-agent') || 'Unknown',
+    };
+  }
+
   /**
    * Login Peserta CBT (Akun SIMAK, Google SSO, atau Nomor Peserta Tamu)
    */
@@ -10,6 +28,7 @@ export class CbtExamPortalController {
     body,
     set,
     request,
+    headers,
   }: {
     body: {
       identifier?: string;
@@ -23,11 +42,11 @@ export class CbtExamPortalController {
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
     request: Request;
+    headers?: Record<string, string | undefined>;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   }): Promise<any> {
     try {
-      const ipAddress = request.headers.get('x-forwarded-for') || '127.0.0.1';
-      const userAgent = request.headers.get('user-agent') || 'Unknown';
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
 
       const result = await CbtExamPortalService.loginParticipant({
         identifier: body.identifier,
@@ -36,13 +55,17 @@ export class CbtExamPortalController {
         accessPin: body.accessPin,
         tokenRuang: body.tokenRuang,
         simakUserId: body.simakUserId,
-        deviceFingerprint: body.deviceFingerprint,
-        ipAddress,
-        userAgent,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
       });
 
       return result;
     } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
       set.status = 400;
       const rawMsg = e instanceof Error ? e.message : 'Gagal melakukan otentikasi ujian.';
       const error = rawMsg.startsWith('Failed query:')
@@ -71,24 +94,24 @@ export class CbtExamPortalController {
     try {
       const participantId = Number(body.participantId);
       const scheduleId = Number(body.scheduleId);
-      const activeSessionToken = (body.sessionToken ||
-        headers?.['x-cbt-session-token'] ||
-        `token_${Date.now()}`) as string;
-
-      const ipAddress = request.headers.get('x-forwarded-for') || '127.0.0.1';
-      const userAgent = request.headers.get('user-agent') || 'Unknown';
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
+      const activeSessionToken = ctx.sessionToken || `token_${Date.now()}`;
 
       const result = await CbtExamPortalService.startExamAttempt({
         participantId,
         scheduleId,
         activeSessionToken,
-        deviceFingerprint: body.deviceFingerprint,
-        ipAddress,
-        userAgent,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
       });
 
       return result;
     } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memulai sesi pengerjaan ujian.' };
     }
@@ -100,6 +123,8 @@ export class CbtExamPortalController {
   static async saveAnswer({
     body,
     set,
+    request,
+    headers,
   }: {
     body: {
       attemptId: number;
@@ -107,22 +132,35 @@ export class CbtExamPortalController {
       selectedOptionIds?: number[];
       answerText?: string;
       isDoubtful?: boolean;
+      sessionToken?: string;
+      deviceFingerprint?: string;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
+    request: Request;
+    headers?: Record<string, string | undefined>;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   }): Promise<any> {
     try {
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
       const result = await CbtExamPortalService.saveAnswer({
         attemptId: Number(body.attemptId),
         questionId: Number(body.questionId),
         selectedOptionIds: body.selectedOptionIds,
         answerText: body.answerText,
         isDoubtful: body.isDoubtful,
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
       });
 
       return result;
     } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal menyimpan jawaban.' };
     }
@@ -134,6 +172,8 @@ export class CbtExamPortalController {
   static async saveAnswersBatch({
     body,
     set,
+    request,
+    headers,
   }: {
     body: {
       attemptId: number;
@@ -143,12 +183,17 @@ export class CbtExamPortalController {
         answerText?: string;
         isDoubtful?: boolean;
       }>;
+      sessionToken?: string;
+      deviceFingerprint?: string;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
+    request: Request;
+    headers?: Record<string, string | undefined>;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   }): Promise<any> {
     try {
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
       const result = await CbtExamPortalService.saveAnswersBatch({
         attemptId: Number(body.attemptId),
         answers: body.answers.map((item) => ({
@@ -157,24 +202,36 @@ export class CbtExamPortalController {
           answerText: item.answerText,
           isDoubtful: item.isDoubtful,
         })),
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
       });
 
       return result;
     } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal menyimpan batch jawaban.' };
     }
   }
 
   /**
-   * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools)
+   * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools, & Sync Offline)
    */
   static async heartbeat({
     body,
     set,
+    request,
+    headers,
   }: {
     body: {
       attemptId: number;
+      sessionToken?: string;
+      deviceFingerprint?: string;
       cheatEvent?: {
         eventType:
           | 'TAB_SWITCH'
@@ -186,21 +243,47 @@ export class CbtExamPortalController {
         keterangan: string;
         metadata?: Record<string, unknown>;
       };
+      pendingCheatEvents?: Array<{
+        clientEventId: string;
+        eventType:
+          | 'TAB_SWITCH'
+          | 'WINDOW_BLUR'
+          | 'EXIT_FULLSCREEN'
+          | 'COPY_PASTE'
+          | 'DEVTOOLS'
+          | 'MULTI_DEVICE_ATTEMPT';
+        keterangan: string;
+        occurredAt?: string;
+        wasOffline?: boolean;
+        metadata?: Record<string, unknown>;
+      }>;
       webcamSnapshot?: string;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
+    request: Request;
+    headers?: Record<string, string | undefined>;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   }): Promise<any> {
     try {
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
       const result = await CbtExamPortalService.heartbeat({
         attemptId: Number(body.attemptId),
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
         cheatEvent: body.cheatEvent,
+        pendingCheatEvents: body.pendingCheatEvents,
         webcamSnapshot: body.webcamSnapshot,
       });
 
       return result;
     } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses heartbeat ujian.' };
     }
@@ -212,6 +295,8 @@ export class CbtExamPortalController {
   static async finishAttempt({
     body,
     set,
+    request,
+    headers,
   }: {
     body: {
       attemptId: number;
@@ -221,21 +306,35 @@ export class CbtExamPortalController {
         answerText?: string;
         isDoubtful?: boolean;
       }>;
+      sessionToken?: string;
+      deviceFingerprint?: string;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
+    request: Request;
+    headers?: Record<string, string | undefined>;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   }): Promise<any> {
     try {
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
       const normalizedAnswers = body.answers?.map((item) => ({
         questionId: Number(item.questionId),
         selectedOptionIds: item.selectedOptionIds,
         answerText: item.answerText,
         isDoubtful: item.isDoubtful,
       }));
-      const result = await CbtExamPortalService.finishExamAttempt(Number(body.attemptId), normalizedAnswers);
+      const result = await CbtExamPortalService.finishExamAttempt(Number(body.attemptId), normalizedAnswers, {
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
+      });
       return result;
     } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal mengakhiri ujian.' };
     }

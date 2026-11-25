@@ -207,8 +207,8 @@ export default function CbtLiveProctor() {
   // Modal Batasan Proctor & Keamanan
   const [showSecurityModal, setShowSecurityModal] = createSignal(false);
   const [secAllowedBrowsers, setSecAllowedBrowsers] = createSignal<string[]>(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
-  const [secBlockMobile, setSecBlockMobile] = createSignal(true);
-  const [secMaxCheatViolations, setSecMaxCheatViolations] = createSignal(3);
+  const [secBlockMobile, setSecBlockMobile] = createSignal(false);
+  const [secMaxCheatViolations, setSecMaxCheatViolations] = createSignal(5);
   const [secRequireFullscreen, setSecRequireFullscreen] = createSignal(true);
   const [secDisableRightClick, setSecDisableRightClick] = createSignal(true);
   const [secPreventAppSwitch, setSecPreventAppSwitch] = createSignal(true);
@@ -313,8 +313,8 @@ export default function CbtLiveProctor() {
           ? cur.allowedBrowsers
           : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
       );
-      setSecBlockMobile(cur.blockMobile !== false);
-      setSecMaxCheatViolations(cur.maxCheatViolations ?? data()?.schedule?.maxCheatViolations ?? 3);
+      setSecBlockMobile(Boolean(cur.blockMobile));
+      setSecMaxCheatViolations(cur.maxCheatViolations ?? data()?.schedule?.maxCheatViolations ?? 5);
       setSecRequireFullscreen(cur.requireFullscreen !== false);
       setSecDisableRightClick(cur.disableRightClick !== false);
       setSecPreventAppSwitch(cur.preventAppSwitch !== false);
@@ -324,8 +324,8 @@ export default function CbtLiveProctor() {
       setSecIdleThresholdSeconds(cur.idleThresholdSeconds ?? 120);
     } else {
       setSecAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
-      setSecBlockMobile(true);
-      setSecMaxCheatViolations(data()?.schedule?.maxCheatViolations ?? 3);
+      setSecBlockMobile(false);
+      setSecMaxCheatViolations(data()?.schedule?.maxCheatViolations ?? 5);
       setSecRequireFullscreen(true);
       setSecDisableRightClick(true);
       setSecPreventAppSwitch(true);
@@ -739,6 +739,56 @@ export default function CbtLiveProctor() {
           cbtDialog.alert({
             title: 'Gagal Me-reset Sesi',
             message: err instanceof Error ? err.message : 'Gagal me-reset sesi.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
+  };
+
+  // Handler Izinkan Pindah Perangkat (Reset Device Binding)
+  const handleResetDevice = (attemptId: number, nama: string) => {
+    cbtDialog.confirm({
+      title: 'Izinkan Peserta Pindah Perangkat',
+      message: `Konfirmasi Pengawas: Putuskan ikatan perangkat lama untuk ${nama}? Perangkat sebelumnya akan otomatis tertendang dan peserta dapat masuk kembali dari 1 perangkat baru.`,
+      variant: 'warning',
+      confirmText: 'Izinkan Pindah Perangkat',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/reset-device`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ attemptId, reason: 'Izin pindah perangkat oleh pengawas ruang' }),
+          });
+
+          let resJson: Record<string, unknown> | null = null;
+          try {
+            resJson = (await res.json()) as Record<string, unknown>;
+          } catch {
+            // non-json
+          }
+          if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal mengizinkan pindah perangkat.');
+
+          cbtDialog.alert({
+            title: 'Izin Pindah Perangkat Aktif',
+            message:
+              (resJson?.message as string) ||
+              `Perangkat lama ${nama} telah diputus. Peserta dapat login kembali dari perangkat baru.`,
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Pindah Perangkat',
+            message: err instanceof Error ? err.message : 'Gagal mengizinkan pindah perangkat.',
             variant: 'danger',
           });
         } finally {
@@ -1309,7 +1359,7 @@ export default function CbtLiveProctor() {
               <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                 <span>🛡️</span> Max Curang:{' '}
                 <strong>
-                  {data()?.schedule.proctorSettings?.maxCheatViolations ?? data()?.schedule.maxCheatViolations ?? 3}x
+                  {data()?.schedule.proctorSettings?.maxCheatViolations ?? data()?.schedule.maxCheatViolations ?? 5}x
                 </strong>
               </span>
               <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
@@ -2218,6 +2268,18 @@ export default function CbtLiveProctor() {
                                       class="rounded-full text-xs px-2.5"
                                     >
                                       + Waktu
+                                    </Button>
+
+                                    {/* Tombol Pindah Perangkat */}
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() => att && handleResetDevice(att.id, p.namaLengkap)}
+                                      disabled={isSubmittingAction()}
+                                      class="rounded-full text-xs px-2.5 text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                                      title="Putuskan perangkat lama agar peserta dapat pindah ke perangkat baru"
+                                    >
+                                      📱 Pindah Perangkat
                                     </Button>
 
                                     {/* Tombol Kumpulkan Paksa */}
@@ -3174,8 +3236,8 @@ export default function CbtLiveProctor() {
                     />
                     <div class="flex justify-between text-[10px] text-slate-400 font-medium">
                       <span>0 (Langsung Kunci)</span>
-                      <span>3x (Rekomendasi)</span>
-                      <span>5x</span>
+                      <span>3x</span>
+                      <span>5x (Rekomendasi)</span>
                       <span>10x (Fleksibel)</span>
                     </div>
                   </div>
@@ -3294,47 +3356,6 @@ export default function CbtLiveProctor() {
                         class="w-4 h-4 rounded text-amber-600 mt-1"
                       />
                     </label>
-
-                    {/* Auto-Freeze Idle Timer */}
-                    <div class="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
-                      <label class="flex items-start justify-between cursor-pointer">
-                        <div class="space-y-0.5 pr-4">
-                          <div class="font-semibold text-blue-950 dark:text-blue-200 text-xs flex items-center gap-1.5">
-                            <span>⏸️</span>
-                            <span>Auto-Freeze Timer Peserta Terputus / Idle</span>
-                          </div>
-                          <p class="text-[11px] text-blue-700/80 dark:text-blue-300/70">
-                            Otomatis membekukan sisa durasi ujian peserta jika tidak ada sinyal aktivitas (heartbeat
-                            terputus akibat kendala jaringan/laptop mati), sehingga sisa waktu tidak terbuang sia-sia.
-                          </p>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={secAutoFreezeIdleTimer()}
-                          onChange={(e) => setSecAutoFreezeIdleTimer(e.currentTarget.checked)}
-                          class="w-4 h-4 rounded text-blue-600 mt-1"
-                        />
-                      </label>
-                      <Show when={secAutoFreezeIdleTimer()}>
-                        <div class="pt-2 border-t border-blue-100 dark:border-blue-900/40 flex items-center justify-between text-xs">
-                          <span class="text-blue-900 dark:text-blue-300 font-medium">Batas Waktu Tanpa Aktivitas:</span>
-                          <div class="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min="30"
-                              max="600"
-                              step="15"
-                              value={secIdleThresholdSeconds()}
-                              onInput={(e) => setSecIdleThresholdSeconds(Number(e.currentTarget.value) || 120)}
-                              class="w-20 px-2.5 py-1 text-center font-bold text-xs rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                            />
-                            <span class="text-slate-500 text-[11px]">
-                              detik (~{(secIdleThresholdSeconds() / 60).toFixed(1)} menit)
-                            </span>
-                          </div>
-                        </div>
-                      </Show>
-                    </div>
 
                     {/* Auto-Freeze Idle Timer */}
                     <div class="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
@@ -3529,7 +3550,7 @@ export default function CbtLiveProctor() {
                       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
                         <span class="text-[10px] text-slate-500 uppercase font-semibold">Toleransi Curang</span>
                         <div class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">
-                          {att?.cheatViolationCount || 0} / {data()?.schedule.maxCheatViolations || 3}x
+                          {att?.cheatViolationCount || 0} / {data()?.schedule.maxCheatViolations ?? 5}x
                         </div>
                       </div>
                       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">

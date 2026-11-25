@@ -200,8 +200,8 @@ export default function CbtManagement() {
     'TERJADWAL',
   );
   const [formAllowedBrowsers, setFormAllowedBrowsers] = createSignal<string[]>(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
-  const [formBlockMobile, setFormBlockMobile] = createSignal(true);
-  const [formMaxCheatViolations, setFormMaxCheatViolations] = createSignal(3);
+  const [formBlockMobile, setFormBlockMobile] = createSignal(false);
+  const [formMaxCheatViolations, setFormMaxCheatViolations] = createSignal(5);
   const [formRequireFullscreen, setFormRequireFullscreen] = createSignal(true);
   const [formDisableRightClick, setFormDisableRightClick] = createSignal(true);
   const [formPreventAppSwitch, setFormPreventAppSwitch] = createSignal(true);
@@ -231,11 +231,57 @@ export default function CbtManagement() {
   // Proctor Management Modal
   const [proctorModalSchedule, setProctorModalSchedule] = createSignal<CbtScheduleItem | null>(null);
   const [proctorCandidates, setProctorCandidates] = createSignal<
-    Array<{ id: number; namaLengkap: string; role: string; email?: string }>
+    Array<{ id: number; nama?: string; namaLengkap?: string; email?: string; roles?: string[]; role?: string }>
   >([]);
+  const [proctorSearchQuery, setProctorSearchQuery] = createSignal('');
+  const [proctorRoleFilter, setProctorRoleFilter] = createSignal<'ALL' | 'DOSEN' | 'PLP' | 'ADMIN'>('ALL');
   const [selectedProctorUserIds, setSelectedProctorUserIds] = createSignal<number[]>([]);
   const [proctorPasscodeValue, setProctorPasscodeValue] = createSignal('');
   const [isSavingProctors, setIsSavingProctors] = createSignal(false);
+
+  const normalizeCandidateRoles = (cand: { roles?: string[]; role?: string }): string[] => {
+    if (Array.isArray(cand.roles) && cand.roles.length > 0) return cand.roles;
+    if (cand.role) return [cand.role];
+    return [];
+  };
+
+  const filteredProctorCandidates = createMemo(() => {
+    const query = proctorSearchQuery().trim().toLowerCase();
+    const roleFilter = proctorRoleFilter();
+
+    return proctorCandidates().filter((cand) => {
+      const displayName = (cand.nama || cand.namaLengkap || cand.email || '').toLowerCase();
+      const email = (cand.email || '').toLowerCase();
+      const roles = normalizeCandidateRoles(cand).map((r) => r.toLowerCase());
+
+      if (roleFilter === 'DOSEN' && !roles.some((r) => r.includes('dosen'))) return false;
+      if (roleFilter === 'PLP' && !roles.some((r) => r.includes('plp') || r.includes('instruktur'))) return false;
+      if (
+        roleFilter === 'ADMIN' &&
+        !roles.some((r) => r.includes('admin') || r.includes('kaprodi') || r.includes('prodi'))
+      ) {
+        return false;
+      }
+
+      if (!query) return true;
+      return displayName.includes(query) || email.includes(query) || roles.some((r) => r.includes(query));
+    });
+  });
+
+  const selectedProctorList = createMemo(() => {
+    const selectedSet = new Set(selectedProctorUserIds());
+    const byId = new Map(proctorCandidates().map((c) => [c.id, c]));
+    const scheduleProctors = proctorModalSchedule()?.proctors || [];
+    const fallbackById = new Map(scheduleProctors.map((p) => [p.userId, p.namaPengawas]));
+
+    return Array.from(selectedSet).map((id) => {
+      const cand = byId.get(id);
+      return {
+        id,
+        label: cand?.nama || cand?.namaLengkap || fallbackById.get(id) || cand?.email || `User #${id}`,
+      };
+    });
+  });
 
   // Follow-Up Make-Up Schedule Modal
   const [followUpSchedule, setFollowUpSchedule] = createSignal<CbtScheduleItem | null>(null);
@@ -1514,6 +1560,8 @@ export default function CbtManagement() {
   // 2. Fetch Proctor Candidates & Buka Modal Kelola Pengawas
   const handleOpenProctorModal = async (item: CbtScheduleItem) => {
     setProctorModalSchedule(item);
+    setProctorSearchQuery('');
+    setProctorRoleFilter('ALL');
     setProctorPasscodeValue(item.proctorPasscode || item.proctorSettings?.proctorPasscode || '');
     setSelectedProctorUserIds((item.proctors || []).map((p) => p.userId));
     try {
@@ -1689,8 +1737,8 @@ export default function CbtManagement() {
     setFormAutoEnrollClass(true);
     setFormStatusSesi('TERJADWAL');
     setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
-    setFormBlockMobile(true);
-    setFormMaxCheatViolations(3);
+    setFormBlockMobile(false);
+    setFormMaxCheatViolations(5);
     setFormRequireFullscreen(true);
     setFormDisableRightClick(true);
     setFormPreventAppSwitch(true);
@@ -1726,8 +1774,8 @@ export default function CbtManagement() {
           ? ps.allowedBrowsers
           : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
       );
-      setFormBlockMobile(ps.blockMobile !== false);
-      setFormMaxCheatViolations(ps.maxCheatViolations ?? 3);
+      setFormBlockMobile(Boolean(ps.blockMobile));
+      setFormMaxCheatViolations(ps.maxCheatViolations ?? 5);
       setFormRequireFullscreen(ps.requireFullscreen !== false);
       setFormDisableRightClick(ps.disableRightClick !== false);
       setFormPreventAppSwitch(ps.preventAppSwitch !== false);
@@ -1735,8 +1783,8 @@ export default function CbtManagement() {
       setFormRequireCamera(Boolean(ps.requireCamera));
     } else {
       setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
-      setFormBlockMobile(true);
-      setFormMaxCheatViolations(3);
+      setFormBlockMobile(false);
+      setFormMaxCheatViolations(5);
       setFormRequireFullscreen(true);
       setFormDisableRightClick(true);
       setFormPreventAppSwitch(true);
@@ -7231,8 +7279,8 @@ export default function CbtManagement() {
                         />
                         <div class="flex justify-between text-[10px] text-secondary-400 font-medium">
                           <span>0 (Langsung Kunci)</span>
-                          <span>3x (Rekomendasi)</span>
-                          <span>5x</span>
+                          <span>3x</span>
+                          <span>5x (Rekomendasi)</span>
                           <span>10x (Fleksibel)</span>
                         </div>
                       </div>
@@ -7738,40 +7786,181 @@ export default function CbtManagement() {
               </span>
             </div>
 
-            <div>
-              <label class="block text-caption font-semibold mb-2">Pilih Dosen / Pengawas yang Ditugaskan:</label>
-              <div class="space-y-1.5 max-h-48 overflow-y-auto border border-secondary-200 dark:border-secondary-700 rounded-2xl p-2 bg-secondary-50/50 dark:bg-secondary-800/30">
-                <For each={proctorCandidates()}>
-                  {(cand) => {
-                    const isSelected = () => selectedProctorUserIds().includes(cand.id);
-                    const toggle = () => {
-                      if (isSelected()) {
-                        setSelectedProctorUserIds(selectedProctorUserIds().filter((id) => id !== cand.id));
-                      } else {
-                        setSelectedProctorUserIds([...selectedProctorUserIds(), cand.id]);
-                      }
-                    };
-                    return (
-                      <div
-                        onClick={toggle}
-                        class={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer transition ${
-                          isSelected()
-                            ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-300 dark:border-purple-800 text-purple-900 dark:text-purple-200'
-                            : 'bg-white dark:bg-secondary-800 border-secondary-200 dark:border-secondary-700 hover:bg-secondary-100'
-                        }`}
-                      >
-                        <div class="text-caption">
-                          <p class="font-bold">{cand.namaLengkap}</p>
-                          <p class="text-[11px] text-secondary-500">
-                            {cand.role} {cand.email ? `• ${cand.email}` : ''}
-                          </p>
-                        </div>
-                        <input type="checkbox" checked={isSelected()} class="rounded text-purple-600" />
-                      </div>
-                    );
-                  }}
-                </For>
+            {/* Pengawas Terpilih (Chips) */}
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between text-caption">
+                <label class="font-semibold">Pengawas Terpilih ({selectedProctorList().length}):</label>
+                <Show when={selectedProctorList().length > 0}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProctorUserIds([])}
+                    class="text-[11px] font-medium text-rose-600 hover:underline"
+                  >
+                    Kosongkan Pilihan
+                  </button>
+                </Show>
               </div>
+              <Show
+                when={selectedProctorList().length > 0}
+                fallback={
+                  <p class="text-[11px] text-secondary-500 italic px-1">
+                    Belum ada pengawas dipilih. Cari dan centang pengawas di bawah ini.
+                  </p>
+                }
+              >
+                <div class="flex flex-wrap gap-1.5 p-2 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 max-h-24 overflow-y-auto">
+                  <For each={selectedProctorList()}>
+                    {(sel) => (
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0066cc] text-white text-[11px] font-semibold shadow-xs">
+                        <span>{sel.label}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedProctorUserIds(selectedProctorUserIds().filter((id) => id !== sel.id))
+                          }
+                          class="w-4 h-4 rounded-full hover:bg-white/20 flex items-center justify-center leading-none transition active:scale-95"
+                          title={`Hapus ${sel.label}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+
+            {/* Pencarian & Filter Role Pengawas */}
+            <div class="space-y-2">
+              <label class="block text-caption font-semibold">Cari &amp; Pilih Dosen / Pengawas:</label>
+              <div class="relative">
+                <input
+                  type="text"
+                  value={proctorSearchQuery()}
+                  onInput={(e) => setProctorSearchQuery(e.currentTarget.value)}
+                  placeholder="Cari nama dosen, email, atau role pengawas..."
+                  class="w-full pl-3.5 pr-9 py-2 rounded-full border border-[#e0e0e0] dark:border-secondary-700 text-caption bg-white dark:bg-secondary-800 focus:outline-none focus:ring-2 focus:ring-[#0071e3]"
+                />
+                <Show when={proctorSearchQuery().length > 0}>
+                  <button
+                    type="button"
+                    onClick={() => setProctorSearchQuery('')}
+                    class="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-secondary-200 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200 text-xs flex items-center justify-center hover:bg-secondary-300"
+                    title="Hapus kata kunci"
+                  >
+                    ×
+                  </button>
+                </Show>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setProctorRoleFilter('ALL')}
+                  class={`px-3 py-1 rounded-full text-[11px] font-semibold transition active:scale-95 ${
+                    proctorRoleFilter() === 'ALL'
+                      ? 'bg-[#0066cc] text-white'
+                      : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200'
+                  }`}
+                >
+                  Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProctorRoleFilter('DOSEN')}
+                  class={`px-3 py-1 rounded-full text-[11px] font-semibold transition active:scale-95 ${
+                    proctorRoleFilter() === 'DOSEN'
+                      ? 'bg-[#0066cc] text-white'
+                      : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200'
+                  }`}
+                >
+                  Dosen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProctorRoleFilter('PLP')}
+                  class={`px-3 py-1 rounded-full text-[11px] font-semibold transition active:scale-95 ${
+                    proctorRoleFilter() === 'PLP'
+                      ? 'bg-[#0066cc] text-white'
+                      : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200'
+                  }`}
+                >
+                  PLP / Instruktur
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProctorRoleFilter('ADMIN')}
+                  class={`px-3 py-1 rounded-full text-[11px] font-semibold transition active:scale-95 ${
+                    proctorRoleFilter() === 'ADMIN'
+                      ? 'bg-[#0066cc] text-white'
+                      : 'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200'
+                  }`}
+                >
+                  Admin / Prodi
+                </button>
+              </div>
+
+              <div class="space-y-1.5 max-h-56 overflow-y-auto border border-[#e0e0e0] dark:border-secondary-700 rounded-2xl p-2 bg-secondary-50/50 dark:bg-secondary-800/30">
+                <Show
+                  when={filteredProctorCandidates().length > 0}
+                  fallback={
+                    <div class="p-4 text-center text-caption text-secondary-500">
+                      Tidak ditemukan pengawas yang cocok dengan pencarian "{proctorSearchQuery()}".
+                    </div>
+                  }
+                >
+                  <For each={filteredProctorCandidates()}>
+                    {(cand) => {
+                      const isSelected = () => selectedProctorUserIds().includes(cand.id);
+                      const displayName = () => cand.nama || cand.namaLengkap || cand.email || `User #${cand.id}`;
+                      const rolesList = () => normalizeCandidateRoles(cand);
+                      const toggle = () => {
+                        if (isSelected()) {
+                          setSelectedProctorUserIds(selectedProctorUserIds().filter((id) => id !== cand.id));
+                        } else {
+                          setSelectedProctorUserIds([...selectedProctorUserIds(), cand.id]);
+                        }
+                      };
+                      return (
+                        <div
+                          onClick={toggle}
+                          class={`p-2.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition ${
+                            isSelected()
+                              ? 'bg-blue-50/80 dark:bg-blue-950/40 border-[#0066cc]/50 text-secondary-900 dark:text-secondary-100'
+                              : 'bg-white dark:bg-secondary-800 border-[#e0e0e0] dark:border-secondary-700 hover:bg-secondary-100/70'
+                          }`}
+                        >
+                          <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <p class="font-bold text-caption text-secondary-900 dark:text-secondary-100 truncate">
+                                {displayName()}
+                              </p>
+                              <For each={rolesList()}>
+                                {(roleName) => (
+                                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-secondary-100 dark:bg-secondary-700 text-secondary-700 dark:text-secondary-200">
+                                    {roleName}
+                                  </span>
+                                )}
+                              </For>
+                            </div>
+                            <Show when={cand.email}>
+                              <p class="text-[11px] text-secondary-500 truncate">{cand.email}</p>
+                            </Show>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={isSelected()}
+                            class="rounded text-[#0066cc] pointer-events-none shrink-0"
+                          />
+                        </div>
+                      );
+                    }}
+                  </For>
+                </Show>
+              </div>
+              <p class="text-[11px] text-secondary-500 text-right">
+                Menampilkan {filteredProctorCandidates().length} dari {proctorCandidates().length} kandidat pengawas
+              </p>
             </div>
 
             <div class="flex justify-end gap-2 pt-3 border-t border-secondary-100 dark:border-secondary-800">

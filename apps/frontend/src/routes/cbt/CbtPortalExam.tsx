@@ -6,6 +6,7 @@ import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
+import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 import { groupQuestionsForPalette, resolveQuestionGroupMeta } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
@@ -77,6 +78,8 @@ interface CbtSessionData {
     preventAppSwitch?: boolean;
     preventScreenCapture?: boolean;
     requireCamera?: boolean;
+    isAssignmentMode?: boolean;
+    deadlineOnly?: boolean;
   };
 }
 
@@ -119,7 +122,7 @@ export default function CbtPortalExam() {
   // Timer & Security
   const [remainingSeconds, setRemainingSeconds] = createSignal(0);
   const [violationCount, setViolationCount] = createSignal(0);
-  const [maxViolations, setMaxViolations] = createSignal(3);
+  const [maxViolations, setMaxViolations] = createSignal(5);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
   const [showTimeoutModal, setShowTimeoutModal] = createSignal(false);
   const [isTimeoutSubmitted, setIsTimeoutSubmitted] = createSignal(false);
@@ -136,7 +139,39 @@ export default function CbtPortalExam() {
   const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
   const [proctorSettings, setProctorSettings] = createSignal<CbtSessionData['proctorSettings']>(undefined);
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
+  const [isOffline, setIsOffline] = createSignal(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+  const [pendingViolationCount, setPendingViolationCount] = createSignal(0);
+  const [deviceConflictError, setDeviceConflictError] = createSignal<string | null>(null);
+  const CAMERA_PANEL_POS_KEY = 'cbt_camera_panel_pos';
+  const [cameraPanelPos, setCameraPanelPos] = createSignal<{ x: number; y: number } | null>(null);
+  const [isCameraMinimized, setIsCameraMinimized] = createSignal(false);
+  let cameraPanelRef: HTMLDivElement | undefined;
   let webcamVideoRef: HTMLVideoElement | undefined;
+
+  const clampCameraPanelPos = (x: number, y: number) => {
+    if (typeof window === 'undefined') return { x, y };
+    const panelWidth = cameraPanelRef?.offsetWidth || (isCameraMinimized() ? 160 : 184);
+    const panelHeight = cameraPanelRef?.offsetHeight || (isCameraMinimized() ? 40 : 160);
+    const padding = 8;
+    const maxX = Math.max(padding, window.innerWidth - panelWidth - padding);
+    const maxY = Math.max(padding, window.innerHeight - panelHeight - padding);
+    return {
+      x: Math.min(maxX, Math.max(padding, Math.round(x))),
+      y: Math.min(maxY, Math.max(padding, Math.round(y))),
+    };
+  };
+
+  const persistCameraPanelPos = (pos: { x: number; y: number } | null) => {
+    try {
+      if (pos) {
+        sessionStorage.setItem(CAMERA_PANEL_POS_KEY, JSON.stringify(pos));
+      } else {
+        sessionStorage.removeItem(CAMERA_PANEL_POS_KEY);
+      }
+    } catch {
+      // Abaikan error quota sessionStorage
+    }
+  };
 
   // Sinkronisasi cameraStream ke elemen video jika video sudah terpasang di DOM
   createEffect(() => {
@@ -251,13 +286,154 @@ export default function CbtPortalExam() {
 
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
+  let watchdogInterval: number | undefined;
+  let lastWatchdogFullscreenAt = 0;
   const dirtyQuestionIds = new Set<number>();
   let syncTimer: number | undefined;
   let syncRetryTimer: number | undefined;
   let isFlushingAnswers = false;
   let needsReflush = false;
+  let isSendingHeartbeat = false;
+  let needsHeartbeatReflush = false;
+  let isProctoringAttached = false;
+
+  interface PendingCheatEvent {
+    clientEventId: string;
+    eventType: string;
+    keterangan: string;
+    occurredAt: string;
+    wasOffline: boolean;
+  }
 
   const getDraftStorageKey = (attId: number) => `cbt_answers_draft_${attId}`;
+  const getPendingViolationsKey = (attId: number) => `cbt_pending_violations_${attId}`;
+  const getLocalLockKey = (attId: number) => `cbt_local_lock_${attId}`;
+
+  const createClientEventId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `ev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  const readPendingViolations = (attId: number): PendingCheatEvent[] => {
+    try {
+      const raw = localStorage.getItem(getPendingViolationsKey(attId));
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as PendingCheatEvent[]) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const writePendingViolations = (attId: number, items: PendingCheatEvent[]) => {
+    try {
+      if (items.length === 0) {
+        localStorage.removeItem(getPendingViolationsKey(attId));
+      } else {
+        localStorage.setItem(getPendingViolationsKey(attId), JSON.stringify(items.slice(-50)));
+      }
+      setPendingViolationCount(items.length);
+    } catch {
+      // Abaikan error quota localStorage
+    }
+  };
+
+  const clearOfflineProctorStorage = (attId: number) => {
+    try {
+      localStorage.removeItem(getPendingViolationsKey(attId));
+      localStorage.removeItem(getLocalLockKey(attId));
+      setPendingViolationCount(0);
+    } catch {
+      // Abaikan
+    }
+  };
+
+  const stopAllExamIntervals = () => {
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = undefined;
+    }
+    if (heartbeatInterval) {
+      clearInterval(heartbeatInterval);
+      heartbeatInterval = undefined;
+    }
+    if (watchdogInterval) {
+      clearInterval(watchdogInterval);
+      watchdogInterval = undefined;
+    }
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+    if (syncRetryTimer) {
+      clearTimeout(syncRetryTimer);
+      syncRetryTimer = undefined;
+    }
+  };
+
+  const handleDeviceConflictResponse = (status: number, data: Record<string, unknown> | null): boolean => {
+    if (status === 409 && (data?.code === 'DEVICE_MISMATCH' || data?.code === 'SESSION_REVOKED')) {
+      stopAllExamIntervals();
+      stopCamera();
+      setDeviceConflictError(
+        (data?.error as string) ||
+          'Sesi ujian Anda sedang aktif di perangkat lain atau telah dipindahkan oleh Pengawas Ruang.',
+      );
+      return true;
+    }
+    return false;
+  };
+
+  const recordViolationLocally = async (eventType: string, keterangan: string) => {
+    const attId = attemptId();
+    if (!attId || !isExamStarted() || isFinished() || isLocked() || deviceConflictError()) return;
+
+    const ps = proctorSettings();
+    if (ps?.isAssignmentMode || ps?.deadlineOnly) return;
+
+    const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false;
+    setIsOffline(offlineNow);
+
+    const newEv: PendingCheatEvent = {
+      clientEventId: createClientEventId(),
+      eventType,
+      keterangan,
+      occurredAt: new Date().toISOString(),
+      wasOffline: offlineNow,
+    };
+
+    const existingQueue = readPendingViolations(attId);
+    const updatedQueue = [...existingQueue, newEv];
+    writePendingViolations(attId, updatedQueue);
+
+    const maxV = maxViolations();
+    const projectedCount = Math.max(violationCount(), 0) + updatedQueue.length;
+
+    if (maxV > 0 && projectedCount >= maxV) {
+      const reason = `Layar terkunci otomatis karena terdeteksi ${projectedCount} kali pelanggaran integritas ujian (termasuk saat perangkat offline/idle). Hubungi Pengawas Ruang untuk membuka kunci.`;
+      setIsLocked(true);
+      setLockReason(reason);
+      setCheatWarning(null);
+      sessionStorage.setItem('cbt_is_locked', 'true');
+      sessionStorage.setItem('cbt_lock_reason', reason);
+      try {
+        localStorage.setItem(getLocalLockKey(attId), reason);
+      } catch {
+        // Abaikan
+      }
+    } else {
+      setCheatWarning({
+        eventType,
+        keterangan,
+        count: projectedCount,
+        max: maxV,
+      });
+    }
+
+    if (!offlineNow) {
+      await sendHeartbeat();
+    }
+  };
 
   const saveDraftToStorage = (attId: number, dirtyIds: Set<number>, map: Record<number, StudentAnswerState>) => {
     try {
@@ -355,10 +531,10 @@ export default function CbtPortalExam() {
           e.preventDefault();
           clearClipboardAndBlock();
           obfuscateScreen();
-          sendHeartbeat({
-            eventType: 'DEVTOOLS',
-            keterangan: 'Peserta mencoba mengambil tangkapan layar (PrintScreen / Shortcut Screenshot).',
-          });
+          void recordViolationLocally(
+            'DEVTOOLS',
+            'Peserta mencoba mengambil tangkapan layar (PrintScreen / Shortcut Screenshot).',
+          );
           return;
         }
       }
@@ -372,10 +548,7 @@ export default function CbtPortalExam() {
           (e.ctrlKey && (e.key === 'u' || e.key === 's'))
         ) {
           e.preventDefault();
-          sendHeartbeat({
-            eventType: 'DEVTOOLS',
-            keterangan: 'Peserta mencoba membuka Inspect Element / Developer Tools.',
-          });
+          void recordViolationLocally('DEVTOOLS', 'Peserta mencoba membuka Inspect Element / Developer Tools.');
           return;
         }
       }
@@ -388,11 +561,46 @@ export default function CbtPortalExam() {
           e.preventDefault();
           clearClipboardAndBlock();
           obfuscateScreen();
-          sendHeartbeat({
-            eventType: 'DEVTOOLS',
-            keterangan: 'Peserta mencoba mengambil tangkapan layar (Tombol PrintScreen / PrtScn).',
-          });
+          void recordViolationLocally(
+            'DEVTOOLS',
+            'Peserta mencoba mengambil tangkapan layar (Tombol PrintScreen / PrtScn).',
+          );
         }
+      }
+    };
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (isExamStarted() && !isFinished() && !deviceConflictError()) {
+        void sendHeartbeat();
+        if (dirtyQuestionIds.size > 0) {
+          void flushDirtyAnswers();
+        }
+      }
+    };
+
+    const handleOffline = () => {
+      setIsOffline(true);
+    };
+
+    try {
+      const savedCamPos = sessionStorage.getItem(CAMERA_PANEL_POS_KEY);
+      if (savedCamPos) {
+        const parsedPos = JSON.parse(savedCamPos) as { x?: unknown; y?: unknown };
+        if (typeof parsedPos.x === 'number' && typeof parsedPos.y === 'number') {
+          setCameraPanelPos(clampCameraPanelPos(parsedPos.x, parsedPos.y));
+        }
+      }
+    } catch {
+      // Abaikan jika posisi tersimpan tidak valid
+    }
+
+    const handleWindowResize = () => {
+      const curPos = cameraPanelPos();
+      if (curPos) {
+        const clamped = clampCameraPanelPos(curPos.x, curPos.y);
+        setCameraPanelPos(clamped);
+        persistCameraPanelPos(clamped);
       }
     };
 
@@ -401,6 +609,9 @@ export default function CbtPortalExam() {
     window.addEventListener('cut', handleCut);
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp, true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('resize', handleWindowResize);
 
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
@@ -408,11 +619,11 @@ export default function CbtPortalExam() {
       window.removeEventListener('cut', handleCut);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('keyup', handleKeyUp, true);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('resize', handleWindowResize);
       stopCamera();
-      clearInterval(timerInterval);
-      clearInterval(heartbeatInterval);
-      clearTimeout(syncTimer);
-      clearTimeout(syncRetryTimer);
+      stopAllExamIntervals();
     });
   });
 
@@ -427,22 +638,28 @@ export default function CbtPortalExam() {
         await document.documentElement.requestFullscreen().catch(() => {});
       }
 
+      const deviceId = getOrCreateCbtDeviceId();
       const res = await fetch(`${API_URL}/cbt/portal/session/start`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'x-cbt-session-token': sess.sessionToken,
+          'x-cbt-device-id': deviceId,
         },
         body: JSON.stringify({
           participantId: sess.participant.id,
           scheduleId: sess.schedule.id,
           sessionToken: sess.sessionToken,
+          deviceFingerprint: deviceId,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
+        if (handleDeviceConflictResponse(res.status, data as Record<string, unknown>)) {
+          return;
+        }
         throw new Error(data.error || 'Gagal memulai sesi ujian.');
       }
 
@@ -450,10 +667,56 @@ export default function CbtPortalExam() {
       setQuestions(data.questions || []);
       setRemainingSeconds(data.remainingSeconds);
       setViolationCount(data.cheatViolationCount || 0);
-      setIsLocked(false);
       setStartError(null);
-      sessionStorage.removeItem('cbt_is_locked');
-      sessionStorage.removeItem('cbt_lock_reason');
+
+      const pendingFromStorage = readPendingViolations(data.attemptId);
+      setPendingViolationCount(pendingFromStorage.length);
+
+      const effectiveMaxViolations =
+        data.proctorSettings?.maxCheatViolations ?? proctorSettings()?.maxCheatViolations ?? maxViolations();
+      const projectedViolations = (data.cheatViolationCount || 0) + pendingFromStorage.length;
+
+      // Jika antrean offline kosong dan server mengizinkan start/resume (attempt tidak LOCKED di backend),
+      // pastikan kunci lokal yang tersisa dibersihkan (mis. setelah dibuka oleh pengawas di ruang proctor)
+      let shouldLockLocally = false;
+      let lockReasonMessage = '';
+
+      if (pendingFromStorage.length === 0) {
+        try {
+          localStorage.removeItem(getLocalLockKey(data.attemptId));
+        } catch {
+          // Abaikan
+        }
+        sessionStorage.removeItem('cbt_is_locked');
+        sessionStorage.removeItem('cbt_lock_reason');
+        setIsLocked(false);
+      } else {
+        let persistedLocalLock: string | null = null;
+        try {
+          persistedLocalLock = localStorage.getItem(getLocalLockKey(data.attemptId));
+        } catch {
+          persistedLocalLock = null;
+        }
+
+        shouldLockLocally =
+          Boolean(persistedLocalLock) ||
+          (effectiveMaxViolations > 0 &&
+            projectedViolations >= effectiveMaxViolations &&
+            !(data.proctorSettings?.isAssignmentMode || data.proctorSettings?.deadlineOnly));
+
+        if (shouldLockLocally) {
+          lockReasonMessage =
+            persistedLocalLock ||
+            `Layar terkunci otomatis karena terdeteksi ${projectedViolations} kali pelanggaran integritas ujian. Hubungi Pengawas Ruang untuk membuka kunci.`;
+        }
+      }
+
+      if (shouldLockLocally) {
+        setIsLocked(true);
+        setLockReason(lockReasonMessage);
+        sessionStorage.setItem('cbt_is_locked', 'true');
+        sessionStorage.setItem('cbt_lock_reason', lockReasonMessage);
+      }
 
       if (data.proctorSettings) {
         setProctorSettings(data.proctorSettings);
@@ -529,9 +792,11 @@ export default function CbtPortalExam() {
         }, 1200);
       }
 
+      stopAllExamIntervals();
+
       // Jalankan Timer 1 Detik (Timer dibekukan otomatis jika layar terkunci/dijeda kendala teknis)
       timerInterval = window.setInterval(() => {
-        if (isLocked()) return;
+        if (isLocked() || deviceConflictError()) return;
         setRemainingSeconds((prev) => {
           if (prev <= 1) {
             if (timerInterval) clearInterval(timerInterval);
@@ -545,11 +810,42 @@ export default function CbtPortalExam() {
       // Jalankan Heartbeat 25-30 Detik (dengan Jitter) & Snapshot Kamera
       const heartbeatPeriodMs = 25000 + Math.floor(Math.random() * 5000);
       heartbeatInterval = window.setInterval(() => {
-        sendHeartbeat();
+        void sendHeartbeat();
       }, heartbeatPeriodMs);
       window.setTimeout(() => {
-        sendHeartbeat();
+        void sendHeartbeat();
       }, 2500);
+
+      // Proctor Watchdog (Tetap berjalan saat perangkat idle / offline)
+      watchdogInterval = window.setInterval(() => {
+        const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false;
+        setIsOffline(offlineNow);
+
+        if (!isExamStarted() || isFinished() || isLocked() || deviceConflictError()) return;
+
+        if (document.hidden || !document.hasFocus()) {
+          clearClipboardAndBlock();
+          document.body.classList.add('cbt-screen-blur');
+        }
+
+        const ps = proctorSettings();
+        if (
+          ps?.requireFullscreen !== false &&
+          !ps?.isAssignmentMode &&
+          !ps?.deadlineOnly &&
+          !document.fullscreenElement &&
+          !isFilePickerActive()
+        ) {
+          const nowMs = Date.now();
+          if (nowMs - lastWatchdogFullscreenAt >= 5000) {
+            lastWatchdogFullscreenAt = nowMs;
+            void recordViolationLocally(
+              'EXIT_FULLSCREEN',
+              'Peserta tidak berada pada mode layar penuh (terdeteksi oleh pengawasan berkala).',
+            );
+          }
+        }
+      }, 3000);
 
       // Pasang Event Proctoring (Pindah Tab / Keluar Fullscreen)
       setupProctoringListeners();
@@ -577,6 +873,9 @@ export default function CbtPortalExam() {
   };
 
   const setupProctoringListeners = () => {
+    if (isProctoringAttached) return;
+    isProctoringAttached = true;
+
     let filePickerTimer: number | undefined;
 
     const handleFilePickerStart = () => {
@@ -623,10 +922,10 @@ export default function CbtPortalExam() {
         clearClipboardAndBlock();
         document.body.classList.add('cbt-screen-blur');
         if (proctorSettings()?.preventAppSwitch !== false) {
-          sendHeartbeat({
-            eventType: 'WINDOW_BLUR',
-            keterangan: 'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
-          });
+          void recordViolationLocally(
+            'WINDOW_BLUR',
+            'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
+          );
         }
       }
     };
@@ -642,10 +941,7 @@ export default function CbtPortalExam() {
           }
           clearClipboardAndBlock();
           document.body.classList.add('cbt-screen-blur');
-          sendHeartbeat({
-            eventType: 'TAB_SWITCH',
-            keterangan: 'Peserta beralih tab atau meminimumkan jendela ujian.',
-          });
+          void recordViolationLocally('TAB_SWITCH', 'Peserta beralih tab atau meminimumkan jendela ujian.');
         } else {
           clearClipboardAndBlock();
           window.setTimeout(() => {
@@ -660,10 +956,8 @@ export default function CbtPortalExam() {
       if (isFilePickerActive()) return;
 
       if (!document.fullscreenElement && isExamStarted() && !isFinished()) {
-        sendHeartbeat({
-          eventType: 'EXIT_FULLSCREEN',
-          keterangan: 'Peserta keluar dari mode layar penuh (fullscreen).',
-        });
+        lastWatchdogFullscreenAt = Date.now();
+        void recordViolationLocally('EXIT_FULLSCREEN', 'Peserta keluar dari mode layar penuh (fullscreen).');
       }
     };
 
@@ -675,6 +969,7 @@ export default function CbtPortalExam() {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     onCleanup(() => {
+      isProctoringAttached = false;
       if (filePickerTimer) clearTimeout(filePickerTimer);
       window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
       window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
@@ -685,20 +980,35 @@ export default function CbtPortalExam() {
     });
   };
 
-  // Kirim Heartbeat & Deteksi Keamanan
-  const sendHeartbeat = async (cheatEvent?: { eventType: string; keterangan: string }) => {
+  // Kirim Heartbeat & Sinkronisasi Antrean Pelanggaran Offline
+  const sendHeartbeat = async () => {
     const attId = attemptId();
-    if (!attId || isFinished()) return;
+    const sess = sessionData();
+    if (!attId || isFinished() || deviceConflictError()) return;
 
-    const webcamSnapshot = await captureWebcamSnapshot();
+    if (isSendingHeartbeat) {
+      needsHeartbeatReflush = true;
+      return;
+    }
 
+    isSendingHeartbeat = true;
     try {
+      const pendingQueue = readPendingViolations(attId);
+      const webcamSnapshot = await captureWebcamSnapshot();
+      const deviceId = getOrCreateCbtDeviceId();
+
       const res = await fetch(`${API_URL}/cbt/portal/session/heartbeat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sess?.sessionToken ? { 'x-cbt-session-token': sess.sessionToken } : {}),
+          'x-cbt-device-id': deviceId,
+        },
         body: JSON.stringify({
           attemptId: attId,
-          cheatEvent,
+          sessionToken: sess?.sessionToken,
+          deviceFingerprint: deviceId,
+          pendingCheatEvents: pendingQueue.length > 0 ? pendingQueue : undefined,
           webcamSnapshot: webcamSnapshot || undefined,
         }),
       });
@@ -710,7 +1020,21 @@ export default function CbtPortalExam() {
         // ignore non-json
       }
 
+      if (handleDeviceConflictResponse(res.status, data)) {
+        return;
+      }
+
       if (res.ok && data) {
+        setIsOffline(false);
+
+        const syncedIds = Array.isArray(data.syncedEventIds) ? (data.syncedEventIds as string[]) : [];
+        let remainingQueue = readPendingViolations(attId);
+        if (syncedIds.length > 0) {
+          const syncedSet = new Set(syncedIds);
+          remainingQueue = remainingQueue.filter((ev) => !syncedSet.has(ev.clientEventId));
+          writePendingViolations(attId, remainingQueue);
+        }
+
         if (data.isLocked) {
           setIsLocked(true);
           const reason =
@@ -719,30 +1043,38 @@ export default function CbtPortalExam() {
           setLockReason(reason);
           sessionStorage.setItem('cbt_is_locked', 'true');
           sessionStorage.setItem('cbt_lock_reason', reason);
+          try {
+            localStorage.setItem(getLocalLockKey(attId), reason);
+          } catch {
+            // Abaikan
+          }
           setCheatWarning(null);
-        } else {
+        } else if (remainingQueue.length === 0) {
           sessionStorage.removeItem('cbt_is_locked');
           sessionStorage.removeItem('cbt_lock_reason');
+          try {
+            localStorage.removeItem(getLocalLockKey(attId));
+          } catch {
+            // Abaikan
+          }
           if (isLocked()) {
             setIsLocked(false);
           }
           if (typeof data.remainingSeconds === 'number') {
             setRemainingSeconds(data.remainingSeconds);
           }
-          if (cheatEvent) {
-            setCheatWarning({
-              eventType: cheatEvent.eventType,
-              keterangan: cheatEvent.keterangan,
-              count: (data.violationCount as number) || violationCount() + 1,
-              max: (data.maxCheatViolations as number) || maxViolations(),
-            });
-          }
         }
         setViolationCount((data.violationCount as number) || 0);
-        setMaxViolations((data.maxCheatViolations as number) || 3);
+        setMaxViolations(typeof data.maxCheatViolations === 'number' ? data.maxCheatViolations : 5);
       }
     } catch {
-      // Abaikan kendala jaringan sementara pada heartbeat
+      setIsOffline(true);
+    } finally {
+      isSendingHeartbeat = false;
+      if (needsHeartbeatReflush) {
+        needsHeartbeatReflush = false;
+        void sendHeartbeat();
+      }
     }
   };
 
@@ -779,16 +1111,29 @@ export default function CbtPortalExam() {
     });
 
     try {
+      const sess = sessionData();
+      const deviceId = getOrCreateCbtDeviceId();
       const res = await fetch(`${API_URL}/cbt/portal/session/answers`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sess?.sessionToken ? { 'x-cbt-session-token': sess.sessionToken } : {}),
+          'x-cbt-device-id': deviceId,
+        },
         body: JSON.stringify({
           attemptId: attId,
           answers: payload,
+          sessionToken: sess?.sessionToken,
+          deviceFingerprint: deviceId,
         }),
       });
 
       if (!res.ok) {
+        if (res.status === 409) {
+          const errData = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+          handleDeviceConflictResponse(res.status, errData);
+          return;
+        }
         throw new Error(`HTTP ${res.status}`);
       }
 
@@ -1015,12 +1360,20 @@ export default function CbtPortalExam() {
         };
       });
 
+      const sess = sessionData();
+      const deviceId = getOrCreateCbtDeviceId();
       const res = await fetch(`${API_URL}/cbt/portal/session/finish`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sess?.sessionToken ? { 'x-cbt-session-token': sess.sessionToken } : {}),
+          'x-cbt-device-id': deviceId,
+        },
         body: JSON.stringify({
           attemptId: attId,
           answers: pendingAnswers.length > 0 ? pendingAnswers : undefined,
+          sessionToken: sess?.sessionToken,
+          deviceFingerprint: deviceId,
         }),
       });
 
@@ -1032,6 +1385,9 @@ export default function CbtPortalExam() {
       }
 
       if (!res.ok) {
+        if (handleDeviceConflictResponse(res.status, data)) {
+          return;
+        }
         throw new Error(
           (data?.error as string) ||
             (data?.message as string) ||
@@ -1041,8 +1397,8 @@ export default function CbtPortalExam() {
 
       dirtyQuestionIds.clear();
       clearDraftStorage(attId);
-      clearInterval(timerInterval);
-      clearInterval(heartbeatInterval);
+      clearOfflineProctorStorage(attId);
+      stopAllExamIntervals();
       stopCamera();
       setShowTimeoutModal(false);
       setIsFinished(true);
@@ -1404,6 +1760,17 @@ export default function CbtPortalExam() {
             )}
           </For>
         </div>
+
+        <Show when={isOffline() || pendingViolationCount() > 0}>
+          <div class="sticky top-0 z-40 px-4 py-2 bg-amber-600 text-white text-xs font-semibold flex items-center justify-center gap-2 text-center shadow-sm">
+            <span>📡</span>
+            <span>
+              {isOffline()
+                ? 'Koneksi terputus (Offline) — Pengawasan proctor tetap aktif dan catatan akan disinkronkan otomatis saat kembali online.'
+                : `Menyinkronkan ${pendingViolationCount()} catatan pengawasan tertunda ke server...`}
+            </span>
+          </div>
+        </Show>
 
         {/* Pull-down pill handle when header is collapsed (Default) */}
         <Show when={!isHeaderExpanded()}>
@@ -1904,30 +2271,109 @@ export default function CbtPortalExam() {
           </Show>
         </div>
 
-        {/* Floating Webcam Monitor Preview */}
+        {/* Floating Webcam Monitor Preview (Draggable & Collapsible) */}
         <Show when={proctorSettings()?.requireCamera && cameraStream()}>
-          <div class="fixed bottom-4 right-4 z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col items-center gap-1.5 w-44 animate-fade-in pointer-events-none">
-            <div class="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800">
-              <video
-                ref={(el) => {
-                  webcamVideoRef = el;
-                  if (el && cameraStream()) {
-                    el.srcObject = cameraStream();
-                    el.play().catch(() => {});
+          {(() => {
+            let isDraggingCam = false;
+            let dragOffsetX = 0;
+            let dragOffsetY = 0;
+
+            const handleCamPointerDown = (e: PointerEvent) => {
+              if (e.target instanceof HTMLElement && e.target.closest('button')) return;
+              if (!cameraPanelRef) return;
+              isDraggingCam = true;
+              const rect = cameraPanelRef.getBoundingClientRect();
+              dragOffsetX = e.clientX - rect.left;
+              dragOffsetY = e.clientY - rect.top;
+              const clamped = clampCameraPanelPos(rect.left, rect.top);
+              setCameraPanelPos(clamped);
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            };
+
+            const handleCamPointerMove = (e: PointerEvent) => {
+              if (!isDraggingCam) return;
+              const nextPos = clampCameraPanelPos(e.clientX - dragOffsetX, e.clientY - dragOffsetY);
+              setCameraPanelPos(nextPos);
+            };
+
+            const handleCamPointerUp = () => {
+              if (!isDraggingCam) return;
+              isDraggingCam = false;
+              const pos = cameraPanelPos();
+              if (pos) persistCameraPanelPos(pos);
+            };
+
+            return (
+              <div
+                ref={cameraPanelRef}
+                style={
+                  cameraPanelPos() ? { left: `${cameraPanelPos()!.x}px`, top: `${cameraPanelPos()!.y}px` } : undefined
+                }
+                class={`fixed z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col gap-1.5 pointer-events-auto touch-none select-none transition-shadow ${
+                  cameraPanelPos() ? '' : 'bottom-4 right-4'
+                } ${isCameraMinimized() ? 'w-40' : 'w-44 sm:w-48'}`}
+              >
+                {/* Header Drag Handle */}
+                <div
+                  onPointerDown={handleCamPointerDown}
+                  onPointerMove={handleCamPointerMove}
+                  onPointerUp={handleCamPointerUp}
+                  onPointerCancel={handleCamPointerUp}
+                  class="flex items-center justify-between gap-1.5 px-1 py-0.5 rounded-lg cursor-grab active:cursor-grabbing text-[10px] text-white"
+                  title="Seret untuk memindahkan posisi panel kamera"
+                >
+                  <span class="flex items-center gap-1 font-mono font-bold">
+                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                    <span>⠿ LIVE</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCameraMinimized((prev) => !prev);
+                      window.requestAnimationFrame(() => {
+                        const pos = cameraPanelPos();
+                        if (pos) {
+                          const clamped = clampCameraPanelPos(pos.x, pos.y);
+                          setCameraPanelPos(clamped);
+                          persistCameraPanelPos(clamped);
+                        }
+                      });
+                    }}
+                    class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-[10px] font-semibold text-slate-200 transition active:scale-95"
+                  >
+                    {isCameraMinimized() ? 'Perbesar' : 'Perkecil'}
+                  </button>
+                </div>
+
+                {/* Video tetap ter-mount agar captureWebcamSnapshot() tetap bekerja saat panel diperkecil */}
+                <div
+                  class={
+                    isCameraMinimized()
+                      ? 'w-px h-px opacity-0 pointer-events-none overflow-hidden absolute -z-10'
+                      : 'relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800'
                   }
-                }}
-                autoplay
-                playsinline
-                muted
-                class="w-full h-full object-cover -scale-x-100"
-              />
-              <div class="absolute top-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[9px] text-white font-mono font-bold">
-                <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
-                <span>LIVE</span>
+                >
+                  <video
+                    ref={(el) => {
+                      webcamVideoRef = el;
+                      if (el && cameraStream()) {
+                        el.srcObject = cameraStream();
+                        el.play().catch(() => {});
+                      }
+                    }}
+                    autoplay
+                    playsinline
+                    muted
+                    class="w-full h-full object-cover -scale-x-100"
+                  />
+                </div>
+
+                <Show when={!isCameraMinimized()}>
+                  <span class="text-[10px] text-center text-slate-300 font-medium">📷 Pengawasan Kamera Aktif</span>
+                </Show>
               </div>
-            </div>
-            <span class="text-[10px] text-slate-300 font-medium">📷 Pengawasan Kamera Aktif</span>
-          </div>
+            );
+          })()}
         </Show>
       </Show>
 
@@ -2036,6 +2482,32 @@ export default function CbtPortalExam() {
           </div>
         </div>
       </Modal>
+
+      {/* Modal Konflik Perangkat (Pembatasan 1 Perangkat per Sesi / Anti-Joki) */}
+      <Show when={Boolean(deviceConflictError())}>
+        <div class="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-center justify-center p-6 text-center">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-rose-500 shadow-2xl space-y-4">
+            <div class="w-16 h-16 rounded-full bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400 mx-auto flex items-center justify-center text-3xl">
+              🚫
+            </div>
+            <h3 class="text-title-2 font-bold text-rose-600">Akses Perangkat Dibatasi</h3>
+            <p class="text-caption text-secondary-600 dark:text-secondary-300 leading-relaxed">
+              {deviceConflictError()}
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              class="w-full rounded-full font-semibold"
+              onClick={() => {
+                sessionStorage.clear();
+                navigate('/cbt/login');
+              }}
+            >
+              Kembali ke Halaman Login CBT
+            </Button>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }
