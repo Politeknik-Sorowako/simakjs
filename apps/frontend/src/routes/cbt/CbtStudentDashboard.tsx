@@ -5,7 +5,6 @@ import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
-import { collectCbtClientInfo } from '../../utils/cbt-client-info';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 
 interface StudentSessionItem {
@@ -107,7 +106,6 @@ export default function CbtStudentDashboard() {
       const payload: Record<string, unknown> = {
         tokenRuang: inputToken,
         deviceFingerprint: deviceId,
-        clientInfo: collectCbtClientInfo(),
       };
 
       if (currentUser) {
