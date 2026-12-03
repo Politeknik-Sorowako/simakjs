@@ -14,6 +14,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import type { CbtClientDeviceInfo } from '../utils/device-info';
 
 /**
  * Enums untuk Modul CBT
@@ -426,6 +427,7 @@ export const cbtAttempts = pgTable(
     deviceFingerprint: varchar('device_fingerprint', { length: 255 }),
     ipAddress: varchar('ip_address', { length: 64 }),
     userAgent: text('user_agent'),
+    deviceInfo: jsonb('device_info').$type<CbtClientDeviceInfo>(),
     questionOrderJson: jsonb('question_order_json').notNull(),
     cheatViolationCount: integer('cheat_violation_count').default(0).notNull(),
     lockReason: text('lock_reason'),

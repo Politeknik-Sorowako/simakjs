@@ -11,6 +11,7 @@ import { Pagination } from '../../components/ui/Pagination';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL, getAbsoluteStorageUrl, type SafeAny } from '../../utils/api';
+import { cbtFetch } from '../../utils/cbt-api';
 import {
   consolidateItemsByGroup,
   groupQuestionsForPalette,
@@ -526,34 +527,26 @@ export default function CbtManagement() {
   };
 
   // Resources
+  const [schedulesLoadError, setSchedulesLoadError] = createSignal('');
   const [schedules, { refetch: refetchSchedules }] = createResource(async (): Promise<CbtScheduleItem[]> => {
     try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/schedules`, {
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-      if (!res.ok) throw new Error('Gagal memuat jadwal CBT');
+      setSchedulesLoadError('');
+      const res = await cbtFetch('/cbt/schedules');
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errJson?.error || `Gagal memuat jadwal CBT (HTTP ${res.status}).`);
+      }
       const json = await res.json();
       return json.data || [];
-    } catch {
+    } catch (e: unknown) {
+      setSchedulesLoadError(e instanceof Error ? e.message : 'Gagal memuat jadwal CBT.');
       return [];
     }
   });
 
   const [exams, { refetch: refetchExams }] = createResource(async (): Promise<CbtExamItem[]> => {
     try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/exams`, {
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
+      const res = await cbtFetch('/cbt/exams');
       if (!res.ok) {
         const errJson = await res.json().catch(() => null);
         console.error('Gagal memuat paket soal CBT:', errJson || res.statusText);
@@ -569,20 +562,30 @@ export default function CbtManagement() {
 
   const [academicTargets] = createResource(async (): Promise<AcademicTargetItem[]> => {
     try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/cbt/academic-targets`, {
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
+      const res = await cbtFetch('/cbt/academic-targets');
       const json = await res.json();
       return json.data || [];
     } catch {
       return [];
     }
   });
+
+  /** Bersihkan artefak sesi lama (token legacy & status lock lokal CBT) lalu muat ulang. */
+  const handleClearLegacyCbtSession = () => {
+    try {
+      localStorage.removeItem('token');
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('cbt_pending_violations_') || key.startsWith('cbt_local_lock_')) {
+          localStorage.removeItem(key);
+        }
+      }
+      sessionStorage.removeItem('cbt_is_locked');
+      sessionStorage.removeItem('cbt_lock_reason');
+    } catch {
+      // Abaikan bila storage tidak tersedia
+    }
+    refetchSchedules();
+  };
 
   const handleCopyToken = (token: string) => {
     navigator.clipboard.writeText(token);
@@ -699,10 +702,8 @@ export default function CbtManagement() {
   // Unduh CSV Skor Sesi (Ringkas atau Matriks Butir Soal)
   const handleDownloadScheduleCsv = async (scheduleId: number, mode: 'summary' | 'detailed' = 'summary') => {
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!res.ok) throw new Error('Gagal mengunduh CSV.');
       const blob = await res.blob();
@@ -726,10 +727,8 @@ export default function CbtManagement() {
   // Unduh CSV Daftar PIN Peserta
   const handleDownloadPinsCsv = async (scheduleId: number) => {
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/export-pins`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!res.ok) throw new Error('Gagal mengunduh CSV PIN.');
       const blob = await res.blob();
@@ -761,10 +760,8 @@ export default function CbtManagement() {
     setShowPrintModal(true);
     setPrintExamData(null);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/exams/${examId}/print-data`, {
         credentials: 'include',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal memuat naskah soal');
@@ -1492,13 +1489,11 @@ export default function CbtManagement() {
       confirmText: 'Generate PIN',
       onConfirm: async () => {
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/participants/generate-pins`, {
             method: 'POST',
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
           });
@@ -1527,13 +1522,11 @@ export default function CbtManagement() {
     if (!passcodeJoinInput().trim()) return;
     setIsJoiningPasscode(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/join-proctor`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           passcode: passcodeJoinInput().trim().toUpperCase(),
@@ -1565,10 +1558,8 @@ export default function CbtManagement() {
     setProctorPasscodeValue(item.proctorPasscode || item.proctorSettings?.proctorPasscode || '');
     setSelectedProctorUserIds((item.proctors || []).map((p) => p.userId));
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/proctor-candidates`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const resJson = await res.json();
       if (res.ok && resJson.data) {
@@ -1585,13 +1576,11 @@ export default function CbtManagement() {
     if (!item) return;
     setIsSavingProctors(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/proctors`, {
         method: 'PUT',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           proctorUserIds: selectedProctorUserIds(),
@@ -1646,13 +1635,11 @@ export default function CbtManagement() {
     }
     setIsCreatingFollowUp(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/followup`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           namaSesi: followUpNamaSesi().trim(),
@@ -1817,7 +1804,6 @@ export default function CbtManagement() {
 
     setIsSavingSchedule(true);
     try {
-      const token = localStorage.getItem('token');
       const payload: Record<string, unknown> = {
         namaSesi: formNamaSesi().trim(),
         ruangan: formRuangan().trim() || null,
@@ -1874,7 +1860,6 @@ export default function CbtManagement() {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -1909,11 +1894,9 @@ export default function CbtManagement() {
       confirmText: 'Ya, Hapus Sesi',
       onConfirm: async () => {
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
             method: 'DELETE',
             credentials: 'include',
-            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           });
           const json = await res.json();
           if (!res.ok) throw new Error(json.error || 'Gagal menghapus sesi ujian.');
@@ -1949,13 +1932,11 @@ export default function CbtManagement() {
       confirmText: newStatus === 'BERLANGSUNG' ? 'Buka Sesi' : 'Selesaikan Sesi',
       onConfirm: async () => {
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}`, {
             method: 'PUT',
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({ statusSesi: newStatus }),
           });
@@ -2003,13 +1984,11 @@ export default function CbtManagement() {
 
     setIsResetting(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/portal/session/reopen`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           scheduleId: sId,
@@ -2082,7 +2061,6 @@ export default function CbtManagement() {
 
     setIsSavingExam(true);
     try {
-      const token = localStorage.getItem('token');
       const payload: Record<string, unknown> = {
         kodeUjian: formExamKode().trim(),
         kode: formExamKode().trim(),
@@ -2104,7 +2082,6 @@ export default function CbtManagement() {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -2139,11 +2116,9 @@ export default function CbtManagement() {
       confirmText: 'Ya, Hapus Paket',
       onConfirm: async () => {
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/exams/${examId}`, {
             method: 'DELETE',
             credentials: 'include',
-            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           });
           const json = await res.json();
           if (!res.ok) throw new Error(json.error || 'Gagal menghapus paket soal.');
@@ -2168,10 +2143,8 @@ export default function CbtManagement() {
   const fetchExamQuestions = async (examId: number) => {
     setLoadingQuestions(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/exams/${examId}/questions`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const json = await res.json();
       if (res.ok && json.data) {
@@ -2238,8 +2211,7 @@ export default function CbtManagement() {
 
   const fetchTopicsAndPassages = async (examId: number) => {
     try {
-      const token = localStorage.getItem('token');
-      const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+      const headers = {};
       const [tRes, pRes] = await Promise.all([
         fetch(`${API_URL}/cbt/exams/${examId}/topics`, { credentials: 'include', headers }),
         fetch(`${API_URL}/cbt/exams/${examId}/passages`, { credentials: 'include', headers }),
@@ -2396,15 +2368,11 @@ export default function CbtManagement() {
 
     setIsUploadingOptionImage(idx);
     try {
-      const token = localStorage.getItem('token');
       const formData = new FormData();
       formData.append('file', file);
 
       const res = await fetch(`${API_URL}/cbt/portal/upload`, {
         method: 'POST',
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
       });
 
@@ -2462,15 +2430,11 @@ export default function CbtManagement() {
 
     setIsUploadingQuestionImage(true);
     try {
-      const token = localStorage.getItem('token');
       const formData = new FormData();
       formData.append('file', file);
 
       const res = await fetch(`${API_URL}/cbt/portal/upload`, {
         method: 'POST',
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
       });
 
@@ -2558,13 +2522,11 @@ export default function CbtManagement() {
     if (!exam || !name) return;
     setIsSavingTopic(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/topics`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ namaTopik: name }),
       });
@@ -2598,13 +2560,11 @@ export default function CbtManagement() {
     }
     setIsSavingPassage(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/passages`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           judul: newPassageJudul().trim(),
@@ -2667,7 +2627,6 @@ export default function CbtManagement() {
 
     setIsSavingQuestion(true);
     try {
-      const token = localStorage.getItem('token');
       const shortAnswerKeys =
         qTipe() === 'ISIAN_SINGKAT'
           ? qKunciIsianSingkat()
@@ -2712,7 +2671,6 @@ export default function CbtManagement() {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -2749,13 +2707,11 @@ export default function CbtManagement() {
       onConfirm: async () => {
         setIsDuplicatingExamId(exam.id);
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/duplicate`, {
             method: 'POST',
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
           });
           const json = await res.json();
@@ -2790,11 +2746,9 @@ export default function CbtManagement() {
       confirmText: 'Ya, Hapus Soal',
       onConfirm: async () => {
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/${questionId}`, {
             method: 'DELETE',
             credentials: 'include',
-            headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           });
           const json = await res.json();
           if (!res.ok) throw new Error(json.error || 'Gagal menghapus butir soal.');
@@ -2829,13 +2783,11 @@ export default function CbtManagement() {
       confirmText: isAll ? 'Ya, Kosongkan Semua' : `Ya, Hapus ${count} Soal`,
       onConfirm: async () => {
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-delete`, {
             method: 'POST',
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({ questionIds: ids }),
           });
@@ -2946,13 +2898,11 @@ export default function CbtManagement() {
     const executeSave = async () => {
       setIsSavingBulkWeights(true);
       try {
-        const token = localStorage.getItem('token');
         const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-weights`, {
           method: 'PUT',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify(payload),
         });
@@ -3011,10 +2961,8 @@ export default function CbtManagement() {
 
     setLoadingPreviewQuestions(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const json = await res.json();
       if (res.ok && json.data) {
@@ -3219,6 +3167,42 @@ export default function CbtManagement() {
                 </Button>
               </div>
             </div>
+
+            <Show when={schedulesLoadError()}>
+              <div class="mx-5 mt-4 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200">
+                <div class="flex items-start gap-3">
+                  <span class="text-lg leading-none" aria-hidden="true">
+                    ⚠️
+                  </span>
+                  <div class="flex-1 min-w-0">
+                    <p class="text-sm font-bold">Daftar sesi CBT tidak dapat dimuat</p>
+                    <p class="text-xs mt-1 break-words">{schedulesLoadError()}</p>
+                    <p class="text-xs mt-1 text-rose-600 dark:text-rose-300">
+                      Jika ini terjadi hanya di profil browser ini (bukan mode private), kemungkinan ada token sesi lama
+                      yang membayangi login Anda.
+                    </p>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 mt-3 pl-8">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    class="rounded-full text-caption"
+                    onClick={() => refetchSchedules()}
+                  >
+                    Muat Ulang
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    class="rounded-full text-caption"
+                    onClick={handleClearLegacyCbtSession}
+                  >
+                    Bersihkan Sesi Lama
+                  </Button>
+                </div>
+              </div>
+            </Show>
 
             {/* Filter & Search Bar Sesi */}
             <div class="px-5 py-3.5 border-b border-secondary-100 dark:border-secondary-800 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-secondary-50/50 dark:bg-secondary-800/20">

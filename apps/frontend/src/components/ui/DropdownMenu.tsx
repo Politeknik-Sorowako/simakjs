@@ -1,4 +1,4 @@
-import { createSignal, For, type JSX, onCleanup, onMount, Show, splitProps } from 'solid-js';
+import { createEffect, createSignal, For, type JSX, onCleanup, onMount, Show, splitProps } from 'solid-js';
 import { Portal } from 'solid-js/web';
 
 export type DropdownMenuItem =
@@ -6,6 +6,7 @@ export type DropdownMenuItem =
       separator: true;
       label?: string;
       icon?: string;
+      iconNode?: JSX.Element;
       onClick?: () => void;
       disabled?: boolean;
       danger?: boolean;
@@ -15,6 +16,7 @@ export type DropdownMenuItem =
       separator?: false;
       label: string;
       icon?: string;
+      iconNode?: JSX.Element;
       onClick?: () => void;
       disabled?: boolean;
       danger?: boolean;
@@ -28,6 +30,7 @@ interface DropdownMenuProps {
   items: DropdownMenuItem[];
   position?: 'left' | 'right';
   disabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 interface Coords {
@@ -41,9 +44,21 @@ interface Coords {
 export function DropdownMenu(props: DropdownMenuProps) {
   const [open, setOpen] = createSignal(false);
   const [coords, setCoords] = createSignal<Coords>({});
-  const [local] = splitProps(props, ['trigger', 'triggerClass', 'triggerAriaLabel', 'items', 'position', 'disabled']);
+  const [local] = splitProps(props, [
+    'trigger',
+    'triggerClass',
+    'triggerAriaLabel',
+    'items',
+    'position',
+    'disabled',
+    'onOpenChange',
+  ]);
   let triggerRef: HTMLButtonElement | undefined;
   let panelRef: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    local.onOpenChange?.(open());
+  });
 
   const resolvePosition = () => {
     if (!triggerRef) return;
@@ -180,15 +195,15 @@ export function DropdownMenu(props: DropdownMenuProps) {
                         setOpen(false);
                         item.onClick?.();
                       }}
-                      class={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium rounded-xl transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
+                      class={`flex w-full min-h-11 sm:min-h-0 items-center gap-2.5 px-3 py-2 text-left text-xs font-medium rounded-xl transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
                         item.danger
                           ? 'text-danger-600 hover:bg-danger-50 dark:text-danger-400 dark:hover:bg-danger-900/20'
                           : 'text-secondary-700 hover:bg-secondary-100 dark:text-secondary-200 dark:hover:bg-secondary-700'
                       }`}
                     >
-                      <Show when={item.icon}>
+                      <Show when={item.iconNode ?? item.icon}>
                         <span class="w-4 text-center text-sm leading-none shrink-0" aria-hidden="true">
-                          {item.icon}
+                          {item.iconNode ?? item.icon}
                         </span>
                       </Show>
                       <span class="truncate">{item.loading ? 'Memproses...' : item.label}</span>

@@ -1193,4 +1193,105 @@ describe('CBT Exam Portal & Security Guard', () => {
     const rejectData = (await rejectRes.json()) as { error: string };
     expect(rejectData.error).toContain('smartphone atau tablet');
   });
+
+  it('mengabaikan EXIT_FULLSCREEN untuk perangkat iOS yang tidak mendukung Fullscreen API', async () => {
+    const timestamp = Date.now();
+    const iphoneUa =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_IOS_${timestamp}`, judul: 'Bank Soal iOS', ownerUserId: 1 })
+      .returning();
+
+    const [question] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Pilih A.',
+        bobotDefault: '1.00',
+      })
+      .returning();
+
+    const [option] = await cbtDb
+      .insert(cbtQuestionOptions)
+      .values({ questionId: question.id, label: 'A', teksMarkdown: 'A', isCorrect: true, urutan: 1 })
+      .returning();
+    expect(option.id).toBeDefined();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_IOS_${timestamp}`,
+        judul: 'Ujian iOS',
+        ownerUserId: 1,
+        durasiMenit: 60,
+        passingGrade: '1.00',
+        maxCheatViolations: 3,
+        resultVisibility: 'IMMEDIATE',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: question.id,
+      urutan: 1,
+      bobot: '1.00',
+    });
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: 'Sesi iOS',
+        tokenRuang: 'IOS123',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+        statusSesi: 'BERLANGSUNG',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({ scheduleId: schedule.id, nomorPeserta: `IOS_${timestamp}`, namaLengkap: 'Peserta iPhone' })
+      .returning();
+
+    const attempt = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: `ios_token_${timestamp}`,
+      deviceFingerprint: `ios_dev_${timestamp}`,
+      userAgent: iphoneUa,
+      clientInfo: { screen: { width: 390, height: 844, dpr: 3 }, timezone: 'Asia/Makassar' },
+    });
+
+    const [stored] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.attemptId)).limit(1);
+    expect(stored.deviceInfo?.deviceType).toBe('mobile');
+    expect(stored.deviceInfo?.os.name).toBe('iOS');
+    expect(stored.deviceInfo?.fullscreenSupported).toBe(false);
+    expect(stored.deviceInfo?.screen?.width).toBe(390);
+
+    const exitFullscreenHb = await CbtExamPortalService.heartbeat({
+      attemptId: attempt.attemptId,
+      userAgent: iphoneUa,
+      cheatEvent: {
+        eventType: 'EXIT_FULLSCREEN',
+        keterangan: 'Peserta keluar dari mode layar penuh.',
+      },
+    });
+    expect(exitFullscreenHb.violationCount).toBe(0);
+
+    // Pelanggaran lain tetap dihitung normal.
+    const tabSwitchHb = await CbtExamPortalService.heartbeat({
+      attemptId: attempt.attemptId,
+      userAgent: iphoneUa,
+      cheatEvent: {
+        eventType: 'TAB_SWITCH',
+        keterangan: 'Peserta beralih tab.',
+      },
+    });
+    expect(tabSwitchHb.violationCount).toBe(1);
+  });
 });

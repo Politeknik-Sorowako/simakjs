@@ -48,10 +48,8 @@ export default function CbtParticipantCardsCetak() {
 
   const [cardsResource, { refetch }] = createResource(scheduleId, async (id): Promise<CardsData | null> => {
     if (!id) return null;
-    const token = localStorage.getItem('token');
     const res = await fetch(`${API_URL}/cbt/schedules/${id}/participants/cards`, {
       credentials: 'include',
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!res.ok) {
       throw new Error('Gagal memuat kartu peserta ujian CBT.');
@@ -75,13 +73,11 @@ export default function CbtParticipantCardsCetak() {
       onConfirm: async () => {
         setIsGenerating(true);
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/schedules/${id}/participants/generate-pins`, {
             method: 'POST',
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({ target: 'NON_SIMAK', overwriteExisting: false }),
           });
@@ -111,10 +107,8 @@ export default function CbtParticipantCardsCetak() {
     const id = scheduleId();
     if (!id) return;
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${id}/participants/export-pins`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!res.ok) throw new Error('Gagal mengunduh CSV PIN.');
       const blob = await res.blob();

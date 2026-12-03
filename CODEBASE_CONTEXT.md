@@ -385,6 +385,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.
+- **Kompatibilitas Perangkat & Identitas Peserta**:
+  - Fullscreen bersifat kapabilitas-perangkat (`apps/frontend/src/utils/cbt-fullscreen.ts`). Safari iPhone/iPod tidak mendukung `Element.requestFullscreen`; karena itu watchdog tidak menegakkan fullscreen dan event `EXIT_FULLSCREEN` dari perangkat tersebut diabaikan di server (`CbtExamPortalService.heartbeat`) agar tidak memicu auto-lock palsu. PWA standalone dihitung sebagai layar penuh. Screen Wake Lock menjaga layar tetap menyala selama ujian.
+  - Identitas perangkat disimpan pada `cbt_attempts.device_info` (jsonb, migrasi `0113_cbt_attempt_device_info.sql`) hasil penggabungan parsing User-Agent server (`apps/backend/src/utils/device-info.ts`) dengan metadata klien (resolusi layar, timezone, standalone). Data ditampilkan pada tabel dan panel inspeksi Live Proctoring.
+  - Halaman CBT memakai autentikasi cookie-only melalui `cbtFetch` (`apps/frontend/src/utils/cbt-api.ts`); header `Authorization: Bearer` legacy tidak lagi dikirim. Backend memprioritaskan cookie di atas Bearer agar token lama di localStorage tidak membayangi sesi yang valid.
 
 ### Y. Admisi Tahapan Dinamis, Approval Pleno Berjenjang, & Biodata Terpusat (PMB)
 - **Skema & Migrasi**:
