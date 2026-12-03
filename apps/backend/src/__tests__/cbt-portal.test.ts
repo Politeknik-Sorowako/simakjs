@@ -1276,12 +1276,17 @@ describe('CBT Exam Portal & Security Guard', () => {
     const exitFullscreenHb = await CbtExamPortalService.heartbeat({
       attemptId: attempt.attemptId,
       userAgent: iphoneUa,
-      cheatEvent: {
-        eventType: 'EXIT_FULLSCREEN',
-        keterangan: 'Peserta keluar dari mode layar penuh.',
-      },
+      pendingCheatEvents: [
+        {
+          clientEventId: 'ios-exit-fullscreen-1',
+          eventType: 'EXIT_FULLSCREEN',
+          keterangan: 'Peserta keluar dari mode layar penuh.',
+        },
+      ],
     });
     expect(exitFullscreenHb.violationCount).toBe(0);
+    // Event yang diabaikan tetap harus di-ack agar antrean lokal klien dibersihkan.
+    expect(exitFullscreenHb.syncedEventIds).toContain('ios-exit-fullscreen-1');
 
     // Pelanggaran lain tetap dihitung normal.
     const tabSwitchHb = await CbtExamPortalService.heartbeat({

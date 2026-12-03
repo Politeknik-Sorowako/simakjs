@@ -1385,6 +1385,11 @@ export default function CbtLiveProctor() {
 
     if (!att) {
       items.push({
+        label: 'Dispensasi',
+        onClick: () => handleOpenOverrideModal(p.participantId),
+      });
+      items.push({ separator: true });
+      items.push({
         label: 'Keluarkan Peserta',
         danger: true,
         onClick: () => handleRemoveParticipant(p.participantId, p.namaLengkap),
@@ -2407,6 +2412,7 @@ export default function CbtLiveProctor() {
                                   trigger={<span class="text-lg leading-none tracking-widest">⋯</span>}
                                   triggerAriaLabel={`Aksi pengawas untuk ${p.namaLengkap}`}
                                   triggerClass="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 p-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+                                  itemClass="min-h-11 sm:min-h-0"
                                   items={buildParticipantActions(p)}
                                   onOpenChange={setIsParticipantMenuOpen}
                                 />
@@ -3777,6 +3783,7 @@ export default function CbtLiveProctor() {
                         }
                         triggerAriaLabel={`Aksi pengawas untuk ${p().namaLengkap}`}
                         triggerClass="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+                        itemClass="min-h-11 sm:min-h-0"
                         items={buildParticipantActions(p()).map((item) =>
                           item.separator
                             ? item

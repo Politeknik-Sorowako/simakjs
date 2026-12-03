@@ -220,9 +220,3 @@ export function buildCbtDeviceInfo(
     label: `${osLabel} · ${browserLabel}`,
   };
 }
-
-/** Label perangkat yang ramah untuk tabel/dropdown proctor. */
-export function formatCbtDeviceLabel(info: CbtClientDeviceInfo | null | undefined): string {
-  if (!info) return 'Tidak diketahui';
-  return info.label;
-}

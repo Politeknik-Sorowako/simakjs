@@ -1269,7 +1269,11 @@ export class CbtExamPortalService {
     if (incomingEvents.length > 0 && !uaFullscreenSupported) {
       for (let i = incomingEvents.length - 1; i >= 0; i--) {
         if (incomingEvents[i].eventType === 'EXIT_FULLSCREEN') {
-          incomingEvents.splice(i, 1);
+          const [ignored] = incomingEvents.splice(i, 1);
+          // Ack event yang sengaja diabaikan agar klien (terutama bundle lama)
+          // menghapusnya dari antrean lokal. Tanpa ack, antrean tidak pernah kosong
+          // dan lock lokal klien tidak ikut dibersihkan saat pengawas membuka kunci.
+          if (ignored.clientEventId) syncedEventIds.push(ignored.clientEventId);
         }
       }
     }

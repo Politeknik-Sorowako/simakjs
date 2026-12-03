@@ -1558,8 +1558,8 @@ export default function CbtPortalExam() {
                   when={nativeFullscreenSupported}
                   fallback={
                     <li>
-                      Perangkat ini (iOS) tidak mendukung mode layar penuh browser. Tetap di Safari dan jangan berpindah
-                      aplikasi — perpindahan aplikasi tetap tercatat sebagai pelanggaran.
+                      Perangkat/browser ini tidak mendukung mode layar penuh. Tetap di peramban ujian dan jangan
+                      berpindah aplikasi — perpindahan aplikasi tetap tercatat sebagai pelanggaran.
                     </li>
                   }
                 >
