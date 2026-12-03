@@ -231,7 +231,6 @@ export function CbtImportModal(props: CbtImportModalProps) {
     setErrorMsg('');
 
     try {
-      const token = localStorage.getItem('token');
       const formData = new FormData();
       formData.append('bankId', effectiveBankId().toString());
       formData.append('file', file);
@@ -239,9 +238,6 @@ export function CbtImportModal(props: CbtImportModalProps) {
       const res = await fetch(`${API_URL}/cbt/banks/${effectiveBankId()}/import/parse`, {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: formData,
       });
 
@@ -267,7 +263,6 @@ export function CbtImportModal(props: CbtImportModalProps) {
     setErrorMsg('');
 
     try {
-      const token = localStorage.getItem('token');
       const validQuestions = pr.questions.filter((q) => !q.errors || q.errors.length === 0);
 
       const res = await fetch(`${API_URL}/cbt/banks/${effectiveBankId()}/import/save`, {
@@ -275,7 +270,6 @@ export function CbtImportModal(props: CbtImportModalProps) {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           bankId: effectiveBankId(),

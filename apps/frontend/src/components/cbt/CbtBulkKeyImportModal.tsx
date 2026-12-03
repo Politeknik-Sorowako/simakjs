@@ -199,7 +199,6 @@ export function CbtBulkKeyImportModal(props: CbtBulkKeyImportModalProps) {
     setIsSaving(true);
     setErrorMsg('');
     try {
-      const token = localStorage.getItem('token');
       const updates = changedRows
         .filter((r): r is DiffRow & { nextLabels: string[] } => Array.isArray(r.nextLabels) && r.nextLabels.length > 0)
         .map((r) => ({
@@ -212,7 +211,6 @@ export function CbtBulkKeyImportModal(props: CbtBulkKeyImportModalProps) {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ updates }),
       });

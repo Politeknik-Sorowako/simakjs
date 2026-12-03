@@ -18,6 +18,12 @@ import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import { buildGroupedQuestionOrder, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
+import {
+  buildCbtDeviceInfo,
+  type CbtClientDeviceInfo,
+  type CbtClientInfoInput,
+  parseUserAgent,
+} from '../utils/device-info';
 import { normalizeEmailInput } from '../utils/email-normalize';
 
 export interface CbtClientQuestion {
@@ -687,10 +693,12 @@ export class CbtExamPortalService {
     scheduleId: number;
     activeSessionToken: string;
     deviceFingerprint?: string;
+    clientInfo?: CbtClientInfoInput;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<CbtAttemptDetail> {
-    const { participantId, scheduleId, activeSessionToken, deviceFingerprint, ipAddress, userAgent } = params;
+    const { participantId, scheduleId, activeSessionToken, deviceFingerprint, clientInfo, ipAddress, userAgent } =
+      params;
 
     // Ambil info exam & jadwal
     const [scheduleRow] = await cbtDb
@@ -766,6 +774,7 @@ export class CbtExamPortalService {
           deviceFingerprint: deviceFingerprint?.trim() || null,
           ipAddress,
           userAgent,
+          deviceInfo: buildCbtDeviceInfo(userAgent, clientInfo),
           questionOrderJson: questionOrder,
           cheatViolationCount: 0,
         })
@@ -810,6 +819,7 @@ export class CbtExamPortalService {
           deviceFingerprint: deviceFingerprint?.trim() || attempt.deviceFingerprint,
           ipAddress: ipAddress || attempt.ipAddress,
           userAgent: userAgent || attempt.userAgent,
+          deviceInfo: buildCbtDeviceInfo(userAgent || attempt.userAgent, { ...attempt.deviceInfo, ...clientInfo }),
         })
         .where(eq(cbtAttempts.id, attempt.id));
     }
@@ -1140,6 +1150,7 @@ export class CbtExamPortalService {
     attemptId: number;
     sessionToken?: string;
     deviceFingerprint?: string;
+    clientInfo?: CbtClientInfoInput;
     ipAddress?: string;
     userAgent?: string;
     cheatEvent?: {
@@ -1161,6 +1172,7 @@ export class CbtExamPortalService {
       attemptId,
       sessionToken,
       deviceFingerprint,
+      clientInfo,
       ipAddress,
       userAgent,
       cheatEvent,
@@ -1179,6 +1191,9 @@ export class CbtExamPortalService {
           lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
           activeSessionToken: cbtAttempts.activeSessionToken,
           deviceFingerprint: cbtAttempts.deviceFingerprint,
+          ipAddress: cbtAttempts.ipAddress,
+          userAgent: cbtAttempts.userAgent,
+          deviceInfo: cbtAttempts.deviceInfo,
         },
         exam: {
           maxCheatViolations: cbtExams.maxCheatViolations,
@@ -1205,6 +1220,13 @@ export class CbtExamPortalService {
       stage: 'HEARTBEAT',
       ipAddress,
       userAgent,
+    });
+
+    // Gabungkan info perangkat yang tersimpan dengan kiriman terbaru agar resolusi
+    // layar/timezone yang sudah tercatat tidak hilang saat klien lama heartbeat.
+    const mergedDeviceInfo = buildCbtDeviceInfo(userAgent || attempt.userAgent, {
+      ...attempt.deviceInfo,
+      ...clientInfo,
     });
 
     const now = new Date();
@@ -1236,6 +1258,19 @@ export class CbtExamPortalService {
     if (pendingCheatEvents && pendingCheatEvents.length > 0) {
       for (const ev of pendingCheatEvents) {
         incomingEvents.push(ev);
+      }
+    }
+
+    // Perangkat tanpa dukungan Fullscreen API (Safari iPhone/iPod) tidak mungkin
+    // masuk mode layar penuh. Jangan hitung event ini sebagai pelanggaran—termasuk
+    // untuk klien lama yang bundle-nya masih ter-cache dan tetap mengirim event.
+    // Gunakan hasil parsing UA (bukan klaim klien) agar tidak bisa diakali.
+    const uaFullscreenSupported = parseUserAgent(userAgent || attempt.userAgent).fullscreenSupported;
+    if (incomingEvents.length > 0 && !uaFullscreenSupported) {
+      for (let i = incomingEvents.length - 1; i >= 0; i--) {
+        if (incomingEvents[i].eventType === 'EXIT_FULLSCREEN') {
+          incomingEvents.splice(i, 1);
+        }
       }
     }
 
@@ -1335,11 +1370,17 @@ export class CbtExamPortalService {
       expiresAt?: Date;
       lastWebcamSnapshot?: string;
       lastWebcamCapturedAt?: Date;
+      ipAddress?: string;
+      userAgent?: string;
+      deviceInfo?: CbtClientDeviceInfo;
     } = {
       lastHeartbeatAt: now,
       cheatViolationCount: violationCount,
       status: newStatus,
       lockReason,
+      deviceInfo: mergedDeviceInfo,
+      ...(ipAddress ? { ipAddress } : {}),
+      ...(userAgent ? { userAgent } : {}),
       ...(expiresAt.getTime() !== attempt.expiresAt.getTime() ? { expiresAt } : {}),
     };
 

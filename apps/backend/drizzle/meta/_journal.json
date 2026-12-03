@@ -792,6 +792,13 @@
       "when": 1790003000000,
       "tag": "0112_backfill_empty_bap_praktikum_presensi",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1790004000000,
+      "tag": "0113_cbt_attempt_device_info",
+      "breakpoints": true
     }
   ]
 }
