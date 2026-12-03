@@ -1,13 +1,21 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
+import type { CbtClientInfoInput } from '../utils/device-info';
 
 export class CbtExamPortalController {
   private static extractPortalSession(
-    body?: { sessionToken?: string; deviceFingerprint?: string },
+    body?: { sessionToken?: string; deviceFingerprint?: string; clientInfo?: CbtClientInfoInput },
     headers?: Record<string, string | undefined>,
     request?: Request,
   ) {
+    const forwardedFor = request?.headers.get('x-forwarded-for');
+    const ipAddress =
+      forwardedFor?.split(',')[0]?.trim() ||
+      request?.headers.get('x-real-ip') ||
+      headers?.['x-forwarded-for'] ||
+      '127.0.0.1';
+
     return {
       sessionToken:
         body?.sessionToken ||
@@ -16,7 +24,8 @@ export class CbtExamPortalController {
         undefined,
       deviceFingerprint:
         body?.deviceFingerprint || headers?.['x-cbt-device-id'] || request?.headers.get('x-cbt-device-id') || undefined,
-      ipAddress: request?.headers.get('x-forwarded-for') || '127.0.0.1',
+      clientInfo: body?.clientInfo,
+      ipAddress,
       userAgent: request?.headers.get('user-agent') || 'Unknown',
     };
   }
@@ -38,6 +47,7 @@ export class CbtExamPortalController {
       tokenRuang: string;
       simakUserId?: number;
       deviceFingerprint?: string;
+      clientInfo?: CbtClientInfoInput;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
@@ -84,7 +94,13 @@ export class CbtExamPortalController {
     request,
     headers,
   }: {
-    body: { participantId: number; scheduleId: number; sessionToken?: string; deviceFingerprint?: string };
+    body: {
+      participantId: number;
+      scheduleId: number;
+      sessionToken?: string;
+      deviceFingerprint?: string;
+      clientInfo?: CbtClientInfoInput;
+    };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
     request: Request;
@@ -102,6 +118,7 @@ export class CbtExamPortalController {
         scheduleId,
         activeSessionToken,
         deviceFingerprint: ctx.deviceFingerprint,
+        clientInfo: ctx.clientInfo,
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
       });
@@ -232,6 +249,7 @@ export class CbtExamPortalController {
       attemptId: number;
       sessionToken?: string;
       deviceFingerprint?: string;
+      clientInfo?: CbtClientInfoInput;
       cheatEvent?: {
         eventType:
           | 'TAB_SWITCH'
@@ -271,6 +289,7 @@ export class CbtExamPortalController {
         attemptId: Number(body.attemptId),
         sessionToken: ctx.sessionToken,
         deviceFingerprint: ctx.deviceFingerprint,
+        clientInfo: ctx.clientInfo,
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
         cheatEvent: body.cheatEvent,

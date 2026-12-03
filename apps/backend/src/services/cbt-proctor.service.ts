@@ -29,6 +29,7 @@ import {
 import { cbtDb } from '../utils/cbt-db';
 import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
+import { buildCbtDeviceInfo, type CbtClientDeviceInfo } from '../utils/device-info';
 import { isSuperAdminOrAdmin } from '../utils/role';
 import type { UserPayload } from '../utils/types';
 import { CbtGradingService } from './cbt-grading.service';
@@ -65,6 +66,9 @@ export interface ProctorParticipantItem {
     isPassed: boolean | null;
     ipAddress: string | null;
     deviceFingerprint: string | null;
+    userAgent: string | null;
+    deviceInfo: CbtClientDeviceInfo;
+    lastHeartbeatAt: string | null;
     lastWebcamSnapshot?: string | null;
     lastWebcamCapturedAt?: string | null;
   } | null;
@@ -338,6 +342,9 @@ export class CbtProctorService {
           isPassed: att.isPassed,
           ipAddress: att.ipAddress,
           deviceFingerprint: att.deviceFingerprint,
+          userAgent: att.userAgent,
+          deviceInfo: att.deviceInfo || buildCbtDeviceInfo(att.userAgent),
+          lastHeartbeatAt: att.lastHeartbeatAt?.toISOString() || null,
           lastWebcamSnapshot: att.lastWebcamSnapshot,
           lastWebcamCapturedAt: att.lastWebcamCapturedAt?.toISOString() || null,
         },

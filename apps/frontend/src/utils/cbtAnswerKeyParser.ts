@@ -131,16 +131,12 @@ export async function parseAnswerKeyFileClient(file: File, apiUrl: string): Prom
   }
 
   if (lower.endsWith('.docx')) {
-    const token = localStorage.getItem('token');
     const formData = new FormData();
     formData.append('file', file);
 
     const res = await fetch(`${apiUrl}/cbt/import/parse-keys`, {
       method: 'POST',
       credentials: 'include',
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
       body: formData,
     });
     const data = await res.json();

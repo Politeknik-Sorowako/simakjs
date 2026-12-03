@@ -6,7 +6,9 @@ import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
+import { collectCbtClientInfo, formatCbtClientSummary } from '../../utils/cbt-client-info';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
+import { isFullscreenActive, requestExamFullscreen, supportsNativeFullscreen } from '../../utils/cbt-fullscreen';
 import { groupQuestionsForPalette, resolveQuestionGroupMeta } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
@@ -102,6 +104,12 @@ interface CbtFinishResult {
 export default function CbtPortalExam() {
   const navigate = useNavigate();
   const { effectiveTheme, toggleTheme } = useTheme();
+
+  // Kapabilitas perangkat (statis selama sesi). Safari iPhone tidak mendukung
+  // Fullscreen API untuk elemen non-video, sehingga aturan fullscreen tidak boleh
+  // ditegakkan di sana agar tidak memicu auto-lock palsu.
+  const nativeFullscreenSupported = supportsNativeFullscreen();
+  const clientInfoSnapshot = collectCbtClientInfo();
 
   // State Utama
   const [sessionData, setSessionData] = createSignal<CbtSessionData | null>(null);
@@ -296,6 +304,8 @@ export default function CbtPortalExam() {
   let isSendingHeartbeat = false;
   let needsHeartbeatReflush = false;
   let isProctoringAttached = false;
+  let filePickerEndedAt = 0;
+  let wakeLockSentinel: WakeLockSentinel | null = null;
 
   interface PendingCheatEvent {
     clientEventId: string;
@@ -369,6 +379,25 @@ export default function CbtPortalExam() {
       clearTimeout(syncRetryTimer);
       syncRetryTimer = undefined;
     }
+  };
+
+  /** Cegah layar perangkat mati selama ujian (terutama di ponsel). */
+  const acquireWakeLock = async () => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+    } catch {
+      wakeLockSentinel = null;
+    }
+  };
+
+  const releaseWakeLock = () => {
+    try {
+      void wakeLockSentinel?.release();
+    } catch {
+      // Abaikan
+    }
+    wakeLockSentinel = null;
   };
 
   const handleDeviceConflictResponse = (status: number, data: Record<string, unknown> | null): boolean => {
@@ -624,6 +653,7 @@ export default function CbtPortalExam() {
       window.removeEventListener('resize', handleWindowResize);
       stopCamera();
       stopAllExamIntervals();
+      releaseWakeLock();
     });
   });
 
@@ -633,10 +663,9 @@ export default function CbtPortalExam() {
     if (!sess) return;
 
     try {
-      // Masuk ke Mode Fullscreen
-      if (document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen().catch(() => {});
-      }
+      // Masuk ke Mode Fullscreen (no-op di perangkat yang tidak mendukung, mis. iPhone)
+      await requestExamFullscreen();
+      void acquireWakeLock();
 
       const deviceId = getOrCreateCbtDeviceId();
       const res = await fetch(`${API_URL}/cbt/portal/session/start`, {
@@ -652,6 +681,7 @@ export default function CbtPortalExam() {
           scheduleId: sess.schedule.id,
           sessionToken: sess.sessionToken,
           deviceFingerprint: deviceId,
+          clientInfo: collectCbtClientInfo(),
         }),
       });
 
@@ -831,10 +861,12 @@ export default function CbtPortalExam() {
         const ps = proctorSettings();
         if (
           ps?.requireFullscreen !== false &&
+          supportsNativeFullscreen() &&
           !ps?.isAssignmentMode &&
           !ps?.deadlineOnly &&
-          !document.fullscreenElement &&
-          !isFilePickerActive()
+          !isFullscreenActive() &&
+          !isFilePickerActive() &&
+          Date.now() - filePickerEndedAt >= 8000
         ) {
           const nowMs = Date.now();
           if (nowMs - lastWatchdogFullscreenAt >= 5000) {
@@ -892,14 +924,11 @@ export default function CbtPortalExam() {
       // Grace period 2.5 detik agar pengguna kembali ke window dan fullscreen dapat dipulihkan
       filePickerTimer = window.setTimeout(() => {
         setIsFilePickerActive(false);
-        // Pulihkan fullscreen jika sempat keluar otomatis saat dialog file OS terbuka
-        if (
-          document.documentElement.requestFullscreen &&
-          !document.fullscreenElement &&
-          isExamStarted() &&
-          !isFinished()
-        ) {
-          document.documentElement.requestFullscreen().catch(() => {});
+        filePickerEndedAt = Date.now();
+        // Pulihkan fullscreen (no-op bila tidak didukung). Browser umumnya menolak
+        // requestFullscreen tanpa gesture pengguna; watchdog diberi grace 8 detik.
+        if (!isFullscreenActive() && isExamStarted() && !isFinished()) {
+          void requestExamFullscreen();
         }
       }, 2500);
     };
@@ -944,6 +973,7 @@ export default function CbtPortalExam() {
           void recordViolationLocally('TAB_SWITCH', 'Peserta beralih tab atau meminimumkan jendela ujian.');
         } else {
           clearClipboardAndBlock();
+          void acquireWakeLock();
           window.setTimeout(() => {
             document.body.classList.remove('cbt-screen-blur');
           }, 300);
@@ -955,7 +985,13 @@ export default function CbtPortalExam() {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
       if (isFilePickerActive()) return;
 
-      if (!document.fullscreenElement && isExamStarted() && !isFinished()) {
+      if (
+        supportsNativeFullscreen() &&
+        !isFullscreenActive() &&
+        isExamStarted() &&
+        !isFinished() &&
+        Date.now() - filePickerEndedAt >= 8000
+      ) {
         lastWatchdogFullscreenAt = Date.now();
         void recordViolationLocally('EXIT_FULLSCREEN', 'Peserta keluar dari mode layar penuh (fullscreen).');
       }
@@ -967,6 +1003,7 @@ export default function CbtPortalExam() {
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange as EventListener);
 
     onCleanup(() => {
       isProctoringAttached = false;
@@ -977,6 +1014,7 @@ export default function CbtPortalExam() {
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange as EventListener);
     });
   };
 
@@ -1008,6 +1046,7 @@ export default function CbtPortalExam() {
           attemptId: attId,
           sessionToken: sess?.sessionToken,
           deviceFingerprint: deviceId,
+          clientInfo: collectCbtClientInfo(),
           pendingCheatEvents: pendingQueue.length > 0 ? pendingQueue : undefined,
           webcamSnapshot: webcamSnapshot || undefined,
         }),
@@ -1502,6 +1541,12 @@ export default function CbtPortalExam() {
                 <span class="text-secondary-500">Nilai Ambang Batas:</span>
                 <span class="font-semibold">{sessionData()?.exam.passingGrade}</span>
               </div>
+              <div class="flex justify-between gap-4">
+                <span class="text-secondary-500 shrink-0">Perangkat:</span>
+                <span class="font-semibold text-right truncate" title={formatCbtClientSummary(clientInfoSnapshot)}>
+                  {formatCbtClientSummary(clientInfoSnapshot)}
+                </span>
+              </div>
             </div>
 
             <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption mb-6 space-y-1.5">
@@ -1509,7 +1554,17 @@ export default function CbtPortalExam() {
                 <span>🛡️</span> Tata Tertib & Batasan Proctor Ujian:
               </p>
               <ul class="list-disc list-inside space-y-0.5 text-caption">
-                <li>Ujian wajib dijalankan dalam mode layar penuh (Fullscreen).</li>
+                <Show
+                  when={nativeFullscreenSupported}
+                  fallback={
+                    <li>
+                      Perangkat ini (iOS) tidak mendukung mode layar penuh browser. Tetap di Safari dan jangan berpindah
+                      aplikasi — perpindahan aplikasi tetap tercatat sebagai pelanggaran.
+                    </li>
+                  }
+                >
+                  <li>Ujian wajib dijalankan dalam mode layar penuh (Fullscreen).</li>
+                </Show>
                 <li>Dilarang berpindah tab peramban atau meminimumkan jendela ujian.</li>
                 <li>
                   Toleransi pelanggaran pindah jendela: maksimal <strong>{maxViolations()} kali</strong> (layar otomatis
@@ -1736,8 +1791,8 @@ export default function CbtPortalExam() {
               class="w-full rounded-full bg-amber-600 hover:bg-amber-700 text-white font-semibold"
               onClick={async () => {
                 setCheatWarning(null);
-                if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-                  await document.documentElement.requestFullscreen().catch(() => {});
+                if (!isFullscreenActive()) {
+                  await requestExamFullscreen();
                 }
               }}
             >
@@ -1760,6 +1815,16 @@ export default function CbtPortalExam() {
             )}
           </For>
         </div>
+
+        <Show when={!nativeFullscreenSupported}>
+          <div class="sticky top-0 z-40 px-4 py-2 bg-sky-600 text-white text-xs font-semibold flex items-center justify-center gap-2 text-center shadow-sm">
+            <span aria-hidden="true">ℹ️</span>
+            <span>
+              Perangkat ini tidak mendukung mode layar penuh browser. Ujian tetap diawasi melalui deteksi perpindahan
+              aplikasi — jangan berpindah aplikasi selama ujian.
+            </span>
+          </div>
+        </Show>
 
         <Show when={isOffline() || pendingViolationCount() > 0}>
           <div class="sticky top-0 z-40 px-4 py-2 bg-amber-600 text-white text-xs font-semibold flex items-center justify-center gap-2 text-center shadow-sm">

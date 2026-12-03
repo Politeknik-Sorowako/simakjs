@@ -368,10 +368,8 @@ export default function CbtGradingView() {
 
   const fetchAcademicPeriods = async () => {
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/academic-periods`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const resJson = (await res.json()) as { data?: AcademicPeriodOption[] };
       if (res.ok && Array.isArray(resJson.data)) {
@@ -386,7 +384,6 @@ export default function CbtGradingView() {
     setLoadingTargets(true);
     setTargetsError('');
     try {
-      const token = localStorage.getItem('token');
       const params = new URLSearchParams();
       if (includeKelasId) {
         params.set('includeKelasId', String(includeKelasId));
@@ -398,7 +395,6 @@ export default function CbtGradingView() {
       const qs = params.toString();
       const res = await fetch(`${API_URL}/cbt/academic-targets${qs ? `?${qs}` : ''}`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const resJson = (await res.json()) as { data?: AcademicTargetItem[]; error?: string };
       if (!res.ok) {
@@ -453,10 +449,8 @@ export default function CbtGradingView() {
 
   const fetchOverview = async () => {
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       let resJson: Record<string, unknown> | null = null;
       try {
@@ -478,10 +472,8 @@ export default function CbtGradingView() {
   const fetchEssays = async () => {
     setLoadingEssays(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       let resJson: Record<string, unknown> | null = null;
       try {
@@ -531,10 +523,8 @@ export default function CbtGradingView() {
   const fetchItemAnalysis = async () => {
     setLoadingItemAnalysis(true);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/item-analysis`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal memuat analisis butir soal.');
@@ -555,10 +545,8 @@ export default function CbtGradingView() {
     setLoadingReview(true);
     setReviewFilter('ALL');
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/attempts/${attemptId}/review`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       const resJson = await res.json();
       if (!res.ok) throw new Error(resJson.error || 'Gagal memuat lembar jawaban peserta.');
@@ -602,13 +590,11 @@ export default function CbtGradingView() {
 
     setIsSavingReviewId(answerId);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           attemptAnswerId: answerId,
@@ -712,13 +698,11 @@ export default function CbtGradingView() {
 
     setSavingEssayId(answerId);
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays`, {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           attemptAnswerId: answerId,
@@ -759,10 +743,8 @@ export default function CbtGradingView() {
   // Unduh CSV
   const handleDownloadCsv = async (mode: 'summary' | 'detailed' = 'summary') => {
     try {
-      const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
         credentials: 'include',
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!res.ok) throw new Error('Gagal mengunduh berkas CSV rekap nilai.');
       const blob = await res.blob();
@@ -795,13 +777,11 @@ export default function CbtGradingView() {
       onConfirm: async () => {
         setIsRegrading(true);
         try {
-          const token = localStorage.getItem('token');
           const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/regrade`, {
             method: 'POST',
             credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({}),
           });
@@ -832,7 +812,6 @@ export default function CbtGradingView() {
     setSyncResult(null);
 
     try {
-      const token = localStorage.getItem('token');
       const payload: Record<string, unknown> = {
         targetType: syncTargetType(),
         targetScale: syncScaleMode(),
@@ -871,7 +850,6 @@ export default function CbtGradingView() {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(payload),
       });

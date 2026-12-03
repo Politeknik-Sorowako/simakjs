@@ -1,5 +1,30 @@
 import { t } from 'elysia';
 
+export const cbtClientInfoSchema = t.Optional(
+  t.Object({
+    platform: t.Optional(t.String({ maxLength: 120 })),
+    language: t.Optional(t.String({ maxLength: 40 })),
+    timezone: t.Optional(t.String({ maxLength: 80 })),
+    screen: t.Optional(
+      t.Object({
+        width: t.Optional(t.Number()),
+        height: t.Optional(t.Number()),
+        dpr: t.Optional(t.Number()),
+      }),
+    ),
+    viewport: t.Optional(
+      t.Object({
+        width: t.Optional(t.Number()),
+        height: t.Optional(t.Number()),
+      }),
+    ),
+    touch: t.Optional(t.Boolean()),
+    standalone: t.Optional(t.Boolean()),
+    fullscreenSupported: t.Optional(t.Boolean()),
+    model: t.Optional(t.String({ maxLength: 120 })),
+  }),
+);
+
 export const cbtPortalLoginSchema = {
   body: t.Object({
     identifier: t.Optional(t.String()),
@@ -9,6 +34,7 @@ export const cbtPortalLoginSchema = {
     tokenRuang: t.String({ minLength: 4, maxLength: 10, error: 'Token ruang ujian wajib diisi (4-10 karakter)' }),
     simakUserId: t.Optional(t.Number()),
     deviceFingerprint: t.Optional(t.String()),
+    clientInfo: cbtClientInfoSchema,
   }),
 };
 
@@ -58,6 +84,7 @@ export const cbtPortalHeartbeatSchema = {
     attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
     sessionToken: t.Optional(t.String()),
     deviceFingerprint: t.Optional(t.String()),
+    clientInfo: cbtClientInfoSchema,
     cheatEvent: t.Optional(
       t.Object({
         eventType: cbtCheatEventTypeSchema,

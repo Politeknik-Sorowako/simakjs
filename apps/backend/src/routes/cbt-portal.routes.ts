@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import { CbtExamPortalController } from '../controllers/cbt-portal.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
+  cbtClientInfoSchema,
   cbtPortalAnswerSchema,
   cbtPortalBatchAnswerSchema,
   cbtPortalFinishSchema,
@@ -18,6 +19,7 @@ export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
       scheduleId: t.Number(),
       sessionToken: t.Optional(t.String()),
       deviceFingerprint: t.Optional(t.String()),
+      clientInfo: cbtClientInfoSchema,
     }),
   })
   .post('/session/reopen', CbtExamPortalController.reopenAttempt, {
