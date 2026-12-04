@@ -395,6 +395,8 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Kunci Posisi Urutan Soal per Butir**:
   - `cbt_exam_questions.order_pinned` (default `false`; migrasi `0115_cbt_exam_question_order_pinned.sql`). Dapat diatur massal via `PUT /cbt/exams/:examId/questions/bulk-order-pinned` dan per butir pada form edit.
   - `buildGroupedQuestionOrder(..., pinnedQuestionIds)` mempertahankan posisi soal yang dikunci pada slot mandiri/bucket grup asalnya. Berlaku untuk attempt baru; attempt berjalan tetap memakai urutan yang tersimpan.
+- **Geser Urutan Soal Massal**:
+  - `PUT /cbt/exams/:examId/questions/bulk-reorder` (`{ questionIds, targetPosition }`) memindahkan blok butir terpilih sekaligus dengan urutan relatif dipertahankan, lalu menormalkan `urutan` 1..N dalam satu transaksi. Berlaku untuk attempt baru.
 
 ### Y. Admisi Tahapan Dinamis, Approval Pleno Berjenjang, & Biodata Terpusat (PMB)
 - **Skema & Migrasi**:

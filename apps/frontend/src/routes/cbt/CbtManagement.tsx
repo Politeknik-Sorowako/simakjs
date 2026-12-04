@@ -407,6 +407,11 @@ export default function CbtManagement() {
   const [bulkPinValue, setBulkPinValue] = createSignal(true);
   const [isSavingBulkPin, setIsSavingBulkPin] = createSignal(false);
 
+  // ==================== STATE GESER URUTAN SOAL MASSAL ====================
+  const [showBulkReorderModal, setShowBulkReorderModal] = createSignal(false);
+  const [bulkReorderTarget, setBulkReorderTarget] = createSignal(1);
+  const [isSavingBulkReorder, setIsSavingBulkReorder] = createSignal(false);
+
   // ==================== STATE SIMULASI / PRATINJAU PAKET SOAL ====================
   const [showExamPreviewModal, setShowExamPreviewModal] = createSignal(false);
   const [previewExam, setPreviewExam] = createSignal<CbtExamItem | null>(null);
@@ -3105,6 +3110,78 @@ export default function CbtManagement() {
     }
   };
 
+  const selectedQuestionCount = () => selectedQuestionIdsForBulk().length;
+  const reorderMaxStart = () => Math.max(1, (examQuestions() || []).length - selectedQuestionCount() + 1);
+  const selectedQuestionPositions = () => {
+    const set = new Set(selectedQuestionIdsForBulk());
+    const positions: number[] = [];
+    (examQuestions() || []).forEach((q, idx) => {
+      if (set.has(q.id)) positions.push(idx + 1);
+    });
+    return positions;
+  };
+
+  const handleOpenBulkReorderModal = () => {
+    const list = examQuestions() || [];
+    const selected = selectedQuestionIdsForBulk();
+    if (selected.length === 0) {
+      cbtDialog.alert({
+        title: 'Pilih Butir Soal',
+        message: 'Centang minimal satu butir soal terlebih dahulu, lalu gunakan Geser Urutan.',
+        variant: 'warning',
+      });
+      return;
+    }
+    if (selected.length >= list.length) {
+      cbtDialog.alert({
+        title: 'Semua Butir Terpilih',
+        message: 'Semua butir soal terpilih sehingga urutan tidak akan berubah. Pilih sebagian butir saja.',
+        variant: 'warning',
+      });
+      return;
+    }
+    const firstPosition = Math.min(...selectedQuestionPositions());
+    setBulkReorderTarget(Number.isFinite(firstPosition) ? firstPosition : 1);
+    setShowBulkReorderModal(true);
+  };
+
+  const handleSaveBulkReorder = async () => {
+    const exam = selectedExamForQuestions();
+    if (!exam) return;
+
+    const target = Math.min(Math.max(Number(bulkReorderTarget()) || 1, 1), reorderMaxStart());
+    setIsSavingBulkReorder(true);
+    try {
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-reorder`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ questionIds: selectedQuestionIdsForBulk(), targetPosition: target }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal menggeser urutan butir soal.');
+
+      cbtDialog.alert({
+        title: 'Urutan Diperbarui',
+        message: json.message || 'Urutan butir soal berhasil diperbarui.',
+        variant: 'success',
+      });
+      setShowBulkReorderModal(false);
+      await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Menggeser Urutan',
+        message: err instanceof Error ? err.message : 'Gagal menggeser urutan butir soal.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsSavingBulkReorder(false);
+    }
+  };
+
   const handleOpenExamPreview = async (exam: CbtExamItem) => {
     setPreviewExam(exam);
     setPreviewActiveIndex(0);
@@ -4375,6 +4452,18 @@ export default function CbtManagement() {
                     </button>
                     <button
                       type="button"
+                      onClick={handleOpenBulkReorderModal}
+                      disabled={
+                        selectedQuestionCount() === 0 || selectedQuestionCount() >= (examQuestions() || []).length
+                      }
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title="Geser urutan blok butir soal terpilih (centang soal terlebih dahulu)"
+                    >
+                      <span>↕️</span>
+                      <span>Geser Urutan</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowBulkKeyModal(true)}
                       disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
                       class="h-8 px-3 rounded-full text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
@@ -5370,6 +5459,114 @@ export default function CbtManagement() {
                   class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-4 flex items-center gap-1.5"
                 >
                   <Show when={isSavingBulkPin()} fallback={<span>Terapkan Pengaturan</span>}>
+                    <span>Menyimpan...</span>
+                  </Show>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* ======================================================== */}
+        {/* MODAL: GESER URUTAN BUTIR SOAL SECARA MASSAL             */}
+        {/* ======================================================== */}
+        <Show when={showBulkReorderModal() && selectedExamForQuestions()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-lg w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
+                <div>
+                  <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                    <span>↕️</span> Geser Urutan Soal
+                  </h3>
+                  <p class="text-xs text-secondary-500">
+                    {selectedQuestionCount()} butir terpilih akan dipindahkan sebagai satu blok; urutan relatif di
+                    antara soal terpilih dipertahankan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkReorderModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="flex-1 overflow-y-auto space-y-4 py-4 pr-1 text-xs">
+                <div class="p-3 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/80">
+                  <div class="font-semibold text-secondary-700 dark:text-secondary-300">
+                    Posisi saat ini: <span class="font-mono">{selectedQuestionPositions().join(', ')}</span>
+                  </div>
+                  <div class="text-[11px] text-secondary-500 mt-0.5">
+                    Total {(examQuestions() || []).length} butir. Posisi target yang tersedia 1–
+                    {reorderMaxStart()}.
+                  </div>
+                </div>
+
+                <div class="space-y-2">
+                  <label class="font-bold text-secondary-800 dark:text-secondary-200">Pindahkan blok ke posisi:</label>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <input
+                      type="number"
+                      min="1"
+                      max={reorderMaxStart()}
+                      value={bulkReorderTarget()}
+                      onInput={(e) => setBulkReorderTarget(Number(e.currentTarget.value) || 1)}
+                      class="w-24 px-3 py-2 text-center font-bold text-sm rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-white focus:ring-2 focus:ring-action focus:border-action"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setBulkReorderTarget(1)}
+                      class="px-3 py-1.5 rounded-full text-xs font-semibold border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-100 dark:hover:bg-secondary-800 transition"
+                    >
+                      ⤒ Paling Atas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkReorderTarget(reorderMaxStart())}
+                      class="px-3 py-1.5 rounded-full text-xs font-semibold border border-secondary-200 dark:border-secondary-700 hover:bg-secondary-100 dark:hover:bg-secondary-800 transition"
+                    >
+                      ⤓ Paling Bawah
+                    </button>
+                  </div>
+                  <p class="text-[11px] text-secondary-500">
+                    Blok akan menempati posisi{' '}
+                    <strong class="font-mono">
+                      {Math.min(Math.max(Number(bulkReorderTarget()) || 1, 1), reorderMaxStart())}–
+                      {Math.min(Math.max(Number(bulkReorderTarget()) || 1, 1), reorderMaxStart()) +
+                        selectedQuestionCount() -
+                        1}
+                    </strong>
+                    .
+                  </p>
+                </div>
+
+                <Show when={selectedExamForQuestions()?.isUsed}>
+                  <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                    <span class="text-base">ℹ️</span>
+                    <span>
+                      Perubahan urutan berlaku untuk attempt baru. Attempt yang sedang berjalan tetap memakai urutan
+                      yang sudah tersimpan.
+                    </span>
+                  </div>
+                </Show>
+              </div>
+
+              <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">
+                <Button
+                  variant="secondary"
+                  disabled={isSavingBulkReorder()}
+                  onClick={() => setShowBulkReorderModal(false)}
+                  class="rounded-full text-xs"
+                >
+                  Batal
+                </Button>
+                <Button
+                  onClick={handleSaveBulkReorder}
+                  disabled={isSavingBulkReorder()}
+                  class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-4 flex items-center gap-1.5"
+                >
+                  <Show when={isSavingBulkReorder()} fallback={<span>Pindahkan</span>}>
                     <span>Menyimpan...</span>
                   </Show>
                 </Button>

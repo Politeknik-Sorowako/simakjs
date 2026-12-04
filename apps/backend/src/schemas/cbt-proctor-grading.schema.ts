@@ -348,6 +348,11 @@ export const cbtBulkUpdateQuestionOrderPinnedSchema = t.Object({
   questionIds: t.Optional(t.Array(t.Numeric())),
 });
 
+export const cbtBulkReorderQuestionsSchema = t.Object({
+  questionIds: t.Array(t.Numeric(), { minItems: 1, maxItems: 500 }),
+  targetPosition: t.Numeric({ minimum: 1, maximum: 10000 }),
+});
+
 export const cbtBulkDeleteQuestionsSchema = t.Object({
   questionIds: t.Array(t.Numeric({ minimum: 1 }), { minItems: 1, maxItems: 500 }),
 });
