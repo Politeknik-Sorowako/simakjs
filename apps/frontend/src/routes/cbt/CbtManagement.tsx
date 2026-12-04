@@ -154,6 +154,11 @@ const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
   return `[${kodeKelas}] ${target.namaMk}`;
 };
 
+// Selaras dengan SHUFFLEABLE_OPTION_TYPES di apps/backend/src/utils/cbt-shuffle.ts
+const SHUFFLEABLE_RAW_QUESTION_TYPES = new Set(['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE']);
+const isShuffleableRawQuestionType = (rawType?: string | null): boolean =>
+  !rawType || SHUFFLEABLE_RAW_QUESTION_TYPES.has(rawType);
+
 export default function CbtManagement() {
   const auth = useAuth();
   const isAdmin = () => auth.hasRole(['admin', 'super_admin']);
@@ -2254,12 +2259,11 @@ export default function CbtManagement() {
   const isCurrentQuestionShuffleable = () => {
     if (qTipe() !== 'PILIHAN_GANDA') return false;
     const current = (examQuestions() || []).find((item) => item.id === editingQuestionId());
-    if (!current?.rawTipeSoal) return true;
-    return ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(current.rawTipeSoal);
+    return isShuffleableRawQuestionType(current?.rawTipeSoal);
   };
 
   const hasShuffleableExamQuestions = () =>
-    (examQuestions() || []).some((q) => q.tipeSoal === 'PILIHAN_GANDA' && q.rawTipeSoal !== 'TRUE_FALSE');
+    (examQuestions() || []).some((q) => q.tipeSoal === 'PILIHAN_GANDA' && isShuffleableRawQuestionType(q.rawTipeSoal));
 
   const handleOpenCreateQuestionModal = () => {
     setEditingQuestionId(null);
@@ -4561,7 +4565,9 @@ export default function CbtManagement() {
                                 </span>
                               </Show>
 
-                              <Show when={q.tipeSoal === 'PILIHAN_GANDA' && q.rawTipeSoal !== 'TRUE_FALSE'}>
+                              <Show
+                                when={q.tipeSoal === 'PILIHAN_GANDA' && isShuffleableRawQuestionType(q.rawTipeSoal)}
+                              >
                                 <span
                                   class={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
                                     q.shuffleOptionsOverride === true
@@ -5045,7 +5051,7 @@ export default function CbtManagement() {
                         Semua Butir PG (
                         {
                           (examQuestions() || []).filter(
-                            (q) => q.tipeSoal === 'PILIHAN_GANDA' && q.rawTipeSoal !== 'TRUE_FALSE',
+                            (q) => q.tipeSoal === 'PILIHAN_GANDA' && isShuffleableRawQuestionType(q.rawTipeSoal),
                           ).length
                         }{' '}
                         butir)

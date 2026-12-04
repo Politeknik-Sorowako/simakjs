@@ -2257,9 +2257,15 @@ export class CbtProctorService {
       throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
     }
 
-    // Filter target questions
-    const targetQuestionIdSet =
-      params.questionIds && params.questionIds.length > 0 ? new Set(params.questionIds.map((id) => Number(id))) : null;
+    // Filter target questions (bedakan undefined = semua vs [] = pilihan kosong)
+    const hasExplicitSelection = params.questionIds !== undefined;
+    const targetQuestionIdSet = hasExplicitSelection
+      ? new Set((params.questionIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+      : null;
+
+    if (hasExplicitSelection && targetQuestionIdSet && targetQuestionIdSet.size === 0) {
+      throw new Error('Daftar butir soal yang dipilih tidak boleh kosong.');
+    }
 
     const targetList = targetQuestionIdSet
       ? examQuestionsList.filter((eqRow) => targetQuestionIdSet.has(eqRow.questionId))
@@ -2386,10 +2392,16 @@ export class CbtProctorService {
   ) {
     await CbtProctorService.verifyExamAccess(examId, user);
 
-    const targetQuestionIds =
-      params.questionIds && params.questionIds.length > 0
-        ? Array.from(new Set(params.questionIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)))
-        : null;
+    const hasExplicitSelection = params.questionIds !== undefined;
+    const targetQuestionIds = hasExplicitSelection
+      ? Array.from(
+          new Set((params.questionIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+        )
+      : null;
+
+    if (hasExplicitSelection && targetQuestionIds && targetQuestionIds.length === 0) {
+      throw new Error('Daftar butir soal yang dipilih tidak boleh kosong.');
+    }
 
     const rows = await cbtDb
       .select({

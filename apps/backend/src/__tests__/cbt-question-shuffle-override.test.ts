@@ -197,4 +197,67 @@ describe('CBT per-question shuffle options override', () => {
     ).map((opt) => opt.teksMarkdown);
     expect(shuffledQuestion?.opsi.map((opt) => opt.teksMarkdown)).toEqual(expectedShuffled);
   });
+
+  it('menolak questionIds kosong agar tidak menimpa seluruh paket', async () => {
+    const { exam, questions } = await seedBankExam({ suffix: 'empty', shuffleOptions: true, questionCount: 1 });
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: questions[0].id,
+      urutan: 1,
+      bobot: '1.00',
+    });
+
+    await expect(
+      CbtProctorService.bulkUpdateQuestionShuffleOptions(exam.id, { mode: 'SHUFFLE', questionIds: [] }),
+    ).rejects.toThrow(/kosong/i);
+  });
+
+  it('menyimpan override per butir melalui saveExamQuestion', async () => {
+    const { exam, questions } = await seedBankExam({ suffix: 'save', shuffleOptions: true, questionCount: 1 });
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: questions[0].id,
+      urutan: 1,
+      bobot: '1.00',
+    });
+
+    await CbtProctorService.saveExamQuestion(
+      exam.id,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal 1 diperbarui',
+        bobot: 1,
+        scoringMode: 'NORMAL',
+        shuffleOptionsOverride: true,
+      },
+      OWNER_USER.id,
+      questions[0].id,
+      OWNER_USER,
+    );
+
+    const after = await CbtProctorService.getExamQuestions(exam.id);
+    expect(after.questions.find((q) => q.id === questions[0].id)?.shuffleOptionsOverride).toBe(true);
+  });
+
+  it('menolak bulk update oleh pengguna yang bukan pemilik paket', async () => {
+    const { exam, questions } = await seedBankExam({ suffix: 'acl', shuffleOptions: true, questionCount: 1 });
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: questions[0].id,
+      urutan: 1,
+      bobot: '1.00',
+    });
+
+    const otherDosen = {
+      id: 999_999,
+      email: 'dosen-lain@politekniksorowako.ac.id',
+      nama: 'Dosen Lain',
+      role: 'dosen',
+      roles: ['dosen'],
+    } as UserPayload;
+
+    await expect(
+      CbtProctorService.bulkUpdateQuestionShuffleOptions(exam.id, { mode: 'SHUFFLE' }, otherDosen),
+    ).rejects.toThrow(/Akses ditolak/i);
+  });
 });
