@@ -16,7 +16,7 @@ import {
 import { krs, mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
-import { buildGroupedQuestionOrder, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
+import { buildGroupedQuestionOrder, resolveShuffleOptions, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
 import {
   buildCbtDeviceInfo,
@@ -826,6 +826,19 @@ export class CbtExamPortalService {
 
     // Ambil seluruh data butir soal dan opsi untuk dikirimkan ke client
     const questionIds = (attempt.questionOrderJson as number[]) || [];
+
+    // Override acak opsi per butir soal pada paket ini (null = ikuti pengaturan paket)
+    const shuffleOverrideRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+    const shuffleOverrideMap = new Map(
+      shuffleOverrideRows.map((row) => [row.questionId, row.shuffleOptionsOverride] as const),
+    );
+
     const questionsData = await cbtDb
       .select({
         q: cbtQuestions,
@@ -871,7 +884,8 @@ export class CbtExamPortalService {
       if (!qRow) continue;
 
       let opts = optionsByQuestion.get(qId) || [];
-      if (exam.shuffleOptions && ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal)) {
+      const shouldShuffleOptions = resolveShuffleOptions(shuffleOverrideMap.get(qId), exam.shuffleOptions);
+      if (shouldShuffleOptions && ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal)) {
         opts = shuffleOptionsForAttempt(opts, attempt.id, attempt.participantId, qId);
       }
 

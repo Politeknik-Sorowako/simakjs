@@ -27,7 +27,7 @@ import {
   users,
 } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
-import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
+import { buildGroupedQuestionOrder, SHUFFLEABLE_OPTION_TYPES } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
 import { buildCbtDeviceInfo, type CbtClientDeviceInfo } from '../utils/device-info';
 import { isSuperAdminOrAdmin } from '../utils/role';
@@ -2060,6 +2060,7 @@ export class CbtProctorService {
           urutan: q.urutan,
           bobot: q.bobot,
           scoringMode: q.scoringMode || 'NORMAL',
+          shuffleOptionsOverride: q.shuffleOptionsOverride,
         })),
       );
     }
@@ -2163,6 +2164,7 @@ export class CbtProctorService {
         urutan: cbtExamQuestions.urutan,
         bobot: cbtExamQuestions.bobot,
         scoringMode: cbtExamQuestions.scoringMode,
+        shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
         tipeSoal: cbtQuestions.tipeSoal,
         tingkatKesulitan: cbtQuestions.tingkatKesulitan,
         pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
@@ -2374,6 +2376,62 @@ export class CbtProctorService {
   }
 
   /**
+   * Mengatur override acak opsi jawaban per butir soal secara massal.
+   * Hanya tipe pilihan ganda yang opsinya diacak portal (SINGLE/MULTIPLE/WEIGHTED).
+   */
+  static async bulkUpdateQuestionShuffleOptions(
+    examId: number,
+    params: { mode: 'INHERIT' | 'SHUFFLE' | 'FIXED'; questionIds?: number[] },
+    user?: UserPayload,
+  ) {
+    await CbtProctorService.verifyExamAccess(examId, user);
+
+    const targetQuestionIds =
+      params.questionIds && params.questionIds.length > 0
+        ? Array.from(new Set(params.questionIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)))
+        : null;
+
+    const rows = await cbtDb
+      .select({
+        examQuestionId: cbtExamQuestions.id,
+        questionId: cbtExamQuestions.questionId,
+        tipeSoal: cbtQuestions.tipeSoal,
+      })
+      .from(cbtExamQuestions)
+      .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+      .where(eq(cbtExamQuestions.examId, examId));
+
+    if (rows.length === 0) {
+      throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
+    }
+
+    const targetSet = targetQuestionIds ? new Set(targetQuestionIds) : null;
+    const shuffleableTypes = new Set<string>(SHUFFLEABLE_OPTION_TYPES);
+    const targetRows = rows.filter(
+      (row) => (!targetSet || targetSet.has(row.questionId)) && shuffleableTypes.has(row.tipeSoal),
+    );
+
+    if (targetRows.length === 0) {
+      throw new Error('Tidak ada butir soal pilihan ganda yang cocok dengan filter yang dipilih.');
+    }
+
+    const overrideValue = params.mode === 'INHERIT' ? null : params.mode === 'SHUFFLE';
+    const overrideIds = targetRows.map((row) => row.examQuestionId);
+
+    await cbtDb
+      .update(cbtExamQuestions)
+      .set({ shuffleOptionsOverride: overrideValue })
+      .where(inArray(cbtExamQuestions.id, overrideIds));
+
+    return {
+      success: true,
+      message: `Pengaturan acak opsi ${targetRows.length} butir soal berhasil diperbarui.`,
+      updatedCount: targetRows.length,
+      mode: params.mode,
+    };
+  }
+
+  /**
    * Mengambil topik soal untuk sebuah ujian/bank soal
    */
   static async getExamTopics(examId: number, user?: UserPayload) {
@@ -2461,6 +2519,7 @@ export class CbtProctorService {
       pedomanPenskoranMarkdown?: string;
       kunciIsianSingkat?: string[] | string;
       scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
+      shuffleOptionsOverride?: boolean | null;
       topicId?: number | null;
       passageId?: number | null;
       opsi?: Array<{ label: string; teksMarkdown: string; isCorrect: boolean; scoreWeight?: number }>;
@@ -2512,6 +2571,9 @@ export class CbtProctorService {
       }
       if (params.scoringMode) {
         updateEqPayload.scoringMode = params.scoringMode;
+      }
+      if (params.shuffleOptionsOverride !== undefined) {
+        updateEqPayload.shuffleOptionsOverride = params.shuffleOptionsOverride;
       }
       if (Object.keys(updateEqPayload).length > 0) {
         await cbtDb
@@ -2648,6 +2710,7 @@ export class CbtProctorService {
       urutan: (lastQ?.maxUrutan || 0) + 1,
       bobot: (params.bobot || 1).toFixed(2),
       scoringMode: params.scoringMode || 'NORMAL',
+      shuffleOptionsOverride: params.shuffleOptionsOverride ?? null,
     });
 
     return { success: true, message: 'Butir soal baru berhasil ditambahkan ke paket ujian.' };
