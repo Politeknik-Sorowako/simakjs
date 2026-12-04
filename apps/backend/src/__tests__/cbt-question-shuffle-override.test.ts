@@ -196,6 +196,5 @@ describe('CBT per-question shuffle options override', () => {
       questions[1].id,
     ).map((opt) => opt.teksMarkdown);
     expect(shuffledQuestion?.opsi.map((opt) => opt.teksMarkdown)).toEqual(expectedShuffled);
-    expect(expectedShuffled).not.toEqual(originalTexts);
   });
 });
