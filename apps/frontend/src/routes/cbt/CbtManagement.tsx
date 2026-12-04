@@ -108,6 +108,7 @@ interface CbtQuestionItem {
   opsi: Array<{ id?: number; label: string; text: string; isCorrect?: boolean }>;
   rubrikPenskoran: string | null;
   scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
+  shuffleOptionsOverride?: boolean | null;
   kunciIsianSingkat?: string[] | string | null;
   nomorUrut?: number;
   topicId?: number | null;
@@ -152,6 +153,11 @@ const formatAcademicTargetLabel = (target: AcademicTargetItem): string => {
   const kodeKelas = rawKelas ? rawKelas.replace(/^kelas\s+/i, '').trim() : target.kodeMk || '-';
   return `[${kodeKelas}] ${target.namaMk}`;
 };
+
+// Selaras dengan SHUFFLEABLE_OPTION_TYPES di apps/backend/src/utils/cbt-shuffle.ts
+const SHUFFLEABLE_RAW_QUESTION_TYPES = new Set(['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE']);
+const isShuffleableRawQuestionType = (rawType?: string | null): boolean =>
+  !rawType || SHUFFLEABLE_RAW_QUESTION_TYPES.has(rawType);
 
 export default function CbtManagement() {
   const auth = useAuth();
@@ -364,6 +370,7 @@ export default function CbtManagement() {
   const [qRubrik, setQRubrik] = createSignal('');
   const [qRubrikEditorTab, setQRubrikEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
   const [qScoringMode, setQScoringMode] = createSignal<'NORMAL' | 'ALL_CORRECT' | 'VOID'>('NORMAL');
+  const [qShuffleOverride, setQShuffleOverride] = createSignal<'INHERIT' | 'ON' | 'OFF'>('INHERIT');
   const [qKunciIsianSingkat, setQKunciIsianSingkat] = createSignal('');
   const [qOpsi, setQOpsi] = createSignal<Array<{ label: string; text: string; showPreview?: boolean }>>([
     { label: 'A', text: '', showPreview: false },
@@ -386,6 +393,12 @@ export default function CbtManagement() {
   const [isSavingBulkWeights, setIsSavingBulkWeights] = createSignal(false);
   const [showQuestionToolsMenu, setShowQuestionToolsMenu] = createSignal(false);
 
+  // ==================== STATE ATUR ACAK OPSI MASSAL ====================
+  const [showBulkShuffleModal, setShowBulkShuffleModal] = createSignal(false);
+  const [bulkShuffleScope, setBulkShuffleScope] = createSignal<'ALL' | 'SELECTED'>('ALL');
+  const [bulkShuffleMode, setBulkShuffleMode] = createSignal<'INHERIT' | 'SHUFFLE' | 'FIXED'>('INHERIT');
+  const [isSavingBulkShuffle, setIsSavingBulkShuffle] = createSignal(false);
+
   // ==================== STATE SIMULASI / PRATINJAU PAKET SOAL ====================
   const [showExamPreviewModal, setShowExamPreviewModal] = createSignal(false);
   const [previewExam, setPreviewExam] = createSignal<CbtExamItem | null>(null);
@@ -405,7 +418,10 @@ export default function CbtManagement() {
     const nextList = nextShuffled
       ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) => resolveQuestionGroupMeta(q).key).map((q) => ({
           ...q,
-          opsi: previewExam()?.shuffleOptions !== false ? shuffleOptionsWithPinned(q.opsi) : [...q.opsi],
+          opsi:
+            (q.shuffleOptionsOverride ?? previewExam()?.shuffleOptions !== false)
+              ? shuffleOptionsWithPinned(q.opsi)
+              : [...q.opsi],
         }))
       : [...previewBaseQuestions()];
     setPreviewQuestions(nextList);
@@ -2195,6 +2211,8 @@ export default function CbtManagement() {
             passageId: q.passageId || null,
             passageJudul: q.passageJudul || null,
             passageKonten: q.passageKonten || null,
+            scoringMode: q.scoringMode || 'NORMAL',
+            shuffleOptionsOverride: q.shuffleOptionsOverride ?? null,
           };
         });
 
@@ -2238,6 +2256,15 @@ export default function CbtManagement() {
     await Promise.all([fetchExamQuestions(exam.id), fetchTopicsAndPassages(exam.id)]);
   };
 
+  const isCurrentQuestionShuffleable = () => {
+    if (qTipe() !== 'PILIHAN_GANDA') return false;
+    const current = (examQuestions() || []).find((item) => item.id === editingQuestionId());
+    return isShuffleableRawQuestionType(current?.rawTipeSoal);
+  };
+
+  const hasShuffleableExamQuestions = () =>
+    (examQuestions() || []).some((q) => q.tipeSoal === 'PILIHAN_GANDA' && isShuffleableRawQuestionType(q.rawTipeSoal));
+
   const handleOpenCreateQuestionModal = () => {
     setEditingQuestionId(null);
     setQTipe('PILIHAN_GANDA');
@@ -2246,6 +2273,7 @@ export default function CbtManagement() {
     setQKunci('A');
     setQRubrik('');
     setQScoringMode('NORMAL');
+    setQShuffleOverride('INHERIT');
     setQKunciIsianSingkat('');
     setQTopicId(null);
     setQPassageId(null);
@@ -2276,6 +2304,9 @@ export default function CbtManagement() {
     setQRubrik(q.rubrikPenskoran || '');
     setQRubrikEditorTab('edit');
     setQScoringMode(q.scoringMode || 'NORMAL');
+    setQShuffleOverride(
+      q.shuffleOptionsOverride === true ? 'ON' : q.shuffleOptionsOverride === false ? 'OFF' : 'INHERIT',
+    );
 
     let isianText = '';
     if (Array.isArray(q.kunciIsianSingkat)) {
@@ -2641,6 +2672,8 @@ export default function CbtManagement() {
         pertanyaanMarkdown: qPertanyaan().trim(),
         bobot: Number(qBobot()) || 1,
         scoringMode: qScoringMode(),
+        shuffleOptionsOverride:
+          isCurrentQuestionShuffleable() && qShuffleOverride() !== 'INHERIT' ? qShuffleOverride() === 'ON' : null,
         rubrikPenskoran: qRubrik().trim() || undefined,
         pedomanPenskoranMarkdown: qRubrik().trim() || undefined,
         topicId: qTopicId() || null,
@@ -2943,6 +2976,70 @@ export default function CbtManagement() {
     await executeSave();
   };
 
+  const handleOpenBulkShuffleModal = () => {
+    if ((examQuestions() || []).length === 0) return;
+    setBulkShuffleScope(selectedQuestionIdsForBulk().length > 0 ? 'SELECTED' : 'ALL');
+    setBulkShuffleMode('INHERIT');
+    setShowBulkShuffleModal(true);
+  };
+
+  const handleSaveBulkShuffle = async () => {
+    const exam = selectedExamForQuestions();
+    if (!exam) return;
+
+    const targetIds =
+      bulkShuffleScope() === 'SELECTED' && selectedQuestionIdsForBulk().length > 0
+        ? selectedQuestionIdsForBulk()
+        : undefined;
+
+    const executeSave = async () => {
+      setIsSavingBulkShuffle(true);
+      try {
+        const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-shuffle-options`, {
+          method: 'PUT',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ mode: bulkShuffleMode(), questionIds: targetIds }),
+        });
+
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Gagal memperbarui pengaturan acak opsi.');
+
+        cbtDialog.alert({
+          title: 'Pengaturan Acak Opsi Diperbarui',
+          message: json.message || 'Pengaturan acak opsi berhasil diperbarui.',
+          variant: 'success',
+        });
+        setShowBulkShuffleModal(false);
+        await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+      } catch (err: unknown) {
+        cbtDialog.alert({
+          title: 'Gagal Memperbarui Acak Opsi',
+          message: err instanceof Error ? err.message : 'Gagal memperbarui pengaturan acak opsi.',
+          variant: 'danger',
+        });
+      } finally {
+        setIsSavingBulkShuffle(false);
+      }
+    };
+
+    if (exam.isUsed) {
+      cbtDialog.confirm({
+        title: 'Paket Sedang Digunakan',
+        message:
+          'Paket soal ini sedang/sudah digunakan pada sesi ujian. Perubahan acak opsi tidak mengubah nilai, tetapi urutan opsi pada attempt yang sedang berjalan dapat berubah saat peserta memuat ulang. Lanjutkan?',
+        variant: 'warning',
+        confirmText: 'Lanjutkan',
+        onConfirm: executeSave,
+      });
+      return;
+    }
+
+    await executeSave();
+  };
+
   const handleOpenExamPreview = async (exam: CbtExamItem) => {
     setPreviewExam(exam);
     setPreviewActiveIndex(0);
@@ -3011,6 +3108,7 @@ export default function CbtManagement() {
             passageJudul: q.passageJudul || null,
             passageKonten: q.passageKonten || null,
             scoringMode: q.scoringMode || 'NORMAL',
+            shuffleOptionsOverride: q.shuffleOptionsOverride ?? null,
             kunciIsianSingkat: q.kunciIsianSingkat,
           };
         });
@@ -4191,6 +4289,16 @@ export default function CbtManagement() {
                     </button>
                     <button
                       type="button"
+                      onClick={handleOpenBulkShuffleModal}
+                      disabled={!hasShuffleableExamQuestions()}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-violet-50 hover:bg-violet-100 text-violet-900 border border-violet-300 dark:bg-violet-950/40 dark:text-violet-200 dark:border-violet-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title="Atur acak opsi jawaban per butir soal secara massal (override pengaturan paket)"
+                    >
+                      <span>🔀</span>
+                      <span>Acak Opsi</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowBulkKeyModal(true)}
                       disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
                       class="h-8 px-3 rounded-full text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
@@ -4435,7 +4543,7 @@ export default function CbtManagement() {
                                   }
                                 }}
                                 class="w-4 h-4 text-action rounded border-secondary-300 focus:ring-action cursor-pointer"
-                                title="Pilih butir soal ini untuk penghapusan atau pengaturan bobot massal"
+                                title="Pilih butir soal ini untuk penghapusan, pengaturan bobot, atau acak opsi massal"
                               />
                               <span class="w-6 h-6 rounded-full bg-secondary-100 dark:bg-secondary-700 text-secondary-800 dark:text-secondary-200 flex items-center justify-center font-bold text-xs shrink-0">
                                 {idx() + 1}
@@ -4454,6 +4562,33 @@ export default function CbtManagement() {
                               <Show when={q.scoringMode === 'VOID'}>
                                 <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
                                   🚫 Diabaikan (Max=0)
+                                </span>
+                              </Show>
+
+                              <Show
+                                when={q.tipeSoal === 'PILIHAN_GANDA' && isShuffleableRawQuestionType(q.rawTipeSoal)}
+                              >
+                                <span
+                                  class={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                    q.shuffleOptionsOverride === true
+                                      ? 'bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300 border-violet-200 dark:border-violet-800'
+                                      : q.shuffleOptionsOverride === false
+                                        ? 'bg-secondary-100 text-secondary-700 dark:bg-secondary-800 dark:text-secondary-300 border-secondary-200 dark:border-secondary-700'
+                                        : 'bg-white text-secondary-500 dark:bg-secondary-900 dark:text-secondary-400 border-secondary-200 dark:border-secondary-700'
+                                  }`}
+                                  title={
+                                    q.shuffleOptionsOverride === true
+                                      ? 'Opsi soal ini selalu diacak (override paket)'
+                                      : q.shuffleOptionsOverride === false
+                                        ? 'Opsi soal ini tidak diacak (override paket)'
+                                        : 'Opsi mengikuti pengaturan paket soal'
+                                  }
+                                >
+                                  {q.shuffleOptionsOverride === true
+                                    ? '🔀 Opsi Acak'
+                                    : q.shuffleOptionsOverride === false
+                                      ? '⏹️ Opsi Tetap'
+                                      : 'Opsi: Ikut Paket'}
                                 </span>
                               </Show>
 
@@ -4868,6 +5003,152 @@ export default function CbtManagement() {
                 >
                   <Show when={isSavingBulkWeights()} fallback={<span>Terapkan Bobot Baru</span>}>
                     <span>Menyimpan & Menghitung Ulang...</span>
+                  </Show>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* ======================================================== */}
+        {/* MODAL: ATUR ACAK OPSI BUTIR SOAL SECARA MASSAL           */}
+        {/* ======================================================== */}
+        <Show when={showBulkShuffleModal() && selectedExamForQuestions()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-xl w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
+                <div>
+                  <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                    <span>🔀</span> Atur Acak Opsi Massal
+                  </h3>
+                  <p class="text-xs text-secondary-500">
+                    Paket: {selectedExamForQuestions()?.judul} • Opsi paket saat ini:{' '}
+                    <strong>{selectedExamForQuestions()?.shuffleOptions !== false ? 'Acak' : 'Tetap'}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkShuffleModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="flex-1 overflow-y-auto space-y-4 py-4 pr-1 text-xs">
+                <div class="p-3 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/80 space-y-2">
+                  <div class="font-bold text-secondary-800 dark:text-secondary-200">Terapkan Pengaturan Ke:</div>
+                  <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <label class="flex items-center gap-2 cursor-pointer font-medium">
+                      <input
+                        type="radio"
+                        name="bulk_shuffle_scope"
+                        checked={bulkShuffleScope() === 'ALL'}
+                        onChange={() => setBulkShuffleScope('ALL')}
+                        class="text-action focus:ring-action"
+                      />
+                      <span>
+                        Semua Butir PG (
+                        {
+                          (examQuestions() || []).filter(
+                            (q) => q.tipeSoal === 'PILIHAN_GANDA' && isShuffleableRawQuestionType(q.rawTipeSoal),
+                          ).length
+                        }{' '}
+                        butir)
+                      </span>
+                    </label>
+                    <label
+                      class={`flex items-center gap-2 cursor-pointer font-medium ${selectedQuestionIdsForBulk().length === 0 ? 'opacity-40 cursor-not-allowed' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="bulk_shuffle_scope"
+                        disabled={selectedQuestionIdsForBulk().length === 0}
+                        checked={bulkShuffleScope() === 'SELECTED'}
+                        onChange={() => setBulkShuffleScope('SELECTED')}
+                        class="text-action focus:ring-action"
+                      />
+                      <span>Hanya Butir Terpilih ({selectedQuestionIdsForBulk().length} butir)</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="space-y-2">
+                  <label class="font-bold text-secondary-800 dark:text-secondary-200">Pilih Mode Acak Opsi:</label>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkShuffleMode('INHERIT')}
+                      class={`p-3 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkShuffleMode() === 'INHERIT'
+                          ? 'border-action bg-action/5 text-action dark:text-action-light dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                      }`}
+                    >
+                      <span class="text-base">↩️</span>
+                      <span>Ikuti Paket</span>
+                      <span class="text-[10px] font-normal text-secondary-500">Default, tanpa override</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkShuffleMode('SHUFFLE')}
+                      class={`p-3 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkShuffleMode() === 'SHUFFLE'
+                          ? 'border-violet-500 bg-violet-50 text-violet-700 dark:bg-violet-950/30 dark:text-violet-300'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                      }`}
+                    >
+                      <span class="text-base">🔀</span>
+                      <span>Selalu Acak</span>
+                      <span class="text-[10px] font-normal text-secondary-500">Override paket</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkShuffleMode('FIXED')}
+                      class={`p-3 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkShuffleMode() === 'FIXED'
+                          ? 'border-secondary-500 bg-secondary-100 text-secondary-800 dark:bg-secondary-800 dark:text-secondary-200'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                      }`}
+                    >
+                      <span class="text-base">⏹️</span>
+                      <span>Tidak Diacak</span>
+                      <span class="text-[10px] font-normal text-secondary-500">Urutan tetap</span>
+                    </button>
+                  </div>
+                  <p class="text-[11px] text-secondary-500">
+                    Hanya berlaku untuk soal pilihan ganda. Soal Benar/Salah, esai, dan isian singkat tidak terpengaruh.
+                    Soal terpilih yang bukan pilihan ganda akan dilewati.
+                  </p>
+                </div>
+
+                <Show when={selectedExamForQuestions()?.isUsed}>
+                  <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                    <span class="text-base">ℹ️</span>
+                    <span>
+                      Paket ini sudah digunakan pada sesi ujian. Perubahan tidak mengubah nilai, tetapi urutan opsi pada
+                      attempt yang sedang berjalan dapat berubah saat peserta memuat ulang.
+                    </span>
+                  </div>
+                </Show>
+              </div>
+
+              <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">
+                <Button
+                  variant="secondary"
+                  disabled={isSavingBulkShuffle()}
+                  onClick={() => setShowBulkShuffleModal(false)}
+                  class="rounded-full text-xs"
+                >
+                  Batal
+                </Button>
+                <Button
+                  onClick={handleSaveBulkShuffle}
+                  disabled={isSavingBulkShuffle()}
+                  class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-4 flex items-center gap-1.5"
+                >
+                  <Show when={isSavingBulkShuffle()} fallback={<span>Terapkan Pengaturan</span>}>
+                    <span>Menyimpan...</span>
                   </Show>
                 </Button>
               </div>
@@ -6387,6 +6668,83 @@ export default function CbtManagement() {
                   </div>
                 </div>
 
+                {/* Override Acak Opsi Jawaban (khusus pilihan ganda) */}
+                <Show when={isCurrentQuestionShuffleable()}>
+                  <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/60 space-y-2">
+                    <label class="block font-semibold text-secondary-800 dark:text-secondary-200 text-xs">
+                      Acak Urutan Opsi Jawaban untuk Soal Ini:
+                    </label>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <label
+                        class={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
+                          qShuffleOverride() === 'INHERIT'
+                            ? 'bg-white dark:bg-secondary-800 border-action ring-2 ring-action/20 shadow-xs'
+                            : 'bg-white/60 dark:bg-secondary-900/40 border-secondary-200 dark:border-secondary-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="shuffleOptionsOverride"
+                          value="INHERIT"
+                          checked={qShuffleOverride() === 'INHERIT'}
+                          onChange={() => setQShuffleOverride('INHERIT')}
+                          class="mt-0.5 text-action focus:ring-action"
+                        />
+                        <div>
+                          <div class="text-xs font-bold text-secondary-900 dark:text-secondary-100">Ikuti Paket</div>
+                          <div class="text-[10px] text-secondary-500">Mengikuti pengaturan paket soal.</div>
+                        </div>
+                      </label>
+
+                      <label
+                        class={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
+                          qShuffleOverride() === 'ON'
+                            ? 'bg-white dark:bg-secondary-800 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xs'
+                            : 'bg-white/60 dark:bg-secondary-900/40 border-secondary-200 dark:border-secondary-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="shuffleOptionsOverride"
+                          value="ON"
+                          checked={qShuffleOverride() === 'ON'}
+                          onChange={() => setQShuffleOverride('ON')}
+                          class="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <div>
+                          <div class="text-xs font-bold text-emerald-700 dark:text-emerald-400">Selalu Acak</div>
+                          <div class="text-[10px] text-secondary-500">Opsi diacak meskipun paket tidak acak.</div>
+                        </div>
+                      </label>
+
+                      <label
+                        class={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
+                          qShuffleOverride() === 'OFF'
+                            ? 'bg-white dark:bg-secondary-800 border-secondary-500 ring-2 ring-secondary-500/20 shadow-xs'
+                            : 'bg-white/60 dark:bg-secondary-900/40 border-secondary-200 dark:border-secondary-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="shuffleOptionsOverride"
+                          value="OFF"
+                          checked={qShuffleOverride() === 'OFF'}
+                          onChange={() => setQShuffleOverride('OFF')}
+                          class="mt-0.5 text-secondary-600 focus:ring-secondary-500"
+                        />
+                        <div>
+                          <div class="text-xs font-bold text-secondary-700 dark:text-secondary-300">Tidak Diacak</div>
+                          <div class="text-[10px] text-secondary-500">Urutan opsi tetap meskipun paket acak.</div>
+                        </div>
+                      </label>
+                    </div>
+                    <p class="text-[10px] text-secondary-500">
+                      Hanya berlaku untuk soal pilihan ganda. Soal Benar/Salah, esai, dan isian singkat tidak
+                      terpengaruh.
+                    </p>
+                  </div>
+                </Show>
+
                 {/* Bagian Esai */}
                 <Show when={qTipe() === 'ESAI'}>
                   <div class="space-y-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
@@ -7524,6 +7882,9 @@ export default function CbtManagement() {
                     />
                     <span>🔀 Acak Urutan Opsi Pilihan (A-E) untuk Tiap Butir PG</span>
                   </label>
+                  <p class="text-[10px] text-secondary-500 mt-1 ml-6">
+                    Dapat dioverride per butir soal melalui tombol <strong>Acak Opsi</strong> di daftar butir soal.
+                  </p>
                 </div>
 
                 <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">

@@ -6,6 +6,7 @@ import {
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
   cbtBulkDeleteQuestionsSchema,
+  cbtBulkUpdateQuestionShuffleOptionsSchema,
   cbtBulkUpdateQuestionWeightsSchema,
   cbtCreateExamSchema,
   cbtCreateFollowUpScheduleSchema,
@@ -80,6 +81,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .get('/exams/:examId/questions', CbtProctorGradingController.getExamQuestions)
   .put('/exams/:examId/questions/bulk-weights', CbtProctorGradingController.bulkUpdateQuestionWeights, {
     body: cbtBulkUpdateQuestionWeightsSchema,
+  })
+  .put('/exams/:examId/questions/bulk-shuffle-options', CbtProctorGradingController.bulkUpdateQuestionShuffleOptions, {
+    body: cbtBulkUpdateQuestionShuffleOptionsSchema,
   })
   .post('/exams/:examId/questions/bulk-delete', CbtProctorGradingController.bulkDeleteExamQuestions, {
     body: cbtBulkDeleteQuestionsSchema,

@@ -6,6 +6,21 @@ export interface GroupShuffleItem {
 }
 
 /**
+ * Menentukan apakah opsi jawaban butir soal harus diacak.
+ * `override` null/undefined berarti mengikuti pengaturan paket.
+ */
+export function resolveShuffleOptions(
+  override: boolean | null | undefined,
+  examSetting: boolean | null | undefined,
+): boolean {
+  if (override === null || override === undefined) return Boolean(examSetting);
+  return Boolean(override);
+}
+
+/** Tipe soal yang opsinya boleh diacak (Benar/Salah tetap dipertahankan). */
+export const SHUFFLEABLE_OPTION_TYPES = ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'] as const;
+
+/**
  * Hash string ke integer 32-bit unsigned menggunakan algoritma FNV-1a
  */
 export function hashString(str: string): number {
