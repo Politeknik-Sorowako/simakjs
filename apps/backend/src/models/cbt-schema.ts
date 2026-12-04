@@ -303,6 +303,7 @@ export const cbtExamQuestions = pgTable(
     bobot: numeric('bobot', { precision: 5, scale: 2 }).default('1.00').notNull(),
     scoringMode: text('scoring_mode').default('NORMAL').notNull(),
     shuffleOptionsOverride: boolean('shuffle_options_override'),
+    orderPinned: boolean('order_pinned').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => ({

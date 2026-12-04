@@ -736,6 +736,7 @@ export class CbtExamPortalService {
           questionId: cbtExamQuestions.questionId,
           urutan: cbtExamQuestions.urutan,
           bobot: cbtExamQuestions.bobot,
+          orderPinned: cbtExamQuestions.orderPinned,
           passageId: cbtQuestions.passageId,
           topicId: cbtQuestions.topicId,
         })
@@ -748,8 +749,16 @@ export class CbtExamPortalService {
         throw new Error('Paket ujian belum memiliki butir soal yang aktif.');
       }
 
-      // Susun urutan soal: konsolidasi grup wacana dan acak hanya di dalam tiap grup jika shuffleQuestions aktif
-      const questionOrder = buildGroupedQuestionOrder(examQuestionRows, Boolean(exam.shuffleQuestions));
+      const pinnedQuestionIds = new Set(examQuestionRows.filter((row) => row.orderPinned).map((row) => row.questionId));
+
+      // Susun urutan soal: konsolidasi grup wacana dan acak hanya di dalam tiap grup jika shuffleQuestions aktif.
+      // Soal yang di-pin mempertahankan posisinya pada slot/bucket asalnya.
+      const questionOrder = buildGroupedQuestionOrder(
+        examQuestionRows,
+        Boolean(exam.shuffleQuestions),
+        undefined,
+        pinnedQuestionIds,
+      );
 
       const isDeadlineOnly = Boolean(
         schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,

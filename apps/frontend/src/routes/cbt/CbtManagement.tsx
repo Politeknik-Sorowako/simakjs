@@ -109,6 +109,7 @@ interface CbtQuestionItem {
   rubrikPenskoran: string | null;
   scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
   shuffleOptionsOverride?: boolean | null;
+  orderPinned?: boolean;
   kunciIsianSingkat?: string[] | string | null;
   nomorUrut?: number;
   topicId?: number | null;
@@ -371,6 +372,7 @@ export default function CbtManagement() {
   const [qRubrikEditorTab, setQRubrikEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
   const [qScoringMode, setQScoringMode] = createSignal<'NORMAL' | 'ALL_CORRECT' | 'VOID'>('NORMAL');
   const [qShuffleOverride, setQShuffleOverride] = createSignal<'INHERIT' | 'ON' | 'OFF'>('INHERIT');
+  const [qOrderPinned, setQOrderPinned] = createSignal(false);
   const [qKunciIsianSingkat, setQKunciIsianSingkat] = createSignal('');
   const [qOpsi, setQOpsi] = createSignal<Array<{ label: string; text: string; showPreview?: boolean }>>([
     { label: 'A', text: '', showPreview: false },
@@ -399,6 +401,12 @@ export default function CbtManagement() {
   const [bulkShuffleMode, setBulkShuffleMode] = createSignal<'INHERIT' | 'SHUFFLE' | 'FIXED'>('INHERIT');
   const [isSavingBulkShuffle, setIsSavingBulkShuffle] = createSignal(false);
 
+  // ==================== STATE KUNCI URUTAN SOAL MASSAL ====================
+  const [showBulkPinOrderModal, setShowBulkPinOrderModal] = createSignal(false);
+  const [bulkPinScope, setBulkPinScope] = createSignal<'ALL' | 'SELECTED'>('ALL');
+  const [bulkPinValue, setBulkPinValue] = createSignal(true);
+  const [isSavingBulkPin, setIsSavingBulkPin] = createSignal(false);
+
   // ==================== STATE SIMULASI / PRATINJAU PAKET SOAL ====================
   const [showExamPreviewModal, setShowExamPreviewModal] = createSignal(false);
   const [previewExam, setPreviewExam] = createSignal<CbtExamItem | null>(null);
@@ -416,7 +424,12 @@ export default function CbtManagement() {
     const currentId = previewQuestions()[previewActiveIndex()]?.id;
     const nextShuffled = !previewShuffled();
     const nextList = nextShuffled
-      ? shuffleItemsWithinGroups(previewBaseQuestions(), (q) => resolveQuestionGroupMeta(q).key).map((q) => ({
+      ? shuffleItemsWithinGroups(
+          previewBaseQuestions(),
+          (q) => resolveQuestionGroupMeta(q).key,
+          undefined,
+          (q) => q.orderPinned === true,
+        ).map((q) => ({
           ...q,
           opsi:
             (q.shuffleOptionsOverride ?? previewExam()?.shuffleOptions !== false)
@@ -2213,6 +2226,7 @@ export default function CbtManagement() {
             passageKonten: q.passageKonten || null,
             scoringMode: q.scoringMode || 'NORMAL',
             shuffleOptionsOverride: q.shuffleOptionsOverride ?? null,
+            orderPinned: Boolean(q.orderPinned),
           };
         });
 
@@ -2274,6 +2288,7 @@ export default function CbtManagement() {
     setQRubrik('');
     setQScoringMode('NORMAL');
     setQShuffleOverride('INHERIT');
+    setQOrderPinned(false);
     setQKunciIsianSingkat('');
     setQTopicId(null);
     setQPassageId(null);
@@ -2307,6 +2322,7 @@ export default function CbtManagement() {
     setQShuffleOverride(
       q.shuffleOptionsOverride === true ? 'ON' : q.shuffleOptionsOverride === false ? 'OFF' : 'INHERIT',
     );
+    setQOrderPinned(Boolean(q.orderPinned));
 
     let isianText = '';
     if (Array.isArray(q.kunciIsianSingkat)) {
@@ -2674,6 +2690,7 @@ export default function CbtManagement() {
         scoringMode: qScoringMode(),
         shuffleOptionsOverride:
           isCurrentQuestionShuffleable() && qShuffleOverride() !== 'INHERIT' ? qShuffleOverride() === 'ON' : null,
+        orderPinned: qOrderPinned(),
         rubrikPenskoran: qRubrik().trim() || undefined,
         pedomanPenskoranMarkdown: qRubrik().trim() || undefined,
         topicId: qTopicId() || null,
@@ -3040,6 +3057,54 @@ export default function CbtManagement() {
     await executeSave();
   };
 
+  const handleOpenBulkPinOrderModal = () => {
+    if ((examQuestions() || []).length === 0) return;
+    setBulkPinScope(selectedQuestionIdsForBulk().length > 0 ? 'SELECTED' : 'ALL');
+    setBulkPinValue(true);
+    setShowBulkPinOrderModal(true);
+  };
+
+  const handleSaveBulkPinOrder = async () => {
+    const exam = selectedExamForQuestions();
+    if (!exam) return;
+
+    const targetIds =
+      bulkPinScope() === 'SELECTED' && selectedQuestionIdsForBulk().length > 0
+        ? selectedQuestionIdsForBulk()
+        : undefined;
+
+    setIsSavingBulkPin(true);
+    try {
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/questions/bulk-order-pinned`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ pinned: bulkPinValue(), questionIds: targetIds }),
+      });
+
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal memperbarui kunci urutan soal.');
+
+      cbtDialog.alert({
+        title: 'Kunci Urutan Diperbarui',
+        message: json.message || 'Kunci urutan soal berhasil diperbarui.',
+        variant: 'success',
+      });
+      setShowBulkPinOrderModal(false);
+      await Promise.all([fetchExamQuestions(exam.id), refetchExams()]);
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Memperbarui Kunci Urutan',
+        message: err instanceof Error ? err.message : 'Gagal memperbarui kunci urutan soal.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsSavingBulkPin(false);
+    }
+  };
+
   const handleOpenExamPreview = async (exam: CbtExamItem) => {
     setPreviewExam(exam);
     setPreviewActiveIndex(0);
@@ -3109,6 +3174,7 @@ export default function CbtManagement() {
             passageKonten: q.passageKonten || null,
             scoringMode: q.scoringMode || 'NORMAL',
             shuffleOptionsOverride: q.shuffleOptionsOverride ?? null,
+            orderPinned: Boolean(q.orderPinned),
             kunciIsianSingkat: q.kunciIsianSingkat,
           };
         });
@@ -4299,6 +4365,16 @@ export default function CbtManagement() {
                     </button>
                     <button
                       type="button"
+                      onClick={handleOpenBulkPinOrderModal}
+                      disabled={(examQuestions() || []).length === 0}
+                      class="h-8 px-3 rounded-full text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
+                      title="Kunci posisi urutan butir soal agar tidak ikut diacak saat paket mengacak urutan"
+                    >
+                      <span>🔒</span>
+                      <span>Kunci Urutan</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowBulkKeyModal(true)}
                       disabled={(examQuestions() || []).length === 0 || selectedExamForQuestions()?.isUsed}
                       class="h-8 px-3 rounded-full text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-800 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-2xs"
@@ -4589,6 +4665,15 @@ export default function CbtManagement() {
                                     : q.shuffleOptionsOverride === false
                                       ? '⏹️ Opsi Tetap'
                                       : 'Opsi: Ikut Paket'}
+                                </span>
+                              </Show>
+
+                              <Show when={q.orderPinned}>
+                                <span
+                                  class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800"
+                                  title="Posisi urutan soal ini dikunci; tidak ikut diacak saat paket mengacak urutan"
+                                >
+                                  🔒 Urutan Terkunci
                                 </span>
                               </Show>
 
@@ -5148,6 +5233,143 @@ export default function CbtManagement() {
                   class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-4 flex items-center gap-1.5"
                 >
                   <Show when={isSavingBulkShuffle()} fallback={<span>Terapkan Pengaturan</span>}>
+                    <span>Menyimpan...</span>
+                  </Show>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        {/* ======================================================== */}
+        {/* MODAL: KUNCI URUTAN BUTIR SOAL SECARA MASSAL             */}
+        {/* ======================================================== */}
+        <Show when={showBulkPinOrderModal() && selectedExamForQuestions()}>
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+            <div class="max-w-xl w-full max-h-[90vh] bg-pearl dark:bg-secondary-900 rounded-3xl p-6 border border-secondary-200 dark:border-secondary-800 shadow-2xl flex flex-col overflow-hidden">
+              <div class="flex items-center justify-between border-b border-secondary-100 dark:border-secondary-800 pb-3 shrink-0">
+                <div>
+                  <h3 class="text-subheadline font-bold text-secondary-900 dark:text-secondary-100 flex items-center gap-2">
+                    <span>🔒</span> Kunci Urutan Soal Massal
+                  </h3>
+                  <p class="text-xs text-secondary-500">
+                    Paket: {selectedExamForQuestions()?.judul} • Acak urutan paket:{' '}
+                    <strong>{selectedExamForQuestions()?.shuffleQuestions !== false ? 'Aktif' : 'Nonaktif'}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkPinOrderModal(false)}
+                  class="text-secondary-400 hover:text-secondary-600 p-1 font-bold text-caption"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="flex-1 overflow-y-auto space-y-4 py-4 pr-1 text-xs">
+                <div class="p-3 rounded-2xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/80 space-y-2">
+                  <div class="font-bold text-secondary-800 dark:text-secondary-200">Terapkan Pengaturan Ke:</div>
+                  <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <label class="flex items-center gap-2 cursor-pointer font-medium">
+                      <input
+                        type="radio"
+                        name="bulk_pin_scope"
+                        checked={bulkPinScope() === 'ALL'}
+                        onChange={() => setBulkPinScope('ALL')}
+                        class="text-action focus:ring-action"
+                      />
+                      <span>Semua Butir Soal ({(examQuestions() || []).length} butir)</span>
+                    </label>
+                    <label
+                      class={`flex items-center gap-2 cursor-pointer font-medium ${selectedQuestionIdsForBulk().length === 0 ? 'opacity-40 cursor-not-allowed' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="bulk_pin_scope"
+                        disabled={selectedQuestionIdsForBulk().length === 0}
+                        checked={bulkPinScope() === 'SELECTED'}
+                        onChange={() => setBulkPinScope('SELECTED')}
+                        class="text-action focus:ring-action"
+                      />
+                      <span>Hanya Butir Terpilih ({selectedQuestionIdsForBulk().length} butir)</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="space-y-2">
+                  <label class="font-bold text-secondary-800 dark:text-secondary-200">Pilih Mode Urutan:</label>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkPinValue(true)}
+                      class={`p-3 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        bulkPinValue()
+                          ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                      }`}
+                    >
+                      <span class="text-base">🔒</span>
+                      <span>Kunci Posisi</span>
+                      <span class="text-[10px] font-normal text-secondary-500">
+                        Tetap di posisi asli, tidak ikut diacak
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkPinValue(false)}
+                      class={`p-3 rounded-2xl border text-center font-bold transition flex flex-col items-center gap-1 ${
+                        !bulkPinValue()
+                          ? 'border-action bg-action/5 text-action dark:text-action-light dark:bg-action/10'
+                          : 'border-secondary-200 dark:border-secondary-700 text-secondary-600 hover:bg-secondary-50 dark:hover:bg-secondary-800'
+                      }`}
+                    >
+                      <span class="text-base">↩️</span>
+                      <span>Ikuti Paket</span>
+                      <span class="text-[10px] font-normal text-secondary-500">Lepas kunci, ikut acak paket</span>
+                    </button>
+                  </div>
+                  <p class="text-[11px] text-secondary-500">
+                    Soal yang dikunci mempertahankan posisinya pada urutan asli. Soal yang saling berkaitan sebaiknya
+                    juga dikelompokkan lewat Topik/Wacana agar selalu berdampingan.
+                  </p>
+                </div>
+
+                <Show when={selectedExamForQuestions()?.shuffleQuestions === false}>
+                  <div class="p-3 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-800 text-sky-900 dark:text-sky-200 text-xs flex items-start gap-2.5">
+                    <span class="text-base">ℹ️</span>
+                    <span>
+                      Paket ini tidak mengacak urutan soal. Pengaturan kunci tetap disimpan dan akan berlaku jika acak
+                      urutan paket diaktifkan.
+                    </span>
+                  </div>
+                </Show>
+
+                <Show when={selectedExamForQuestions()?.isUsed}>
+                  <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                    <span class="text-base">ℹ️</span>
+                    <span>
+                      Perubahan kunci urutan berlaku untuk attempt baru. Attempt yang sedang berjalan tetap memakai
+                      urutan yang sudah tersimpan.
+                    </span>
+                  </div>
+                </Show>
+              </div>
+
+              <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-secondary-100 dark:border-secondary-800 shrink-0">
+                <Button
+                  variant="secondary"
+                  disabled={isSavingBulkPin()}
+                  onClick={() => setShowBulkPinOrderModal(false)}
+                  class="rounded-full text-xs"
+                >
+                  Batal
+                </Button>
+                <Button
+                  onClick={handleSaveBulkPinOrder}
+                  disabled={isSavingBulkPin()}
+                  class="rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus px-4 flex items-center gap-1.5"
+                >
+                  <Show when={isSavingBulkPin()} fallback={<span>Terapkan Pengaturan</span>}>
                     <span>Menyimpan...</span>
                   </Show>
                 </Button>
@@ -6745,6 +6967,27 @@ export default function CbtManagement() {
                   </div>
                 </Show>
 
+                {/* Kunci Posisi Urutan Soal */}
+                <div class="p-3.5 rounded-2xl bg-secondary-50/70 dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700/60">
+                  <label class="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={qOrderPinned()}
+                      onChange={(e) => setQOrderPinned(e.currentTarget.checked)}
+                      class="mt-0.5 rounded text-amber-600 focus:ring-amber-500"
+                    />
+                    <div>
+                      <div class="text-xs font-bold text-secondary-900 dark:text-secondary-100">
+                        🔒 Kunci Posisi Urutan Soal
+                      </div>
+                      <div class="text-[10px] text-secondary-500">
+                        Soal ini tetap pada posisi aslinya saat paket mengacak urutan soal. Berguna untuk beberapa soal
+                        yang saling berkaitan agar tidak terpisah.
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
                 {/* Bagian Esai */}
                 <Show when={qTipe() === 'ESAI'}>
                   <div class="space-y-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
@@ -7873,6 +8116,10 @@ export default function CbtManagement() {
                     />
                     <span>🔀 Acak Urutan Butir Soal untuk Tiap Peserta</span>
                   </label>
+                  <p class="text-[10px] text-secondary-500 ml-6 -mt-1">
+                    Beberapa soal dapat dikunci posisinya melalui tombol <strong>Kunci Urutan</strong> di daftar butir
+                    soal.
+                  </p>
                   <label class="flex items-center gap-2.5 cursor-pointer text-xs text-secondary-800 dark:text-secondary-200 font-medium select-none">
                     <input
                       type="checkbox"
