@@ -2313,6 +2313,24 @@ export default function CbtLiveProctor() {
                                       : (att?.ipAddress ?? '-')}
                                     {att?.lastHeartbeatAt ? ` · ${formatRelativeHeartbeat(att.lastHeartbeatAt)}` : ''}
                                   </span>
+                                  <div class="flex flex-wrap items-center gap-1">
+                                    <Show when={att?.deviceInfo?.screen === null}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 text-[10px] font-bold"
+                                        title="Klien ini belum melaporkan kapabilitas perangkat (kemungkinan bundle lama). Minta peserta menutup tab lama atau muat ulang aplikasi."
+                                      >
+                                        Klien lama
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.deviceInfo?.fullscreenSupported === false}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300 text-[10px] font-bold"
+                                        title="Perangkat tidak mendukung Fullscreen API (mis. iPhone). Pelanggaran EXIT_FULLSCREEN diabaikan server."
+                                      >
+                                        Tanpa Fullscreen
+                                      </span>
+                                    </Show>
+                                  </div>
                                 </div>
                               </Show>
                             </td>

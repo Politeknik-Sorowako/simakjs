@@ -1,7 +1,21 @@
-type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null };
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+};
 type FullscreenElement = HTMLElement & {
   webkitRequestFullscreen?: () => Promise<void> | void;
 };
+
+/**
+ * Deteksi iPhone/iPad yang mengaktifkan "Request Desktop Website".
+ * UA-nya berubah menjadi Macintosh tanpa `Mobile/`, tetapi perangkat tetap
+ * memiliki layar sentuh (`maxTouchPoints > 1`). macOS asli tidak punya layar sentuh.
+ */
+export function isLikelyIOSDesktopMode(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return /Macintosh/i.test(ua) && !/Mobile\//i.test(ua) && Number(navigator.maxTouchPoints || 0) > 1;
+}
 
 /**
  * Apakah aplikasi berjalan sebagai PWA standalone ("Add to Home Screen").
@@ -32,6 +46,8 @@ export function supportsNativeFullscreen(): boolean {
   // Safari iPhone/iPod tidak mendukung Fullscreen API untuk elemen non-video,
   // termasuk varian ber-prefix `webkitRequestFullscreen`.
   if (/iPhone|iPod/i.test(ua)) return false;
+  // iPhone/iPad dengan "Request Desktop Website": UA Macintosh, tetapi tetap iOS.
+  if (isLikelyIOSDesktopMode()) return false;
 
   // iPadOS baru mendukung Fullscreen API untuk elemen umum sejak 16.4.
   const isIpad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && /Mobile\//i.test(ua));
@@ -46,8 +62,10 @@ export function supportsNativeFullscreen(): boolean {
 
   const el = document.documentElement as FullscreenElement;
   if (typeof el.requestFullscreen === 'function') return document.fullscreenEnabled !== false;
-  // Safari macOS lama hanya menyediakan varian ber-prefix.
-  return typeof el.webkitRequestFullscreen === 'function';
+  // Safari macOS lama hanya menyediakan varian ber-prefix. Wajibkan flag enabled
+  // agar WebKit iOS yang mengekspos method prefixed tetap terdeteksi tidak didukung.
+  const doc = document as FullscreenDocument;
+  return doc.webkitFullscreenEnabled === true && typeof el.webkitRequestFullscreen === 'function';
 }
 
 /** Layar penuh aktif secara native, atau berjalan sebagai PWA standalone. */

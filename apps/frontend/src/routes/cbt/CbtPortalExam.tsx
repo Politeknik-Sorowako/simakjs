@@ -8,7 +8,12 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
 import { collectCbtClientInfo, formatCbtClientSummary } from '../../utils/cbt-client-info';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
-import { isFullscreenActive, requestExamFullscreen, supportsNativeFullscreen } from '../../utils/cbt-fullscreen';
+import {
+  isFullscreenActive,
+  isLikelyIOSDesktopMode,
+  requestExamFullscreen,
+  supportsNativeFullscreen,
+} from '../../utils/cbt-fullscreen';
 import { groupQuestionsForPalette, resolveQuestionGroupMeta } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
@@ -109,6 +114,7 @@ export default function CbtPortalExam() {
   // Fullscreen API untuk elemen non-video, sehingga aturan fullscreen tidak boleh
   // ditegakkan di sana agar tidak memicu auto-lock palsu.
   const nativeFullscreenSupported = supportsNativeFullscreen();
+  const iosDesktopModeDetected = isLikelyIOSDesktopMode();
   const clientInfoSnapshot = collectCbtClientInfo();
 
   // State Utama
@@ -1549,6 +1555,26 @@ export default function CbtPortalExam() {
               </div>
             </div>
 
+            <Show when={iosDesktopModeDetected}>
+              <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-900 text-caption mb-4 space-y-2">
+                <p class="font-bold flex items-center gap-1.5">
+                  <span aria-hidden="true">⚠️</span> Mode Situs Desktop terdeteksi
+                </p>
+                <p>
+                  Anda mengaktifkan "Situs Desktop / Request Desktop Website" di perangkat iOS. Nonaktifkan opsi
+                  tersebut untuk SIMAK, lalu muat ulang halaman agar kontrol ujian (fullscreen & pengawasan) berjalan
+                  normal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  class="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition active:scale-95"
+                >
+                  Muat Ulang Sekarang
+                </button>
+              </div>
+            </Show>
+
             <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption mb-6 space-y-1.5">
               <p class="font-bold flex items-center gap-1.5">
                 <span>🛡️</span> Tata Tertib & Batasan Proctor Ujian:
@@ -1565,6 +1591,10 @@ export default function CbtPortalExam() {
                 >
                   <li>Ujian wajib dijalankan dalam mode layar penuh (Fullscreen).</li>
                 </Show>
+                <li>
+                  Jangan aktifkan mode Situs Desktop (Request Desktop Website). Gunakan tampilan seluler atau tambahkan
+                  SIMAK ke Layar Utama (PWA).
+                </li>
                 <li>Dilarang berpindah tab peramban atau meminimumkan jendela ujian.</li>
                 <li>
                   Toleransi pelanggaran pindah jendela: maksimal <strong>{maxViolations()} kali</strong> (layar otomatis
@@ -1820,8 +1850,9 @@ export default function CbtPortalExam() {
           <div class="sticky top-0 z-40 px-4 py-2 bg-sky-600 text-white text-xs font-semibold flex items-center justify-center gap-2 text-center shadow-sm">
             <span aria-hidden="true">ℹ️</span>
             <span>
-              Perangkat ini tidak mendukung mode layar penuh browser. Ujian tetap diawasi melalui deteksi perpindahan
-              aplikasi — jangan berpindah aplikasi selama ujian.
+              {iosDesktopModeDetected
+                ? 'Mode Situs Desktop terdeteksi. Nonaktifkan "Request Desktop Website" lalu muat ulang agar kontrol ujian normal.'
+                : 'Perangkat ini tidak mendukung mode layar penuh browser. Ujian tetap diawasi melalui deteksi perpindahan aplikasi — jangan berpindah aplikasi selama ujian.'}
             </span>
           </div>
         </Show>

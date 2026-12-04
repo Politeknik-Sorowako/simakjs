@@ -3,6 +3,7 @@ import { createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
+import { nudgeCbtClientUpdate } from '../../utils/cbt-client-update';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 import { DEFAULT_EMAIL_DOMAIN } from '../../utils/email';
 
@@ -25,6 +26,7 @@ export default function CbtPortalLogin() {
   const [errorMessage, setErrorMessage] = createSignal('');
 
   onMount(() => {
+    nudgeCbtClientUpdate();
     // Bersihkan sesi ujian lama di sessionStorage saat masuk ke halaman login
     sessionStorage.removeItem('cbt_session_token');
     sessionStorage.removeItem('cbt_attempt_id');
