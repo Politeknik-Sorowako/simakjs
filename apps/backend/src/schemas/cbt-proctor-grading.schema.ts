@@ -195,6 +195,7 @@ export const cbtUpsertQuestionSchema = t.Object({
   kunciIsianSingkat: t.Optional(t.Union([t.Array(t.String()), t.String(), t.Null()])),
   scoringMode: t.Optional(t.Union([t.Literal('NORMAL'), t.Literal('ALL_CORRECT'), t.Literal('VOID')])),
   shuffleOptionsOverride: t.Optional(t.Union([t.Boolean(), t.Null()])),
+  orderPinned: t.Optional(t.Boolean()),
   kunciJawaban: t.Optional(t.Union([t.String(), t.Null()])),
   pedomanPenskoranMarkdown: t.Optional(t.Union([t.String(), t.Null()])),
   rubrikPenskoran: t.Optional(t.Union([t.String(), t.Null()])),
@@ -339,6 +340,11 @@ export const cbtBulkUpdateQuestionWeightsSchema = t.Object({
 
 export const cbtBulkUpdateQuestionShuffleOptionsSchema = t.Object({
   mode: t.Union([t.Literal('INHERIT'), t.Literal('SHUFFLE'), t.Literal('FIXED')]),
+  questionIds: t.Optional(t.Array(t.Numeric())),
+});
+
+export const cbtBulkUpdateQuestionOrderPinnedSchema = t.Object({
+  pinned: t.Boolean(),
   questionIds: t.Optional(t.Array(t.Numeric())),
 });
 

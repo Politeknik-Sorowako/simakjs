@@ -12,7 +12,7 @@ import {
 import { CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
-import { resolveShuffleOptions, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
+import { buildGroupedQuestionOrder, resolveShuffleOptions, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
 import type { UserPayload } from '../utils/types';
 
 const OWNER_USER = {
@@ -259,5 +259,106 @@ describe('CBT per-question shuffle options override', () => {
     await expect(
       CbtProctorService.bulkUpdateQuestionShuffleOptions(exam.id, { mode: 'SHUFFLE' }, otherDosen),
     ).rejects.toThrow(/Akses ditolak/i);
+  });
+
+  it('buildGroupedQuestionOrder mempertahankan posisi soal yang di-pin (mandiri & grup)', () => {
+    const standalone = [1, 2, 3, 4].map((id, idx) => ({ questionId: id, urutan: idx + 1 }));
+    const standaloneResult = buildGroupedQuestionOrder(standalone, true, () => 0.5, new Set([2, 4]));
+    expect(standaloneResult[1]).toBe(2);
+    expect(standaloneResult[3]).toBe(4);
+    expect(new Set(standaloneResult)).toEqual(new Set([1, 2, 3, 4]));
+
+    const withGroup = [
+      { questionId: 1, urutan: 1 },
+      { questionId: 5, passageId: 10, urutan: 2 },
+      { questionId: 6, passageId: 10, urutan: 3 },
+      { questionId: 7, passageId: 10, urutan: 4 },
+      { questionId: 2, urutan: 5 },
+    ];
+    const groupResult = buildGroupedQuestionOrder(withGroup, true, () => 0.5, new Set([6, 2]));
+    expect(groupResult[0]).toBe(1);
+    expect(groupResult[2]).toBe(6);
+    expect(groupResult[4]).toBe(2);
+    expect(new Set(groupResult)).toEqual(new Set([1, 2, 5, 6, 7]));
+  });
+
+  it('bulk pin order: semua/terpilih, lepas kunci, dan penolakan pilihan kosong', async () => {
+    const { exam, questions } = await seedBankExam({
+      suffix: 'pin-order',
+      shuffleOptions: true,
+      questionCount: 3,
+    });
+
+    await cbtDb.insert(cbtExamQuestions).values(
+      questions.map((q, idx) => ({
+        examId: exam.id,
+        questionId: q.id,
+        urutan: idx + 1,
+        bobot: '1.00',
+      })),
+    );
+
+    await CbtProctorService.bulkUpdateQuestionOrderPinned(exam.id, {
+      pinned: true,
+      questionIds: [questions[0].id],
+    });
+    const afterSelected = await CbtProctorService.getExamQuestions(exam.id);
+    expect(afterSelected.questions.find((q) => q.id === questions[0].id)?.orderPinned).toBe(true);
+    expect(afterSelected.questions.find((q) => q.id === questions[1].id)?.orderPinned).toBe(false);
+
+    await CbtProctorService.bulkUpdateQuestionOrderPinned(exam.id, { pinned: true });
+    const afterAll = await CbtProctorService.getExamQuestions(exam.id);
+    expect(afterAll.questions.every((q) => q.orderPinned)).toBe(true);
+
+    await CbtProctorService.bulkUpdateQuestionOrderPinned(exam.id, { pinned: false });
+    const afterRelease = await CbtProctorService.getExamQuestions(exam.id);
+    expect(afterRelease.questions.every((q) => q.orderPinned === false)).toBe(true);
+
+    await expect(
+      CbtProctorService.bulkUpdateQuestionOrderPinned(exam.id, { pinned: true, questionIds: [] }),
+    ).rejects.toThrow(/kosong/i);
+  });
+
+  it('portal mempertahankan posisi soal yang di-pin pada attempt baru', async () => {
+    const { exam, questions } = await seedBankExam({
+      suffix: 'portal-pin',
+      shuffleOptions: true,
+      questionCount: 4,
+    });
+
+    await cbtDb.insert(cbtExamQuestions).values([
+      { examId: exam.id, questionId: questions[0].id, urutan: 1, bobot: '1.00' },
+      { examId: exam.id, questionId: questions[1].id, urutan: 2, bobot: '1.00', orderPinned: true },
+      { examId: exam.id, questionId: questions[2].id, urutan: 3, bobot: '1.00' },
+      { examId: exam.id, questionId: questions[3].id, urutan: 4, bobot: '1.00', orderPinned: true },
+    ]);
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Pin ${Date.now()}`,
+        tokenRuang: 'PIN123',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000),
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({ scheduleId: schedule.id, nomorPeserta: `PIN_${Date.now()}`, namaLengkap: 'Peserta Pin' })
+      .returning();
+
+    const attempt = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: `pin_token_${Date.now()}`,
+    });
+
+    const ids = attempt.questions.map((q) => q.id);
+    expect(ids[1]).toBe(questions[1].id);
+    expect(ids[3]).toBe(questions[3].id);
+    expect(new Set(ids)).toEqual(new Set(questions.map((q) => q.id)));
   });
 });

@@ -102,11 +102,14 @@ export function isPinnedOption(text: string | null | undefined): boolean {
  *   1. Butir soal di dalam masing-masing grup diacak menggunakan Fisher-Yates (tidak pernah melintas ke grup lain).
  *   2. Seluruh butir soal mandiri (tanpa grup wacana/topik) diacak bersama dan ditempatkan ke slot-slot soal mandiri.
  *   Jika ujian 100% soal mandiri, seluruh soal akan diacak penuh.
+ * - Butir di `pinnedQuestionIds` mempertahankan posisinya di dalam slot/bucket asalnya
+ *   (soal mandiri tetap di slot mandiri asal; anggota grup tetap di posisi asalnya dalam grup).
  */
 export function buildGroupedQuestionOrder(
   items: GroupShuffleItem[],
   shuffle: boolean,
   rng: () => number = Math.random,
+  pinnedQuestionIds?: ReadonlySet<number> | null,
 ): number[] {
   type Bucket = { type: 'group'; groupKey: string; questionIds: number[] } | { type: 'standalone'; questionId: number };
 
@@ -130,17 +133,23 @@ export function buildGroupedQuestionOrder(
     }
   }
 
-  // Jika shuffle aktif, kumpulkan semua soal mandiri dan acak bersama
+  const shuffleWithPinned = (baseIds: number[]): number[] => {
+    if (baseIds.length <= 1) return [...baseIds];
+    if (!pinnedQuestionIds || pinnedQuestionIds.size === 0) return shuffleArray(baseIds, rng);
+
+    const unpinned = baseIds.filter((id) => !pinnedQuestionIds.has(id));
+    const shuffledUnpinned = shuffleArray(unpinned, rng);
+    let unpinnedIdx = 0;
+    return baseIds.map((id) => (pinnedQuestionIds.has(id) ? id : shuffledUnpinned[unpinnedIdx++]));
+  };
+
+  // Jika shuffle aktif, kumpulkan semua soal mandiri dan acak bersama (kecuali yang dikunci).
   let shuffledStandaloneIds: number[] = [];
   if (shuffle) {
     const standaloneIds = buckets
       .filter((b): b is { type: 'standalone'; questionId: number } => b.type === 'standalone')
       .map((b) => b.questionId);
-    if (standaloneIds.length > 1) {
-      shuffledStandaloneIds = shuffleArray(standaloneIds, rng);
-    } else {
-      shuffledStandaloneIds = [...standaloneIds];
-    }
+    shuffledStandaloneIds = shuffleWithPinned(standaloneIds);
   }
 
   let standaloneIdx = 0;
@@ -148,8 +157,7 @@ export function buildGroupedQuestionOrder(
 
   for (const bucket of buckets) {
     if (bucket.type === 'group') {
-      const ids =
-        shuffle && bucket.questionIds.length > 1 ? shuffleArray(bucket.questionIds, rng) : [...bucket.questionIds];
+      const ids = shuffle ? shuffleWithPinned(bucket.questionIds) : [...bucket.questionIds];
       result.push(...ids);
     } else {
       if (shuffle) {

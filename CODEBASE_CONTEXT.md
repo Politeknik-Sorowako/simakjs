@@ -392,6 +392,9 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Override Acak Opsi per Butir Soal**:
   - `cbt_exam_questions.shuffle_options_override` (NULL = ikuti paket, `true` = selalu acak, `false` = tetap; migrasi `0114_cbt_exam_question_shuffle_override.sql`). Dapat diatur massal via `PUT /cbt/exams/:examId/questions/bulk-shuffle-options` dan per butir pada form edit butir soal.
   - Portal peserta memakai `resolveShuffleOptions()` (`apps/backend/src/utils/cbt-shuffle.ts`); hanya berlaku untuk `SINGLE_CHOICE`, `MULTIPLE_CHOICE`, dan `WEIGHTED_CHOICE` (`TRUE_FALSE`, esai, dan isian singkat tidak diacak).
+- **Kunci Posisi Urutan Soal per Butir**:
+  - `cbt_exam_questions.order_pinned` (default `false`; migrasi `0115_cbt_exam_question_order_pinned.sql`). Dapat diatur massal via `PUT /cbt/exams/:examId/questions/bulk-order-pinned` dan per butir pada form edit.
+  - `buildGroupedQuestionOrder(..., pinnedQuestionIds)` mempertahankan posisi soal yang dikunci pada slot mandiri/bucket grup asalnya. Berlaku untuk attempt baru; attempt berjalan tetap memakai urutan yang tersimpan.
 
 ### Y. Admisi Tahapan Dinamis, Approval Pleno Berjenjang, & Biodata Terpusat (PMB)
 - **Skema & Migrasi**:
