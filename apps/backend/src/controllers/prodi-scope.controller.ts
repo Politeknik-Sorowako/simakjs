@@ -1,4 +1,7 @@
+import { inArray } from 'drizzle-orm';
+import { programStudi } from '../models/schema';
 import { ProdiScopeService } from '../services/prodi-scope.service';
+import { db } from '../utils/db';
 import { isSuperAdminOrAdmin } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
@@ -32,11 +35,22 @@ export class ProdiScopeController {
     }
     const userId = parseInt((params as Record<string, unknown>)?.userId as string);
     const prodiIds = (body as { prodiIds?: number[] })?.prodiIds ?? [];
-    if (prodiIds.some((id) => typeof id !== 'number')) {
+    if (!Array.isArray(prodiIds) || prodiIds.some((id) => !Number.isInteger(id) || id <= 0)) {
       set.status = 400;
-      return { error: 'prodiIds harus berupa array of number' };
+      return { error: 'prodiIds harus berupa array of number ID' };
     }
-    const result = await ProdiScopeService.setUserScopes(userId, prodiIds);
+    const uniqueProdiIds = [...new Set(prodiIds)];
+    if (uniqueProdiIds.length > 0) {
+      const found = await db
+        .select({ id: programStudi.id })
+        .from(programStudi)
+        .where(inArray(programStudi.id, uniqueProdiIds));
+      if (found.length !== uniqueProdiIds.length) {
+        set.status = 400;
+        return { error: 'Sebagian prodiIds tidak ditemukan' };
+      }
+    }
+    const result = await ProdiScopeService.setUserScopes(userId, uniqueProdiIds);
     return result;
   }
 

@@ -218,7 +218,9 @@ export class UserController {
       });
 
       set.status = 201;
-      return { ...created.newUser, prodiIds: created.scope.prodiIds, roles: targetRoles };
+      // Jangan bocorkan hash password pada response: sisihkan field sensitif.
+      const { password: _password, ...safeUser } = created.newUser;
+      return { ...safeUser, prodiIds: created.scope.prodiIds, roles: targetRoles };
     } catch (error: unknown) {
       set.status = 500;
       return { error: 'Gagal menambahkan pengguna baru' };
