@@ -22,9 +22,9 @@ export class ProdiScopeService {
     return rows;
   }
 
-  static async setUserScopes(userId: number, prodiIds: number[]) {
+  static async setUserScopes(userId: number, prodiIds: number[], outerTx?: DbTx) {
     const uniqueIds = [...new Set(prodiIds.filter((id) => Number.isInteger(id) && id > 0))];
-    return await db.transaction(async (tx) => {
+    const run = async (tx: DbTx) => {
       await tx.delete(userProdiScopes).where(eq(userProdiScopes.userId, userId));
       if (uniqueIds.length > 0) {
         await tx
@@ -36,7 +36,8 @@ export class ProdiScopeService {
       // dicabut tidak "hidup lagi" lewat `users.prodi_ids`).
       await tx.update(users).set({ prodiIds: uniqueIds }).where(eq(users.id, userId));
       return { userId, scopeCount: uniqueIds.length, prodiIds: uniqueIds };
-    });
+    };
+    return outerTx ? run(outerTx) : db.transaction(run);
   }
 
   /** Selaraskan kolom legacy `users.prodi_ids` dengan isi `user_prodi_scopes`. */
