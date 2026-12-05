@@ -63,6 +63,8 @@ import {
   pasalPelanggaran,
   passwordResets,
   pelanggaran,
+  pelanggaranTindakLanjut,
+  pelanggaranTindakLanjutPersetujuan,
   pembimbingMahasiswa,
   pengajuanCuti,
   pengajuanYudisium,
@@ -217,6 +219,8 @@ export async function clearDatabase() {
   await db.delete(bimbinganThread);
   await db.delete(bimbingan);
   await db.delete(kategoriBimbingan);
+  await db.delete(pelanggaranTindakLanjutPersetujuan);
+  await db.delete(pelanggaranTindakLanjut);
   await db.delete(pelanggaran);
   await db.delete(pasalPelanggaran);
   await db.delete(presensiApel);

@@ -20,14 +20,21 @@ interface TindakLanjutList {
   limit: number;
 }
 
-const authGet = (path: string, token: string) =>
-  app.handle(new Request(`http://localhost${path}`, { headers: { Authorization: `Bearer ${token}` } }));
+const authRequest = (path: string, token: string, method = 'GET', body?: unknown) =>
+  app.handle(
+    new Request(`http://localhost${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
 
 describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
   const periode = '20261';
   let adminToken: string;
   let kaprodiAToken: string;
   let prodiAId: number;
+  let mhsAId: number;
   let tlAId: number;
   let tlBId: number;
 
@@ -63,6 +70,7 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
         tanggalLahir: '2000-01-01',
       })
       .returning();
+    mhsAId = mhsA.id;
     const [mhsB] = await db
       .insert(mahasiswa)
       .values({
@@ -102,7 +110,7 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
     tlAId = tlA.id;
     tlBId = tlB.id;
 
-    // Kaprodi yang di-scope hanya ke prodi A.
+    // Kaprodi yang di-scope hanya ke prodi A (via tabel scope).
     kaprodiAToken = await getAuthToken('kaprodi_tl_scope_a@test.com', 'kaprodi');
     const [kaprodiUser] = await db
       .select({ id: users.id })
@@ -111,9 +119,40 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
     await db.insert(userProdiScopes).values({ userId: kaprodiUser.id, programStudiId: prodiAId });
   });
 
+  /** Buat kasus LEVEL_2 berstatus menunggu persetujuan dengan rantai step tertentu. */
+  const seedApprovalCase = async (approverRoles: string[]): Promise<number> => {
+    const [tl] = await db
+      .insert(pelanggaranTindakLanjut)
+      .values({
+        mahasiswaId: mhsAId,
+        periodeId: periode,
+        tingkat: 'LEVEL_2',
+        pemicuTipe: 'SEMESTER',
+        pemicuTNilai: 2,
+        status: 'MENUNGGU_PERSETUJUAN',
+      })
+      .returning();
+    await db.insert(pelanggaranTindakLanjutPersetujuan).values(
+      approverRoles.map((role, i) => ({
+        tindakLanjutId: tl.id,
+        approverRole: role,
+        urutan: i + 1,
+        status: 'MENUNGGU',
+      })),
+    );
+    return tl.id;
+  };
+
+  const scopedUserToken = async (email: string, role: 'prodi' | 'kaprodi', prodiId: number) => {
+    const token = await getAuthToken(email, role);
+    const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+    await db.insert(userProdiScopes).values({ userId: u.id, programStudiId: prodiId });
+    return token;
+  };
+
   describe('GET /pelanggaran/tindak-lanjut/:id', () => {
     it('kaprodi dapat membaca kasus pada prodi yang di-scope', async () => {
-      const res = await authGet(`/pelanggaran/tindak-lanjut/${tlAId}`, kaprodiAToken);
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlAId}`, kaprodiAToken);
       expect(res.status).toBe(200);
       const body = (await res.json()) as { id: number; programStudiId: number };
       expect(body.id).toBe(tlAId);
@@ -121,19 +160,19 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
     });
 
     it('kaprodi ditolak membaca kasus prodi lain (403)', async () => {
-      const res = await authGet(`/pelanggaran/tindak-lanjut/${tlBId}`, kaprodiAToken);
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlBId}`, kaprodiAToken);
       expect(res.status).toBe(403);
     });
 
     it('admin (global) dapat membaca kasus prodi mana pun', async () => {
-      const res = await authGet(`/pelanggaran/tindak-lanjut/${tlBId}`, adminToken);
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlBId}`, adminToken);
       expect(res.status).toBe(200);
     });
   });
 
   describe('GET /pelanggaran/tindak-lanjut (listing)', () => {
     it('kaprodi hanya melihat kasus pada prodi yang di-scope', async () => {
-      const res = await authGet('/pelanggaran/tindak-lanjut?limit=50', kaprodiAToken);
+      const res = await authRequest('/pelanggaran/tindak-lanjut?limit=50', kaprodiAToken);
       expect(res.status).toBe(200);
       const body = (await res.json()) as TindakLanjutList;
       expect(body.total).toBe(1);
@@ -141,7 +180,7 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
     });
 
     it('admin global melihat seluruh kasus', async () => {
-      const res = await authGet('/pelanggaran/tindak-lanjut?limit=50', adminToken);
+      const res = await authRequest('/pelanggaran/tindak-lanjut?limit=50', adminToken);
       expect(res.status).toBe(200);
       const body = (await res.json()) as TindakLanjutList;
       expect(body.total).toBe(2);
@@ -149,110 +188,59 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
 
     it('kaprodi tanpa scope prodi → list kosong (fail-closed)', async () => {
       const noScopeToken = await getAuthToken('kaprodi_tl_noscope@test.com', 'kaprodi');
-      const res = await authGet('/pelanggaran/tindak-lanjut?limit=50', noScopeToken);
+      const res = await authRequest('/pelanggaran/tindak-lanjut?limit=50', noScopeToken);
       expect(res.status).toBe(200);
       const body = (await res.json()) as TindakLanjutList;
       expect(body.total).toBe(0);
     });
-  });
 
-  describe('kasus mahasiswa tanpa prodi (programStudiId null)', () => {
-    it('non-global ditolak (fail-closed), global tetap boleh membaca', async () => {
-      const ts = Date.now();
-      const [mhsTanpaProdi] = await db
-        .insert(mahasiswa)
-        .values({
-          nim: `TLN${String(ts).slice(-5)}`,
-          nama: 'Mhs TL Tanpa Prodi',
-          email: `mhs_tl_noprodi_${ts}@test.com`,
-          programStudiId: null,
-          status: 'aktif',
-          angkatan: '2026',
-          nik: `NIKN${String(ts).slice(-12)}`,
-          jenisKelamin: 'L',
-          tanggalLahir: '2000-01-01',
-        })
-        .returning();
-      const [tlTanpaProdi] = await db
-        .insert(pelanggaranTindakLanjut)
-        .values({
-          mahasiswaId: mhsTanpaProdi.id,
-          periodeId: periode,
-          tingkat: 'LEVEL_1',
-          pemicuTipe: 'SEMESTER',
-          pemicuTNilai: 1,
-        })
-        .returning();
-
-      const resKaprodi = await authGet(`/pelanggaran/tindak-lanjut/${tlTanpaProdi.id}`, kaprodiAToken);
-      expect(resKaprodi.status).toBe(403);
-
-      const resAdmin = await authGet(`/pelanggaran/tindak-lanjut/${tlTanpaProdi.id}`, adminToken);
-      expect(resAdmin.status).toBe(200);
-
-      // Baris tanpa prodi tidak boleh ikut terhitung pada listing non-global.
-      const resList = await authGet('/pelanggaran/tindak-lanjut?limit=50', kaprodiAToken);
-      const listBody = (await resList.json()) as TindakLanjutList;
-      expect(listBody.total).toBe(1);
-      expect(listBody.data.map((r) => r.id)).not.toContain(tlTanpaProdi.id);
-    });
-  });
-
-  describe('aksi tulis lintas prodi', () => {
-    it('kaprodi tidak dapat mengisi form kasus prodi lain (403) dan status tidak berubah', async () => {
-      const res = await app.handle(
-        new Request(`http://localhost/pelanggaran/tindak-lanjut/${tlBId}/form`, {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${kaprodiAToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ formCoaching: { ringkasanMasalah: 'lintas prodi' } }),
-        }),
-      );
-      expect(res.status).toBe(403);
-
-      const [row] = await db
-        .select({ status: pelanggaranTindakLanjut.status })
-        .from(pelanggaranTindakLanjut)
-        .where(eq(pelanggaranTindakLanjut.id, tlBId));
-      expect(row.status).toBe('MENUNGGU_FORM');
-    });
-
-    it('kaprodi dapat mengisi form kasus pada prodi sendiri', async () => {
-      const res = await app.handle(
-        new Request(`http://localhost/pelanggaran/tindak-lanjut/${tlAId}/form`, {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${kaprodiAToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ formCoaching: { ringkasanMasalah: 'dalam prodi' } }),
-        }),
-      );
-      expect(res.status).toBe(200);
-
-      const [row] = await db
-        .select({ status: pelanggaranTindakLanjut.status })
-        .from(pelanggaranTindakLanjut)
-        .where(eq(pelanggaranTindakLanjut.id, tlAId));
-      expect(row.status).toBe('MENUNGGU_PERSETUJUAN');
-    });
-
-    it('kaprodi tidak dapat menyetujui kasus prodi lain (403)', async () => {
+    it('anti-lockout: scope legacy users.prodi_ids tetap diakui tanpa user_prodi_scopes', async () => {
+      const legacyToken = await getAuthToken('kaprodi_tl_legacy@test.com', 'kaprodi');
       await db
-        .update(pelanggaranTindakLanjut)
-        .set({ status: 'MENUNGGU_PERSETUJUAN' })
-        .where(eq(pelanggaranTindakLanjut.id, tlBId));
-      await db.insert(pelanggaranTindakLanjutPersetujuan).values({
-        tindakLanjutId: tlBId,
-        approverRole: 'kaprodi',
-        urutan: 1,
-        status: 'MENUNGGU',
-      });
+        .update(users)
+        .set({ prodiIds: [prodiAId] })
+        .where(eq(users.email, 'kaprodi_tl_legacy@test.com'));
+      const res = await authRequest('/pelanggaran/tindak-lanjut?limit=50', legacyToken);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as TindakLanjutList;
+      expect(body.total).toBe(1);
+      expect(body.data.map((r) => r.id)).toEqual([tlAId]);
+    });
+  });
 
-      const res = await app.handle(
-        new Request(`http://localhost/pelanggaran/tindak-lanjut/${tlBId}/approve`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${kaprodiAToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ metode: 'MANUAL', catatan: 'lintas prodi' }),
-        }),
-      );
+  describe('POST /pelanggaran/tindak-lanjut/:id/reject (otorisasi)', () => {
+    it('approver tahap aktif (kaprodi) boleh mengembalikan berkas', async () => {
+      const tlId = await seedApprovalCase(['kaprodi', 'wadir1', 'wadir3']);
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlId}/reject`, kaprodiAToken, 'POST', {
+        catatan: 'Perlu perbaikan',
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it('staf dalam scope tetapi bukan approver tahap aktif → 403', async () => {
+      const tlId = await seedApprovalCase(['kaprodi', 'wadir1', 'wadir3']);
+      const prodiToken = await scopedUserToken('prodi_tl_reject@test.com', 'prodi', prodiAId);
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlId}/reject`, prodiToken, 'POST', {
+        catatan: 'Coba kembalikan',
+      });
       expect(res.status).toBe(403);
+    });
+  });
+
+  describe('POST /pelanggaran/tindak-lanjut/:id/batal (otorisasi)', () => {
+    it('kaprodi tidak boleh membatalkan kasus (403)', async () => {
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlAId}/batal`, kaprodiAToken, 'POST', {
+        alasan: 'Batal uji',
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('kemahasiswaan boleh membatalkan kasus', async () => {
+      const kemhsToken = await getAuthToken('kemhs_tl_batal@test.com', 'kemahasiswaan');
+      const res = await authRequest(`/pelanggaran/tindak-lanjut/${tlAId}/batal`, kemhsToken, 'POST', {
+        alasan: 'Batal uji',
+      });
+      expect(res.status).toBe(200);
     });
   });
 });

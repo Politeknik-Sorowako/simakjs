@@ -1,8 +1,8 @@
 import { DocumentSignatureService } from '../services/document-signature.service';
 import { PelanggaranTindakLanjutService } from '../services/pelanggaran-tindak-lanjut.service';
 import { ProdiScopeService } from '../services/prodi-scope.service';
-import { isStaff } from '../utils/role';
-import type { AuthContext, UserPayload } from '../utils/types';
+import { hasRole, isStaff } from '../utils/role';
+import type { AuthContext, UserPayload, UserRole } from '../utils/types';
 
 export class PelanggaranTindakLanjutController {
   /**
@@ -12,7 +12,7 @@ export class PelanggaranTindakLanjutController {
    * `programStudiId` null (mahasiswa tanpa prodi) → fail-closed.
    */
   private static async canAccessKasus(user: UserPayload, programStudiId: number | null): Promise<boolean> {
-    const accessibleProdi = await ProdiScopeService.getUserAccessibleProdiIds(user);
+    const accessibleProdi = await ProdiScopeService.getEffectiveProdiScopeIds(user);
     if (accessibleProdi === null) return true;
     return accessibleProdi.includes(programStudiId ?? -1);
   }
@@ -210,10 +210,30 @@ export class PelanggaranTindakLanjutController {
 
       const catatan = body.catatan || body.alasan || 'Permintaan revisi berkas';
 
-      const prodiId = await PelanggaranTindakLanjutService.getKasusProdiId(id);
-      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, prodiId))) {
+      // Guard scope + otorisasi: hanya approver tahap aktif (atau admin/super_admin)
+      // yang boleh mengembalikan berkas, dan hanya saat status menunggu persetujuan.
+      const detail = await PelanggaranTindakLanjutService.getById(user, id);
+      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, detail.programStudiId))) {
         set.status = 403;
         return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
+      }
+      if (detail.status !== 'MENUNGGU_PERSETUJUAN') {
+        set.status = 409;
+        return { error: `Kasus tidak dalam status menunggu persetujuan (status saat ini: ${detail.status}).` };
+      }
+      const activeStep = detail.persetujuanList.find((p) => p.status === 'MENUNGGU');
+      if (!activeStep) {
+        set.status = 409;
+        return { error: 'Tidak ada tahapan persetujuan yang aktif.' };
+      }
+      const rejectorRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
+      const canReject =
+        rejectorRoles.includes(activeStep.approverRole as UserRole) ||
+        user.role === 'admin' ||
+        user.role === 'super_admin';
+      if (!canReject) {
+        set.status = 403;
+        return { error: `Akses ditolak. Tahap ini memerlukan peran ${activeStep.approverRole}.` };
       }
 
       return await PelanggaranTindakLanjutService.reject(user, id, catatan);
@@ -236,6 +256,11 @@ export class PelanggaranTindakLanjutController {
       if (isNaN(id)) {
         set.status = 400;
         return { error: 'ID kasus tidak valid.' };
+      }
+
+      if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Hanya Admin/Kemahasiswaan yang dapat membatalkan kasus.' };
       }
 
       const prodiId = await PelanggaranTindakLanjutService.getKasusProdiId(id);
