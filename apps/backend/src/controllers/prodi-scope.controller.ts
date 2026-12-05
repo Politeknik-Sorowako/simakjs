@@ -1,4 +1,7 @@
+import { eq, inArray } from 'drizzle-orm';
+import { programStudi, users } from '../models/schema';
 import { ProdiScopeService } from '../services/prodi-scope.service';
+import { db } from '../utils/db';
 import { isSuperAdminOrAdmin } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
@@ -30,13 +33,35 @@ export class ProdiScopeController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
-    const userId = parseInt((params as Record<string, unknown>)?.userId as string);
-    const prodiIds = (body as { prodiIds?: number[] })?.prodiIds ?? [];
-    if (prodiIds.some((id) => typeof id !== 'number')) {
+    const userId = Number((params as Record<string, unknown>)?.userId);
+    if (!Number.isInteger(userId) || userId <= 0) {
       set.status = 400;
-      return { error: 'prodiIds harus berupa array of number' };
+      return { error: 'ID pengguna tidak valid' };
     }
-    const result = await ProdiScopeService.setUserScopes(userId, prodiIds);
+    const prodiIds = (body as { prodiIds?: number[] })?.prodiIds ?? [];
+    if (!Array.isArray(prodiIds) || prodiIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+      set.status = 400;
+      return { error: 'prodiIds harus berupa array of number ID' };
+    }
+    const uniqueProdiIds = [...new Set(prodiIds)];
+    if (uniqueProdiIds.length > 0) {
+      const found = await db
+        .select({ id: programStudi.id })
+        .from(programStudi)
+        .where(inArray(programStudi.id, uniqueProdiIds));
+      if (found.length !== uniqueProdiIds.length) {
+        set.status = 400;
+        return { error: 'Sebagian prodiIds tidak ditemukan' };
+      }
+    }
+    // Jangan laporkan sukses palsu bila target user tidak ada (konsisten dengan
+    // `PUT /users/:id/prodi-scope`).
+    const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!target) {
+      set.status = 404;
+      return { error: 'Pengguna tidak ditemukan' };
+    }
+    const result = await ProdiScopeService.setUserScopes(userId, uniqueProdiIds);
     return result;
   }
 

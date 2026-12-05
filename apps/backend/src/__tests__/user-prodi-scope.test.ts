@@ -78,4 +78,55 @@ describe('User prodi-scope: validasi & sinkronisasi dua store', () => {
     const scopes = await db.select().from(userProdiScopes).where(eq(userProdiScopes.userId, u.id));
     expect(scopes.map((s) => s.programStudiId)).toEqual([prodiAId]);
   });
+
+  it('createUser tidak membocorkan field sensitif pada response', async () => {
+    const res = await createUser('nopw_scope@test.com', [prodiAId]);
+    expect(res.status).toBe(201);
+
+    const body = (await res.json()) as Record<string, unknown>;
+    for (const sensitive of ['password', 'twoFactorSecret', 'twoFactorRecoveryCodes', 'googleId']) {
+      expect(sensitive in body).toBe(false);
+    }
+    expect(body.email).toBe('nopw_scope@test.com');
+    expect(body.prodiIds).toEqual([prodiAId]);
+  });
+
+  it('PUT /prodi-scope/:userId menolak prodiId tidak ada (400) tanpa mengubah store', async () => {
+    await createUser('sib_invalid@test.com', [prodiAId]);
+    const [u] = await db.select().from(users).where(eq(users.email, 'sib_invalid@test.com'));
+
+    const res = await api(`/prodi-scope/${u.id}`, adminToken, 'PUT', { prodiIds: [99999999] });
+    expect(res.status).toBe(400);
+
+    const [after] = await db.select().from(users).where(eq(users.id, u.id));
+    expect(after.prodiIds).toEqual([prodiAId]);
+    const scopes = await db.select().from(userProdiScopes).where(eq(userProdiScopes.userId, u.id));
+    expect(scopes.map((s) => s.programStudiId)).toEqual([prodiAId]);
+  });
+
+  it('PUT /prodi-scope/:userId menolak ID pengguna tidak valid (400), bukan 500', async () => {
+    const res = await api('/prodi-scope/abc', adminToken, 'PUT', { prodiIds: [prodiAId] });
+    expect(res.status).toBe(400);
+
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toBe('ID pengguna tidak valid');
+  });
+
+  it('PUT /prodi-scope/:userId mengembalikan 404 bila pengguna tidak ada', async () => {
+    const res = await api('/prodi-scope/99999999', adminToken, 'PUT', { prodiIds: [prodiAId] });
+    expect(res.status).toBe(404);
+  });
+
+  it('PUT /prodi-scope/:userId valid menyinkronkan kedua store (dedupe)', async () => {
+    await createUser('sib_ok@test.com', []);
+    const [u] = await db.select().from(users).where(eq(users.email, 'sib_ok@test.com'));
+
+    const res = await api(`/prodi-scope/${u.id}`, adminToken, 'PUT', { prodiIds: [prodiAId, prodiAId] });
+    expect(res.status).toBe(200);
+
+    const [after] = await db.select().from(users).where(eq(users.id, u.id));
+    expect(after.prodiIds).toEqual([prodiAId]);
+    const scopes = await db.select().from(userProdiScopes).where(eq(userProdiScopes.userId, u.id));
+    expect(scopes.map((s) => s.programStudiId)).toEqual([prodiAId]);
+  });
 });
