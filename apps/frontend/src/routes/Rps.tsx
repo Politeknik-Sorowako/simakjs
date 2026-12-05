@@ -701,7 +701,6 @@ export default function Rps() {
               <Input
                 type="number"
                 min="1"
-                max="16"
                 value={pertemuanKe()}
                 onInput={(e) => setPertemuanKe(Number(e.currentTarget.value))}
                 required
