@@ -8,23 +8,7 @@ import {
   pelanggaranTindakLanjutController,
 } from '../controllers/pelanggaranTindakLanjutController';
 import { systemController } from '../controllers/systemController';
-
-const formatRoleTitle = (role?: string | null): string => {
-  switch (role?.toLowerCase()) {
-    case 'kaprodi':
-      return 'Ketua Program Studi';
-    case 'wadir1':
-      return 'Wakil Direktur 1 (Akademik)';
-    case 'wadir3':
-      return 'Wakil Direktur 3 (Kemahasiswaan)';
-    case 'direktur':
-      return 'Direktur';
-    case 'kemahasiswaan':
-      return 'Bagian Kemahasiswaan';
-    default:
-      return role ? role.toUpperCase() : '-';
-  }
-};
+import { formatRoleTitle } from '../utils/roleTitle';
 
 const judulDokumen = (k: KasusTindakLanjut): string => {
   switch (k.tingkat) {
@@ -174,6 +158,15 @@ export default function PelanggaranTindakLanjutCetak() {
           <p class="text-sm font-bold mb-1">Gagal memuat dokumen</p>
           <p class="text-xs text-rose-600">
             {kasus.error instanceof Error ? kasus.error.message : 'Terjadi kendala jaringan'}
+          </p>
+        </div>
+      </Show>
+
+      <Show when={!kasus.loading && !kasus.error && !kasus()}>
+        <div class="max-w-[210mm] mx-auto p-8 bg-amber-50 border border-amber-200 rounded-xl text-center text-amber-700 print:hidden">
+          <p class="text-sm font-bold mb-1">Data kasus tidak ditemukan</p>
+          <p class="text-xs text-amber-600">
+            Kasus tindak lanjut dengan ID tersebut tidak tersedia atau telah dihapus.
           </p>
         </div>
       </Show>

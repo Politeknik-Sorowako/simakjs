@@ -1,6 +1,6 @@
 import { useSearchParams } from '@solidjs/router';
 import QRCode from 'qrcode';
-import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -16,11 +16,11 @@ import { useToast } from '../contexts/ToastContext';
 import {
   KasusTindakLanjut,
   pelanggaranTindakLanjutController,
-  TindakLanjutPersetujuan,
   TingkatTindakLanjut,
 } from '../controllers/pelanggaranTindakLanjutController';
 import { usePagination } from '../hooks/usePagination';
 import { fmtTanggal } from '../utils/format';
+import { formatRoleTitle } from '../utils/roleTitle';
 
 export default function PelanggaranTindakLanjut() {
   const auth = useAuth();
@@ -164,23 +164,6 @@ export default function PelanggaranTindakLanjut() {
 
   // Cache Data URL QR Code TTE
   const [qrMap, setQrMap] = createSignal<Record<string, string>>({});
-
-  const formatRoleTitle = (role?: string | null): string => {
-    switch (role?.toLowerCase()) {
-      case 'kaprodi':
-        return 'Ketua Program Studi';
-      case 'wadir1':
-        return 'Wakil Direktur 1 (Akademik)';
-      case 'wadir3':
-        return 'Wakil Direktur 3 (Kemahasiswaan)';
-      case 'direktur':
-        return 'Direktur';
-      case 'kemahasiswaan':
-        return 'Bagian Kemahasiswaan';
-      default:
-        return role ? role.toUpperCase() : '-';
-    }
-  };
 
   const loadQrsForKasus = async (k: KasusTindakLanjut) => {
     const list = k.persetujuanList || [];
