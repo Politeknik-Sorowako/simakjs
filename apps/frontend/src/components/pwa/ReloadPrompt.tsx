@@ -1,7 +1,21 @@
 import { useRegisterSW } from 'virtual:pwa-register/solid';
-import { createSignal, onMount, Show } from 'solid-js';
+import { onCleanup, onMount, Show } from 'solid-js';
+
+const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
 export default function ReloadPrompt() {
+  let lastUpdateCheckAt = 0;
+
+  const checkForUpdate = (registration?: ServiceWorkerRegistration) => {
+    if (!registration) return;
+    const now = Date.now();
+    if (now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) return;
+    lastUpdateCheckAt = now;
+    registration.update().catch(() => {
+      // Abaikan kegagalan jaringan; percobaan berikutnya akan mengulang.
+    });
+  };
+
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     offlineReady: [offlineReady, setOfflineReady],
@@ -9,17 +23,28 @@ export default function ReloadPrompt() {
   } = useRegisterSW({
     onRegistered(r) {
       if (r) {
-        setInterval(
-          () => {
-            r.update();
-          },
-          60 * 60 * 1000,
-        ); // Check for updates hourly
+        setInterval(() => {
+          checkForUpdate(r);
+        }, UPDATE_CHECK_INTERVAL_MS);
       }
     },
     onRegisterError(error) {
       console.error('SW registration error', error);
     },
+  });
+
+  onMount(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.serviceWorker
+        ?.getRegistration()
+        .then((registration) => checkForUpdate(registration))
+        .catch(() => {
+          // Abaikan
+        });
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    onCleanup(() => document.removeEventListener('visibilitychange', handleVisibility));
   });
 
   const close = () => {

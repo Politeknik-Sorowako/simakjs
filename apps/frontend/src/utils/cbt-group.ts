@@ -213,6 +213,7 @@ export function shuffleItemsWithinGroups<T>(
   items: T[],
   getGroupKey: (item: T) => string | null,
   rng: () => number = Math.random,
+  isPinned?: (item: T) => boolean,
 ): T[] {
   type Bucket = { type: 'group'; key: string; items: T[] } | { type: 'standalone'; item: T };
 
@@ -234,19 +235,31 @@ export function shuffleItemsWithinGroups<T>(
     }
   }
 
-  // Kumpulkan seluruh item mandiri dan acak bersama
+  const shuffleWithPinned = (baseItems: T[]): T[] => {
+    if (baseItems.length <= 1) return [...baseItems];
+    if (!isPinned) return shuffleArray(baseItems, rng);
+
+    const pinned = baseItems.filter((item) => isPinned(item));
+    if (pinned.length === 0) return shuffleArray(baseItems, rng);
+
+    const unpinned = baseItems.filter((item) => !isPinned(item));
+    const shuffledUnpinned = shuffleArray(unpinned, rng);
+    let unpinnedIdx = 0;
+    return baseItems.map((item) => (isPinned(item) ? item : shuffledUnpinned[unpinnedIdx++]));
+  };
+
+  // Kumpulkan seluruh item mandiri dan acak bersama (kecuali yang di-pin)
   const standaloneItems = buckets
     .filter((b): b is { type: 'standalone'; item: T } => b.type === 'standalone')
     .map((b) => b.item);
-  const shuffledStandalone = standaloneItems.length > 1 ? shuffleArray(standaloneItems, rng) : [...standaloneItems];
+  const shuffledStandalone = shuffleWithPinned(standaloneItems);
 
   let standaloneIdx = 0;
   const result: T[] = [];
 
   for (const bucket of buckets) {
     if (bucket.type === 'group') {
-      const arr = bucket.items.length > 1 ? shuffleArray(bucket.items, rng) : [...bucket.items];
-      result.push(...arr);
+      result.push(...shuffleWithPinned(bucket.items));
     } else {
       result.push(shuffledStandalone[standaloneIdx++]);
     }

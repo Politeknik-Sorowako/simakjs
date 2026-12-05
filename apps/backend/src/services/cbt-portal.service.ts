@@ -16,7 +16,7 @@ import {
 import { krs, mahasiswa, users } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
-import { buildGroupedQuestionOrder, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
+import { buildGroupedQuestionOrder, resolveShuffleOptions, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
 import {
   buildCbtDeviceInfo,
@@ -736,6 +736,7 @@ export class CbtExamPortalService {
           questionId: cbtExamQuestions.questionId,
           urutan: cbtExamQuestions.urutan,
           bobot: cbtExamQuestions.bobot,
+          orderPinned: cbtExamQuestions.orderPinned,
           passageId: cbtQuestions.passageId,
           topicId: cbtQuestions.topicId,
         })
@@ -748,8 +749,16 @@ export class CbtExamPortalService {
         throw new Error('Paket ujian belum memiliki butir soal yang aktif.');
       }
 
-      // Susun urutan soal: konsolidasi grup wacana dan acak hanya di dalam tiap grup jika shuffleQuestions aktif
-      const questionOrder = buildGroupedQuestionOrder(examQuestionRows, Boolean(exam.shuffleQuestions));
+      const pinnedQuestionIds = new Set(examQuestionRows.filter((row) => row.orderPinned).map((row) => row.questionId));
+
+      // Susun urutan soal: konsolidasi grup wacana dan acak hanya di dalam tiap grup jika shuffleQuestions aktif.
+      // Soal yang di-pin mempertahankan posisinya pada slot/bucket asalnya.
+      const questionOrder = buildGroupedQuestionOrder(
+        examQuestionRows,
+        Boolean(exam.shuffleQuestions),
+        undefined,
+        pinnedQuestionIds,
+      );
 
       const isDeadlineOnly = Boolean(
         schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,
@@ -826,6 +835,19 @@ export class CbtExamPortalService {
 
     // Ambil seluruh data butir soal dan opsi untuk dikirimkan ke client
     const questionIds = (attempt.questionOrderJson as number[]) || [];
+
+    // Override acak opsi per butir soal pada paket ini (null = ikuti pengaturan paket)
+    const shuffleOverrideRows = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, exam.id));
+    const shuffleOverrideMap = new Map(
+      shuffleOverrideRows.map((row) => [row.questionId, row.shuffleOptionsOverride] as const),
+    );
+
     const questionsData = await cbtDb
       .select({
         q: cbtQuestions,
@@ -871,7 +893,8 @@ export class CbtExamPortalService {
       if (!qRow) continue;
 
       let opts = optionsByQuestion.get(qId) || [];
-      if (exam.shuffleOptions && ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal)) {
+      const shouldShuffleOptions = resolveShuffleOptions(shuffleOverrideMap.get(qId), exam.shuffleOptions);
+      if (shouldShuffleOptions && ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal)) {
         opts = shuffleOptionsForAttempt(opts, attempt.id, attempt.participantId, qId);
       }
 
@@ -1269,7 +1292,11 @@ export class CbtExamPortalService {
     if (incomingEvents.length > 0 && !uaFullscreenSupported) {
       for (let i = incomingEvents.length - 1; i >= 0; i--) {
         if (incomingEvents[i].eventType === 'EXIT_FULLSCREEN') {
-          incomingEvents.splice(i, 1);
+          const [ignored] = incomingEvents.splice(i, 1);
+          // Ack event yang sengaja diabaikan agar klien (terutama bundle lama)
+          // menghapusnya dari antrean lokal. Tanpa ack, antrean tidak pernah kosong
+          // dan lock lokal klien tidak ikut dibersihkan saat pengawas membuka kunci.
+          if (ignored.clientEventId) syncedEventIds.push(ignored.clientEventId);
         }
       }
     }

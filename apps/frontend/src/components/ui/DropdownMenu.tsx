@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, type JSX, onCleanup, onMount, Show, splitProps } from 'solid-js';
+import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show, splitProps } from 'solid-js';
 import { Portal } from 'solid-js/web';
 
 export type DropdownMenuItem =
@@ -31,6 +31,8 @@ interface DropdownMenuProps {
   position?: 'left' | 'right';
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Class tambahan untuk setiap item menu (mis. touch target khusus di mobile). */
+  itemClass?: string;
 }
 
 interface Coords {
@@ -52,13 +54,20 @@ export function DropdownMenu(props: DropdownMenuProps) {
     'position',
     'disabled',
     'onOpenChange',
+    'itemClass',
   ]);
   let triggerRef: HTMLButtonElement | undefined;
   let panelRef: HTMLDivElement | undefined;
 
-  createEffect(() => {
-    local.onOpenChange?.(open());
-  });
+  createEffect(
+    on(
+      open,
+      (value) => {
+        local.onOpenChange?.(value);
+      },
+      { defer: true },
+    ),
+  );
 
   const resolvePosition = () => {
     if (!triggerRef) return;
@@ -137,6 +146,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
   });
 
   onCleanup(() => {
+    // Pastikan konsumen tahu menu tertutup saat komponen dibuang (mis. baris tabel
+    // dihapus/difilter saat menu terbuka) agar state polling tidak tertahan.
+    if (open()) local.onOpenChange?.(false);
     document.removeEventListener('click', handleDocumentClick);
     document.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('resize', handleScrollOrResize);
@@ -195,7 +207,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
                         setOpen(false);
                         item.onClick?.();
                       }}
-                      class={`flex w-full min-h-11 sm:min-h-0 items-center gap-2.5 px-3 py-2 text-left text-xs font-medium rounded-xl transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
+                      class={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium rounded-xl transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
+                        local.itemClass || ''
+                      } ${
                         item.danger
                           ? 'text-danger-600 hover:bg-danger-50 dark:text-danger-400 dark:hover:bg-danger-900/20'
                           : 'text-secondary-700 hover:bg-secondary-100 dark:text-secondary-200 dark:hover:bg-secondary-700'

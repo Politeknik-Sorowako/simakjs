@@ -991,6 +991,84 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Mengatur override acak opsi jawaban per butir soal secara massal.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async bulkUpdateQuestionShuffleOptions({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      if (!examId || Number.isNaN(examId)) {
+        set.status = 400;
+        return { error: 'ID paket ujian tidak valid.' };
+      }
+
+      const result = await CbtProctorService.bulkUpdateQuestionShuffleOptions(examId, body, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui pengaturan acak opsi secara massal.' };
+    }
+  }
+
+  /**
+   * Mengunci/melepas posisi urutan butir soal secara massal.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async bulkUpdateQuestionOrderPinned({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      if (!examId || Number.isNaN(examId)) {
+        set.status = 400;
+        return { error: 'ID paket ujian tidak valid.' };
+      }
+
+      const result = await CbtProctorService.bulkUpdateQuestionOrderPinned(examId, body, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui kunci urutan soal secara massal.' };
+    }
+  }
+
+  /**
+   * Menggeser blok butir soal terpilih ke posisi tertentu secara massal.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async bulkReorderExamQuestions({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const examId = Number(params?.examId);
+      if (!examId || Number.isNaN(examId)) {
+        set.status = 400;
+        return { error: 'ID paket ujian tidak valid.' };
+      }
+
+      const result = await CbtProctorService.bulkReorderExamQuestions(examId, body, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menggeser urutan butir soal secara massal.' };
+    }
+  }
+
+  /**
    * Menyimpan butir soal baru atau update butir soal yang sudah ada
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

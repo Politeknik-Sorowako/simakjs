@@ -27,7 +27,7 @@ import {
   users,
 } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
-import { buildGroupedQuestionOrder } from '../utils/cbt-shuffle';
+import { buildGroupedQuestionOrder, SHUFFLEABLE_OPTION_TYPES } from '../utils/cbt-shuffle';
 import { db } from '../utils/db';
 import { buildCbtDeviceInfo, type CbtClientDeviceInfo } from '../utils/device-info';
 import { isSuperAdminOrAdmin } from '../utils/role';
@@ -2060,6 +2060,8 @@ export class CbtProctorService {
           urutan: q.urutan,
           bobot: q.bobot,
           scoringMode: q.scoringMode || 'NORMAL',
+          shuffleOptionsOverride: q.shuffleOptionsOverride,
+          orderPinned: q.orderPinned,
         })),
       );
     }
@@ -2163,6 +2165,8 @@ export class CbtProctorService {
         urutan: cbtExamQuestions.urutan,
         bobot: cbtExamQuestions.bobot,
         scoringMode: cbtExamQuestions.scoringMode,
+        shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
+        orderPinned: cbtExamQuestions.orderPinned,
         tipeSoal: cbtQuestions.tipeSoal,
         tingkatKesulitan: cbtQuestions.tingkatKesulitan,
         pertanyaanMarkdown: cbtQuestions.pertanyaanMarkdown,
@@ -2255,9 +2259,15 @@ export class CbtProctorService {
       throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
     }
 
-    // Filter target questions
-    const targetQuestionIdSet =
-      params.questionIds && params.questionIds.length > 0 ? new Set(params.questionIds.map((id) => Number(id))) : null;
+    // Filter target questions (bedakan undefined = semua vs [] = pilihan kosong)
+    const hasExplicitSelection = params.questionIds !== undefined;
+    const targetQuestionIdSet = hasExplicitSelection
+      ? new Set((params.questionIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+      : null;
+
+    if (hasExplicitSelection && targetQuestionIdSet && targetQuestionIdSet.size === 0) {
+      throw new Error('Daftar butir soal yang dipilih tidak boleh kosong.');
+    }
 
     const targetList = targetQuestionIdSet
       ? examQuestionsList.filter((eqRow) => targetQuestionIdSet.has(eqRow.questionId))
@@ -2374,6 +2384,210 @@ export class CbtProctorService {
   }
 
   /**
+   * Mengatur override acak opsi jawaban per butir soal secara massal.
+   * Hanya tipe pilihan ganda yang opsinya diacak portal (SINGLE/MULTIPLE/WEIGHTED).
+   */
+  static async bulkUpdateQuestionShuffleOptions(
+    examId: number,
+    params: { mode: 'INHERIT' | 'SHUFFLE' | 'FIXED'; questionIds?: number[] },
+    user?: UserPayload,
+  ) {
+    await CbtProctorService.verifyExamAccess(examId, user);
+
+    const hasExplicitSelection = params.questionIds !== undefined;
+    const targetQuestionIds = hasExplicitSelection
+      ? Array.from(
+          new Set((params.questionIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+        )
+      : null;
+
+    if (hasExplicitSelection && targetQuestionIds && targetQuestionIds.length === 0) {
+      throw new Error('Daftar butir soal yang dipilih tidak boleh kosong.');
+    }
+
+    const rows = await cbtDb
+      .select({
+        examQuestionId: cbtExamQuestions.id,
+        questionId: cbtExamQuestions.questionId,
+        tipeSoal: cbtQuestions.tipeSoal,
+      })
+      .from(cbtExamQuestions)
+      .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+      .where(eq(cbtExamQuestions.examId, examId));
+
+    if (rows.length === 0) {
+      throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
+    }
+
+    const targetSet = targetQuestionIds ? new Set(targetQuestionIds) : null;
+    const shuffleableTypes = new Set<string>(SHUFFLEABLE_OPTION_TYPES);
+    const targetRows = rows.filter(
+      (row) => (!targetSet || targetSet.has(row.questionId)) && shuffleableTypes.has(row.tipeSoal),
+    );
+
+    if (targetRows.length === 0) {
+      throw new Error('Tidak ada butir soal pilihan ganda yang cocok dengan filter yang dipilih.');
+    }
+
+    const overrideValue = params.mode === 'INHERIT' ? null : params.mode === 'SHUFFLE';
+    const overrideIds = targetRows.map((row) => row.examQuestionId);
+
+    await cbtDb
+      .update(cbtExamQuestions)
+      .set({ shuffleOptionsOverride: overrideValue })
+      .where(inArray(cbtExamQuestions.id, overrideIds));
+
+    return {
+      success: true,
+      message: `Pengaturan acak opsi ${targetRows.length} butir soal berhasil diperbarui.`,
+      updatedCount: targetRows.length,
+      mode: params.mode,
+    };
+  }
+
+  /**
+   * Mengunci/melepas posisi urutan butir soal secara massal agar tidak ikut
+   * diacak saat paket ujian mengaktifkan shuffleQuestions.
+   */
+  static async bulkUpdateQuestionOrderPinned(
+    examId: number,
+    params: { pinned: boolean; questionIds?: number[] },
+    user?: UserPayload,
+  ) {
+    await CbtProctorService.verifyExamAccess(examId, user);
+
+    const hasExplicitSelection = params.questionIds !== undefined;
+    const targetQuestionIds = hasExplicitSelection
+      ? Array.from(
+          new Set((params.questionIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+        )
+      : null;
+
+    if (hasExplicitSelection && targetQuestionIds && targetQuestionIds.length === 0) {
+      throw new Error('Daftar butir soal yang dipilih tidak boleh kosong.');
+    }
+
+    const rows = await cbtDb
+      .select({
+        examQuestionId: cbtExamQuestions.id,
+        questionId: cbtExamQuestions.questionId,
+      })
+      .from(cbtExamQuestions)
+      .where(eq(cbtExamQuestions.examId, examId));
+
+    if (rows.length === 0) {
+      throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
+    }
+
+    const targetSet = targetQuestionIds ? new Set(targetQuestionIds) : null;
+    const targetRows = rows.filter((row) => !targetSet || targetSet.has(row.questionId));
+
+    if (targetRows.length === 0) {
+      throw new Error('Tidak ada butir soal yang cocok dengan filter yang dipilih.');
+    }
+
+    await cbtDb
+      .update(cbtExamQuestions)
+      .set({ orderPinned: Boolean(params.pinned) })
+      .where(
+        inArray(
+          cbtExamQuestions.id,
+          targetRows.map((row) => row.examQuestionId),
+        ),
+      );
+
+    return {
+      success: true,
+      message: `${targetRows.length} butir soal berhasil ${params.pinned ? 'dikunci' : 'dilepas'} posisi urutannya.`,
+      updatedCount: targetRows.length,
+      pinned: Boolean(params.pinned),
+    };
+  }
+
+  /**
+   * Menggeser blok butir soal terpilih ke posisi tertentu secara massal.
+   * Urutan relatif antar butir terpilih dipertahankan; butir lain bergeser.
+   */
+  static async bulkReorderExamQuestions(
+    examId: number,
+    params: { questionIds: number[]; targetPosition: number },
+    user?: UserPayload,
+  ) {
+    await CbtProctorService.verifyExamAccess(examId, user);
+
+    const uniqueIds = Array.from(new Set((params.questionIds || []).map((id) => Number(id)))).filter(
+      (id) => Number.isInteger(id) && id > 0,
+    );
+    if (uniqueIds.length === 0) {
+      throw new Error('Pilih minimal satu butir soal untuk dipindahkan.');
+    }
+
+    const requestedPosition = Math.floor(Number(params.targetPosition));
+    if (!Number.isInteger(requestedPosition) || requestedPosition < 1) {
+      throw new Error('Posisi target tidak valid.');
+    }
+
+    let totalQuestions = 0;
+    let movedCount = 0;
+    let appliedPosition = 1;
+
+    await cbtDb.transaction(async (tx) => {
+      const ordered = await tx
+        .select({
+          id: cbtExamQuestions.id,
+          questionId: cbtExamQuestions.questionId,
+          urutan: cbtExamQuestions.urutan,
+        })
+        .from(cbtExamQuestions)
+        .where(eq(cbtExamQuestions.examId, examId))
+        .orderBy(cbtExamQuestions.urutan, cbtExamQuestions.id)
+        // Kunci baris selama transaksi agar dua pengawas yang menggeser bersamaan
+        // tidak saling menimpa (lost update).
+        .for('update');
+
+      if (ordered.length === 0) {
+        throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
+      }
+
+      const selectedSet = new Set(uniqueIds);
+      const selectedRows = ordered.filter((row) => selectedSet.has(row.questionId));
+
+      if (selectedRows.length !== selectedSet.size) {
+        throw new Error('Beberapa butir soal yang dipilih tidak ditemukan pada paket ini.');
+      }
+      if (selectedRows.length === ordered.length) {
+        throw new Error('Semua butir soal terpilih; urutan tidak berubah.');
+      }
+
+      const remaining = ordered.filter((row) => !selectedSet.has(row.questionId));
+      const insertAt = Math.min(Math.max(requestedPosition - 1, 0), remaining.length);
+      const newOrder = [...remaining.slice(0, insertAt), ...selectedRows, ...remaining.slice(insertAt)];
+
+      totalQuestions = ordered.length;
+      movedCount = selectedRows.length;
+      appliedPosition = insertAt + 1;
+
+      for (let i = 0; i < newOrder.length; i++) {
+        const expectedUrutan = i + 1;
+        if (newOrder[i].urutan !== expectedUrutan) {
+          await tx
+            .update(cbtExamQuestions)
+            .set({ urutan: expectedUrutan })
+            .where(eq(cbtExamQuestions.id, newOrder[i].id));
+        }
+      }
+    });
+
+    return {
+      success: true,
+      message: `${movedCount} butir soal dipindahkan ke posisi ${appliedPosition}.`,
+      movedCount,
+      appliedPosition,
+      totalQuestions,
+    };
+  }
+
+  /**
    * Mengambil topik soal untuk sebuah ujian/bank soal
    */
   static async getExamTopics(examId: number, user?: UserPayload) {
@@ -2461,6 +2675,8 @@ export class CbtProctorService {
       pedomanPenskoranMarkdown?: string;
       kunciIsianSingkat?: string[] | string;
       scoringMode?: 'NORMAL' | 'ALL_CORRECT' | 'VOID';
+      shuffleOptionsOverride?: boolean | null;
+      orderPinned?: boolean;
       topicId?: number | null;
       passageId?: number | null;
       opsi?: Array<{ label: string; teksMarkdown: string; isCorrect: boolean; scoreWeight?: number }>;
@@ -2512,6 +2728,12 @@ export class CbtProctorService {
       }
       if (params.scoringMode) {
         updateEqPayload.scoringMode = params.scoringMode;
+      }
+      if (params.shuffleOptionsOverride !== undefined) {
+        updateEqPayload.shuffleOptionsOverride = params.shuffleOptionsOverride;
+      }
+      if (params.orderPinned !== undefined) {
+        updateEqPayload.orderPinned = params.orderPinned;
       }
       if (Object.keys(updateEqPayload).length > 0) {
         await cbtDb
@@ -2648,6 +2870,8 @@ export class CbtProctorService {
       urutan: (lastQ?.maxUrutan || 0) + 1,
       bobot: (params.bobot || 1).toFixed(2),
       scoringMode: params.scoringMode || 'NORMAL',
+      shuffleOptionsOverride: params.shuffleOptionsOverride ?? null,
+      orderPinned: params.orderPinned ?? false,
     });
 
     return { success: true, message: 'Butir soal baru berhasil ditambahkan ke paket ujian.' };

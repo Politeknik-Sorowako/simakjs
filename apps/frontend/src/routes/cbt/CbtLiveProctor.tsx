@@ -1385,6 +1385,11 @@ export default function CbtLiveProctor() {
 
     if (!att) {
       items.push({
+        label: 'Dispensasi',
+        onClick: () => handleOpenOverrideModal(p.participantId),
+      });
+      items.push({ separator: true });
+      items.push({
         label: 'Keluarkan Peserta',
         danger: true,
         onClick: () => handleRemoveParticipant(p.participantId, p.namaLengkap),
@@ -2308,6 +2313,24 @@ export default function CbtLiveProctor() {
                                       : (att?.ipAddress ?? '-')}
                                     {att?.lastHeartbeatAt ? ` · ${formatRelativeHeartbeat(att.lastHeartbeatAt)}` : ''}
                                   </span>
+                                  <div class="flex flex-wrap items-center gap-1">
+                                    <Show when={att?.deviceInfo?.screen === null}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 text-[10px] font-bold"
+                                        title="Klien ini belum melaporkan kapabilitas perangkat (kemungkinan bundle lama). Minta peserta menutup tab lama atau muat ulang aplikasi."
+                                      >
+                                        Klien lama
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.deviceInfo?.fullscreenSupported === false}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300 text-[10px] font-bold"
+                                        title="Perangkat tidak mendukung Fullscreen API (mis. iPhone). Pelanggaran EXIT_FULLSCREEN diabaikan server."
+                                      >
+                                        Tanpa Fullscreen
+                                      </span>
+                                    </Show>
+                                  </div>
                                 </div>
                               </Show>
                             </td>
@@ -2407,6 +2430,7 @@ export default function CbtLiveProctor() {
                                   trigger={<span class="text-lg leading-none tracking-widest">⋯</span>}
                                   triggerAriaLabel={`Aksi pengawas untuk ${p.namaLengkap}`}
                                   triggerClass="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 p-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+                                  itemClass="min-h-11 sm:min-h-0"
                                   items={buildParticipantActions(p)}
                                   onOpenChange={setIsParticipantMenuOpen}
                                 />
@@ -3777,6 +3801,7 @@ export default function CbtLiveProctor() {
                         }
                         triggerAriaLabel={`Aksi pengawas untuk ${p().namaLengkap}`}
                         triggerClass="min-h-11 sm:min-h-9 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+                        itemClass="min-h-11 sm:min-h-0"
                         items={buildParticipantActions(p()).map((item) =>
                           item.separator
                             ? item
