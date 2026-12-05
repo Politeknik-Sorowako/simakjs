@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, ilike, inArray, ne, or, type SQLWrapper, sql } from 'drizzle-orm';
 import { roleEnum, userRoles, users } from '../models/schema';
 import { CsvImportService } from '../services/csv-import.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { db } from '../utils/db';
 import { validatePassword } from '../utils/password-policy';
 import { hasRole, MULTI_ROLE_ALLOWED, SINGLE_ROLE_ONLY, validateRoleCombination } from '../utils/role';
@@ -192,6 +193,9 @@ export class UserController {
         .returning();
 
       await db.insert(userRoles).values(targetRoles.map((r) => ({ userId: newUser.id, role: r })));
+
+      // Sinkronkan store scope kanonik agar tidak drift dengan `users.prodi_ids`.
+      await ProdiScopeService.setUserScopes(newUser.id, Array.isArray(prodiIds) ? prodiIds : []);
 
       set.status = 201;
       return { ...newUser, roles: targetRoles };
@@ -678,6 +682,9 @@ export class UserController {
         set.status = 404;
         return { error: 'Pengguna tidak ditemukan' };
       }
+
+      // Sinkronkan store scope kanonik (`user_prodi_scopes`) agar tidak drift.
+      await ProdiScopeService.setUserScopes(userId, prodiIds);
 
       return {
         message: 'Cakupan program studi pengguna berhasil diperbarui',

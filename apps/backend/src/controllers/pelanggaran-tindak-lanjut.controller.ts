@@ -1,6 +1,7 @@
 import { DocumentSignatureService } from '../services/document-signature.service';
 import { PelanggaranTindakLanjutService } from '../services/pelanggaran-tindak-lanjut.service';
 import { ProdiScopeService } from '../services/prodi-scope.service';
+import { NotFoundError } from '../utils/errors';
 import { hasRole, isStaff } from '../utils/role';
 import type { AuthContext, UserPayload, UserRole } from '../utils/types';
 
@@ -72,6 +73,10 @@ export class PelanggaranTindakLanjutController {
 
       return detail;
     } catch (e: unknown) {
+      if (e instanceof NotFoundError) {
+        set.status = 404;
+        return { error: e.message };
+      }
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Terjadi kesalahan sistem.' };
     }
@@ -104,6 +109,10 @@ export class PelanggaranTindakLanjutController {
 
       return await PelanggaranTindakLanjutService.submitForm(user, id, body);
     } catch (e: unknown) {
+      if (e instanceof NotFoundError) {
+        set.status = 404;
+        return { error: e.message };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal menyimpan formulir.' };
     }
@@ -188,6 +197,10 @@ export class PelanggaranTindakLanjutController {
         dokumenScanUrl: body.dokumenScanUrl,
       });
     } catch (e: unknown) {
+      if (e instanceof NotFoundError) {
+        set.status = 404;
+        return { error: e.message };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memberikan persetujuan.' };
     }
@@ -241,6 +254,10 @@ export class PelanggaranTindakLanjutController {
 
       return await PelanggaranTindakLanjutService.reject(user, id, catatan);
     } catch (e: unknown) {
+      if (e instanceof NotFoundError) {
+        set.status = 404;
+        return { error: e.message };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal menolak/meminta revisi.' };
     }
@@ -274,6 +291,10 @@ export class PelanggaranTindakLanjutController {
 
       return await PelanggaranTindakLanjutService.batal(user, id, body.alasan);
     } catch (e: unknown) {
+      if (e instanceof NotFoundError) {
+        set.status = 404;
+        return { error: e.message };
+      }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal membatalkan kasus.' };
     }

@@ -21,20 +21,37 @@ export class ProdiScopeService {
   }
 
   static async setUserScopes(userId: number, prodiIds: number[]) {
+    const uniqueIds = [...new Set(prodiIds.filter((id) => Number.isInteger(id) && id > 0))];
     return await db.transaction(async (tx) => {
       await tx.delete(userProdiScopes).where(eq(userProdiScopes.userId, userId));
-      if (prodiIds.length > 0) {
+      if (uniqueIds.length > 0) {
         await tx
           .insert(userProdiScopes)
-          .values(prodiIds.map((programStudiId) => ({ userId, programStudiId })))
+          .values(uniqueIds.map((programStudiId) => ({ userId, programStudiId })))
           .onConflictDoNothing();
       }
-      return { userId, scopeCount: prodiIds.length };
+      // Mirror kanonik → kolom legacy agar kedua store tidak drift (scope yang
+      // dicabut tidak "hidup lagi" lewat `users.prodi_ids`).
+      await tx.update(users).set({ prodiIds: uniqueIds }).where(eq(users.id, userId));
+      return { userId, scopeCount: uniqueIds.length };
     });
+  }
+
+  /** Selaraskan kolom legacy `users.prodi_ids` dengan isi `user_prodi_scopes`. */
+  private static async mirrorLegacyProdiIds(userId: number): Promise<void> {
+    const rows = await db
+      .select({ programStudiId: userProdiScopes.programStudiId })
+      .from(userProdiScopes)
+      .where(eq(userProdiScopes.userId, userId));
+    await db
+      .update(users)
+      .set({ prodiIds: rows.map((r) => r.programStudiId) })
+      .where(eq(users.id, userId));
   }
 
   static async addUserScope(userId: number, programStudiId: number) {
     const [row] = await db.insert(userProdiScopes).values({ userId, programStudiId }).onConflictDoNothing().returning();
+    await ProdiScopeService.mirrorLegacyProdiIds(userId);
     return row || null;
   }
 
@@ -43,6 +60,7 @@ export class ProdiScopeService {
       .delete(userProdiScopes)
       .where(and(eq(userProdiScopes.userId, userId), eq(userProdiScopes.programStudiId, programStudiId)))
       .returning();
+    await ProdiScopeService.mirrorLegacyProdiIds(userId);
     return row || null;
   }
 

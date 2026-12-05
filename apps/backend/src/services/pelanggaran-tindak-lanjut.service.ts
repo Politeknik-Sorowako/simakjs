@@ -8,6 +8,7 @@ import {
   users,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { NotFoundError } from '../utils/errors';
 import type { UserPayload, UserRole } from '../utils/types';
 import { NotificationService } from './notification.service';
 import { PelanggaranService } from './pelanggaran.service';
@@ -390,7 +391,7 @@ export class PelanggaranTindakLanjutService {
       .where(eq(pelanggaranTindakLanjut.id, id));
 
     if (!row) {
-      throw new Error('Data kasus tindak lanjut tidak ditemukan.');
+      throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
     }
     return row.programStudiId;
   }
@@ -431,7 +432,7 @@ export class PelanggaranTindakLanjutService {
       .where(eq(pelanggaranTindakLanjut.id, id));
 
     if (!row) {
-      throw new Error('Data kasus tindak lanjut tidak ditemukan.');
+      throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
     }
 
     // Ambil daftar persetujuan berurutan
