@@ -1,5 +1,6 @@
 import { DocumentSignatureService } from '../services/document-signature.service';
 import { PelanggaranTindakLanjutService } from '../services/pelanggaran-tindak-lanjut.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { isStaff } from '../utils/role';
 import type { AuthContext } from '../utils/types';
 
@@ -50,7 +51,17 @@ export class PelanggaranTindakLanjutController {
         return { error: 'ID kasus tidak valid.' };
       }
 
-      return await PelanggaranTindakLanjutService.getById(user, id);
+      const detail = await PelanggaranTindakLanjutService.getById(user, id);
+
+      // Scoping prodi: role non-global (kaprodi/prodi) hanya boleh membaca kasus
+      // pada prodi yang menjadi lingkupnya. Global → null (tanpa batasan).
+      const accessibleProdi = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (accessibleProdi !== null && !accessibleProdi.includes(detail.programStudiId ?? -1)) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
+      }
+
+      return detail;
     } catch (e: unknown) {
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Terjadi kesalahan sistem.' };
