@@ -196,26 +196,29 @@ export class UserController {
       }
 
       const hashedPassword = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 12 });
-      const [newUser] = await db
-        .insert(users)
-        .values({
-          email,
-          password: hashedPassword,
-          nama,
-          role: targetRoles[0],
-          prodiIds: uniqueProdiIds,
-          isActive: true,
-          mustChangePassword: true,
-        })
-        .returning();
+      const created = await db.transaction(async (tx) => {
+        const [newUser] = await tx
+          .insert(users)
+          .values({
+            email,
+            password: hashedPassword,
+            nama,
+            role: targetRoles[0],
+            prodiIds: uniqueProdiIds,
+            isActive: true,
+            mustChangePassword: true,
+          })
+          .returning();
 
-      await db.insert(userRoles).values(targetRoles.map((r) => ({ userId: newUser.id, role: r })));
+        await tx.insert(userRoles).values(targetRoles.map((r) => ({ userId: newUser.id, role: r })));
 
-      // Sinkronkan store scope kanonik agar tidak drift dengan `users.prodi_ids`.
-      const scope = await ProdiScopeService.setUserScopes(newUser.id, uniqueProdiIds);
+        // Sinkronkan store scope kanonik agar tidak drift dengan `users.prodi_ids`.
+        const scope = await ProdiScopeService.setUserScopes(newUser.id, uniqueProdiIds, tx);
+        return { newUser, scope };
+      });
 
       set.status = 201;
-      return { ...newUser, prodiIds: scope.prodiIds, roles: targetRoles };
+      return { ...created.newUser, prodiIds: created.scope.prodiIds, roles: targetRoles };
     } catch (error: unknown) {
       set.status = 500;
       return { error: 'Gagal menambahkan pengguna baru' };
@@ -693,6 +696,18 @@ export class UserController {
         return { error: 'prodiIds harus berupa array of number ID' };
       }
 
+      const uniqueProdiIds = [...new Set(prodiIds as number[])];
+      if (uniqueProdiIds.length > 0) {
+        const found = await db
+          .select({ id: programStudi.id })
+          .from(programStudi)
+          .where(inArray(programStudi.id, uniqueProdiIds));
+        if (found.length !== uniqueProdiIds.length) {
+          set.status = 400;
+          return { error: 'Sebagian prodiIds tidak ditemukan' };
+        }
+      }
+
       const [existing] = await db
         .select({ id: users.id, nama: users.nama })
         .from(users)
@@ -707,7 +722,7 @@ export class UserController {
       // `setUserScopes` satu-satunya penulis scope: tabel kanonik + mirror
       // `users.prodi_ids` diperbarui atomik (tanpa double write yang bisa
       // menyisakan `prodi_ids` kotor bila insert scope gagal).
-      const scope = await ProdiScopeService.setUserScopes(userId, prodiIds);
+      const scope = await ProdiScopeService.setUserScopes(userId, uniqueProdiIds);
 
       return {
         message: 'Cakupan program studi pengguna berhasil diperbarui',
