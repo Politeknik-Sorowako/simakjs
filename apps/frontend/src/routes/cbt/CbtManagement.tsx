@@ -5539,6 +5539,9 @@ export default function CbtManagement() {
                     </strong>
                     .
                   </p>
+                  <p class="text-[10px] text-secondary-400">
+                    Jika butir tergabung dalam Topik/Wacana, urutan di portal mengikuti posisi grup (lihat Simulasi).
+                  </p>
                 </div>
 
                 <Show when={selectedExamForQuestions()?.isUsed}>

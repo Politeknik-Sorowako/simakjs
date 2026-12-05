@@ -2540,7 +2540,10 @@ export class CbtProctorService {
         })
         .from(cbtExamQuestions)
         .where(eq(cbtExamQuestions.examId, examId))
-        .orderBy(cbtExamQuestions.urutan, cbtExamQuestions.id);
+        .orderBy(cbtExamQuestions.urutan, cbtExamQuestions.id)
+        // Kunci baris selama transaksi agar dua pengawas yang menggeser bersamaan
+        // tidak saling menimpa (lost update).
+        .for('update');
 
       if (ordered.length === 0) {
         throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
