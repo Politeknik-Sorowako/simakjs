@@ -378,7 +378,26 @@ export class PelanggaranTindakLanjutService {
   }
 
   /**
-   * Mengambil detail lengkap kasus tindak lanjut beserta daftar persetujuannya
+   * Mengambil program studi kasus (via mahasiswa) untuk guard scoping prodi.
+   * Hanya memuat satu kolom; dipakai endpoint tulis sebelum melakukan mutasi.
+   */
+  static async getKasusProdiId(id: number): Promise<number | null> {
+    const [row] = await db
+      .select({ programStudiId: mahasiswa.programStudiId })
+      .from(pelanggaranTindakLanjut)
+      .innerJoin(mahasiswa, eq(pelanggaranTindakLanjut.mahasiswaId, mahasiswa.id))
+      .where(eq(pelanggaranTindakLanjut.id, id));
+
+    if (!row) {
+      throw new Error('Data kasus tindak lanjut tidak ditemukan.');
+    }
+    return row.programStudiId;
+  }
+
+  /**
+   * Mengambil detail lengkap kasus tindak lanjut beserta daftar persetujuannya.
+   * Catatan: method ini TIDAK melakukan scoping prodi (dipakai internal alur
+   * persetujuan/TTE). Endpoint baca wajib memanggil guard scope di controller.
    */
   static async getById(user: UserPayload, id: number) {
     const [row] = await db

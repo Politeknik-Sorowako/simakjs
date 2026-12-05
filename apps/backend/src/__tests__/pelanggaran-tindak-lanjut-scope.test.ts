@@ -4,6 +4,7 @@ import { app } from '../app';
 import {
   mahasiswa,
   pelanggaranTindakLanjut,
+  pelanggaranTindakLanjutPersetujuan,
   periodeAkademik,
   programStudi,
   userProdiScopes,
@@ -152,6 +153,106 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as TindakLanjutList;
       expect(body.total).toBe(0);
+    });
+  });
+
+  describe('kasus mahasiswa tanpa prodi (programStudiId null)', () => {
+    it('non-global ditolak (fail-closed), global tetap boleh membaca', async () => {
+      const ts = Date.now();
+      const [mhsTanpaProdi] = await db
+        .insert(mahasiswa)
+        .values({
+          nim: `TLN${String(ts).slice(-5)}`,
+          nama: 'Mhs TL Tanpa Prodi',
+          email: `mhs_tl_noprodi_${ts}@test.com`,
+          programStudiId: null,
+          status: 'aktif',
+          angkatan: '2026',
+          nik: `NIKN${String(ts).slice(-12)}`,
+          jenisKelamin: 'L',
+          tanggalLahir: '2000-01-01',
+        })
+        .returning();
+      const [tlTanpaProdi] = await db
+        .insert(pelanggaranTindakLanjut)
+        .values({
+          mahasiswaId: mhsTanpaProdi.id,
+          periodeId: periode,
+          tingkat: 'LEVEL_1',
+          pemicuTipe: 'SEMESTER',
+          pemicuTNilai: 1,
+        })
+        .returning();
+
+      const resKaprodi = await authGet(`/pelanggaran/tindak-lanjut/${tlTanpaProdi.id}`, kaprodiAToken);
+      expect(resKaprodi.status).toBe(403);
+
+      const resAdmin = await authGet(`/pelanggaran/tindak-lanjut/${tlTanpaProdi.id}`, adminToken);
+      expect(resAdmin.status).toBe(200);
+
+      // Baris tanpa prodi tidak boleh ikut terhitung pada listing non-global.
+      const resList = await authGet('/pelanggaran/tindak-lanjut?limit=50', kaprodiAToken);
+      const listBody = (await resList.json()) as TindakLanjutList;
+      expect(listBody.total).toBe(1);
+      expect(listBody.data.map((r) => r.id)).not.toContain(tlTanpaProdi.id);
+    });
+  });
+
+  describe('aksi tulis lintas prodi', () => {
+    it('kaprodi tidak dapat mengisi form kasus prodi lain (403) dan status tidak berubah', async () => {
+      const res = await app.handle(
+        new Request(`http://localhost/pelanggaran/tindak-lanjut/${tlBId}/form`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${kaprodiAToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ formCoaching: { ringkasanMasalah: 'lintas prodi' } }),
+        }),
+      );
+      expect(res.status).toBe(403);
+
+      const [row] = await db
+        .select({ status: pelanggaranTindakLanjut.status })
+        .from(pelanggaranTindakLanjut)
+        .where(eq(pelanggaranTindakLanjut.id, tlBId));
+      expect(row.status).toBe('MENUNGGU_FORM');
+    });
+
+    it('kaprodi dapat mengisi form kasus pada prodi sendiri', async () => {
+      const res = await app.handle(
+        new Request(`http://localhost/pelanggaran/tindak-lanjut/${tlAId}/form`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${kaprodiAToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ formCoaching: { ringkasanMasalah: 'dalam prodi' } }),
+        }),
+      );
+      expect(res.status).toBe(200);
+
+      const [row] = await db
+        .select({ status: pelanggaranTindakLanjut.status })
+        .from(pelanggaranTindakLanjut)
+        .where(eq(pelanggaranTindakLanjut.id, tlAId));
+      expect(row.status).toBe('MENUNGGU_PERSETUJUAN');
+    });
+
+    it('kaprodi tidak dapat menyetujui kasus prodi lain (403)', async () => {
+      await db
+        .update(pelanggaranTindakLanjut)
+        .set({ status: 'MENUNGGU_PERSETUJUAN' })
+        .where(eq(pelanggaranTindakLanjut.id, tlBId));
+      await db.insert(pelanggaranTindakLanjutPersetujuan).values({
+        tindakLanjutId: tlBId,
+        approverRole: 'kaprodi',
+        urutan: 1,
+        status: 'MENUNGGU',
+      });
+
+      const res = await app.handle(
+        new Request(`http://localhost/pelanggaran/tindak-lanjut/${tlBId}/approve`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${kaprodiAToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ metode: 'MANUAL', catatan: 'lintas prodi' }),
+        }),
+      );
+      expect(res.status).toBe(403);
     });
   });
 });
