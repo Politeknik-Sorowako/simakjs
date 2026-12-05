@@ -271,7 +271,8 @@ export class PelanggaranTindakLanjutService {
     }
 
     // Scoping prodi untuk role non-global (kaprodi/prodi). Global → null (tanpa filter).
-    const accessibleProdi = await ProdiScopeService.getUserAccessibleProdiIds(user);
+    // Pakai scope efektif (union legacy `users.prodi_ids`) agar tidak lockout.
+    const accessibleProdi = await ProdiScopeService.getEffectiveProdiScopeIds(user);
     if (accessibleProdi !== null) {
       conditions.push(
         accessibleProdi.length > 0
@@ -611,8 +612,8 @@ export class PelanggaranTindakLanjutService {
     const userRolesList = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
     const hasActiveRole =
       userRolesList.includes(activeStep.approverRole as UserRole) ||
-      user.role === 'admin' ||
-      user.role === 'super_admin';
+      userRolesList.includes('admin') ||
+      userRolesList.includes('super_admin');
     if (!hasActiveRole) {
       throw new Error(`Akses ditolak. Tahap ini memerlukan peran ${activeStep.approverRole}.`);
     }

@@ -74,6 +74,32 @@ export class ProdiScopeService {
   }
 
   /**
+   * Scope prodi efektif (anti-lockout data lama): gabungan `user_prodi_scopes`
+   * dan kolom legacy `users.prodi_ids`. Pola yang sama dipakai
+   * `status-mahasiswa-access` & `document-signature` agar staf yang hanya
+   * terisi di salah satu mekanisme tidak kehilangan akses. `null` = global.
+   */
+  static async getEffectiveProdiScopeIds(user: UserPayload | null): Promise<number[] | null> {
+    if (!user) return [];
+    if (canAccessAllProdi(user)) return null;
+    const [scopeRows, legacyRows] = await Promise.all([
+      db
+        .select({ programStudiId: userProdiScopes.programStudiId })
+        .from(userProdiScopes)
+        .where(eq(userProdiScopes.userId, user.id)),
+      db.select({ prodiIds: users.prodiIds }).from(users).where(eq(users.id, user.id)),
+    ]);
+    const result = new Set<number>(scopeRows.map((r) => r.programStudiId));
+    const legacy = legacyRows[0]?.prodiIds;
+    if (Array.isArray(legacy)) {
+      for (const id of legacy) {
+        if (typeof id === 'number') result.add(id);
+      }
+    }
+    return [...result];
+  }
+
+  /**
    * True bila user boleh mengakses data mahasiswa pada program studi tertentu.
    * Admin/super_admin dan user ber-scope global selalu diizinkan.
    */
