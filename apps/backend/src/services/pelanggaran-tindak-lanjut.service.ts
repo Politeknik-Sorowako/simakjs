@@ -11,6 +11,7 @@ import { db } from '../utils/db';
 import type { UserPayload, UserRole } from '../utils/types';
 import { NotificationService } from './notification.service';
 import { PelanggaranService } from './pelanggaran.service';
+import { ProdiScopeService } from './prodi-scope.service';
 import { SystemParameterService } from './system-parameter.service';
 
 type SafeAny = Record<string, unknown>;
@@ -269,14 +270,15 @@ export class PelanggaranTindakLanjutService {
       conditions.push(eq(pelanggaranTindakLanjut.periodeId, params.periodeId.trim()));
     }
 
-    // Scoping jika kaprodi / prodi non-global
-    const isGlobal =
-      user.role === 'admin' ||
-      user.role === 'super_admin' ||
-      user.role === 'direktur' ||
-      user.role === 'wadir1' ||
-      user.role === 'wadir3' ||
-      user.role === 'kemahasiswaan';
+    // Scoping prodi untuk role non-global (kaprodi/prodi). Global → null (tanpa filter).
+    const accessibleProdi = await ProdiScopeService.getUserAccessibleProdiIds(user);
+    if (accessibleProdi !== null) {
+      conditions.push(
+        accessibleProdi.length > 0
+          ? inArray(mahasiswa.programStudiId, accessibleProdi)
+          : eq(mahasiswa.programStudiId, -1),
+      );
+    }
 
     // Base query
     const baseQuery = db
@@ -376,7 +378,26 @@ export class PelanggaranTindakLanjutService {
   }
 
   /**
-   * Mengambil detail lengkap kasus tindak lanjut beserta daftar persetujuannya
+   * Mengambil program studi kasus (via mahasiswa) untuk guard scoping prodi.
+   * Hanya memuat satu kolom; dipakai endpoint tulis sebelum melakukan mutasi.
+   */
+  static async getKasusProdiId(id: number): Promise<number | null> {
+    const [row] = await db
+      .select({ programStudiId: mahasiswa.programStudiId })
+      .from(pelanggaranTindakLanjut)
+      .innerJoin(mahasiswa, eq(pelanggaranTindakLanjut.mahasiswaId, mahasiswa.id))
+      .where(eq(pelanggaranTindakLanjut.id, id));
+
+    if (!row) {
+      throw new Error('Data kasus tindak lanjut tidak ditemukan.');
+    }
+    return row.programStudiId;
+  }
+
+  /**
+   * Mengambil detail lengkap kasus tindak lanjut beserta daftar persetujuannya.
+   * Catatan: method ini TIDAK melakukan scoping prodi (dipakai internal alur
+   * persetujuan/TTE). Endpoint baca wajib memanggil guard scope di controller.
    */
   static async getById(user: UserPayload, id: number) {
     const [row] = await db

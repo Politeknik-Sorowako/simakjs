@@ -1,9 +1,22 @@
 import { DocumentSignatureService } from '../services/document-signature.service';
 import { PelanggaranTindakLanjutService } from '../services/pelanggaran-tindak-lanjut.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { isStaff } from '../utils/role';
-import type { AuthContext } from '../utils/types';
+import type { AuthContext, UserPayload } from '../utils/types';
 
 export class PelanggaranTindakLanjutController {
+  /**
+   * Guard scoping prodi pada kasus tindak lanjut. Role global (admin/super_admin/
+   * kemahasiswaan/wadir/direktur atau `isGlobalScope`) bebas; role non-global
+   * (kaprodi/prodi) hanya boleh mengakses kasus pada prodi lingkupnya.
+   * `programStudiId` null (mahasiswa tanpa prodi) → fail-closed.
+   */
+  private static async canAccessKasus(user: UserPayload, programStudiId: number | null): Promise<boolean> {
+    const accessibleProdi = await ProdiScopeService.getUserAccessibleProdiIds(user);
+    if (accessibleProdi === null) return true;
+    return accessibleProdi.includes(programStudiId ?? -1);
+  }
+
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   static async list({ query, set, getCurrentUser }: AuthContext<any>): Promise<any> {
     try {
@@ -50,7 +63,14 @@ export class PelanggaranTindakLanjutController {
         return { error: 'ID kasus tidak valid.' };
       }
 
-      return await PelanggaranTindakLanjutService.getById(user, id);
+      const detail = await PelanggaranTindakLanjutService.getById(user, id);
+
+      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, detail.programStudiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
+      }
+
+      return detail;
     } catch (e: unknown) {
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Terjadi kesalahan sistem.' };
@@ -74,6 +94,12 @@ export class PelanggaranTindakLanjutController {
       if (isNaN(id)) {
         set.status = 400;
         return { error: 'ID kasus tidak valid.' };
+      }
+
+      const prodiId = await PelanggaranTindakLanjutService.getKasusProdiId(id);
+      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, prodiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
       }
 
       return await PelanggaranTindakLanjutService.submitForm(user, id, body);
@@ -101,9 +127,14 @@ export class PelanggaranTindakLanjutController {
       const metode: 'TTE' | 'MANUAL' = body.metode || body.tipe || 'TTE';
       let signatureUuid: string | undefined = body.signatureUuid;
 
+      const detail = await PelanggaranTindakLanjutService.getById(user, id);
+      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, detail.programStudiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
+      }
+
       // Jika metode TTE, tanda tangani dokumen snapshot
       if (metode === 'TTE') {
-        const detail = await PelanggaranTindakLanjutService.getById(user, id);
         const docType =
           detail.tingkat === 'LEVEL_4'
             ? 'TL_BA_KOMDIS'
@@ -178,6 +209,13 @@ export class PelanggaranTindakLanjutController {
       }
 
       const catatan = body.catatan || body.alasan || 'Permintaan revisi berkas';
+
+      const prodiId = await PelanggaranTindakLanjutService.getKasusProdiId(id);
+      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, prodiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
+      }
+
       return await PelanggaranTindakLanjutService.reject(user, id, catatan);
     } catch (e: unknown) {
       set.status = 400;
@@ -198,6 +236,12 @@ export class PelanggaranTindakLanjutController {
       if (isNaN(id)) {
         set.status = 400;
         return { error: 'ID kasus tidak valid.' };
+      }
+
+      const prodiId = await PelanggaranTindakLanjutService.getKasusProdiId(id);
+      if (!(await PelanggaranTindakLanjutController.canAccessKasus(user, prodiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Kasus berada di luar scope prodi Anda.' };
       }
 
       return await PelanggaranTindakLanjutService.batal(user, id, body.alasan);
