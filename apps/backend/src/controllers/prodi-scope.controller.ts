@@ -1,5 +1,5 @@
-import { inArray } from 'drizzle-orm';
-import { programStudi } from '../models/schema';
+import { eq, inArray } from 'drizzle-orm';
+import { programStudi, users } from '../models/schema';
 import { ProdiScopeService } from '../services/prodi-scope.service';
 import { db } from '../utils/db';
 import { isSuperAdminOrAdmin } from '../utils/role';
@@ -33,7 +33,11 @@ export class ProdiScopeController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
-    const userId = parseInt((params as Record<string, unknown>)?.userId as string);
+    const userId = Number((params as Record<string, unknown>)?.userId);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      set.status = 400;
+      return { error: 'ID pengguna tidak valid' };
+    }
     const prodiIds = (body as { prodiIds?: number[] })?.prodiIds ?? [];
     if (!Array.isArray(prodiIds) || prodiIds.some((id) => !Number.isInteger(id) || id <= 0)) {
       set.status = 400;
@@ -49,6 +53,13 @@ export class ProdiScopeController {
         set.status = 400;
         return { error: 'Sebagian prodiIds tidak ditemukan' };
       }
+    }
+    // Jangan laporkan sukses palsu bila target user tidak ada (konsisten dengan
+    // `PUT /users/:id/prodi-scope`).
+    const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!target) {
+      set.status = 404;
+      return { error: 'Pengguna tidak ditemukan' };
     }
     const result = await ProdiScopeService.setUserScopes(userId, uniqueProdiIds);
     return result;
