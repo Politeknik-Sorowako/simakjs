@@ -218,7 +218,26 @@ export class UserController {
       });
 
       set.status = 201;
-      return { ...created.newUser, prodiIds: created.scope.prodiIds, roles: targetRoles };
+      // Whitelist field aman: hash password, `twoFactorSecret`/`twoFactorRecoveryCodes`,
+      // dan `googleId` tidak boleh ikut terserialisasi pada response.
+      return {
+        id: created.newUser.id,
+        email: created.newUser.email,
+        nama: created.newUser.nama,
+        role: created.newUser.role,
+        prodiIds: created.scope.prodiIds,
+        roles: targetRoles,
+        isActive: created.newUser.isActive,
+        isGlobalScope: created.newUser.isGlobalScope,
+        mustChangePassword: created.newUser.mustChangePassword,
+        theme: created.newUser.theme,
+        avatar: created.newUser.avatar,
+        invitationStatus: created.newUser.invitationStatus,
+        invitationSentAt: created.newUser.invitationSentAt,
+        invitationAcceptedAt: created.newUser.invitationAcceptedAt,
+        createdAt: created.newUser.createdAt,
+        updatedAt: created.newUser.updatedAt,
+      };
     } catch (error: unknown) {
       set.status = 500;
       return { error: 'Gagal menambahkan pengguna baru' };
