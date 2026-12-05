@@ -485,7 +485,7 @@ export class PelanggaranTindakLanjutService {
     },
   ) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
 
     if (row.status === 'SELESAI' || row.status === 'DIBATALKAN') {
       throw new Error(`Tidak dapat mengubah form pada kasus berstatus ${row.status}.`);
@@ -592,7 +592,7 @@ export class PelanggaranTindakLanjutService {
     },
   ) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
     if (row.status !== 'MENUNGGU_PERSETUJUAN') {
       throw new Error(`Kasus tidak dalam status menunggu persetujuan (status saat ini: ${row.status}).`);
     }
@@ -683,7 +683,7 @@ export class PelanggaranTindakLanjutService {
    */
   static async reject(user: UserPayload, id: number, catatan: string) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
 
     await db.transaction(async (tx) => {
       await tx.update(pelanggaranTindakLanjut).set({ status: 'REVISI' }).where(eq(pelanggaranTindakLanjut.id, id));
@@ -722,7 +722,7 @@ export class PelanggaranTindakLanjutService {
    */
   static async batal(user: UserPayload, id: number, alasan: string) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
 
     await db
       .update(pelanggaranTindakLanjut)

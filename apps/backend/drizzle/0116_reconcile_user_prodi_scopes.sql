@@ -20,7 +20,11 @@ ON CONFLICT ("user_id", "program_studi_id") DO NOTHING;
 --    kecuali user ber-scope global.
 UPDATE "users" u
 SET "prodi_ids" = COALESCE(
-  (SELECT jsonb_agg(s."program_studi_id") FROM "user_prodi_scopes" s WHERE s."user_id" = u."id"),
+  (
+    SELECT jsonb_agg(s."program_studi_id" ORDER BY s."program_studi_id")
+    FROM "user_prodi_scopes" s
+    WHERE s."user_id" = u."id"
+  ),
   '[]'::jsonb
 )
 WHERE u."is_global_scope" = false
