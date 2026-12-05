@@ -4,6 +4,8 @@ import { db } from '../utils/db';
 import { canAccessAllProdi, hasRole } from '../utils/role';
 import type { UserPayload, UserRole } from '../utils/types';
 
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export class ProdiScopeService {
   static async getUserScopes(userId: number) {
     const rows = await db
@@ -21,29 +23,55 @@ export class ProdiScopeService {
   }
 
   static async setUserScopes(userId: number, prodiIds: number[]) {
+    const uniqueIds = [...new Set(prodiIds.filter((id) => Number.isInteger(id) && id > 0))];
     return await db.transaction(async (tx) => {
       await tx.delete(userProdiScopes).where(eq(userProdiScopes.userId, userId));
-      if (prodiIds.length > 0) {
+      if (uniqueIds.length > 0) {
         await tx
           .insert(userProdiScopes)
-          .values(prodiIds.map((programStudiId) => ({ userId, programStudiId })))
+          .values(uniqueIds.map((programStudiId) => ({ userId, programStudiId })))
           .onConflictDoNothing();
       }
-      return { userId, scopeCount: prodiIds.length };
+      // Mirror kanonik → kolom legacy agar kedua store tidak drift (scope yang
+      // dicabut tidak "hidup lagi" lewat `users.prodi_ids`).
+      await tx.update(users).set({ prodiIds: uniqueIds }).where(eq(users.id, userId));
+      return { userId, scopeCount: uniqueIds.length, prodiIds: uniqueIds };
     });
   }
 
+  /** Selaraskan kolom legacy `users.prodi_ids` dengan isi `user_prodi_scopes`. */
+  private static async mirrorLegacyProdiIds(tx: DbTx, userId: number): Promise<void> {
+    const rows = await tx
+      .select({ programStudiId: userProdiScopes.programStudiId })
+      .from(userProdiScopes)
+      .where(eq(userProdiScopes.userId, userId));
+    await tx
+      .update(users)
+      .set({ prodiIds: rows.map((r) => r.programStudiId) })
+      .where(eq(users.id, userId));
+  }
+
   static async addUserScope(userId: number, programStudiId: number) {
-    const [row] = await db.insert(userProdiScopes).values({ userId, programStudiId }).onConflictDoNothing().returning();
-    return row || null;
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(userProdiScopes)
+        .values({ userId, programStudiId })
+        .onConflictDoNothing()
+        .returning();
+      await ProdiScopeService.mirrorLegacyProdiIds(tx, userId);
+      return row || null;
+    });
   }
 
   static async removeUserScope(userId: number, programStudiId: number) {
-    const [row] = await db
-      .delete(userProdiScopes)
-      .where(and(eq(userProdiScopes.userId, userId), eq(userProdiScopes.programStudiId, programStudiId)))
-      .returning();
-    return row || null;
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .delete(userProdiScopes)
+        .where(and(eq(userProdiScopes.userId, userId), eq(userProdiScopes.programStudiId, programStudiId)))
+        .returning();
+      await ProdiScopeService.mirrorLegacyProdiIds(tx, userId);
+      return row || null;
+    });
   }
 
   static async toggleGlobalScope(userId: number, isGlobalScope: boolean) {

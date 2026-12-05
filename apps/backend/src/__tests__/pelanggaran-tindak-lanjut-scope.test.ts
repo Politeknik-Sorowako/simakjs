@@ -11,6 +11,7 @@ import {
   userRoles,
   users,
 } from '../models/schema';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
@@ -357,6 +358,90 @@ describe('Prodi-scope pada tindak lanjut kedisiplinan (SP)', () => {
         catatan: 'lintas prodi',
       });
       expect(res.status).toBe(403);
+    });
+  });
+
+  describe('404 saat kasus tidak ditemukan', () => {
+    it('GET /:id kasus tidak ada → 404', async () => {
+      const res = await authRequest('/pelanggaran/tindak-lanjut/99999999', adminToken);
+      expect(res.status).toBe(404);
+    });
+
+    it('POST /:id/reject kasus tidak ada → 404', async () => {
+      const res = await authRequest('/pelanggaran/tindak-lanjut/99999999/reject', adminToken, 'POST', {
+        catatan: 'x',
+      });
+      expect(res.status).toBe(404);
+    });
+
+    it('POST /:id/approve kasus tidak ada → 404', async () => {
+      const res = await authRequest('/pelanggaran/tindak-lanjut/99999999/approve', adminToken, 'POST', {
+        metode: 'MANUAL',
+      });
+      expect(res.status).toBe(404);
+    });
+
+    it('POST /:id/batal kasus tidak ada → 404', async () => {
+      const res = await authRequest('/pelanggaran/tindak-lanjut/99999999/batal', adminToken, 'POST', {
+        alasan: 'tidak ada',
+      });
+      expect(res.status).toBe(404);
+    });
+  });
+
+  describe('Rekonsiliasi store scope (users.prodi_ids mirror)', () => {
+    it('setUserScopes & removeUserScope menyinkronkan users.prodi_ids', async () => {
+      await getAuthToken('kaprodi_mirror@test.com', 'kaprodi');
+      const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'kaprodi_mirror@test.com'));
+
+      await ProdiScopeService.setUserScopes(u.id, [prodiAId]);
+      const [afterSet] = await db.select({ prodiIds: users.prodiIds }).from(users).where(eq(users.id, u.id));
+      expect(afterSet.prodiIds).toEqual([prodiAId]);
+
+      await ProdiScopeService.removeUserScope(u.id, prodiAId);
+      const [afterRemove] = await db.select({ prodiIds: users.prodiIds }).from(users).where(eq(users.id, u.id));
+      expect(afterRemove.prodiIds).toEqual([]);
+    });
+
+    it('addUserScope menyinkronkan users.prodi_ids (idempoten)', async () => {
+      await getAuthToken('kaprodi_mirror_add@test.com', 'kaprodi');
+      const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'kaprodi_mirror_add@test.com'));
+
+      await ProdiScopeService.addUserScope(u.id, prodiAId);
+      await ProdiScopeService.addUserScope(u.id, prodiAId);
+      const [row] = await db.select({ prodiIds: users.prodiIds }).from(users).where(eq(users.id, u.id));
+      expect(row.prodiIds).toEqual([prodiAId]);
+    });
+
+    it('PUT /users/:id/prodi-scope menyinkronkan kedua store & menormalkan duplikat', async () => {
+      await getAuthToken('kaprodi_put_scope@test.com', 'kaprodi');
+      const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'kaprodi_put_scope@test.com'));
+
+      const res = await authRequest(`/users/${u.id}/prodi-scope`, adminToken, 'PUT', {
+        prodiIds: [prodiAId, prodiAId],
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { user: { prodiIds: number[] } };
+      expect(body.user.prodiIds).toEqual([prodiAId]);
+
+      const scopes = await db
+        .select({ programStudiId: userProdiScopes.programStudiId })
+        .from(userProdiScopes)
+        .where(eq(userProdiScopes.userId, u.id));
+      expect(scopes.map((s) => s.programStudiId)).toEqual([prodiAId]);
+
+      const [row] = await db.select({ prodiIds: users.prodiIds }).from(users).where(eq(users.id, u.id));
+      expect(row.prodiIds).toEqual([prodiAId]);
+    });
+
+    it('PUT /users/:id/prodi-scope menolak ID bukan bilangan bulat positif', async () => {
+      await getAuthToken('kaprodi_put_bad@test.com', 'kaprodi');
+      const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'kaprodi_put_bad@test.com'));
+
+      const res = await authRequest(`/users/${u.id}/prodi-scope`, adminToken, 'PUT', {
+        prodiIds: [prodiAId, 0],
+      });
+      expect(res.status).toBe(400);
     });
   });
 });
