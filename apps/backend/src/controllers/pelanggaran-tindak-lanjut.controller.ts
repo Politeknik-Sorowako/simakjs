@@ -226,11 +226,14 @@ export class PelanggaranTindakLanjutController {
         set.status = 409;
         return { error: 'Tidak ada tahapan persetujuan yang aktif.' };
       }
+      // Evaluasi terhadap gabungan `roles` (bukan hanya `role` legacy) agar admin
+      // multi-role yang role primernya bukan admin tetap dapat menolak, konsisten
+      // dengan `hasRole()` dan `isCurrentPendingApprover` di frontend.
       const rejectorRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
       const canReject =
         rejectorRoles.includes(activeStep.approverRole as UserRole) ||
-        user.role === 'admin' ||
-        user.role === 'super_admin';
+        rejectorRoles.includes('admin') ||
+        rejectorRoles.includes('super_admin');
       if (!canReject) {
         set.status = 403;
         return { error: `Akses ditolak. Tahap ini memerlukan peran ${activeStep.approverRole}.` };

@@ -612,8 +612,8 @@ export class PelanggaranTindakLanjutService {
     const userRolesList = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
     const hasActiveRole =
       userRolesList.includes(activeStep.approverRole as UserRole) ||
-      user.role === 'admin' ||
-      user.role === 'super_admin';
+      userRolesList.includes('admin') ||
+      userRolesList.includes('super_admin');
     if (!hasActiveRole) {
       throw new Error(`Akses ditolak. Tahap ini memerlukan peran ${activeStep.approverRole}.`);
     }
