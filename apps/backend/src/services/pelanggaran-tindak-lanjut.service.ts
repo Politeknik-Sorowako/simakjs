@@ -8,9 +8,11 @@ import {
   users,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { NotFoundError } from '../utils/errors';
 import type { UserPayload, UserRole } from '../utils/types';
 import { NotificationService } from './notification.service';
 import { PelanggaranService } from './pelanggaran.service';
+import { ProdiScopeService } from './prodi-scope.service';
 import { SystemParameterService } from './system-parameter.service';
 
 type SafeAny = Record<string, unknown>;
@@ -269,14 +271,16 @@ export class PelanggaranTindakLanjutService {
       conditions.push(eq(pelanggaranTindakLanjut.periodeId, params.periodeId.trim()));
     }
 
-    // Scoping jika kaprodi / prodi non-global
-    const isGlobal =
-      user.role === 'admin' ||
-      user.role === 'super_admin' ||
-      user.role === 'direktur' ||
-      user.role === 'wadir1' ||
-      user.role === 'wadir3' ||
-      user.role === 'kemahasiswaan';
+    // Scoping prodi untuk role non-global (kaprodi/prodi). Global → null (tanpa filter).
+    // Pakai scope efektif (union legacy `users.prodi_ids`) agar tidak lockout.
+    const accessibleProdi = await ProdiScopeService.getEffectiveProdiScopeIds(user);
+    if (accessibleProdi !== null) {
+      conditions.push(
+        accessibleProdi.length > 0
+          ? inArray(mahasiswa.programStudiId, accessibleProdi)
+          : eq(mahasiswa.programStudiId, -1),
+      );
+    }
 
     // Base query
     const baseQuery = db
@@ -376,7 +380,26 @@ export class PelanggaranTindakLanjutService {
   }
 
   /**
-   * Mengambil detail lengkap kasus tindak lanjut beserta daftar persetujuannya
+   * Mengambil program studi kasus (via mahasiswa) untuk guard scoping prodi.
+   * Hanya memuat satu kolom; dipakai endpoint tulis sebelum melakukan mutasi.
+   */
+  static async getKasusProdiId(id: number): Promise<number | null> {
+    const [row] = await db
+      .select({ programStudiId: mahasiswa.programStudiId })
+      .from(pelanggaranTindakLanjut)
+      .innerJoin(mahasiswa, eq(pelanggaranTindakLanjut.mahasiswaId, mahasiswa.id))
+      .where(eq(pelanggaranTindakLanjut.id, id));
+
+    if (!row) {
+      throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
+    }
+    return row.programStudiId;
+  }
+
+  /**
+   * Mengambil detail lengkap kasus tindak lanjut beserta daftar persetujuannya.
+   * Catatan: method ini TIDAK melakukan scoping prodi (dipakai internal alur
+   * persetujuan/TTE). Endpoint baca wajib memanggil guard scope di controller.
    */
   static async getById(user: UserPayload, id: number) {
     const [row] = await db
@@ -409,7 +432,7 @@ export class PelanggaranTindakLanjutService {
       .where(eq(pelanggaranTindakLanjut.id, id));
 
     if (!row) {
-      throw new Error('Data kasus tindak lanjut tidak ditemukan.');
+      throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
     }
 
     // Ambil daftar persetujuan berurutan
@@ -462,7 +485,7 @@ export class PelanggaranTindakLanjutService {
     },
   ) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
 
     if (row.status === 'SELESAI' || row.status === 'DIBATALKAN') {
       throw new Error(`Tidak dapat mengubah form pada kasus berstatus ${row.status}.`);
@@ -569,7 +592,7 @@ export class PelanggaranTindakLanjutService {
     },
   ) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
     if (row.status !== 'MENUNGGU_PERSETUJUAN') {
       throw new Error(`Kasus tidak dalam status menunggu persetujuan (status saat ini: ${row.status}).`);
     }
@@ -590,8 +613,8 @@ export class PelanggaranTindakLanjutService {
     const userRolesList = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role];
     const hasActiveRole =
       userRolesList.includes(activeStep.approverRole as UserRole) ||
-      user.role === 'admin' ||
-      user.role === 'super_admin';
+      userRolesList.includes('admin') ||
+      userRolesList.includes('super_admin');
     if (!hasActiveRole) {
       throw new Error(`Akses ditolak. Tahap ini memerlukan peran ${activeStep.approverRole}.`);
     }
@@ -660,7 +683,7 @@ export class PelanggaranTindakLanjutService {
    */
   static async reject(user: UserPayload, id: number, catatan: string) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
 
     await db.transaction(async (tx) => {
       await tx.update(pelanggaranTindakLanjut).set({ status: 'REVISI' }).where(eq(pelanggaranTindakLanjut.id, id));
@@ -699,7 +722,7 @@ export class PelanggaranTindakLanjutService {
    */
   static async batal(user: UserPayload, id: number, alasan: string) {
     const [row] = await db.select().from(pelanggaranTindakLanjut).where(eq(pelanggaranTindakLanjut.id, id));
-    if (!row) throw new Error('Kasus tidak ditemukan.');
+    if (!row) throw new NotFoundError('Data kasus tindak lanjut tidak ditemukan.');
 
     await db
       .update(pelanggaranTindakLanjut)

@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, ilike, inArray, ne, or, type SQLWrapper, sql } from 'drizzle-orm';
-import { roleEnum, userRoles, users } from '../models/schema';
+import { programStudi, roleEnum, userRoles, users } from '../models/schema';
 import { CsvImportService } from '../services/csv-import.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { db } from '../utils/db';
 import { validatePassword } from '../utils/password-policy';
 import { hasRole, MULTI_ROLE_ALLOWED, SINGLE_ROLE_ONLY, validateRoleCombination } from '../utils/role';
@@ -177,24 +178,47 @@ export class UserController {
         return { error: 'Email sudah terdaftar' };
       }
 
-      const hashedPassword = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 12 });
-      const [newUser] = await db
-        .insert(users)
-        .values({
-          email,
-          password: hashedPassword,
-          nama,
-          role: targetRoles[0],
-          prodiIds: Array.isArray(prodiIds) ? prodiIds : [],
-          isActive: true,
-          mustChangePassword: true,
-        })
-        .returning();
+      const requestedProdiIds: number[] = Array.isArray(prodiIds) ? prodiIds : [];
+      if (requestedProdiIds.some((id: unknown) => !Number.isInteger(id) || (id as number) <= 0)) {
+        set.status = 400;
+        return { error: 'prodiIds harus berupa array of number ID' };
+      }
+      const uniqueProdiIds = [...new Set(requestedProdiIds)];
+      if (uniqueProdiIds.length > 0) {
+        const found = await db
+          .select({ id: programStudi.id })
+          .from(programStudi)
+          .where(inArray(programStudi.id, uniqueProdiIds));
+        if (found.length !== uniqueProdiIds.length) {
+          set.status = 400;
+          return { error: 'Sebagian prodiIds tidak ditemukan' };
+        }
+      }
 
-      await db.insert(userRoles).values(targetRoles.map((r) => ({ userId: newUser.id, role: r })));
+      const hashedPassword = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 12 });
+      const created = await db.transaction(async (tx) => {
+        const [newUser] = await tx
+          .insert(users)
+          .values({
+            email,
+            password: hashedPassword,
+            nama,
+            role: targetRoles[0],
+            prodiIds: uniqueProdiIds,
+            isActive: true,
+            mustChangePassword: true,
+          })
+          .returning();
+
+        await tx.insert(userRoles).values(targetRoles.map((r) => ({ userId: newUser.id, role: r })));
+
+        // Sinkronkan store scope kanonik agar tidak drift dengan `users.prodi_ids`.
+        const scope = await ProdiScopeService.setUserScopes(newUser.id, uniqueProdiIds, tx);
+        return { newUser, scope };
+      });
 
       set.status = 201;
-      return { ...newUser, roles: targetRoles };
+      return { ...created.newUser, prodiIds: created.scope.prodiIds, roles: targetRoles };
     } catch (error: unknown) {
       set.status = 500;
       return { error: 'Gagal menambahkan pengguna baru' };
@@ -667,24 +691,45 @@ export class UserController {
 
       // biome-ignore lint/suspicious/noExplicitAny: Elysia body type
       const prodiIds = (body as any)?.prodiIds;
-      if (!Array.isArray(prodiIds)) {
+      if (!Array.isArray(prodiIds) || prodiIds.some((id: unknown) => !Number.isInteger(id) || (id as number) <= 0)) {
         set.status = 400;
         return { error: 'prodiIds harus berupa array of number ID' };
       }
 
-      const [updated] = await db.update(users).set({ prodiIds }).where(eq(users.id, userId)).returning();
+      const uniqueProdiIds = [...new Set(prodiIds as number[])];
+      if (uniqueProdiIds.length > 0) {
+        const found = await db
+          .select({ id: programStudi.id })
+          .from(programStudi)
+          .where(inArray(programStudi.id, uniqueProdiIds));
+        if (found.length !== uniqueProdiIds.length) {
+          set.status = 400;
+          return { error: 'Sebagian prodiIds tidak ditemukan' };
+        }
+      }
 
-      if (!updated) {
+      const [existing] = await db
+        .select({ id: users.id, nama: users.nama })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+      if (!existing) {
         set.status = 404;
         return { error: 'Pengguna tidak ditemukan' };
       }
 
+      // `setUserScopes` satu-satunya penulis scope: tabel kanonik + mirror
+      // `users.prodi_ids` diperbarui atomik (tanpa double write yang bisa
+      // menyisakan `prodi_ids` kotor bila insert scope gagal).
+      const scope = await ProdiScopeService.setUserScopes(userId, uniqueProdiIds);
+
       return {
         message: 'Cakupan program studi pengguna berhasil diperbarui',
         user: {
-          id: updated.id,
-          nama: updated.nama,
-          prodiIds: updated.prodiIds,
+          id: existing.id,
+          nama: existing.nama,
+          prodiIds: scope.prodiIds,
         },
       };
     } catch (error: unknown) {

@@ -1,7 +1,6 @@
 import { useSearchParams } from '@solidjs/router';
 import QRCode from 'qrcode';
-import { createEffect, createMemo, createResource, createSignal, For, onMount, Show } from 'solid-js';
-import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
+import { createEffect, createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -17,12 +16,11 @@ import { useToast } from '../contexts/ToastContext';
 import {
   KasusTindakLanjut,
   pelanggaranTindakLanjutController,
-  TindakLanjutPersetujuan,
   TingkatTindakLanjut,
 } from '../controllers/pelanggaranTindakLanjutController';
-import { systemController } from '../controllers/systemController';
 import { usePagination } from '../hooks/usePagination';
 import { fmtTanggal } from '../utils/format';
+import { formatRoleTitle } from '../utils/roleTitle';
 
 export default function PelanggaranTindakLanjut() {
   const auth = useAuth();
@@ -34,16 +32,12 @@ export default function PelanggaranTindakLanjut() {
   const [filterTingkat, setFilterTingkat] = createSignal<string>('');
   const { page, limit, setPage, setLimit } = usePagination();
 
-  // Resource kop surat untuk cetak dokumen resmi
-  const [kop] = createResource(() => systemController.getKop().catch(() => KOPI_FALLBACK));
-
   // Modal State
   const [selectedKasus, setSelectedKasus] = createSignal<KasusTindakLanjut | null>(null);
   const [showDetailModal, setShowDetailModal] = createSignal(false);
   const [showFormModal, setShowFormModal] = createSignal(false);
   const [showApprovalModal, setShowApprovalModal] = createSignal(false);
   const [showRejectModal, setShowRejectModal] = createSignal(false);
-  const [showPrintModal, setShowPrintModal] = createSignal(false);
 
   // Form State
   const [formDataState, setFormDataState] = createSignal<Record<string, string>>({});
@@ -171,23 +165,6 @@ export default function PelanggaranTindakLanjut() {
   // Cache Data URL QR Code TTE
   const [qrMap, setQrMap] = createSignal<Record<string, string>>({});
 
-  const formatRoleTitle = (role?: string | null): string => {
-    switch (role?.toLowerCase()) {
-      case 'kaprodi':
-        return 'Ketua Program Studi';
-      case 'wadir1':
-        return 'Wakil Direktur 1 (Akademik)';
-      case 'wadir3':
-        return 'Wakil Direktur 3 (Kemahasiswaan)';
-      case 'direktur':
-        return 'Direktur';
-      case 'kemahasiswaan':
-        return 'Bagian Kemahasiswaan';
-      default:
-        return role ? role.toUpperCase() : '-';
-    }
-  };
-
   const loadQrsForKasus = async (k: KasusTindakLanjut) => {
     const list = k.persetujuanList || [];
     const origin = window.location.origin;
@@ -239,10 +216,8 @@ export default function PelanggaranTindakLanjut() {
     setShowRejectModal(true);
   };
 
-  const openPrintModal = (k: KasusTindakLanjut) => {
-    setSelectedKasus(k);
-    void loadQrsForKasus(k);
-    setShowPrintModal(true);
+  const openCetak = (k: KasusTindakLanjut) => {
+    window.open(`/pelanggaran/tindak-lanjut/cetak/${k.id}`, '_blank');
   };
 
   // Submit Form Pembinaan
@@ -480,7 +455,7 @@ export default function PelanggaranTindakLanjut() {
 
                       {/* Tombol Cetak Dokumen Resmi */}
                       <Show when={kasus.status !== 'MENUNGGU_FORM'}>
-                        <Button size="sm" variant="secondary" onClick={() => openPrintModal(kasus)}>
+                        <Button size="sm" variant="secondary" onClick={() => openCetak(kasus)}>
                           <span class="flex items-center gap-1.5">
                             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path
@@ -922,206 +897,6 @@ export default function PelanggaranTindakLanjut() {
               </Button>
             </div>
           </div>
-        </Modal>
-
-        {/* Modal Cetak Dokumen Resmi */}
-        <Modal
-          isOpen={showPrintModal()}
-          onClose={() => setShowPrintModal(false)}
-          title={`Cetak Dokumen Resmi: ${selectedKasus()?.tingkat}`}
-          maxWidth="2xl"
-        >
-          <Show when={selectedKasus()}>
-            {(k) => (
-              <div class="space-y-4">
-                <div class="flex items-center justify-between pb-2 border-b border-secondary-200 dark:border-secondary-700">
-                  <span class="text-xs text-secondary-500">Pratinjau Lembar Dokumen Resmi</span>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      window.print();
-                    }}
-                  >
-                    🖨️ Cetak Lembar Dokumen
-                  </Button>
-                </div>
-
-                {/* Print Preview Container */}
-                <div class="bg-white text-secondary-900 p-8 rounded-xl border border-secondary-300 shadow-sm print:m-0 print:p-0 print:border-none print:shadow-none space-y-6">
-                  {/* Kop Surat Resmi */}
-                  <KopSurat kop={kop() || KOPI_FALLBACK} />
-
-                  {/* Judul Dokumen */}
-                  <div class="text-center space-y-1">
-                    <h3 class="text-lg font-bold uppercase tracking-wider underline">
-                      {k().tingkat === 'LEVEL_1'
-                        ? 'FORMULIR COACHING & PEMBINAAN MAHASISWA'
-                        : k().tingkat === 'LEVEL_2'
-                          ? 'BERITA ACARA PEMBINAAN & PEMANGGILAN ORANG TUA'
-                          : k().tingkat === 'LEVEL_3'
-                            ? 'LEMBAR PEMBINAAN TINGKAT PIMPINAN DIREKTUR'
-                            : 'BERITA ACARA SIDANG KOMISI DISIPLIN'}
-                    </h3>
-                    <p class="text-xs font-mono">
-                      Nomor Referensi Kasus: BPA/TL/{k().periodeId}/{k().id.toString().padStart(4, '0')}
-                    </p>
-                  </div>
-
-                  {/* Biodata Mahasiswa */}
-                  <div class="text-xs space-y-1 border border-secondary-300 p-3 rounded">
-                    <div class="grid grid-cols-3 gap-1">
-                      <span class="font-semibold">Nama Mahasiswa</span>
-                      <span class="col-span-2">: {k().namaMahasiswa}</span>
-                    </div>
-                    <div class="grid grid-cols-3 gap-1">
-                      <span class="font-semibold">NIM</span>
-                      <span class="col-span-2">: {k().nim}</span>
-                    </div>
-                    <div class="grid grid-cols-3 gap-1">
-                      <span class="font-semibold">Program Studi</span>
-                      <span class="col-span-2">: {k().prodiNama || '-'}</span>
-                    </div>
-                    <div class="grid grid-cols-3 gap-1">
-                      <span class="font-semibold">Ambang Pelanggaran</span>
-                      <span class="col-span-2">
-                        : Peringatan Tertulis (T) {k().pemicuTNilai} ({k().pemicuTipe})
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Rincian Masalah & Hasil Coaching */}
-                  <div class="text-xs space-y-3">
-                    <div>
-                      <h5 class="font-bold uppercase tracking-wide text-secondary-800">
-                        I. Ringkasan Pelanggaran & Pembahasan
-                      </h5>
-                      <div class="mt-1 p-3 border border-secondary-200 rounded-lg min-h-[50px] bg-secondary-50/30">
-                        <MarkdownViewer
-                          content={String(k().formData?.ringkasanMasalah || '— Belum diisi —')}
-                          class="text-xs print:text-[11px] leading-relaxed prose-sm"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <h5 class="font-bold uppercase tracking-wide text-secondary-800">
-                        II. Hasil Coaching & Komitmen Pembinaan
-                      </h5>
-                      <div class="mt-1 p-3 border border-secondary-200 rounded-lg min-h-[50px] bg-secondary-50/30">
-                        <MarkdownViewer
-                          content={String(k().formData?.hasilCoaching || '— Belum diisi —')}
-                          class="text-xs print:text-[11px] leading-relaxed prose-sm"
-                        />
-                      </div>
-                    </div>
-
-                    <Show when={k().tingkat === 'LEVEL_2' && k().formData?.catatanOrtu}>
-                      <div>
-                        <h5 class="font-bold uppercase tracking-wide text-secondary-800">
-                          III. Catatan Pemanggilan Orang Tua / Wali
-                        </h5>
-                        <div class="mt-1 p-3 border border-secondary-200 rounded-lg min-h-[40px] bg-secondary-50/30">
-                          <MarkdownViewer
-                            content={String(k().formData?.catatanOrtu || '—')}
-                            class="text-xs print:text-[11px] leading-relaxed prose-sm"
-                          />
-                        </div>
-                      </div>
-                    </Show>
-
-                    <Show when={k().tingkat === 'LEVEL_4' && k().formData?.rekomendasiKomdis}>
-                      <div>
-                        <h5 class="font-bold uppercase tracking-wide text-secondary-800">
-                          III. Rekomendasi Sidang Komisi Disiplin
-                        </h5>
-                        <div class="mt-1 p-3 border border-secondary-200 rounded-lg min-h-[40px] bg-secondary-50/30">
-                          <MarkdownViewer
-                            content={String(k().formData?.rekomendasiKomdis || '—')}
-                            class="text-xs print:text-[11px] leading-relaxed prose-sm"
-                          />
-                        </div>
-                      </div>
-                    </Show>
-                  </div>
-
-                  {/* Slot Tanda Tangan & QR TTE */}
-                  <div class="pt-6 border-t border-secondary-300">
-                    <h5 class="text-xs font-bold uppercase tracking-wide text-center mb-4">
-                      LEMBAR PENGESAHAN & PERSETUJUAN BERJENJANG
-                    </h5>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center text-xs">
-                      <For each={k().persetujuanList || []}>
-                        {(p) => (
-                          <div class="flex flex-col items-center justify-between border border-secondary-300 p-3 rounded-lg min-h-[190px] bg-white">
-                            <span class="font-bold uppercase text-[11px] tracking-wide text-secondary-800">
-                              {formatRoleTitle(p.roleTarget || p.approverRole)}
-                            </span>
-                            <div class="my-2 flex flex-col items-center justify-center">
-                              <Show
-                                when={(p.status === 'DISETUJUI_TTE' || p.status === 'DISETUJUI') && p.signatureUuid}
-                                fallback={
-                                  <Show
-                                    when={p.status === 'DISETUJUI_MANUAL'}
-                                    fallback={
-                                      <div class="h-20 flex items-center justify-center">
-                                        <span class="text-fine text-secondary-400 italic">(Menunggu Persetujuan)</span>
-                                      </div>
-                                    }
-                                  >
-                                    <div class="h-20 flex flex-col items-center justify-center">
-                                      <span class="text-fine text-success-700 font-semibold border-b border-secondary-900 pb-0.5">
-                                        (Disetujui Manual)
-                                      </span>
-                                    </div>
-                                  </Show>
-                                }
-                              >
-                                <Show
-                                  when={qrMap()[p.signatureUuid!]}
-                                  fallback={
-                                    <div class="w-20 h-20 flex items-center justify-center bg-secondary-50 animate-pulse rounded">
-                                      <span class="text-[9px] text-secondary-400">QR Code...</span>
-                                    </div>
-                                  }
-                                >
-                                  <img
-                                    src={qrMap()[p.signatureUuid!]}
-                                    width="88"
-                                    height="88"
-                                    alt="QR Verifikasi TTE"
-                                    class="mx-auto"
-                                  />
-                                </Show>
-                                <span class="text-[9px] font-semibold text-action mt-1">✓ TTE Terverifikasi</span>
-                              </Show>
-                            </div>
-                            <div class="text-center w-full pt-1 border-t border-secondary-300">
-                              <p class="font-bold text-[11px] underline truncate">
-                                {p.namaPenandatangan || p.approverNama || '( .......................... )'}
-                              </p>
-                              <p class="text-[10px] text-secondary-600 truncate">
-                                {p.jabatanPenandatangan || formatRoleTitle(p.roleTarget || p.approverRole)}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-                      </For>
-                    </div>
-
-                    <div class="mt-4 pt-3 border-t border-secondary-200 text-center text-[10px] text-secondary-500 space-y-0.5">
-                      <p class="font-semibold text-secondary-700">Dokumen ditandatangani digital (QR Signed-Hash)</p>
-                      <p>
-                        Keaslian tanda tangan digital dapat diverifikasi dengan memindai QR Code di atas atau melalui
-                        tautan resmi:{' '}
-                        <span class="font-mono text-secondary-600">{window.location.origin}/v/[UUID]</span>
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </Show>
         </Modal>
       </div>
     </MainLayout>
