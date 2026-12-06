@@ -13,6 +13,9 @@ export default function ReloadPrompt() {
 
   const checkForUpdate = (registration?: ServiceWorkerRegistration) => {
     if (!registration) return;
+    // `registerType: 'autoUpdate'` memuat ulang halaman saat service worker
+    // baru aktif. Jangan menarik versi baru selama peserta mengerjakan ujian.
+    if (isCbtExamPage()) return;
     const now = Date.now();
     if (now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) return;
     lastUpdateCheckAt = now;

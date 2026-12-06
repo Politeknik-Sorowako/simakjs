@@ -896,6 +896,8 @@ export default function CbtPortalExam() {
           !ps?.isAssignmentMode &&
           !ps?.deadlineOnly &&
           !isFullscreenActive() &&
+          !document.hidden &&
+          Date.now() - lastHiddenViolationAt >= 8000 &&
           !isFilePickerActive() &&
           !isTextInputFocused() &&
           Date.now() - filePickerEndedAt >= 8000 &&
@@ -1017,7 +1019,13 @@ export default function CbtPortalExam() {
         } else {
           clearClipboardAndBlock();
           void acquireWakeLock();
-          if (isFullscreenActive()) setShowFullscreenPrompt(false);
+          if (isFullscreenActive()) {
+            setShowFullscreenPrompt(false);
+          } else if (shouldEnforceFullscreen()) {
+            // Perpindahan aplikasi dapat mengeluarkan fullscreen; beri tombol
+            // pemulihan satu-tap tanpa menambah pelanggaran kedua.
+            setShowFullscreenPrompt(true);
+          }
           // Sinkronkan ulang sisa waktu dengan server setelah perangkat bangun
           // dari sleep / berpindah aplikasi.
           void sendHeartbeat();
@@ -1039,19 +1047,24 @@ export default function CbtPortalExam() {
         return;
       }
 
-      if (
-        shouldEnforceFullscreen() &&
-        isExamStarted() &&
-        !isFinished() &&
-        !isTextInputFocused() &&
-        Date.now() - filePickerEndedAt >= 8000 &&
-        Date.now() - fullscreenEnteredAt >= 10000 &&
-        Date.now() - lastFullscreenViolationAt >= 60000
-      ) {
-        lastFullscreenViolationAt = Date.now();
+      if (!shouldEnforceFullscreen() || !isExamStarted() || isFinished()) return;
+
+      // Perpindahan aplikasi di sebagian browser (Android) sekaligus menutup
+      // fullscreen. Jangan hitung dua pelanggaran untuk satu aksi; cukup beri
+      // tombol pemulihan.
+      if (Date.now() - lastHiddenViolationAt < 1500) {
         setShowFullscreenPrompt(true);
-        void recordViolationLocally('EXIT_FULLSCREEN', 'Peserta keluar dari mode layar penuh (fullscreen).');
+        return;
       }
+
+      if (isTextInputFocused()) return;
+      if (Date.now() - filePickerEndedAt < 8000) return;
+      if (Date.now() - fullscreenEnteredAt < 10000) return;
+      if (Date.now() - lastFullscreenViolationAt < 60000) return;
+
+      lastFullscreenViolationAt = Date.now();
+      setShowFullscreenPrompt(true);
+      void recordViolationLocally('EXIT_FULLSCREEN', 'Peserta keluar dari mode layar penuh (fullscreen).');
     };
 
     window.addEventListener('cbt:file-picker-start', handleFilePickerStart);

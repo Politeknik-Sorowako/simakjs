@@ -32,6 +32,9 @@ export default defineConfig({
   webServer: [
     {
       command: 'bun run dev',
+      // HMR dimatikan: klien Vite akan reload halaman saat port HMR default
+      // (8080) dipakai layanan lain, dan itu merusak pengujian.
+      env: { VITE_DISABLE_HMR: '1' },
       url: 'http://localhost:3001',
       reuseExistingServer: !process.env.CI,
     },

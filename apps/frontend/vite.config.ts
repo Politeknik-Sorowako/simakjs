@@ -220,7 +220,9 @@ export default defineConfig({
         '**/playwright-report/**',
       ],
     },
-    hmr: isProd ? false : { clientPort: 8080 },
+    // E2E menjalankan dev server tanpa HMR agar klien Vite tidak memicu reload
+    // ketika port HMR default (8080) dipakai layanan lain (mis. reverse proxy lokal).
+    hmr: isProd || process.env.VITE_DISABLE_HMR === '1' ? false : { clientPort: 8080 },
   },
   preview: {
     port: 3001,
