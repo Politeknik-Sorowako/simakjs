@@ -66,6 +66,7 @@ export class CbtExamPortalController {
         tokenRuang: body.tokenRuang,
         simakUserId: body.simakUserId,
         deviceFingerprint: ctx.deviceFingerprint,
+        clientInfo: ctx.clientInfo,
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
       });

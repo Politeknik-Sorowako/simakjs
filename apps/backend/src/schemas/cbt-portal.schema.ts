@@ -19,8 +19,13 @@ export const cbtClientInfoSchema = t.Optional(
       }),
     ),
     touch: t.Optional(t.Boolean()),
+    isTouch: t.Optional(t.Boolean()),
     standalone: t.Optional(t.Boolean()),
+    displayMode: t.Optional(t.Union([t.Literal('browser'), t.Literal('standalone')])),
     fullscreenSupported: t.Optional(t.Boolean()),
+    fullscreenCapability: t.Optional(
+      t.Union([t.Literal('standalone'), t.Literal('entered'), t.Literal('rejected'), t.Literal('absent')]),
+    ),
     model: t.Optional(t.String({ maxLength: 120 })),
   }),
 );

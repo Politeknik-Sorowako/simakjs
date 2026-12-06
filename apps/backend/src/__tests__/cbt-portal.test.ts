@@ -18,6 +18,70 @@ import { CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
 
+/**
+ * Fixture ringkas untuk pengujian portal CBT (bank soal + 1 butir PG + jadwal).
+ * Dipakai oleh pengujian kapabilitas perangkat & rebinding sesi.
+ */
+async function seedCbtPortalFixture(params: { timestamp: number; tokenRuang: string; namaSesi: string }) {
+  const now = new Date();
+  const [bank] = await cbtDb
+    .insert(cbtQuestionBanks)
+    .values({ kode: `BANK_FIX_${params.timestamp}`, judul: 'Bank Soal Fixture', ownerUserId: 1 })
+    .returning();
+
+  const [question] = await cbtDb
+    .insert(cbtQuestions)
+    .values({
+      bankId: bank.id,
+      tipeSoal: 'SINGLE_CHOICE',
+      pertanyaanMarkdown: 'Pilih A.',
+      bobotDefault: '1.00',
+    })
+    .returning();
+
+  await cbtDb.insert(cbtQuestionOptions).values({
+    questionId: question.id,
+    label: 'A',
+    teksMarkdown: 'A',
+    isCorrect: true,
+    urutan: 1,
+  });
+
+  const [exam] = await cbtDb
+    .insert(cbtExams)
+    .values({
+      kodeUjian: `EXAM_FIX_${params.timestamp}`,
+      judul: 'Ujian Fixture',
+      ownerUserId: 1,
+      durasiMenit: 60,
+      passingGrade: '1.00',
+      maxCheatViolations: 5,
+      resultVisibility: 'IMMEDIATE',
+    })
+    .returning();
+
+  await cbtDb.insert(cbtExamQuestions).values({
+    examId: exam.id,
+    questionId: question.id,
+    urutan: 1,
+    bobot: '1.00',
+  });
+
+  const [schedule] = await cbtDb
+    .insert(cbtSchedules)
+    .values({
+      examId: exam.id,
+      namaSesi: params.namaSesi,
+      tokenRuang: params.tokenRuang,
+      waktuMulai: now,
+      waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+      statusSesi: 'BERLANGSUNG',
+    })
+    .returning();
+
+  return { bank, question, exam, schedule };
+}
+
 describe('CBT Exam Portal & Security Guard', () => {
   it('harus memvalidasi login peserta dan menolak token ruang / PIN yang salah', async () => {
     // 1. Coba login dengan data yang belum ada
@@ -1192,6 +1256,40 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(rejectRes.status).toBe(400);
     const rejectData = (await rejectRes.json()) as { error: string };
     expect(rejectData.error).toContain('smartphone atau tablet');
+
+    // iPadOS 13+ memakai UA macOS (mode desktop). Info layar sentuh dari klien
+    // harus tetap membuat perangkat dikenali sebagai tablet.
+    const nomorC = `MOB_C_${timestamp}`;
+    await cbtDb.insert(cbtParticipants).values({
+      scheduleId: schedBlocked.id,
+      nomorPeserta: nomorC,
+      namaLengkap: 'Peserta iPad Mode Desktop',
+      participantType: 'EXTERNAL',
+      accessPinEncrypted: 'PINM03',
+    });
+
+    const ipadDesktopUa =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+
+    const ipadRes = await app.handle(
+      new Request('http://localhost/cbt/portal/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'user-agent': ipadDesktopUa,
+          'x-cbt-device-id': `ipad_dev_${timestamp}`,
+        },
+        body: JSON.stringify({
+          nomorPeserta: nomorC,
+          accessPin: 'PINM03',
+          tokenRuang: tokenBlocked,
+          deviceFingerprint: `ipad_dev_${timestamp}`,
+          clientInfo: { touch: true, isTouch: true, screen: { width: 1024, height: 1366, dpr: 2 } },
+        }),
+      }),
+    );
+    expect(ipadRes.status).toBe(400);
+    expect(((await ipadRes.json()) as { error: string }).error).toContain('smartphone atau tablet');
   });
 
   it('mengabaikan EXIT_FULLSCREEN untuk perangkat iOS yang tidak mendukung Fullscreen API', async () => {
@@ -1298,5 +1396,152 @@ describe('CBT Exam Portal & Security Guard', () => {
       },
     });
     expect(tabSwitchHb.violationCount).toBe(1);
+  });
+
+  it('hanya mengabaikan EXIT_FULLSCREEN untuk perangkat non-desktop yang melaporkan fullscreen tidak tersedia', async () => {
+    const timestamp = Date.now();
+    const { schedule } = await seedCbtPortalFixture({
+      timestamp,
+      tokenRuang: `CF${String(timestamp).slice(-4)}`,
+      namaSesi: 'Sesi Kapabilitas Fullscreen',
+    });
+
+    const androidUa =
+      'Mozilla/5.0 (Linux; Android 14; SM-A525F Build/UP1A.231005.007) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+    const desktopUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+    const [androidParticipant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({ scheduleId: schedule.id, nomorPeserta: `AND_${timestamp}`, namaLengkap: 'Peserta Android' })
+      .returning();
+    const [desktopParticipant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({ scheduleId: schedule.id, nomorPeserta: `WIN_${timestamp}`, namaLengkap: 'Peserta Desktop' })
+      .returning();
+
+    const androidAttempt = await CbtExamPortalService.startExamAttempt({
+      participantId: androidParticipant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: `and_token_${timestamp}`,
+      deviceFingerprint: `and_dev_${timestamp}`,
+      userAgent: androidUa,
+      clientInfo: {
+        touch: true,
+        isTouch: true,
+        displayMode: 'browser',
+        fullscreenSupported: true,
+        fullscreenCapability: 'absent',
+        screen: { width: 412, height: 915, dpr: 2.6 },
+        timezone: 'Asia/Makassar',
+      },
+    });
+
+    const androidHb = await CbtExamPortalService.heartbeat({
+      attemptId: androidAttempt.attemptId,
+      userAgent: androidUa,
+      pendingCheatEvents: [
+        {
+          clientEventId: `and-exit-${timestamp}`,
+          eventType: 'EXIT_FULLSCREEN',
+          keterangan: 'Peserta keluar dari mode layar penuh.',
+        },
+      ],
+    });
+    expect(androidHb.violationCount).toBe(0);
+    expect(androidHb.syncedEventIds).toContain(`and-exit-${timestamp}`);
+
+    // Klien desktop tidak boleh menghindari penegakan fullscreen dengan mengaku
+    // "tidak didukung" — UA desktop tetap dihitung sebagai pelanggaran.
+    const desktopAttempt = await CbtExamPortalService.startExamAttempt({
+      participantId: desktopParticipant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: `win_token_${timestamp}`,
+      deviceFingerprint: `win_dev_${timestamp}`,
+      userAgent: desktopUa,
+      clientInfo: {
+        touch: false,
+        isTouch: false,
+        displayMode: 'browser',
+        fullscreenSupported: true,
+        fullscreenCapability: 'absent',
+      },
+    });
+
+    const desktopHb = await CbtExamPortalService.heartbeat({
+      attemptId: desktopAttempt.attemptId,
+      userAgent: desktopUa,
+      pendingCheatEvents: [
+        {
+          clientEventId: `desktop-exit-${timestamp}`,
+          eventType: 'EXIT_FULLSCREEN',
+          keterangan: 'Peserta keluar dari mode layar penuh.',
+        },
+      ],
+    });
+    expect(desktopHb.violationCount).toBe(1);
+  });
+
+  it('melanjutkan sesi dari perangkat yang sama pada konteks browser berbeda tanpa pelanggaran', async () => {
+    const timestamp = Date.now();
+    const pin = 'PINC01';
+    const tokenRuang = `RB${String(timestamp).slice(-4)}`;
+    const { schedule } = await seedCbtPortalFixture({
+      timestamp,
+      tokenRuang,
+      namaSesi: 'Sesi Rebind Perangkat',
+    });
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `RB_${timestamp}`,
+        namaLengkap: 'Peserta Rebind',
+        participantType: 'EXTERNAL',
+        accessPinEncrypted: pin,
+      })
+      .returning();
+
+    const ua =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
+    const ipAddress = '203.0.113.9';
+    const deviceA = `rb_dev_a_${timestamp}`;
+    const deviceB = `rb_dev_b_${timestamp}`;
+
+    const attempt = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: schedule.id,
+      activeSessionToken: `rb_token_${timestamp}`,
+      deviceFingerprint: deviceA,
+      ipAddress,
+      userAgent: ua,
+      clientInfo: { touch: true, isTouch: true, displayMode: 'browser', fullscreenCapability: 'absent' },
+    });
+
+    // Sesi lama sudah tidak mengirim heartbeat (mis. peserta berpindah dari tab
+    // Safari ke mode aplikasi pada perangkat yang sama).
+    await cbtDb
+      .update(cbtAttempts)
+      .set({ lastHeartbeatAt: new Date(Date.now() - 120_000) })
+      .where(eq(cbtAttempts.id, attempt.attemptId));
+
+    const login = await CbtExamPortalService.loginParticipant({
+      nomorPeserta: participant.nomorPeserta,
+      accessPin: pin,
+      tokenRuang,
+      deviceFingerprint: deviceB,
+      ipAddress,
+      userAgent: ua,
+    });
+    expect(login.sessionToken).toBeTruthy();
+
+    const [stored] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.attemptId)).limit(1);
+    expect(stored.deviceFingerprint).toBe(deviceB);
+    expect(stored.cheatViolationCount).toBe(0);
+
+    const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.attemptId));
+    const rebindLog = logs.find((log) => (log.metadataJson as { autoRebind?: boolean } | null)?.autoRebind === true);
+    expect(rebindLog).toBeDefined();
   });
 });
