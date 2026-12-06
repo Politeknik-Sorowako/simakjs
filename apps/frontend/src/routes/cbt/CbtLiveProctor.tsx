@@ -3129,7 +3129,13 @@ export default function CbtLiveProctor() {
                       {(log) => (
                         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs space-y-1">
                           <div class="flex items-center justify-between">
-                            <span class="font-bold text-slate-800 font-mono">{log.eventType}</span>
+                            <span
+                              class={`font-bold font-mono ${
+                                log.metadata?.autoRebind === true ? 'text-sky-700' : 'text-slate-800'
+                              }`}
+                            >
+                              {log.metadata?.autoRebind === true ? 'PERPINDAHAN MODE APLIKASI' : log.eventType}
+                            </span>
                             <span class="text-slate-400 text-[11px]">
                               {new Date(log.createdAt).toLocaleTimeString('id-ID')}
                             </span>

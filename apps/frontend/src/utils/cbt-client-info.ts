@@ -95,7 +95,11 @@ function resolvePlatformLabel(info: CbtClientInfoPayload): string {
   }
   if (normalized.includes('win')) return 'Windows';
   if (normalized.includes('android')) return 'Android';
-  if (normalized.includes('linux')) return 'Linux';
+  if (normalized.includes('linux')) {
+    // Firefox/beberapa browser Android melaporkan navigator.platform "Linux ...".
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    return /Android/i.test(ua) ? 'Android' : 'Linux';
+  }
   return raw || 'Perangkat';
 }
 

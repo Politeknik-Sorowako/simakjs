@@ -228,3 +228,48 @@ test('Perangkat yang menolak requestFullscreen (WKWebView) tetap boleh ujian tan
   await page.waitForTimeout(6500);
   expect((await pendingEventTypes(page)).filter((type) => type === 'EXIT_FULLSCREEN')).toHaveLength(0);
 });
+
+test('Pindah aplikasi yang ikut menutup fullscreen hanya dihitung satu pelanggaran', async ({ page }) => {
+  await page.addInitScript((session) => {
+    sessionStorage.setItem('cbt_session_data', JSON.stringify(session));
+    localStorage.setItem('simak_pwa_install_dismissed', String(Date.now()));
+
+    // Simulasi perangkat yang mendukung Fullscreen API (mis. Android/desktop).
+    let fullscreenElement: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fullscreenElement });
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => true });
+    Element.prototype.requestFullscreen = function requestFullscreen() {
+      fullscreenElement = this;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    };
+
+    (window as unknown as { __cbtExitFullscreen: () => void }).__cbtExitFullscreen = () => {
+      fullscreenElement = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    (window as unknown as { __cbtHidePage: () => void }).__cbtHidePage = () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+  }, SESSION_DATA);
+  await mockPortalApi(page);
+  await startExam(page);
+
+  // Lewati grace 10 detik setelah masuk fullscreen agar exit benar-benar dinilai.
+  await page.waitForTimeout(10500);
+
+  await page.evaluate(() => {
+    const appWindow = window as unknown as { __cbtHidePage: () => void; __cbtExitFullscreen: () => void };
+    appWindow.__cbtHidePage();
+    appWindow.__cbtExitFullscreen();
+  });
+  await page.waitForTimeout(500);
+
+  const types = await pendingEventTypes(page);
+  expect(types.filter((type) => type === 'TAB_SWITCH')).toHaveLength(1);
+  expect(types.filter((type) => type === 'EXIT_FULLSCREEN')).toHaveLength(0);
+  // Peserta tetap diberi tombol pemulihan tanpa penalti kedua.
+  await expect(page.getByRole('button', { name: /Ketuk untuk Layar Penuh/i })).toBeVisible();
+});
