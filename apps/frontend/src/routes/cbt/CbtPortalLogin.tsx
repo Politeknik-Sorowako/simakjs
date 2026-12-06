@@ -289,6 +289,10 @@ export default function CbtPortalLogin() {
                   type="text"
                   required
                   autofocus
+                  autocomplete="username"
+                  autocapitalize="none"
+                  autocorrect="off"
+                  spellcheck={false}
                   value={simakIdentifier()}
                   onInput={(e) => setSimakIdentifier(e.currentTarget.value)}
                   placeholder={`Contoh: 2101001, username, atau nama@${DEFAULT_EMAIL_DOMAIN}`}
@@ -306,6 +310,7 @@ export default function CbtPortalLogin() {
                 <input
                   type="password"
                   required
+                  autocomplete="current-password"
                   value={simakPassword()}
                   onInput={(e) => setSimakPassword(e.currentTarget.value)}
                   placeholder="Masukkan kata sandi SIMAK Anda"
@@ -324,6 +329,10 @@ export default function CbtPortalLogin() {
                   type="text"
                   required
                   autofocus
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  autocorrect="off"
+                  spellcheck={false}
                   value={nomorPeserta()}
                   onInput={(e) => setNomorPeserta(e.currentTarget.value)}
                   placeholder="Contoh: REG-2025-001 atau CAND-8812"
@@ -338,6 +347,11 @@ export default function CbtPortalLogin() {
                 <input
                   type="password"
                   required
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  autocorrect="off"
+                  spellcheck={false}
+                  inputmode="text"
                   value={accessPin()}
                   onInput={(e) => setAccessPin(e.currentTarget.value)}
                   placeholder="PIN akses yang diberikan panitia"
@@ -356,6 +370,12 @@ export default function CbtPortalLogin() {
               type="text"
               required
               maxLength={10}
+              autocomplete="off"
+              autocapitalize="characters"
+              autocorrect="off"
+              spellcheck={false}
+              autofocus
+              enterkeyhint="go"
               value={tokenRuang()}
               onInput={(e) => setTokenRuang(e.currentTarget.value.toUpperCase())}
               placeholder="Diberikan oleh Pengawas Ruang"

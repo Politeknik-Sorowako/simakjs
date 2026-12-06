@@ -1546,7 +1546,7 @@ export default function CbtPortalExam() {
   };
 
   return (
-    <div class="min-h-dvh bg-parchment dark:bg-secondary-950 text-secondary-900 dark:text-secondary-100 flex flex-col select-none">
+    <div class="min-h-dvh pb-[env(safe-area-inset-bottom)] bg-parchment dark:bg-secondary-950 text-secondary-900 dark:text-secondary-100 flex flex-col select-none">
       <style>{`
         @media print {
           body, html {
@@ -2050,7 +2050,7 @@ export default function CbtPortalExam() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                class="w-8 h-8 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
+                class="w-11 h-11 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
                 title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
               >
                 <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
@@ -2062,7 +2062,7 @@ export default function CbtPortalExam() {
                 type="button"
                 onClick={() => setShowNavPalette(!showNavPalette())}
                 aria-expanded={showNavPalette()}
-                class={`w-8 h-8 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition ${
+                class={`w-11 h-11 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition ${
                   showNavPalette()
                     ? 'bg-action/10 text-action border-action/30 dark:text-action-ondark'
                     : 'bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 border-secondary-200 dark:border-secondary-700 hover:bg-secondary-50 dark:hover:bg-secondary-700'
@@ -2096,7 +2096,7 @@ export default function CbtPortalExam() {
               <button
                 type="button"
                 onClick={() => setShowFinishModal(true)}
-                class="h-8 sm:h-9 px-2.5 sm:px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition shrink-0"
+                class="h-11 sm:h-9 px-3 sm:px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition shrink-0"
                 title="Selesai & Kumpulkan Ujian"
               >
                 <svg
@@ -2115,7 +2115,7 @@ export default function CbtPortalExam() {
               <button
                 type="button"
                 onClick={() => setIsHeaderExpanded(false)}
-                class="w-8 h-8 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-600 dark:text-secondary-300 hover:text-secondary-900 flex items-center justify-center active:scale-95 transition shrink-0"
+                class="w-11 h-11 sm:w-8 sm:h-8 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-600 dark:text-secondary-300 hover:text-secondary-900 flex items-center justify-center active:scale-95 transition shrink-0"
                 title="Sembunyikan Header ke Atas"
               >
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
@@ -2499,7 +2499,7 @@ export default function CbtPortalExam() {
                   cameraPanelPos() ? { left: `${cameraPanelPos()!.x}px`, top: `${cameraPanelPos()!.y}px` } : undefined
                 }
                 class={`fixed z-40 bg-slate-900/90 dark:bg-black/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col gap-1.5 pointer-events-auto touch-none select-none transition-shadow ${
-                  cameraPanelPos() ? '' : 'bottom-4 right-4'
+                  cameraPanelPos() ? '' : 'right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))]'
                 } ${isCameraMinimized() ? 'w-40' : 'w-44 sm:w-48'}`}
               >
                 {/* Header Drag Handle */}
@@ -2528,7 +2528,7 @@ export default function CbtPortalExam() {
                         }
                       });
                     }}
-                    class="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-[10px] font-semibold text-slate-200 transition active:scale-95"
+                    class="min-h-9 px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-[10px] font-semibold text-slate-200 transition active:scale-95"
                   >
                     {isCameraMinimized() ? 'Perbesar' : 'Perkecil'}
                   </button>

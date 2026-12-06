@@ -21,7 +21,7 @@ export default defineConfig({
         theme_color: '#0284c7',
         background_color: '#ffffff',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         start_url: '/',
         scope: '/',
         lang: 'id-ID',
@@ -209,6 +209,16 @@ export default defineConfig({
     },
     watch: {
       usePolling: !isProd,
+      // Artefak build/test dan service worker dev tidak boleh memicu reload HMR
+      // (mis. saat E2E Playwright menulis test-results/ di tengah pengujian).
+      ignored: [
+        '**/node_modules/**',
+        '**/.git/**',
+        '**/test-results/**',
+        '**/dev-dist/**',
+        '**/dist/**',
+        '**/playwright-report/**',
+      ],
     },
     hmr: isProd ? false : { clientPort: 8080 },
   },
