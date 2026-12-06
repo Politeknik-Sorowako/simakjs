@@ -3,19 +3,21 @@ type FullscreenDocument = Document & {
   webkitFullscreenEnabled?: boolean;
 };
 type FullscreenElement = HTMLElement & {
+  requestFullscreen?: () => Promise<void>;
   webkitRequestFullscreen?: () => Promise<void> | void;
 };
 
 /**
- * Deteksi iPhone/iPad yang mengaktifkan "Request Desktop Website".
- * UA-nya berubah menjadi Macintosh tanpa `Mobile/`, tetapi perangkat tetap
- * memiliki layar sentuh (`maxTouchPoints > 1`). macOS asli tidak punya layar sentuh.
+ * Hasil nyata dari percobaan masuk mode layar penuh.
+ *
+ * - `standalone` : berjalan sebagai PWA / Add to Home Screen (tanpa chrome browser),
+ *                  sehingga secara efektif sudah layar penuh.
+ * - `entered`    : Fullscreen API tersedia dan berhasil dipanggil.
+ * - `rejected`   : API tersedia tetapi browser menolak (mis. WKWebView / Chrome iOS,
+ *                  atau tanpa transient user activation).
+ * - `absent`     : API tidak tersedia sama sekali (kondisi Safari iPhone).
  */
-export function isLikelyIOSDesktopMode(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent;
-  return /Macintosh/i.test(ua) && !/Mobile\//i.test(ua) && Number(navigator.maxTouchPoints || 0) > 1;
-}
+export type FullscreenCapability = 'standalone' | 'entered' | 'rejected' | 'absent';
 
 /**
  * Apakah aplikasi berjalan sebagai PWA standalone ("Add to Home Screen").
@@ -35,37 +37,18 @@ export function isStandaloneDisplayMode(): boolean {
 }
 
 /**
- * Safari iPhone (dan browser berbasis WebKit di iOS) tidak mendukung
- * `Element.requestFullscreen()` untuk elemen non-video. iPadOS 16.4+ mendukung.
- * Deteksi kapabilitas—bukan deteksi perangkat—agar semua platform tertangani.
+ * Deteksi kapabilitas HANYA dari keberadaan API — tanpa User-Agent.
+ *
+ * iPadOS 13+ memakai User-Agent macOS secara default, sehingga deteksi UA
+ * (mis. "UA Macintosh = mode desktop") justru menolak fullscreen yang
+ * sebenarnya didukung iPad 16.4+. Sebaliknya iPhone tidak pernah mendukung
+ * `Element.requestFullscreen()`. Karena itu keputusan akhir selalu diambil
+ * dari hasil percobaan `requestExamFullscreen()`.
  */
-export function supportsNativeFullscreen(): boolean {
-  if (typeof document === 'undefined' || typeof navigator === 'undefined') return false;
-
-  const ua = navigator.userAgent;
-  // Safari iPhone/iPod tidak mendukung Fullscreen API untuk elemen non-video,
-  // termasuk varian ber-prefix `webkitRequestFullscreen`.
-  if (/iPhone|iPod/i.test(ua)) return false;
-  // iPhone/iPad dengan "Request Desktop Website": UA Macintosh, tetapi tetap iOS.
-  if (isLikelyIOSDesktopMode()) return false;
-
-  // iPadOS baru mendukung Fullscreen API untuk elemen umum sejak 16.4.
-  const isIpad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && /Mobile\//i.test(ua));
-  if (isIpad) {
-    const raw = ua.match(/OS (\d+[_\d]*)/)?.[1] || ua.match(/Version\/([\d.]+)/)?.[1] || '0';
-    const [major, minor] = raw
-      .replace(/_/g, '.')
-      .split('.')
-      .map((v) => Number(v) || 0);
-    if (!(major > 16 || (major === 16 && minor >= 4))) return false;
-  }
-
+export function supportsFullscreenApi(): boolean {
+  if (typeof document === 'undefined') return false;
   const el = document.documentElement as FullscreenElement;
-  if (typeof el.requestFullscreen === 'function') return document.fullscreenEnabled !== false;
-  // Safari macOS lama hanya menyediakan varian ber-prefix. Wajibkan flag enabled
-  // agar WebKit iOS yang mengekspos method prefixed tetap terdeteksi tidak didukung.
-  const doc = document as FullscreenDocument;
-  return doc.webkitFullscreenEnabled === true && typeof el.webkitRequestFullscreen === 'function';
+  return typeof el.requestFullscreen === 'function' || typeof el.webkitRequestFullscreen === 'function';
 }
 
 /** Layar penuh aktif secara native, atau berjalan sebagai PWA standalone. */
@@ -76,22 +59,29 @@ export function isFullscreenActive(): boolean {
 }
 
 /**
- * Meminta mode layar penuh. Aman dipanggil di perangkat yang tidak mendukung
- * (mis. iPhone): mengembalikan `false` tanpa melempar error.
+ * Meminta mode layar penuh dan melaporkan hasil nyatanya. Aman dipanggil di
+ * perangkat yang tidak mendukung (mis. iPhone): tidak pernah melempar error.
  */
-export async function requestExamFullscreen(): Promise<boolean> {
-  if (!supportsNativeFullscreen() || isFullscreenActive()) return isFullscreenActive();
+export async function requestExamFullscreen(): Promise<FullscreenCapability> {
+  if (isStandaloneDisplayMode()) return 'standalone';
+  if (typeof document === 'undefined') return 'absent';
 
   const el = document.documentElement as FullscreenElement;
+  const canRequest = typeof el.requestFullscreen === 'function';
+  const canRequestPrefixed = typeof el.webkitRequestFullscreen === 'function';
+  if (!canRequest && !canRequestPrefixed) return 'absent';
+  if (isFullscreenActive()) return 'entered';
+
   try {
-    if (typeof el.requestFullscreen === 'function') {
-      await el.requestFullscreen();
+    if (canRequest) {
+      await el.requestFullscreen?.();
     } else {
       await el.webkitRequestFullscreen?.();
     }
-    return true;
+    return 'entered';
   } catch {
-    // Browser menolak (mis. tanpa transient user activation). Bukan kegagalan fatal.
-    return false;
+    // Browser menolak (mis. tanpa transient user activation, WKWebView tanpa
+    // isElementFullscreenEnabled, atau kebijakan perangkat). Bukan kegagalan fatal.
+    return 'rejected';
   }
 }

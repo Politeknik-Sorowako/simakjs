@@ -8037,6 +8037,15 @@ export default function CbtManagement() {
                             <p class="text-secondary-500 text-[10px]">
                               Peserta hanya diizinkan mengakses dari PC / Laptop dengan keyboard fisik.
                             </p>
+                            <Show when={formBlockMobile()}>
+                              <p class="text-amber-600 dark:text-amber-400 text-[10px] flex items-start gap-1 mt-0.5">
+                                <span aria-hidden="true">⚠️</span>
+                                <span>
+                                  Opsi ini juga menolak iPhone/iPad. Biarkan mati bila peserta boleh memakai ponsel —
+                                  layar penuh tidak tersedia di iPhone (gunakan Guided Access).
+                                </span>
+                              </p>
+                            </Show>
                           </div>
                         </label>
                       </div>

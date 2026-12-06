@@ -90,6 +90,11 @@ export class CbtExamPortalService {
       id: number;
       deviceFingerprint: string | null;
       activeSessionToken: string;
+      status?: string;
+      userAgent?: string | null;
+      ipAddress?: string | null;
+      lastHeartbeatAt?: Date | null;
+      deviceInfo?: { touch?: boolean } | null;
     },
     opts?: {
       sessionToken?: string;
@@ -98,11 +103,14 @@ export class CbtExamPortalService {
       ipAddress?: string;
       userAgent?: string;
     },
-  ) {
+  ): Promise<{ rebound: boolean }> {
     const incomingDevice = opts?.deviceFingerprint?.trim() || undefined;
     const incomingToken = opts?.sessionToken?.trim() || undefined;
 
     if (attempt.deviceFingerprint && incomingDevice && incomingDevice !== attempt.deviceFingerprint) {
+      if (await CbtExamPortalService.canAutoRebindDevice(attempt, opts, incomingDevice)) {
+        return { rebound: true };
+      }
       await cbtDb.insert(cbtCheatLogs).values({
         attemptId: attempt.id,
         eventType: 'MULTI_DEVICE_ATTEMPT',
@@ -146,6 +154,67 @@ export class CbtExamPortalService {
         'Sesi perangkat ini telah dihentikan atau dipindahkan ke perangkat lain oleh Pengawas Ruang.',
       );
     }
+
+    return { rebound: false };
+  }
+
+  /**
+   * Rebinding otomatis hanya untuk kasus yang sama perangkatnya: peserta membuka
+   * ulang ujian pada kontainer penyimpanan berbeda (Safari ↔ mode aplikasi/PWA,
+   * atau penyimpanan situs dibersihkan). Disyaratkan UA + IP identik dan sesi
+   * lama sudah tidak mengirim heartbeat agar tidak dipakai untuk berpindah
+   * perangkat secara diam-diam.
+   */
+  private static async canAutoRebindDevice(
+    attempt: {
+      id: number;
+      deviceFingerprint: string | null;
+      status?: string;
+      userAgent?: string | null;
+      ipAddress?: string | null;
+      lastHeartbeatAt?: Date | null;
+      deviceInfo?: { touch?: boolean } | null;
+    },
+    opts: { stage?: string; ipAddress?: string; userAgent?: string } | undefined,
+    incomingDevice: string,
+  ): Promise<boolean> {
+    if (opts?.stage !== 'LOGIN' || !incomingDevice) return false;
+    if (attempt.status !== 'IN_PROGRESS' && attempt.status !== 'LOCKED') return false;
+    // Hanya untuk perangkat seluler: kasus nyata yang ditangani adalah peserta
+    // berpindah antara tab Safari dan mode aplikasi (PWA) di ponsel yang sama.
+    if (attempt.deviceInfo?.touch !== true) return false;
+    if (!attempt.userAgent || attempt.userAgent !== (opts.userAgent || '')) return false;
+    if (!attempt.ipAddress || attempt.ipAddress !== (opts.ipAddress || '')) return false;
+
+    // Maksimal satu kali per sesi ujian agar tidak menjadi celah berpindah perangkat.
+    const [existingRebind] = await cbtDb
+      .select({ id: cbtCheatLogs.id })
+      .from(cbtCheatLogs)
+      .where(and(eq(cbtCheatLogs.attemptId, attempt.id), sql`${cbtCheatLogs.metadataJson}->>'autoRebind' = 'true'`))
+      .limit(1);
+    if (existingRebind) return false;
+
+    const idleMs = attempt.lastHeartbeatAt
+      ? Date.now() - new Date(attempt.lastHeartbeatAt).getTime()
+      : Number.POSITIVE_INFINITY;
+    if (idleMs < 30_000) return false;
+
+    await cbtDb.update(cbtAttempts).set({ deviceFingerprint: incomingDevice }).where(eq(cbtAttempts.id, attempt.id));
+    await cbtDb.insert(cbtCheatLogs).values({
+      attemptId: attempt.id,
+      eventType: 'MULTI_DEVICE_ATTEMPT',
+      keterangan:
+        'Sesi dilanjutkan dari perangkat yang sama pada konteks browser berbeda (mis. Safari ↔ mode aplikasi). Tidak dihitung sebagai pelanggaran.',
+      metadataJson: {
+        stage: opts?.stage,
+        autoRebind: true,
+        previousDeviceFingerprint: attempt.deviceFingerprint,
+        incomingDeviceFingerprint: incomingDevice,
+        ipAddress: opts?.ipAddress || null,
+        userAgent: opts?.userAgent || null,
+      },
+    });
+    return true;
   }
   /**
    * Auto-enroll mahasiswa KRS ke dalam peserta sesi ujian CBT apabila jadwal terkait kelas kuliahnya
@@ -220,6 +289,7 @@ export class CbtExamPortalService {
     tokenRuang: string;
     simakUserId?: number;
     deviceFingerprint?: string;
+    clientInfo?: CbtClientInfoInput;
     ipAddress?: string;
     userAgent?: string;
   }) {
@@ -231,6 +301,7 @@ export class CbtExamPortalService {
       tokenRuang,
       simakUserId,
       deviceFingerprint,
+      clientInfo,
       ipAddress,
       userAgent,
     } = params;
@@ -591,8 +662,14 @@ export class CbtExamPortalService {
     };
 
     // Validasi Perangkat Seluler (Mobile Device Detection)
-    if (userAgent && activeProctorSettings.blockMobile === true) {
-      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
+    if (activeProctorSettings.blockMobile === true) {
+      const parsedDevice = parseUserAgent(userAgent);
+      // iPadOS 13+ memakai User-Agent macOS secara default, sehingga tipe
+      // perangkat dideteksi dari info layar sentuh yang dilaporkan klien.
+      const clientTouch = clientInfo?.touch ?? clientInfo?.isTouch ?? false;
+      const isIpadDesktopMode = parsedDevice.os.name === 'macOS' && clientTouch === true;
+      const isMobile =
+        parsedDevice.deviceType === 'mobile' || parsedDevice.deviceType === 'tablet' || isIpadDesktopMode;
       if (isMobile) {
         throw new Error(
           'Ujian ini tidak dapat diakses melalui perangkat smartphone atau tablet. Harap gunakan komputer/laptop desktop.',
@@ -635,6 +712,10 @@ export class CbtExamPortalService {
         status: cbtAttempts.status,
         deviceFingerprint: cbtAttempts.deviceFingerprint,
         activeSessionToken: cbtAttempts.activeSessionToken,
+        userAgent: cbtAttempts.userAgent,
+        ipAddress: cbtAttempts.ipAddress,
+        lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+        deviceInfo: cbtAttempts.deviceInfo,
       })
       .from(cbtAttempts)
       .where(and(eq(cbtAttempts.scheduleId, s.id), eq(cbtAttempts.participantId, p.id)))
@@ -1284,12 +1365,21 @@ export class CbtExamPortalService {
       }
     }
 
-    // Perangkat tanpa dukungan Fullscreen API (Safari iPhone/iPod) tidak mungkin
+    // Perangkat tanpa dukungan Fullscreen API (mis. Safari iPhone/iPod) tidak mungkin
     // masuk mode layar penuh. Jangan hitung event ini sebagai pelanggaran—termasuk
     // untuk klien lama yang bundle-nya masih ter-cache dan tetap mengirim event.
-    // Gunakan hasil parsing UA (bukan klaim klien) agar tidak bisa diakali.
+    // Gunakan hasil parsing UA untuk desktop agar tidak bisa diakali, dan izinkan
+    // klien seluler menurunkan statusnya bila percobaan fullscreen gagal
+    // (mis. WKWebView / Chrome iOS yang menolak requestFullscreen).
     const uaFullscreenSupported = parseUserAgent(userAgent || attempt.userAgent).fullscreenSupported;
-    if (incomingEvents.length > 0 && !uaFullscreenSupported) {
+    const clientFullscreenCapability = mergedDeviceInfo.fullscreenCapability;
+    const clientSaysUnavailable =
+      clientFullscreenCapability === 'absent' ||
+      clientFullscreenCapability === 'rejected' ||
+      clientFullscreenCapability === 'standalone';
+    const ignoreFullscreenEvents =
+      !uaFullscreenSupported || (mergedDeviceInfo.deviceType !== 'desktop' && clientSaysUnavailable);
+    if (incomingEvents.length > 0 && ignoreFullscreenEvents) {
       for (let i = incomingEvents.length - 1; i >= 0; i--) {
         if (incomingEvents[i].eventType === 'EXIT_FULLSCREEN') {
           const [ignored] = incomingEvents.splice(i, 1);
@@ -1298,6 +1388,21 @@ export class CbtExamPortalService {
           // dan lock lokal klien tidak ikut dibersihkan saat pengawas membuka kunci.
           if (ignored.clientEventId) syncedEventIds.push(ignored.clientEventId);
         }
+      }
+    }
+
+    // Satu heartbeat hanya boleh menambah satu pelanggaran fullscreen. Watchdog
+    // klien yang gagal sinkron dapat mengirim beberapa event sekaligus.
+    let fullscreenEventAccepted = false;
+    if (incomingEvents.length > 1) {
+      for (let i = incomingEvents.length - 1; i >= 0; i--) {
+        if (incomingEvents[i].eventType !== 'EXIT_FULLSCREEN') continue;
+        if (!fullscreenEventAccepted) {
+          fullscreenEventAccepted = true;
+          continue;
+        }
+        const [duplicate] = incomingEvents.splice(i, 1);
+        if (duplicate.clientEventId) syncedEventIds.push(duplicate.clientEventId);
       }
     }
 

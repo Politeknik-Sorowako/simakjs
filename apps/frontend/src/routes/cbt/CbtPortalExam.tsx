@@ -1,19 +1,15 @@
 import { useNavigate } from '@solidjs/router';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
+import { CbtReadinessCheck, fullscreenCapabilityLabel } from '../../components/cbt/CbtReadinessCheck';
 import { Button } from '../../components/ui/Button';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { Modal } from '../../components/ui/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../utils/api';
-import { collectCbtClientInfo, formatCbtClientSummary } from '../../utils/cbt-client-info';
+import { collectCbtClientInfo, formatCbtClientSummary, isIosTouchDevice } from '../../utils/cbt-client-info';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
-import {
-  isFullscreenActive,
-  isLikelyIOSDesktopMode,
-  requestExamFullscreen,
-  supportsNativeFullscreen,
-} from '../../utils/cbt-fullscreen';
+import { type FullscreenCapability, isFullscreenActive, requestExamFullscreen } from '../../utils/cbt-fullscreen';
 import { groupQuestionsForPalette, resolveQuestionGroupMeta } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
@@ -110,11 +106,16 @@ export default function CbtPortalExam() {
   const navigate = useNavigate();
   const { effectiveTheme, toggleTheme } = useTheme();
 
-  // Kapabilitas perangkat (statis selama sesi). Safari iPhone tidak mendukung
-  // Fullscreen API untuk elemen non-video, sehingga aturan fullscreen tidak boleh
-  // ditegakkan di sana agar tidak memicu auto-lock palsu.
-  const nativeFullscreenSupported = supportsNativeFullscreen();
-  const iosDesktopModeDetected = isLikelyIOSDesktopMode();
+  // Kapabilitas fullscreen ditentukan dari HASIL PERCOBAAN nyata, bukan User-Agent:
+  // - iPhone/iPod tidak memiliki `Element.requestFullscreen()` untuk elemen umum.
+  // - iPadOS 13+ memakai UA macOS secara default, sehingga deteksi UA justru
+  //   menolak fitur fullscreen yang sebenarnya didukung iPad 16.4+.
+  // Aturan fullscreen hanya ditegakkan setelah perangkat terbukti bisa masuk.
+  const [fullscreenCapability, setFullscreenCapability] = createSignal<FullscreenCapability | 'checking'>('checking');
+  const [showFullscreenPrompt, setShowFullscreenPrompt] = createSignal(false);
+  const isIosTouch = isIosTouchDevice();
+  const isAndroidTouch = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  const isMobileTouch = isIosTouch || isAndroidTouch;
   const clientInfoSnapshot = collectCbtClientInfo();
 
   // State Utama
@@ -301,7 +302,9 @@ export default function CbtPortalExam() {
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
   let watchdogInterval: number | undefined;
-  let lastWatchdogFullscreenAt = 0;
+  let lastFullscreenViolationAt = 0;
+  let fullscreenEnteredAt = 0;
+  let lastHiddenViolationAt = 0;
   const dirtyQuestionIds = new Set<number>();
   let syncTimer: number | undefined;
   let syncRetryTimer: number | undefined;
@@ -312,6 +315,20 @@ export default function CbtPortalExam() {
   let isProctoringAttached = false;
   let filePickerEndedAt = 0;
   let wakeLockSentinel: WakeLockSentinel | null = null;
+
+  /**
+   * Aturan fullscreen hanya ditegakkan bila perangkat terbukti berhasil masuk
+   * mode layar penuh pada sesi ini. iPhone selalu `absent`, sehingga tidak
+   * pernah menghasilkan pelanggaran palsu.
+   */
+  const shouldEnforceFullscreen = () => fullscreenCapability() === 'entered';
+
+  /** Keyboard iPad/Android dapat mengeluarkan fullscreen; jangan dihitung pelanggaran. */
+  const isTextInputFocused = () => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return false;
+    return active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable;
+  };
 
   interface PendingCheatEvent {
     clientEventId: string;
@@ -669,8 +686,16 @@ export default function CbtPortalExam() {
     if (!sess) return;
 
     try {
-      // Masuk ke Mode Fullscreen (no-op di perangkat yang tidak mendukung, mis. iPhone)
-      await requestExamFullscreen();
+      // Masuk ke Mode Fullscreen. Hasil nyata disimpan: iPhone mengembalikan
+      // 'absent' sehingga aturan fullscreen tidak pernah ditegakkan di sana.
+      const capability = await requestExamFullscreen();
+      setFullscreenCapability(capability);
+      // `rejected` bukan berarti layar penuh "terlepas": peserta tidak pernah
+      // masuk mode layar penuh. Jangan tampilkan ajakan "kembali ke layar penuh".
+      setShowFullscreenPrompt(false);
+      if (capability === 'entered' || capability === 'standalone') {
+        fullscreenEnteredAt = Date.now();
+      }
       void acquireWakeLock();
 
       const deviceId = getOrCreateCbtDeviceId();
@@ -687,7 +712,7 @@ export default function CbtPortalExam() {
           scheduleId: sess.schedule.id,
           sessionToken: sess.sessionToken,
           deviceFingerprint: deviceId,
-          clientInfo: collectCbtClientInfo(),
+          clientInfo: collectCbtClientInfo({ fullscreenCapability: capability }),
         }),
       });
 
@@ -867,16 +892,19 @@ export default function CbtPortalExam() {
         const ps = proctorSettings();
         if (
           ps?.requireFullscreen !== false &&
-          supportsNativeFullscreen() &&
+          shouldEnforceFullscreen() &&
           !ps?.isAssignmentMode &&
           !ps?.deadlineOnly &&
           !isFullscreenActive() &&
           !isFilePickerActive() &&
-          Date.now() - filePickerEndedAt >= 8000
+          !isTextInputFocused() &&
+          Date.now() - filePickerEndedAt >= 8000 &&
+          Date.now() - fullscreenEnteredAt >= 10000
         ) {
           const nowMs = Date.now();
-          if (nowMs - lastWatchdogFullscreenAt >= 5000) {
-            lastWatchdogFullscreenAt = nowMs;
+          if (nowMs - lastFullscreenViolationAt >= 60000) {
+            lastFullscreenViolationAt = nowMs;
+            setShowFullscreenPrompt(true);
             void recordViolationLocally(
               'EXIT_FULLSCREEN',
               'Peserta tidak berada pada mode layar penuh (terdeteksi oleh pengawasan berkala).',
@@ -927,14 +955,15 @@ export default function CbtPortalExam() {
 
     const handleFilePickerEnd = () => {
       if (filePickerTimer) clearTimeout(filePickerTimer);
-      // Grace period 2.5 detik agar pengguna kembali ke window dan fullscreen dapat dipulihkan
+      // Grace period 2.5 detik agar pengguna kembali ke window
       filePickerTimer = window.setTimeout(() => {
         setIsFilePickerActive(false);
         filePickerEndedAt = Date.now();
-        // Pulihkan fullscreen (no-op bila tidak didukung). Browser umumnya menolak
-        // requestFullscreen tanpa gesture pengguna; watchdog diberi grace 8 detik.
-        if (!isFullscreenActive() && isExamStarted() && !isFinished()) {
-          void requestExamFullscreen();
+        // Jangan meminta fullscreen dari timer: iOS menolak `requestFullscreen()`
+        // tanpa gesture pengguna. Tampilkan tombol satu-tap agar peserta
+        // memulihkannya sendiri tanpa dihukum.
+        if (shouldEnforceFullscreen() && !isFullscreenActive() && isExamStarted() && !isFinished()) {
+          setShowFullscreenPrompt(true);
         }
       }, 2500);
     };
@@ -945,6 +974,7 @@ export default function CbtPortalExam() {
       }
       if (isExamStarted() && !isFinished()) {
         clearClipboardAndBlock();
+        if (isFullscreenActive()) setShowFullscreenPrompt(false);
         window.setTimeout(() => {
           document.body.classList.remove('cbt-screen-blur');
         }, 300);
@@ -957,6 +987,12 @@ export default function CbtPortalExam() {
         clearClipboardAndBlock();
         document.body.classList.add('cbt-screen-blur');
         if (proctorSettings()?.preventAppSwitch !== false) {
+          // Di perangkat sentuh, Control Center / pusat notifikasi / keyboard
+          // hanya memicu blur tanpa menyembunyikan halaman. Bukan pelanggaran.
+          if (isMobileTouch && document.visibilityState === 'visible') return;
+          // Satu aksi pindah aplikasi menghasilkan visibilitychange + blur;
+          // hitung sekali saja agar perangkat seluler tidak terkunci 2x lebih cepat.
+          if (Date.now() - lastHiddenViolationAt < 1500) return;
           void recordViolationLocally(
             'WINDOW_BLUR',
             'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
@@ -971,6 +1007,7 @@ export default function CbtPortalExam() {
 
       if (isExamStarted() && !isFinished()) {
         if (document.hidden) {
+          lastHiddenViolationAt = Date.now();
           if (dirtyQuestionIds.size > 0) {
             void flushDirtyAnswers();
           }
@@ -980,6 +1017,10 @@ export default function CbtPortalExam() {
         } else {
           clearClipboardAndBlock();
           void acquireWakeLock();
+          if (isFullscreenActive()) setShowFullscreenPrompt(false);
+          // Sinkronkan ulang sisa waktu dengan server setelah perangkat bangun
+          // dari sleep / berpindah aplikasi.
+          void sendHeartbeat();
           window.setTimeout(() => {
             document.body.classList.remove('cbt-screen-blur');
           }, 300);
@@ -991,14 +1032,24 @@ export default function CbtPortalExam() {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
       if (isFilePickerActive()) return;
 
+      if (isFullscreenActive()) {
+        fullscreenEnteredAt = Date.now();
+        setFullscreenCapability((prev) => (prev === 'standalone' ? prev : 'entered'));
+        setShowFullscreenPrompt(false);
+        return;
+      }
+
       if (
-        supportsNativeFullscreen() &&
-        !isFullscreenActive() &&
+        shouldEnforceFullscreen() &&
         isExamStarted() &&
         !isFinished() &&
-        Date.now() - filePickerEndedAt >= 8000
+        !isTextInputFocused() &&
+        Date.now() - filePickerEndedAt >= 8000 &&
+        Date.now() - fullscreenEnteredAt >= 10000 &&
+        Date.now() - lastFullscreenViolationAt >= 60000
       ) {
-        lastWatchdogFullscreenAt = Date.now();
+        lastFullscreenViolationAt = Date.now();
+        setShowFullscreenPrompt(true);
         void recordViolationLocally('EXIT_FULLSCREEN', 'Peserta keluar dari mode layar penuh (fullscreen).');
       }
     };
@@ -1052,7 +1103,10 @@ export default function CbtPortalExam() {
           attemptId: attId,
           sessionToken: sess?.sessionToken,
           deviceFingerprint: deviceId,
-          clientInfo: collectCbtClientInfo(),
+          clientInfo: collectCbtClientInfo({
+            fullscreenCapability:
+              fullscreenCapability() === 'checking' ? undefined : (fullscreenCapability() as FullscreenCapability),
+          }),
           pendingCheatEvents: pendingQueue.length > 0 ? pendingQueue : undefined,
           webcamSnapshot: webcamSnapshot || undefined,
         }),
@@ -1105,9 +1159,13 @@ export default function CbtPortalExam() {
           if (isLocked()) {
             setIsLocked(false);
           }
-          if (typeof data.remainingSeconds === 'number') {
-            setRemainingSeconds(data.remainingSeconds);
-          }
+        }
+
+        // Sisa waktu selalu disinkronkan dengan server saat tidak terkunci.
+        // Penting untuk perangkat seluler yang timer-nya dibekukan OS saat
+        // berpindah aplikasi / layar mati.
+        if (!data.isLocked && typeof data.remainingSeconds === 'number') {
+          setRemainingSeconds(data.remainingSeconds);
         }
         setViolationCount((data.violationCount as number) || 0);
         setMaxViolations(typeof data.maxCheatViolations === 'number' ? data.maxCheatViolations : 5);
@@ -1488,7 +1546,7 @@ export default function CbtPortalExam() {
   };
 
   return (
-    <div class="min-h-screen bg-parchment dark:bg-secondary-950 text-secondary-900 dark:text-secondary-100 flex flex-col select-none">
+    <div class="min-h-dvh bg-parchment dark:bg-secondary-950 text-secondary-900 dark:text-secondary-100 flex flex-col select-none">
       <style>{`
         @media print {
           body, html {
@@ -1555,46 +1613,39 @@ export default function CbtPortalExam() {
               </div>
             </div>
 
-            <Show when={iosDesktopModeDetected}>
-              <div class="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-900 text-caption mb-4 space-y-2">
-                <p class="font-bold flex items-center gap-1.5">
-                  <span aria-hidden="true">⚠️</span> Mode Situs Desktop terdeteksi
-                </p>
-                <p>
-                  Anda mengaktifkan "Situs Desktop / Request Desktop Website" di perangkat iOS. Nonaktifkan opsi
-                  tersebut untuk SIMAK, lalu muat ulang halaman agar kontrol ujian (fullscreen & pengawasan) berjalan
-                  normal.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  class="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition active:scale-95"
-                >
-                  Muat Ulang Sekarang
-                </button>
-              </div>
-            </Show>
+            <CbtReadinessCheck
+              fullscreenCapability={fullscreenCapability()}
+              requireCamera={proctorSettings()?.requireCamera === true}
+              onRequestFullscreen={() => {
+                void requestExamFullscreen().then((capability) => {
+                  setFullscreenCapability(capability);
+                  setShowFullscreenPrompt(false);
+                  if (capability === 'entered' || capability === 'standalone') {
+                    fullscreenEnteredAt = Date.now();
+                  }
+                });
+              }}
+            />
 
             <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900 text-caption mb-6 space-y-1.5">
               <p class="font-bold flex items-center gap-1.5">
                 <span>🛡️</span> Tata Tertib & Batasan Proctor Ujian:
               </p>
               <ul class="list-disc list-inside space-y-0.5 text-caption">
-                <Show
-                  when={nativeFullscreenSupported}
-                  fallback={
-                    <li>
-                      Perangkat/browser ini tidak mendukung mode layar penuh. Tetap di peramban ujian dan jangan
-                      berpindah aplikasi — perpindahan aplikasi tetap tercatat sebagai pelanggaran.
-                    </li>
-                  }
-                >
-                  <li>Ujian wajib dijalankan dalam mode layar penuh (Fullscreen).</li>
+                <Show when={fullscreenCapability() === 'entered'}>
+                  <li>Ujian dijalankan dalam mode layar penuh (Fullscreen).</li>
                 </Show>
-                <li>
-                  Jangan aktifkan mode Situs Desktop (Request Desktop Website). Gunakan tampilan seluler atau tambahkan
-                  SIMAK ke Layar Utama (PWA).
-                </li>
+                <Show when={fullscreenCapability() === 'checking'}>
+                  <li>
+                    Mode layar penuh akan diaktifkan otomatis saat Anda menekan "Mulai" (bila didukung perangkat).
+                  </li>
+                </Show>
+                <Show when={fullscreenCapability() === 'absent' || fullscreenCapability() === 'rejected'}>
+                  <li>
+                    Perangkat ini tidak menyediakan mode layar penuh browser. Ujian tetap terpantau melalui deteksi
+                    perpindahan aplikasi dan watermark identitas — jangan berpindah aplikasi selama ujian.
+                  </li>
+                </Show>
                 <li>Dilarang berpindah tab peramban atau meminimumkan jendela ujian.</li>
                 <li>
                   Toleransi pelanggaran pindah jendela: maksimal <strong>{maxViolations()} kali</strong> (layar otomatis
@@ -1604,7 +1655,17 @@ export default function CbtPortalExam() {
                   <li>Klik kanan, salin teks, dan pintasan Developer Tools dinonaktifkan.</li>
                 </Show>
                 <Show when={proctorSettings()?.preventScreenCapture !== false}>
-                  <li>Tangkapan layar (PrintScreen / Shortcut) dilarang dan otomatis tercatat sebagai pelanggaran.</li>
+                  <li>
+                    {isIosTouch
+                      ? 'Di perangkat iOS tangkapan layar tidak dapat diblokir oleh browser; setiap halaman ujian diberi watermark nomor peserta dan nama.'
+                      : 'Tangkapan layar (PrintScreen / Shortcut) dilarang dan otomatis tercatat sebagai pelanggaran.'}
+                  </li>
+                </Show>
+                <Show when={isIosTouch}>
+                  <li>
+                    Untuk pengawasan setara layar penuh, aktifkan Guided Access pada perangkat (lihat panduan "Kesiapan
+                    Perangkat" di atas).
+                  </li>
                 </Show>
                 <Show when={proctorSettings()?.requireCamera}>
                   <li class="font-semibold text-rose-700 dark:text-rose-400">
@@ -1822,7 +1883,12 @@ export default function CbtPortalExam() {
               onClick={async () => {
                 setCheatWarning(null);
                 if (!isFullscreenActive()) {
-                  await requestExamFullscreen();
+                  const capability = await requestExamFullscreen();
+                  setFullscreenCapability(capability);
+                  if (capability === 'entered' || capability === 'standalone') {
+                    fullscreenEnteredAt = Date.now();
+                    setShowFullscreenPrompt(false);
+                  }
                 }
               }}
             >
@@ -1846,14 +1912,41 @@ export default function CbtPortalExam() {
           </For>
         </div>
 
-        <Show when={!nativeFullscreenSupported}>
-          <div class="sticky top-0 z-40 px-4 py-2 bg-sky-600 text-white text-xs font-semibold flex items-center justify-center gap-2 text-center shadow-sm">
-            <span aria-hidden="true">ℹ️</span>
+        <Show
+          when={showFullscreenPrompt() || fullscreenCapability() === 'absent' || fullscreenCapability() === 'rejected'}
+        >
+          <div
+            class={`sticky top-0 z-40 px-4 py-2 text-white text-xs font-semibold flex flex-wrap items-center justify-center gap-2 text-center shadow-sm ${
+              showFullscreenPrompt() ? 'bg-amber-600' : 'bg-sky-600'
+            }`}
+          >
+            <span aria-hidden="true">{showFullscreenPrompt() ? '⚠️' : 'ℹ️'}</span>
             <span>
-              {iosDesktopModeDetected
-                ? 'Mode Situs Desktop terdeteksi. Nonaktifkan "Request Desktop Website" lalu muat ulang agar kontrol ujian normal.'
-                : 'Perangkat ini tidak mendukung mode layar penuh browser. Ujian tetap diawasi melalui deteksi perpindahan aplikasi — jangan berpindah aplikasi selama ujian.'}
+              {showFullscreenPrompt()
+                ? 'Mode layar penuh terlepas. Kembali ke layar penuh agar tidak tercatat sebagai pelanggaran.'
+                : fullscreenCapability() === 'rejected'
+                  ? 'Browser ini menolak mode layar penuh. Ujian tetap berjalan dan tetap terpantau — jangan berpindah aplikasi.'
+                  : isIosTouch
+                    ? 'iPhone/iPad tidak menyediakan layar penuh untuk halaman web. Ujian tetap terpantau melalui deteksi perpindahan aplikasi dan watermark identitas.'
+                    : 'Perangkat ini tidak mendukung mode layar penuh browser. Ujian tetap diawasi melalui deteksi perpindahan aplikasi.'}
             </span>
+            <Show when={showFullscreenPrompt() && fullscreenCapability() === 'entered'}>
+              <button
+                type="button"
+                onClick={() => {
+                  void requestExamFullscreen().then((capability) => {
+                    if (capability === 'entered' || capability === 'standalone') {
+                      fullscreenEnteredAt = Date.now();
+                      setShowFullscreenPrompt(false);
+                    }
+                  });
+                }}
+                class="rounded-full bg-white/20 px-3 py-1 font-bold hover:bg-white/30 active:scale-95 transition"
+              >
+                Ketuk untuk Layar Penuh
+              </button>
+            </Show>
+            <span class="text-[10px] font-normal opacity-80">{fullscreenCapabilityLabel(fullscreenCapability())}</span>
           </div>
         </Show>
 
