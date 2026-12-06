@@ -3,8 +3,10 @@ import { createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
+import { collectCbtClientInfo } from '../../utils/cbt-client-info';
 import { nudgeCbtClientUpdate } from '../../utils/cbt-client-update';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
+import { isStandaloneDisplayMode } from '../../utils/cbt-fullscreen';
 import { DEFAULT_EMAIL_DOMAIN } from '../../utils/email';
 
 export default function CbtPortalLogin() {
@@ -77,6 +79,7 @@ export default function CbtPortalLogin() {
       const payload: Record<string, unknown> = {
         tokenRuang: token,
         deviceFingerprint: deviceId,
+        clientInfo: collectCbtClientInfo(),
       };
 
       const currentUser = auth.user();
@@ -140,7 +143,7 @@ export default function CbtPortalLogin() {
   };
 
   return (
-    <div class="min-h-screen flex items-center justify-center bg-parchment dark:bg-secondary-950 px-4 py-12 transition-colors">
+    <div class="min-h-dvh flex items-center justify-center bg-parchment dark:bg-secondary-950 px-4 py-12 transition-colors">
       <div class="w-full max-w-md bg-pearl dark:bg-secondary-900 rounded-3xl shadow-xl border border-secondary-200/80 dark:border-secondary-800 p-8">
         {/* Header Logo & Title */}
         <div class="text-center mb-6">
@@ -255,6 +258,12 @@ export default function CbtPortalLogin() {
             <p class="text-caption text-secondary-400 dark:text-secondary-500 text-center mt-1.5">
               Khusus akun @politekniksorowako.ac.id
             </p>
+            <Show when={isStandaloneDisplayMode()}>
+              <p class="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+                Mode aplikasi terdeteksi. Jika tombol Google tidak menyelesaikan login, gunakan NIM/Username + kata
+                sandi SIMAK atau PIN peserta di bawah ini.
+              </p>
+            </Show>
 
             <div class="relative my-6 text-center">
               <div class="absolute inset-0 flex items-center">
@@ -280,6 +289,10 @@ export default function CbtPortalLogin() {
                   type="text"
                   required
                   autofocus
+                  autocomplete="username"
+                  autocapitalize="none"
+                  autocorrect="off"
+                  spellcheck={false}
                   value={simakIdentifier()}
                   onInput={(e) => setSimakIdentifier(e.currentTarget.value)}
                   placeholder={`Contoh: 2101001, username, atau nama@${DEFAULT_EMAIL_DOMAIN}`}
@@ -297,6 +310,7 @@ export default function CbtPortalLogin() {
                 <input
                   type="password"
                   required
+                  autocomplete="current-password"
                   value={simakPassword()}
                   onInput={(e) => setSimakPassword(e.currentTarget.value)}
                   placeholder="Masukkan kata sandi SIMAK Anda"
@@ -315,6 +329,10 @@ export default function CbtPortalLogin() {
                   type="text"
                   required
                   autofocus
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  autocorrect="off"
+                  spellcheck={false}
                   value={nomorPeserta()}
                   onInput={(e) => setNomorPeserta(e.currentTarget.value)}
                   placeholder="Contoh: REG-2025-001 atau CAND-8812"
@@ -329,6 +347,11 @@ export default function CbtPortalLogin() {
                 <input
                   type="password"
                   required
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  autocorrect="off"
+                  spellcheck={false}
+                  inputmode="text"
                   value={accessPin()}
                   onInput={(e) => setAccessPin(e.currentTarget.value)}
                   placeholder="PIN akses yang diberikan panitia"
@@ -347,6 +370,12 @@ export default function CbtPortalLogin() {
               type="text"
               required
               maxLength={10}
+              autocomplete="off"
+              autocapitalize="characters"
+              autocorrect="off"
+              spellcheck={false}
+              autofocus
+              enterkeyhint="go"
               value={tokenRuang()}
               onInput={(e) => setTokenRuang(e.currentTarget.value.toUpperCase())}
               placeholder="Diberikan oleh Pengawas Ruang"

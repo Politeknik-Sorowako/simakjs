@@ -91,4 +91,47 @@ describe('CBT device info', () => {
     expect(info.fullscreenSupported).toBe(true);
     expect(info.label).toBe('OS tidak dikenal · Browser tidak dikenal');
   });
+
+  it('mendeteksi iPad mode desktop (UA macOS) dari info layar sentuh klien', () => {
+    const ipadDesktopUa =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+    const info = buildCbtDeviceInfo(ipadDesktopUa, {
+      touch: true,
+      screen: { width: 1024, height: 1366, dpr: 2 },
+      displayMode: 'browser',
+      fullscreenCapability: 'entered',
+      fullscreenSupported: true,
+    });
+    expect(info.deviceType).toBe('tablet');
+    expect(info.touch).toBe(true);
+    expect(info.label).toContain('iPadOS (mode desktop)');
+    expect(info.fullscreenSupported).toBe(true);
+    expect(info.fullscreenCapability).toBe('entered');
+  });
+
+  it('memakai versi Safari untuk iOS 26 yang token versi OS-nya dibekukan', () => {
+    const ios26FrozenUa =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
+    const info = buildCbtDeviceInfo(ios26FrozenUa, { touch: true });
+    expect(info.os.name).toBe('iOS');
+    expect(info.os.version).toBe('26.0');
+  });
+
+  it('menurunkan dukungan fullscreen saat klien melaporkan percobaan gagal', () => {
+    const androidUa =
+      'Mozilla/5.0 (Linux; Android 14; SM-A525F Build/UP1A.231005.007) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+    const info = buildCbtDeviceInfo(androidUa, {
+      touch: true,
+      fullscreenSupported: true,
+      fullscreenCapability: 'rejected',
+    });
+    expect(info.fullscreenSupported).toBe(false);
+    expect(info.fullscreenCapability).toBe('rejected');
+    expect(info.displayMode).toBe('browser');
+  });
+
+  it('tidak pernah menaikkan dukungan fullscreen iPhone walau klien mengaku berhasil', () => {
+    const info = buildCbtDeviceInfo(IPHONE_SAFARI, { touch: true, fullscreenCapability: 'entered' });
+    expect(info.fullscreenSupported).toBe(false);
+  });
 });

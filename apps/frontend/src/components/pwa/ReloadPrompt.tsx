@@ -1,13 +1,21 @@
 import { useRegisterSW } from 'virtual:pwa-register/solid';
+import { useLocation } from '@solidjs/router';
 import { onCleanup, onMount, Show } from 'solid-js';
 
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
 export default function ReloadPrompt() {
+  const location = useLocation();
+  // Jangan tampilkan banner pembaruan di tengah ujian CBT: menekan "Perbarui"
+  // akan memuat ulang halaman dan mengganggu pengerjaan.
+  const isCbtExamPage = () => location.pathname.startsWith('/cbt/exam');
   let lastUpdateCheckAt = 0;
 
   const checkForUpdate = (registration?: ServiceWorkerRegistration) => {
     if (!registration) return;
+    // `registerType: 'autoUpdate'` memuat ulang halaman saat service worker
+    // baru aktif. Jangan menarik versi baru selama peserta mengerjakan ujian.
+    if (isCbtExamPage()) return;
     const now = Date.now();
     if (now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) return;
     lastUpdateCheckAt = now;
@@ -53,7 +61,7 @@ export default function ReloadPrompt() {
   };
 
   return (
-    <Show when={needRefresh() || offlineReady()}>
+    <Show when={!isCbtExamPage() && (needRefresh() || offlineReady())}>
       <div
         role="alert"
         aria-live="polite"

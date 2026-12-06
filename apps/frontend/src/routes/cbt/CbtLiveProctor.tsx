@@ -100,7 +100,9 @@ interface ProctorData {
         language: string | null;
         touch: boolean;
         standalone: boolean;
+        displayMode?: 'browser' | 'standalone';
         fullscreenSupported: boolean;
+        fullscreenCapability?: 'standalone' | 'entered' | 'rejected' | 'absent' | null;
         label: string;
       } | null;
       lastWebcamSnapshot?: string | null;
@@ -1323,6 +1325,20 @@ export default function CbtLiveProctor() {
         ? `Browser: ${info.browser.name}${info.browser.version ? ` ${info.browser.version}` : ''}`
         : null,
       info?.model ? `Model: ${info.model}` : null,
+      info?.displayMode
+        ? `Mode tampilan: ${info.displayMode === 'standalone' ? 'Aplikasi (PWA)' : 'Tab browser'}`
+        : null,
+      info?.fullscreenCapability
+        ? `Layar penuh: ${
+            info.fullscreenCapability === 'entered'
+              ? 'berhasil'
+              : info.fullscreenCapability === 'standalone'
+                ? 'mode aplikasi'
+                : info.fullscreenCapability === 'rejected'
+                  ? 'ditolak browser'
+                  : 'tidak tersedia'
+          }`
+        : null,
       info?.screen ? `Layar: ${info.screen.width}×${info.screen.height} @${info.screen.dpr}x` : null,
       info?.viewport ? `Viewport: ${info.viewport.width}×${info.viewport.height}` : null,
       info?.timezone ? `Timezone: ${info.timezone}` : null,
@@ -2330,6 +2346,14 @@ export default function CbtLiveProctor() {
                                         Tanpa Fullscreen
                                       </span>
                                     </Show>
+                                    <Show when={att?.deviceInfo?.displayMode === 'standalone'}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 text-[10px] font-bold"
+                                        title="Dibuka sebagai aplikasi (Add to Home Screen / PWA) tanpa toolbar browser."
+                                      >
+                                        Mode aplikasi
+                                      </span>
+                                    </Show>
                                   </div>
                                 </div>
                               </Show>
@@ -3105,7 +3129,13 @@ export default function CbtLiveProctor() {
                       {(log) => (
                         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs space-y-1">
                           <div class="flex items-center justify-between">
-                            <span class="font-bold text-slate-800 font-mono">{log.eventType}</span>
+                            <span
+                              class={`font-bold font-mono ${
+                                log.metadata?.autoRebind === true ? 'text-sky-700' : 'text-slate-800'
+                              }`}
+                            >
+                              {log.metadata?.autoRebind === true ? 'PERPINDAHAN MODE APLIKASI' : log.eventType}
+                            </span>
                             <span class="text-slate-400 text-[11px]">
                               {new Date(log.createdAt).toLocaleTimeString('id-ID')}
                             </span>
@@ -3307,6 +3337,15 @@ export default function CbtLiveProctor() {
                       <p class="text-slate-500 text-[11px]">
                         Hanya perkenankan laptop/PC desktop dengan keyboard fisik dan layar standar.
                       </p>
+                      <Show when={secBlockMobile()}>
+                        <p class="text-amber-600 dark:text-amber-400 text-[10px] flex items-start gap-1 mt-0.5">
+                          <span aria-hidden="true">⚠️</span>
+                          <span>
+                            Opsi ini juga menolak iPhone/iPad. Matikan bila peserta boleh memakai ponsel — layar penuh
+                            tidak tersedia di iPhone.
+                          </span>
+                        </p>
+                      </Show>
                     </div>
                   </label>
                 </div>

@@ -15,8 +15,11 @@ export interface CbtClientInfoInput {
   screen?: { width?: number; height?: number; dpr?: number } | null;
   viewport?: { width?: number; height?: number } | null;
   touch?: boolean | null;
+  isTouch?: boolean | null;
   standalone?: boolean | null;
+  displayMode?: string | null;
   fullscreenSupported?: boolean | null;
+  fullscreenCapability?: string | null;
   model?: string | null;
 }
 
@@ -31,9 +34,14 @@ export interface CbtClientDeviceInfo {
   language: string | null;
   touch: boolean;
   standalone: boolean;
+  displayMode: 'browser' | 'standalone';
   fullscreenSupported: boolean;
+  fullscreenCapability: CbtFullscreenCapability | null;
   label: string;
 }
+
+/** Hasil nyata percobaan fullscreen yang dilaporkan klien. */
+export type CbtFullscreenCapability = 'standalone' | 'entered' | 'rejected' | 'absent';
 
 const UNKNOWN_UA = 'Unknown';
 
@@ -166,6 +174,24 @@ export function parseUserAgent(ua: string | null | undefined): {
   };
 }
 
+function normalizeFullscreenCapability(value?: string | null): CbtFullscreenCapability | null {
+  if (value === 'standalone' || value === 'entered' || value === 'rejected' || value === 'absent') return value;
+  return null;
+}
+
+/**
+ * iOS 26 membekukan token versi OS pada User-Agent ("CPU iPhone OS 18_6")
+ * sementara versi Safari ("Version/26.0") tetap aktual. Pada Safari iOS kedua
+ * versi selalu sama, sehingga `Version/` dipakai untuk tampilan agar pengawas
+ * tidak melihat versi OS yang salah.
+ */
+function resolveIosVersionForDisplay(ua: string, os: CbtDeviceOsInfo): string | null {
+  if (os.name !== 'iOS' && os.name !== 'iPadOS') return os.version;
+  const isSafari = /Safari\//i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//i.test(ua);
+  if (!isSafari) return os.version;
+  return cleanVersion(ua.match(/Version\/([\d.]+)/)?.[1]) ?? os.version;
+}
+
 /**
  * Menggabungkan hasil parsing User-Agent dengan informasi yang dikirim klien
  * (resolusi layar, timezone, dst.). Field klien hanya untuk tampilan/pengawasan,
@@ -175,7 +201,16 @@ export function buildCbtDeviceInfo(
   ua: string | null | undefined,
   clientInfo?: CbtClientInfoInput | null,
 ): CbtClientDeviceInfo {
-  const parsed = parseUserAgent(ua);
+  const value = (ua || '').trim();
+  const parsed = parseUserAgent(value);
+  const touch = clientInfo?.touch ?? clientInfo?.isTouch ?? parsed.touch;
+  const displayMode =
+    clientInfo?.displayMode === 'standalone' || clientInfo?.standalone === true ? 'standalone' : 'browser';
+  const fullscreenCapability = normalizeFullscreenCapability(clientInfo?.fullscreenCapability);
+
+  // iPadOS 13+ memakai User-Agent macOS secara default, sehingga tanpa info
+  // layar sentuh perangkat akan tampil sebagai desktop macOS.
+  const isIpadDesktopMode = parsed.os.name === 'macOS' && touch === true;
 
   const screen =
     clientInfo?.screen && typeof clientInfo.screen.width === 'number' && typeof clientInfo.screen.height === 'number'
@@ -200,23 +235,28 @@ export function buildCbtDeviceInfo(
     ? `${parsed.browser.name} ${majorVersion(parsed.browser.version)}`
     : parsed.browser.name;
 
-  const osLabel = parsed.os.name;
+  const osLabel = isIpadDesktopMode ? 'iPadOS (mode desktop)' : parsed.os.name;
+  const osVersion = isIpadDesktopMode ? null : resolveIosVersionForDisplay(value, parsed.os);
+
+  const clientSaysUnavailable = fullscreenCapability === 'absent' || fullscreenCapability === 'rejected';
 
   return {
-    deviceType: parsed.deviceType,
-    os: parsed.os,
+    deviceType: isIpadDesktopMode ? 'tablet' : parsed.deviceType,
+    os: { ...parsed.os, version: osVersion },
     browser: parsed.browser,
     model: clientInfo?.model?.trim() || parsed.model,
     screen,
     viewport,
     timezone: clientInfo?.timezone || null,
     language: clientInfo?.language || null,
-    touch: clientInfo?.touch ?? parsed.touch,
-    standalone: clientInfo?.standalone === true,
-    // Klien boleh menurunkan dukungan fullscreen (mis. WebView iOS), tetapi tidak
-    // boleh menaikkannya jika UA menyatakan tidak didukung.
+    touch,
+    standalone: displayMode === 'standalone',
+    displayMode,
+    // Klien hanya boleh MENURUNKAN dukungan fullscreen (mis. WKWebView iOS yang
+    // menolak requestFullscreen), tidak boleh menaikkannya di atas hasil UA.
     fullscreenSupported:
-      parsed.fullscreenSupported && clientInfo?.fullscreenSupported === false ? false : parsed.fullscreenSupported,
+      parsed.fullscreenSupported && clientInfo?.fullscreenSupported !== false && !clientSaysUnavailable,
+    fullscreenCapability,
     label: `${osLabel} · ${browserLabel}`,
   };
 }
