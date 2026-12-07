@@ -2553,11 +2553,11 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal mengunggah gambar opsi.');
 
-      const absUrl = getAbsoluteStorageUrl(json.fileUrl);
+      const fileUrl = json.fileUrl;
       const current = qOpsi()[idx];
       if (!current) return;
       const currentText = current.text || '';
-      const imgMd = `![Pilihan ${current.label}](${absUrl})`;
+      const imgMd = `![Pilihan ${current.label}](${fileUrl})`;
       const updated = [...qOpsi()];
       updated[idx] = {
         ...current,
@@ -2618,8 +2618,8 @@ export default function CbtManagement() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal mengunggah gambar pertanyaan.');
 
-      const absUrl = getAbsoluteStorageUrl(json.fileUrl);
-      insertFormatting(`\n![Gambar Soal](${absUrl})\n`);
+      const fileUrl = json.fileUrl;
+      insertFormatting(`\n![Gambar Soal](${fileUrl})\n`);
     } catch (err: unknown) {
       cbtDialog.alert({
         title: 'Gagal Mengunggah Gambar',
