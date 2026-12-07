@@ -94,6 +94,7 @@ services:
       args:
         - VITE_API_URL=${VITE_API_URL:-/api}
         - VITE_APP_MODE=${VITE_APP_MODE:-development}
+        - VITE_APP_ENV=${VITE_APP_ENV:-staging}
         - VITE_TURNSTILE_SITE_KEY=${VITE_TURNSTILE_SITE_KEY:-}
     init: true
     restart: unless-stopped

@@ -54,6 +54,11 @@ apps/backend/src/scripts/seed-kelas-krs.ts
 implementation_plan.md
 improvement_plan.md
 
+# AI agent scratch & Python bytecode
+.agents/
+__pycache__/
+*.pyc
+
 graphify-out/
 apps/backend/src/graphify-out/
 
