@@ -14,7 +14,7 @@ import {
   cbtQuestions,
   cbtSchedules,
 } from '../models/cbt-schema';
-import { CbtExamPortalService } from '../services/cbt-portal.service';
+import { CbtCredentialError, CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
 
@@ -1562,6 +1562,16 @@ describe('CBT Exam Portal & Security Guard', () => {
         participantType: 'MAHASISWA',
       })
       .returning();
+
+    // Kegagalan kredensial harus bertipe khusus agar controller tidak
+    // menghitung error DB/internal sebagai percobaan PIN.
+    await expect(
+      CbtExamPortalService.loginParticipant({
+        nomorPeserta: participant.nomorPeserta,
+        accessPin: 'PIN-SALAH',
+        tokenRuang: fixture.schedule.tokenRuang,
+      }),
+    ).rejects.toBeInstanceOf(CbtCredentialError);
 
     const startParams = {
       participantId: participant.id,

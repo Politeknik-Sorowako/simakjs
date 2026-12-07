@@ -786,7 +786,17 @@ export class CbtSyncService {
     const participants = await cbtDb
       .select({
         participant: cbtParticipants,
-        attempt: cbtAttempts,
+        // Kolom eksplisit: jangan memuat `question_snapshot_json` saat ekspor.
+        attemptId: cbtAttempts.id,
+        attemptStatus: cbtAttempts.status,
+        attemptStartedAt: cbtAttempts.startedAt,
+        attemptSubmittedAt: cbtAttempts.submittedAt,
+        attemptQuestionOrderJson: cbtAttempts.questionOrderJson,
+        attemptObjectiveScore: cbtAttempts.objectiveScore,
+        attemptEssayScore: cbtAttempts.essayScore,
+        attemptFinalScore: cbtAttempts.finalScore,
+        attemptIsPassed: cbtAttempts.isPassed,
+        attemptCheatViolationCount: cbtAttempts.cheatViolationCount,
       })
       .from(cbtParticipants)
       .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
@@ -818,15 +828,15 @@ export class CbtSyncService {
       const parentParticipants = await cbtDb
         .select({
           participant: cbtParticipants,
-          attempt: cbtAttempts,
+          finalScore: cbtAttempts.finalScore,
         })
         .from(cbtParticipants)
         .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
         .where(eq(cbtParticipants.scheduleId, parentScheduleId));
 
       for (const pa of parentParticipants) {
-        if (pa.attempt && pa.attempt.finalScore !== null) {
-          const raw = Number.parseFloat(pa.attempt.finalScore);
+        if (pa.finalScore !== null) {
+          const raw = Number.parseFloat(pa.finalScore);
           const scaled = defaultMaxScore > 0 ? Number(Math.min(100, (raw / defaultMaxScore) * 100).toFixed(2)) : raw;
           if (pa.participant.nomorPeserta) prevScoreMap.set(pa.participant.nomorPeserta, scaled);
           if (pa.participant.email) prevScoreMap.set(pa.participant.email, scaled);
@@ -889,7 +899,7 @@ export class CbtSyncService {
         }
       }
 
-      const attemptIds = participants.map((p) => p.attempt?.id).filter((id): id is number => typeof id === 'number');
+      const attemptIds = participants.map((p) => p.attemptId).filter((id): id is number => typeof id === 'number');
       if (attemptIds.length > 0) {
         const ansRows = await cbtDb
           .select({
@@ -966,7 +976,21 @@ export class CbtSyncService {
 
     participants.forEach((row, idx) => {
       const p = row.participant;
-      const a = row.attempt;
+      const a =
+        row.attemptId !== null
+          ? {
+              id: row.attemptId,
+              status: row.attemptStatus!,
+              startedAt: row.attemptStartedAt!,
+              submittedAt: row.attemptSubmittedAt,
+              questionOrderJson: row.attemptQuestionOrderJson,
+              objectiveScore: row.attemptObjectiveScore,
+              essayScore: row.attemptEssayScore,
+              finalScore: row.attemptFinalScore,
+              isPassed: row.attemptIsPassed!,
+              cheatViolationCount: row.attemptCheatViolationCount!,
+            }
+          : null;
 
       let durasiMenitStr = '-';
       if (a?.startedAt && a?.submittedAt) {
@@ -1068,7 +1092,7 @@ export class CbtSyncService {
         name: 'Matriks Butir',
         headers: ['No', 'Nomor Peserta / NIM', 'Nama Lengkap', ...matrixHeaders],
         rows: baseRows.map((b, i) => [b[0], b[1], b[2], ...matrixRows[i]]),
-        numericHeaders: matrixNumericHeaders,
+        numericHeaders: ['No', ...matrixNumericHeaders],
       });
     }
 

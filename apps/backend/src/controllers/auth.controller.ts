@@ -8,6 +8,7 @@ import { EmailOtpService } from '../services/email-otp.service';
 import { SsoService } from '../services/sso.service';
 import { SystemParameterService } from '../services/system-parameter.service';
 import { TwoFactorService } from '../services/two-factor.service';
+import { resolveAuthGlobalLimit } from '../utils/auth-rate-limit-paths';
 import { db } from '../utils/db';
 import { getEmailFrom } from '../utils/email';
 import { isValidNormalizedEmail, normalizeEmailInput } from '../utils/email-normalize';
@@ -72,6 +73,12 @@ const authGlobalRateLimit = createRateLimiter({
   maxAttempts: AUTH_GLOBAL_MAX_ATTEMPTS,
   enabled: rateLimitEnabled,
 });
+/** Plafon terpisah untuk GET yang menyentuh DB (probe sesi & verifikasi undangan). */
+const authReadRateLimit = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxAttempts: 120,
+  enabled: rateLimitEnabled,
+});
 
 function getClientIp(request: Request): string {
   const cfIp = request.headers.get('cf-connecting-ip');
@@ -113,12 +120,14 @@ export class AuthController {
    */
   static checkAuthGlobalRateLimit(request: Request): { limited: boolean; retryAfter?: number } {
     const path = new URL(request.url).pathname;
-    // Hanya endpoint kredensial yang dihitung. Probe sesi (/auth/me), logout,
-    // dan SSO URL tidak boleh menghabiskan kuota IP bersama.
-    if (request.method.toUpperCase() === 'GET') return { limited: false };
-    if (path.endsWith('/auth/logout') || path.endsWith('/auth/impersonate/stop')) return { limited: false };
+    const decision = resolveAuthGlobalLimit(request.method, path);
+
+    if (decision === 'skip') return { limited: false };
 
     ensureRateLimitSweep();
+    if (decision === 'read') {
+      return authReadRateLimit.consume(`authRead:${getClientIp(request)}:`);
+    }
     return authGlobalRateLimit.consume(`authGlobal:${getClientIp(request)}:`);
   }
 

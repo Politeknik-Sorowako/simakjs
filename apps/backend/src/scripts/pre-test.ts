@@ -8,5 +8,18 @@ if (enumResult.exitCode !== 0) {
   process.exit(enumResult.exitCode);
 }
 
-console.log('[PRE-TEST] Enums verified. Skipping drizzle-kit push to avoid enum ordering conflicts.');
+// Sinkronkan skema test dari schema.ts + cbt-schema.ts. Tanpa langkah ini,
+// migrasi baru (mis. kolom snapshot CBT) tidak tersedia di database test.
+// Push tanpa --force akan gagal (bukan menghapus data) bila terdeteksi drift.
+const pushResult = Bun.spawnSync(['bun', 'x', 'drizzle-kit', 'push'], {
+  env: { ...process.env },
+  stdio: ['inherit', 'inherit', 'inherit'],
+});
+
+if (pushResult.exitCode !== 0) {
+  console.error('[PRE-TEST] drizzle-kit push failed.');
+  process.exit(pushResult.exitCode);
+}
+
+console.log('[PRE-TEST] Schema synced (schema.ts + cbt-schema.ts).');
 process.exit(0);
