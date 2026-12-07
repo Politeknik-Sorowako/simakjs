@@ -61,6 +61,7 @@ Menambahkan dua kemampuan pada modul CBT:
 - Form sesi menampilkan label **Opsional** dan dapat mengosongkan kembali waktu selesai saat edit.
 - Menutup sesi (`SELESAI`/`DITUTUP`) mengumpulkan seluruh attempt `IN_PROGRESS`/`LOCKED` secara otomatis. Jika ada yang gagal, sesi tidak ditutup dan pengawas menerima pesan kegagalan.
 - Live Proctor menampilkan waktu mulai/selesai (WITA), durasi, daftar pengawas, dan kelas kuliah terkait.
+- **Lanjutkan setelah submit tidak sengaja**: pengawas dapat mengembalikan attempt `SUBMITTED` ke `IN_PROGRESS` dengan jawaban utuh dan sisa waktu saat submit. Resume ditolak untuk attempt `GRADED`, nilai yang sudah disinkronkan, sisa waktu 0, atau sesi yang sudah berakhir.
 
 ## Verifikasi
 

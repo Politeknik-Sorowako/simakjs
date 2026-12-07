@@ -77,6 +77,8 @@ export interface ProctorParticipantItem {
     essayScore: number | null;
     finalScore: number | null;
     isPassed: boolean | null;
+    isSyncedToTarget?: boolean;
+    remainingAtSubmitSeconds?: number | null;
     ipAddress: string | null;
     deviceFingerprint: string | null;
     userAgent: string | null;
@@ -341,6 +343,7 @@ export class CbtProctorService {
         essayScore: cbtAttempts.essayScore,
         finalScore: cbtAttempts.finalScore,
         isPassed: cbtAttempts.isPassed,
+        isSyncedToTarget: cbtAttempts.isSyncedToTarget,
         lastWebcamSnapshot: cbtAttempts.lastWebcamSnapshot,
         lastWebcamCapturedAt: cbtAttempts.lastWebcamCapturedAt,
         currentSectionKey: cbtAttempts.currentSectionKey,
@@ -523,6 +526,11 @@ export class CbtProctorService {
           essayScore: att.essayScore ? Number.parseFloat(att.essayScore) : null,
           finalScore: att.finalScore ? Number.parseFloat(att.finalScore) : null,
           isPassed: att.isPassed,
+          isSyncedToTarget: att.isSyncedToTarget,
+          remainingAtSubmitSeconds:
+            att.status === 'SUBMITTED' && att.submittedAt && att.expiresAt
+              ? Math.max(0, Math.floor((att.expiresAt.getTime() - att.submittedAt.getTime()) / 1000))
+              : null,
           ipAddress: att.ipAddress,
           deviceFingerprint: att.deviceFingerprint,
           userAgent: att.userAgent,
@@ -612,6 +620,153 @@ export class CbtProctorService {
         actorUserId: change.actorUserId,
         createdAt: change.createdAt.toISOString(),
       })),
+    };
+  }
+
+  /**
+   * Melanjutkan peserta yang tidak sengaja submit. Jawaban dipertahankan dan
+   * timer memakai sisa waktu saat submit (bukan durasi penuh baru).
+   */
+  static async resumeSubmittedAttempt(params: {
+    scheduleId: number;
+    attemptId: number;
+    proctorUserId: number;
+    proctorName: string;
+    reason?: string;
+  }): Promise<{
+    success: true;
+    attemptId: number;
+    status: 'IN_PROGRESS';
+    remainingSeconds: number;
+    newExpiresAt: string;
+    message: string;
+  }> {
+    const { scheduleId, attemptId, proctorUserId, proctorName, reason } = params;
+    const [row] = await cbtDb
+      .select({
+        attempt: cbtAttempts,
+        schedule: cbtSchedules,
+      })
+      .from(cbtAttempts)
+      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+      .where(and(eq(cbtAttempts.id, attemptId), eq(cbtAttempts.scheduleId, scheduleId)))
+      .limit(1);
+
+    if (!row) throw new Error('Sesi pengerjaan peserta tidak ditemukan.');
+    const { attempt, schedule } = row;
+
+    if (attempt.status !== 'SUBMITTED') {
+      throw new Error(
+        attempt.status === 'GRADED'
+          ? 'Peserta tidak dapat dilanjutkan karena nilainya sudah selesai dinilai (GRADED).'
+          : `Hanya peserta berstatus SUBMITTED yang dapat dilanjutkan (status saat ini: ${attempt.status}).`,
+      );
+    }
+    if (attempt.isSyncedToTarget) {
+      throw new Error(
+        'Peserta tidak dapat dilanjutkan karena nilainya sudah disinkronkan ke KHS. Batalkan sinkronisasi terlebih dahulu.',
+      );
+    }
+    if (schedule.statusSesi !== 'BERLANGSUNG') {
+      throw new Error('Peserta hanya dapat dilanjutkan saat sesi ujian sedang berlangsung.');
+    }
+
+    const now = new Date();
+    if (schedule.waktuSelesai && now.getTime() >= schedule.waktuSelesai.getTime()) {
+      throw new Error('Sesi ujian telah melewati batas waktu selesai.');
+    }
+    if (!attempt.submittedAt) {
+      throw new Error('Waktu submit peserta tidak tercatat; sisa waktu tidak dapat dihitung.');
+    }
+
+    const remainingAtSubmitMs = Math.max(0, attempt.expiresAt.getTime() - attempt.submittedAt.getTime());
+    if (remainingAtSubmitMs <= 0) {
+      throw new Error('Sisa waktu peserta saat submit sudah habis; peserta tidak dapat dilanjutkan.');
+    }
+
+    let newExpiresAtMs = now.getTime() + remainingAtSubmitMs;
+    if (schedule.waktuSelesai) {
+      newExpiresAtMs = Math.min(newExpiresAtMs, schedule.waktuSelesai.getTime());
+    }
+    const newExpiresAt = new Date(newExpiresAtMs);
+
+    // Kembalikan timer kelompok aktif dengan sisa waktu saat submit.
+    if (attempt.currentSectionKey) {
+      const [activeSection] = await cbtDb
+        .select()
+        .from(cbtAttemptSections)
+        .where(
+          and(
+            eq(cbtAttemptSections.attemptId, attempt.id),
+            eq(cbtAttemptSections.sectionKey, attempt.currentSectionKey),
+          ),
+        )
+        .limit(1);
+      if (!activeSection) {
+        throw new Error('Kelompok soal aktif peserta tidak ditemukan.');
+      }
+      if (activeSection.status !== 'ACTIVE') {
+        throw new Error('Waktu kelompok soal peserta sudah berakhir; peserta tidak dapat dilanjutkan.');
+      }
+      const remainingSectionMs =
+        activeSection.expiresAt != null
+          ? Math.max(0, activeSection.expiresAt.getTime() - attempt.submittedAt.getTime())
+          : remainingAtSubmitMs;
+      if (remainingSectionMs <= 0) {
+        throw new Error('Sisa waktu kelompok soal peserta saat submit sudah habis.');
+      }
+      await cbtDb
+        .update(cbtAttemptSections)
+        .set({
+          expiresAt: new Date(Math.min(now.getTime() + remainingSectionMs, newExpiresAtMs)),
+          completedAt: null,
+        })
+        .where(eq(cbtAttemptSections.id, activeSection.id));
+    }
+
+    await cbtDb.insert(cbtCheatLogs).values({
+      attemptId,
+      eventType: 'PROCTOR_UNLOCK',
+      keterangan: `Peserta dilanjutkan setelah submit tidak sengaja oleh ${proctorName}. Sisa waktu ${Math.floor(
+        remainingAtSubmitMs / 60_000,
+      )} menit ${Math.floor((remainingAtSubmitMs % 60_000) / 1000)} detik dipertahankan. Alasan: ${reason || 'Submit tidak sengaja'}.`,
+      metadataJson: {
+        proctorUserId,
+        proctorName,
+        reason: reason || null,
+        resumeAfterSubmit: true,
+        previousSubmittedAt: attempt.submittedAt.toISOString(),
+        remainingSecondsAtSubmit: Math.floor(remainingAtSubmitMs / 1000),
+        newExpiresAt: newExpiresAt.toISOString(),
+      },
+      createdAt: now,
+    });
+
+    await cbtDb
+      .update(cbtAttempts)
+      .set({
+        status: 'IN_PROGRESS',
+        submittedAt: null,
+        expiresAt: newExpiresAt,
+        lastHeartbeatAt: now,
+        lockReason: null,
+        objectiveScore: '0.00',
+        essayScore: '0.00',
+        finalScore: '0.00',
+        isPassed: false,
+        updatedAt: now,
+      })
+      .where(eq(cbtAttempts.id, attemptId));
+
+    return {
+      success: true,
+      attemptId,
+      status: 'IN_PROGRESS',
+      remainingSeconds: Math.floor(remainingAtSubmitMs / 1000),
+      newExpiresAt: newExpiresAt.toISOString(),
+      message: `Peserta berhasil dilanjutkan oleh ${proctorName} dengan sisa waktu ${Math.floor(
+        remainingAtSubmitMs / 60_000,
+      )} menit.`,
     };
   }
 
