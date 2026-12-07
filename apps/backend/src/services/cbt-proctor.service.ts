@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { and, desc, eq, gte, inArray, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import {
   type CbtParticipantProctorOverride,
   type CbtProctorSettings,
@@ -32,6 +32,7 @@ import {
   userRoles,
   users,
 } from '../models/schema';
+import { getCbtClosingGraceEndsAt, getCbtClosingGraceMs, isCbtClosingGraceActive } from '../utils/cbt-closing';
 import { cbtDb } from '../utils/cbt-db';
 import { buildSectionedQuestionOrder, normalizeSectionDuration, resolveSectionKey } from '../utils/cbt-sections';
 import { buildGroupedQuestionOrder, SHUFFLEABLE_OPTION_TYPES } from '../utils/cbt-shuffle';
@@ -287,6 +288,15 @@ export class CbtProctorService {
    */
   static async getProctorRoomOverview(scheduleId: number, user?: UserPayload) {
     const { schedule, exam, accessRole } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+    const finalization = await CbtProctorService.finalizeClosingSchedulesIfDue(scheduleId);
+    if (finalization.finalizedCount > 0) {
+      const [refreshed] = await cbtDb
+        .select({ finalizedAt: cbtSchedules.finalizedAt })
+        .from(cbtSchedules)
+        .where(eq(cbtSchedules.id, scheduleId))
+        .limit(1);
+      schedule.finalizedAt = refreshed?.finalizedAt ?? schedule.finalizedAt;
+    }
 
     // Ambil daftar pengawas terdaftar
     const proctors = await cbtDb
@@ -575,6 +585,9 @@ export class CbtProctorService {
         tokenRuang: schedule.tokenRuang,
         tokenUpdatedAt: schedule.tokenUpdatedAt.toISOString(),
         statusSesi: schedule.statusSesi,
+        closingAt: schedule.closingAt?.toISOString() ?? null,
+        finalizedAt: schedule.finalizedAt?.toISOString() ?? null,
+        closingGraceEndsAt: getCbtClosingGraceEndsAt(schedule)?.toISOString() ?? null,
         examJudul: exam.judul,
         examKode: exam.kodeUjian,
         durasiMenit: exam.durasiMenit,
@@ -1010,6 +1023,54 @@ export class CbtProctorService {
       failed: errors.length,
       errors,
     };
+  }
+
+  /**
+   * Finalisasi sesi yang grace period-nya sudah habis. Idempoten dan dapat
+   * dipanggil dari timer maupun secara lazy saat ada akses berikutnya.
+   */
+  static async finalizeClosingSchedulesIfDue(scheduleId?: number): Promise<{
+    finalizedCount: number;
+    submitted: number;
+    failed: number;
+  }> {
+    const now = new Date();
+    const conditions = [isNotNull(cbtSchedules.closingAt), isNull(cbtSchedules.finalizedAt)];
+    if (scheduleId) conditions.push(eq(cbtSchedules.id, scheduleId));
+
+    const candidates = await cbtDb
+      .select({
+        id: cbtSchedules.id,
+        closingAt: cbtSchedules.closingAt,
+      })
+      .from(cbtSchedules)
+      .where(and(...conditions));
+
+    const due = candidates.filter(
+      (row) => row.closingAt != null && now.getTime() >= row.closingAt.getTime() + getCbtClosingGraceMs(),
+    );
+    if (due.length === 0) return { finalizedCount: 0, submitted: 0, failed: 0 };
+
+    let finalizedCount = 0;
+    let submitted = 0;
+    let failed = 0;
+    for (const row of due) {
+      const summary = await CbtProctorService.finalizeScheduleAttempts(
+        row.id,
+        0,
+        'Sistem',
+        'Grace period penutupan sesi berakhir',
+      );
+      await cbtDb
+        .update(cbtSchedules)
+        .set({ finalizedAt: new Date() })
+        .where(and(eq(cbtSchedules.id, row.id), isNull(cbtSchedules.finalizedAt)));
+      finalizedCount += 1;
+      submitted += summary.submitted;
+      failed += summary.failed;
+    }
+
+    return { finalizedCount, submitted, failed };
   }
 
   /**
@@ -4562,22 +4623,56 @@ export class CbtProctorService {
 
     updateSched.proctorSettings = mergedSettings;
 
-    // Menutup sesi berarti seluruh attempt aktif dikumpulkan otomatis.
-    let closeSummary: { total: number; submitted: number; failed: number; errors: string[] } | null = null;
+    // Two-phase close: kunci attempt & beri grace period agar klien peserta
+    // sempat mengirim jawaban terakhir sebelum finalisasi.
+    let closingInfo: {
+      total: number;
+      graceEndsAt: string;
+    } | null = null;
     const targetClosingStatus = params.statusSesi === 'SELESAI' || params.statusSesi === 'DITUTUP';
     if (targetClosingStatus && params.statusSesi !== schedule.statusSesi) {
-      const proctorName = user?.nama || user?.email || 'Sistem';
-      closeSummary = await CbtProctorService.finalizeScheduleAttempts(
-        scheduleId,
-        user?.id ?? 0,
-        proctorName,
-        'Sesi ujian ditutup oleh pengawas',
-      );
-      if (closeSummary.failed > 0) {
-        throw new Error(
-          `Sesi belum ditutup karena ${closeSummary.failed} dari ${closeSummary.total} peserta gagal dikumpulkan. ${closeSummary.errors[0] || ''}`.trim(),
-        );
+      const now = new Date();
+      updateSched.closingAt = now;
+      updateSched.finalizedAt = null;
+
+      const activeAttempts = await cbtDb
+        .select({ id: cbtAttempts.id })
+        .from(cbtAttempts)
+        .where(and(eq(cbtAttempts.scheduleId, scheduleId), inArray(cbtAttempts.status, ['IN_PROGRESS', 'LOCKED'])));
+
+      const lockReason =
+        'Sesi ujian ditutup oleh pengawas. Jawaban terakhir sedang disimpan; Anda tidak dapat melanjutkan pengerjaan.';
+      if (activeAttempts.length > 0) {
+        await cbtDb
+          .update(cbtAttempts)
+          .set({ status: 'LOCKED', lockReason, updatedAt: now })
+          .where(
+            inArray(
+              cbtAttempts.id,
+              activeAttempts.map((attempt) => attempt.id),
+            ),
+          );
       }
+
+      const graceMs = getCbtClosingGraceMs();
+      closingInfo = {
+        total: activeAttempts.length,
+        graceEndsAt: new Date(now.getTime() + graceMs).toISOString(),
+      };
+
+      if (process.env.NODE_ENV !== 'test') {
+        const timer = setTimeout(() => {
+          void CbtProctorService.finalizeClosingSchedulesIfDue(scheduleId).catch((error: unknown) => {
+            console.error('[CBT] Gagal finalisasi sesi setelah grace period:', error);
+          });
+        }, graceMs + 500);
+        if (typeof (timer as { unref?: () => void }).unref === 'function') {
+          (timer as { unref: () => void }).unref();
+        }
+      }
+    } else if (params.statusSesi === 'BERLANGSUNG') {
+      updateSched.closingAt = null;
+      updateSched.finalizedAt = null;
     }
 
     if (Object.keys(updateSched).length > 0) {
@@ -4602,17 +4697,17 @@ export class CbtProctorService {
 
     return {
       success: true,
-      message:
-        closeSummary && closeSummary.submitted > 0
-          ? `Sesi ditutup. ${closeSummary.submitted} peserta aktif berhasil dikumpulkan otomatis.`
-          : closeSummary
-            ? 'Sesi ditutup. Tidak ada peserta aktif yang perlu dikumpulkan.'
-            : 'Jadwal sesi ujian berhasil diperbarui.',
-      ...(closeSummary
+      message: closingInfo
+        ? `Sesi ditutup. ${closingInfo.total} peserta aktif diberi waktu ${Math.round(
+            getCbtClosingGraceMs() / 1000,
+          )} detik untuk menyimpan jawaban terakhir, lalu dikumpulkan otomatis.`
+        : 'Jadwal sesi ujian berhasil diperbarui.',
+      ...(closingInfo
         ? {
-            closedAttemptsCount: closeSummary.submitted,
-            failedAttemptsCount: closeSummary.failed,
-            totalActiveAttempts: closeSummary.total,
+            closing: true,
+            closingAttemptsCount: closingInfo.total,
+            closingGraceEndsAt: closingInfo.graceEndsAt,
+            finalized: false,
           }
         : {}),
     };

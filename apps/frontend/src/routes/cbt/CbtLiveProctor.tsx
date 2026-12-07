@@ -30,6 +30,9 @@ interface ProctorData {
     tokenRuang: string;
     tokenUpdatedAt: string;
     statusSesi: string;
+    closingAt?: string | null;
+    finalizedAt?: string | null;
+    closingGraceEndsAt?: string | null;
     examJudul: string;
     examKode: string;
     durasiMenit: number;
@@ -1642,6 +1645,28 @@ export default function CbtLiveProctor() {
                 })}
               </strong>
               . Periksa kebenaran soal/kunci sebelum menilai ulang.
+            </p>
+          </div>
+        </Show>
+        <Show when={data()?.schedule.closingAt}>
+          <div
+            class={`rounded-2xl border px-4 py-3 ${
+              data()?.schedule.finalizedAt
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            <p class="text-sm font-semibold">
+              {data()?.schedule.finalizedAt
+                ? 'Sesi ditutup dan seluruh attempt telah difinalisasi.'
+                : 'Menyimpan jawaban peserta…'}
+            </p>
+            <p class="mt-0.5 text-xs">
+              {data()?.schedule.finalizedAt
+                ? `Attempt sisa sudah dikumpulkan otomatis pada ${new Date(
+                    data()?.schedule.finalizedAt || '',
+                  ).toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })} WITA.`
+                : 'Peserta diberi grace period singkat untuk mengirim jawaban terakhir. Attempt yang belum submit akan dikumpulkan otomatis setelah grace berakhir.'}
             </p>
           </div>
         </Show>

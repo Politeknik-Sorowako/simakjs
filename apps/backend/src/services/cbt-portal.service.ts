@@ -22,6 +22,7 @@ import {
   cbtSchedules,
 } from '../models/cbt-schema';
 import { krs, mahasiswa, users } from '../models/schema';
+import { getCbtClosingGraceEndsAt, getCbtClosingGraceMs, isCbtClosingGraceActive } from '../utils/cbt-closing';
 import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import {
@@ -617,6 +618,7 @@ export class CbtExamPortalService {
     },
     answers: Array<{ questionId: number }>,
     graceMs = 5_000,
+    allowClosingGrace = false,
   ): Promise<void> {
     if (!attempt.currentSectionKey) return;
     const sections = await cbtDb
@@ -644,7 +646,13 @@ export class CbtExamPortalService {
 
       if (expectedKey === attempt.currentSectionKey) {
         const active = sections.find((section) => section.sectionKey === expectedKey);
-        if (!active || active.status !== 'ACTIVE') {
+        if (!active) {
+          throw new Error(`Kelompok soal "${expectedKey}" tidak ditemukan. Jawaban tidak dapat diubah.`);
+        }
+        if (allowClosingGrace) {
+          continue;
+        }
+        if (active.status !== 'ACTIVE') {
           throw new Error(
             `Kelompok soal "${active?.nama || expectedKey}" sudah tidak aktif. Jawaban tidak dapat diubah.`,
           );
@@ -1653,6 +1661,7 @@ export class CbtExamPortalService {
     const [attempt] = await cbtDb
       .select({
         id: cbtAttempts.id,
+        scheduleId: cbtAttempts.scheduleId,
         status: cbtAttempts.status,
         expiresAt: cbtAttempts.expiresAt,
         lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
@@ -1677,12 +1686,23 @@ export class CbtExamPortalService {
       userAgent,
     });
 
-    if (attempt.status !== 'IN_PROGRESS') {
+    const [schedule] = await cbtDb
+      .select({
+        closingAt: cbtSchedules.closingAt,
+        finalizedAt: cbtSchedules.finalizedAt,
+      })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, attempt.scheduleId))
+      .limit(1);
+
+    const now = new Date();
+    const closingGraceActive = Boolean(schedule && isCbtClosingGraceActive(schedule, now));
+
+    if (attempt.status !== 'IN_PROGRESS' && !(closingGraceActive && attempt.status === 'LOCKED')) {
       throw new Error(`Ujian tidak dapat diubah karena berstatus ${attempt.status}.`);
     }
 
-    const now = new Date();
-    if (now.getTime() > attempt.expiresAt.getTime() + allowAfterExpiryGraceMs) {
+    if (!closingGraceActive && now.getTime() > attempt.expiresAt.getTime() + allowAfterExpiryGraceMs) {
       throw new Error('Waktu ujian telah berakhir.');
     }
 
@@ -1690,6 +1710,7 @@ export class CbtExamPortalService {
       attempt,
       answers,
       allowAfterExpiryGraceMs > 0 ? allowAfterExpiryGraceMs : 5_000,
+      closingGraceActive,
     );
 
     if (!answers || answers.length === 0) {
@@ -2267,6 +2288,76 @@ export class CbtExamPortalService {
   }
 
   /**
+   * Status ringan sesi peserta untuk mendeteksi penutupan sesi tanpa memicu
+   * heartbeat/webcam. Dipoll klien saat ujian aktif.
+   */
+  static async getAttemptStatus(params: { attemptId: number; sessionToken?: string; deviceFingerprint?: string }) {
+    const [row] = await cbtDb
+      .select({
+        attempt: {
+          id: cbtAttempts.id,
+          status: cbtAttempts.status,
+          expiresAt: cbtAttempts.expiresAt,
+          lockReason: cbtAttempts.lockReason,
+          activeSessionToken: cbtAttempts.activeSessionToken,
+          deviceFingerprint: cbtAttempts.deviceFingerprint,
+        },
+        schedule: {
+          statusSesi: cbtSchedules.statusSesi,
+          closingAt: cbtSchedules.closingAt,
+          finalizedAt: cbtSchedules.finalizedAt,
+        },
+      })
+      .from(cbtAttempts)
+      .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
+      .where(eq(cbtAttempts.id, params.attemptId))
+      .limit(1);
+
+    if (!row) throw new Error('Sesi pengerjaan ujian tidak ditemukan.');
+
+    if (!params.sessionToken) {
+      throw new CbtDeviceConflictError('SESSION_REVOKED', 'Token sesi ujian wajib disertakan.');
+    }
+    if (row.attempt.activeSessionToken !== params.sessionToken) {
+      throw new CbtDeviceConflictError(
+        'SESSION_REVOKED',
+        'Sesi perangkat ini telah dihentikan atau dipindahkan ke perangkat lain oleh Pengawas Ruang.',
+      );
+    }
+    if (row.attempt.deviceFingerprint && !params.deviceFingerprint) {
+      throw new CbtDeviceConflictError(
+        'DEVICE_MISMATCH',
+        'Identitas perangkat wajib disertakan untuk mengakses status ujian.',
+      );
+    }
+
+    await CbtExamPortalService.assertAttemptDeviceAndSession(row.attempt, {
+      sessionToken: params.sessionToken,
+      deviceFingerprint: params.deviceFingerprint,
+      stage: 'STATUS',
+    });
+
+    const now = new Date();
+    const remainingSeconds =
+      row.attempt.status === 'IN_PROGRESS'
+        ? Math.max(0, Math.floor((row.attempt.expiresAt.getTime() - now.getTime()) / 1000))
+        : 0;
+    const sessionClosing = Boolean(row.schedule.closingAt && !row.schedule.finalizedAt);
+    const finalized = Boolean(row.schedule.finalizedAt);
+
+    return {
+      attemptId: row.attempt.id,
+      attemptStatus: row.attempt.status,
+      sessionStatus: row.schedule.statusSesi,
+      sessionClosing,
+      finalized,
+      closingGraceEndsAt: getCbtClosingGraceEndsAt(row.schedule)?.toISOString() ?? null,
+      remainingSeconds,
+      lockReason: row.attempt.lockReason,
+    };
+  }
+
+  /**
    * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools, & Sync Offline)
    */
   static async heartbeat(params: {
@@ -2596,6 +2687,11 @@ export class CbtExamPortalService {
       .select({
         attempt: cbtAttempts,
         exam: cbtExams,
+        schedule: {
+          closingAt: cbtSchedules.closingAt,
+          finalizedAt: cbtSchedules.finalizedAt,
+          statusSesi: cbtSchedules.statusSesi,
+        },
       })
       .from(cbtAttempts)
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
@@ -2607,7 +2703,7 @@ export class CbtExamPortalService {
       throw new Error('Sesi pengerjaan tidak ditemukan.');
     }
 
-    const { attempt, exam } = row;
+    const { attempt, exam, schedule } = row;
 
     await CbtExamPortalService.assertAttemptDeviceAndSession(attempt, {
       sessionToken: sessionContext?.sessionToken,
@@ -2653,7 +2749,8 @@ export class CbtExamPortalService {
 
     if (pendingAnswers && pendingAnswers.length > 0) {
       const flushNow = Date.now();
-      if (flushNow <= attempt.expiresAt.getTime() + 120_000) {
+      const closingGraceActive = isCbtClosingGraceActive(schedule);
+      if (closingGraceActive || flushNow <= attempt.expiresAt.getTime() + 120_000) {
         await CbtExamPortalService.saveAnswersBatch({
           attemptId,
           answers: pendingAnswers,

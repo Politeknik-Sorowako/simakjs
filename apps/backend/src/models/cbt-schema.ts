@@ -362,6 +362,10 @@ export const cbtSchedules = pgTable(
     waktuMulai: timestamp('waktu_mulai').notNull(),
     /** NULL = sesi tanpa batas akhir; berakhir saat pengawas menutup sesi. */
     waktuSelesai: timestamp('waktu_selesai'),
+    /** Awal grace period saat sesi ditutup; NULL jika belum pernah ditutup. */
+    closingAt: timestamp('closing_at'),
+    /** Waktu seluruh attempt sisa selesai difinalisasi setelah grace period. */
+    finalizedAt: timestamp('finalized_at'),
     tokenRuang: varchar('token_ruang', { length: 10 }).notNull(),
     tokenUpdatedAt: timestamp('token_updated_at').defaultNow().notNull(),
     // Logical References ke Core SIMAK
