@@ -1,5 +1,6 @@
 import { useNavigate } from '@solidjs/router';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import type { CbtEssayCameraAttachment } from '../../components/cbt/CbtEssayCameraCapture';
 import { CbtEssayEditor } from '../../components/cbt/CbtEssayEditor';
 import { CbtReadinessCheck, fullscreenCapabilityLabel } from '../../components/cbt/CbtReadinessCheck';
 import { Button } from '../../components/ui/Button';
@@ -29,6 +30,7 @@ interface CbtQuestion {
   bobot: number;
   topicId?: number | null;
   topicNama?: string | null;
+  sectionKey?: string | null;
   passage?: {
     id?: number;
     judul: string;
@@ -39,11 +41,23 @@ interface CbtQuestion {
   opsi: CbtOption[];
 }
 
+interface CbtSectionState {
+  key: string;
+  nama: string;
+  urutan: number;
+  durasiMenit: number | null;
+  status: 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'EXPIRED';
+  startedAt: string | null;
+  expiresAt: string | null;
+  remainingSeconds: number | null;
+}
+
 interface StudentAnswerState {
   selectedOptionIds: number[];
   answerText: string;
   isDoubtful: boolean;
   isSaved: boolean;
+  attachments: CbtEssayCameraAttachment[];
 }
 
 interface CbtSessionData {
@@ -136,6 +150,12 @@ export default function CbtPortalExam() {
 
   // Timer & Security
   const [remainingSeconds, setRemainingSeconds] = createSignal(0);
+  const [sections, setSections] = createSignal<CbtSectionState[]>([]);
+  const [currentSectionKey, setCurrentSectionKey] = createSignal<string | null>(null);
+  const [sectionRemainingSeconds, setSectionRemainingSeconds] = createSignal<number | null>(null);
+  const [showSectionAdvanceModal, setShowSectionAdvanceModal] = createSignal(false);
+  const [isAdvancingSection, setIsAdvancingSection] = createSignal(false);
+  const [sectionNotice, setSectionNotice] = createSignal<string | null>(null);
   const [violationCount, setViolationCount] = createSignal(0);
   const [maxViolations, setMaxViolations] = createSignal(5);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
@@ -152,6 +172,7 @@ export default function CbtPortalExam() {
   const [isCheckingLock, setIsCheckingLock] = createSignal(false);
   const [startError, setStartError] = createSignal<string | null>(null);
   const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
+  const [isCameraModalActive, setIsCameraModalActive] = createSignal(false);
   const [proctorSettings, setProctorSettings] = createSignal<CbtSessionData['proctorSettings']>(undefined);
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
   const [isOffline, setIsOffline] = createSignal(typeof navigator !== 'undefined' ? !navigator.onLine : false);
@@ -314,6 +335,7 @@ export default function CbtPortalExam() {
   let needsHeartbeatReflush = false;
   let isProctoringAttached = false;
   let filePickerEndedAt = 0;
+  let cameraEndedAt = 0;
   let wakeLockSentinel: WakeLockSentinel | null = null;
 
   /**
@@ -489,7 +511,15 @@ export default function CbtPortalExam() {
 
   const saveDraftToStorage = (attId: number, dirtyIds: Set<number>, map: Record<number, StudentAnswerState>) => {
     try {
-      const payload: Record<number, { selectedOptionIds: number[]; answerText: string; isDoubtful: boolean }> = {};
+      const payload: Record<
+        number,
+        {
+          selectedOptionIds: number[];
+          answerText: string;
+          isDoubtful: boolean;
+          attachments?: CbtEssayCameraAttachment[];
+        }
+      > = {};
       for (const qId of dirtyIds) {
         const item = map[qId];
         if (item) {
@@ -497,6 +527,7 @@ export default function CbtPortalExam() {
             selectedOptionIds: item.selectedOptionIds || [],
             answerText: item.answerText || '',
             isDoubtful: item.isDoubtful || false,
+            attachments: item.attachments || [],
           };
         }
       }
@@ -727,6 +758,17 @@ export default function CbtPortalExam() {
       setAttemptId(data.attemptId);
       setQuestions(data.questions || []);
       setRemainingSeconds(data.remainingSeconds);
+      setSections(Array.isArray(data.sections) ? data.sections : []);
+      setCurrentSectionKey(data.currentSectionKey ?? null);
+      setSectionRemainingSeconds(
+        typeof data.sectionRemainingSeconds === 'number' ? data.sectionRemainingSeconds : null,
+      );
+      if (data.currentSectionKey) {
+        const sectionStartIndex = (data.questions || []).findIndex(
+          (question: CbtQuestion) => question.sectionKey === data.currentSectionKey,
+        );
+        if (sectionStartIndex >= 0) setCurrentIndex(sectionStartIndex);
+      }
       setViolationCount(data.cheatViolationCount || 0);
       setStartError(null);
 
@@ -812,6 +854,7 @@ export default function CbtPortalExam() {
             selectedOptionIds?: number[];
             answerText?: string;
             isDoubtful?: boolean;
+            attachments?: CbtEssayCameraAttachment[];
           }>
         )?.find((a) => a.questionId === q.id);
         map[q.id] = {
@@ -819,6 +862,7 @@ export default function CbtPortalExam() {
           answerText: saved?.answerText || '',
           isDoubtful: saved?.isDoubtful || false,
           isSaved: true,
+          attachments: saved?.attachments || [],
         };
       }
       try {
@@ -826,7 +870,12 @@ export default function CbtPortalExam() {
         if (rawDraft) {
           const parsedDraft = JSON.parse(rawDraft) as Record<
             string,
-            { selectedOptionIds?: number[]; answerText?: string; isDoubtful?: boolean }
+            {
+              selectedOptionIds?: number[];
+              answerText?: string;
+              isDoubtful?: boolean;
+              attachments?: CbtEssayCameraAttachment[];
+            }
           >;
           for (const [qIdStr, draft] of Object.entries(parsedDraft)) {
             const qId = Number(qIdStr);
@@ -836,6 +885,7 @@ export default function CbtPortalExam() {
                 answerText: draft.answerText || '',
                 isDoubtful: draft.isDoubtful || false,
                 isSaved: false,
+                attachments: draft.attachments || [],
               };
               dirtyQuestionIds.add(qId);
             }
@@ -866,6 +916,18 @@ export default function CbtPortalExam() {
           }
           return prev - 1;
         });
+
+        // Timer kelompok berjalan terpisah dari timer total ujian.
+        if (sections().length > 0 && currentSection()?.status === 'ACTIVE' && currentSection()?.durasiMenit != null) {
+          setSectionRemainingSeconds((prev) => {
+            if (prev == null) return prev;
+            if (prev <= 1) {
+              void advanceSection('TIMEOUT');
+              return 0;
+            }
+            return prev - 1;
+          });
+        }
       }, 1000);
 
       // Jalankan Heartbeat 25-30 Detik (dengan Jitter) & Snapshot Kamera
@@ -899,6 +961,8 @@ export default function CbtPortalExam() {
           !document.hidden &&
           Date.now() - lastHiddenViolationAt >= 8000 &&
           !isFilePickerActive() &&
+          !isCameraModalActive() &&
+          Date.now() - cameraEndedAt >= 8000 &&
           !isTextInputFocused() &&
           Date.now() - filePickerEndedAt >= 8000 &&
           Date.now() - fullscreenEnteredAt >= 10000
@@ -970,6 +1034,25 @@ export default function CbtPortalExam() {
       }, 2500);
     };
 
+    const handleCameraStart = () => {
+      setIsCameraModalActive(true);
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      filePickerTimer = window.setTimeout(() => {
+        setIsCameraModalActive(false);
+      }, 300000);
+    };
+
+    const handleCameraEnd = () => {
+      if (filePickerTimer) clearTimeout(filePickerTimer);
+      filePickerTimer = window.setTimeout(() => {
+        setIsCameraModalActive(false);
+        cameraEndedAt = Date.now();
+        if (shouldEnforceFullscreen() && !isFullscreenActive() && isExamStarted() && !isFinished()) {
+          setShowFullscreenPrompt(true);
+        }
+      }, 2500);
+    };
+
     const handleWindowFocus = () => {
       if (isFilePickerActive()) {
         handleFilePickerEnd();
@@ -984,7 +1067,7 @@ export default function CbtPortalExam() {
     };
 
     const handleWindowBlur = () => {
-      if (isFilePickerActive()) return;
+      if (isFilePickerActive() || isCameraModalActive()) return;
       if (isExamStarted() && !isFinished()) {
         clearClipboardAndBlock();
         document.body.classList.add('cbt-screen-blur');
@@ -1005,7 +1088,7 @@ export default function CbtPortalExam() {
 
     const handleVisibilityChange = () => {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
-      if (isFilePickerActive()) return;
+      if (isFilePickerActive() || isCameraModalActive()) return;
 
       if (isExamStarted() && !isFinished()) {
         if (document.hidden) {
@@ -1038,7 +1121,7 @@ export default function CbtPortalExam() {
 
     const handleFullscreenChange = () => {
       // Abaikan pelanggaran jika peserta sedang membuka dialog file upload/gambar
-      if (isFilePickerActive()) return;
+      if (isFilePickerActive() || isCameraModalActive()) return;
 
       if (isFullscreenActive()) {
         fullscreenEnteredAt = Date.now();
@@ -1069,6 +1152,8 @@ export default function CbtPortalExam() {
 
     window.addEventListener('cbt:file-picker-start', handleFilePickerStart);
     window.addEventListener('cbt:file-picker-end', handleFilePickerEnd);
+    window.addEventListener('cbt:camera-start', handleCameraStart);
+    window.addEventListener('cbt:camera-end', handleCameraEnd);
     window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1080,6 +1165,8 @@ export default function CbtPortalExam() {
       if (filePickerTimer) clearTimeout(filePickerTimer);
       window.removeEventListener('cbt:file-picker-start', handleFilePickerStart);
       window.removeEventListener('cbt:file-picker-end', handleFilePickerEnd);
+      window.removeEventListener('cbt:camera-start', handleCameraStart);
+      window.removeEventListener('cbt:camera-end', handleCameraEnd);
       window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1180,6 +1267,10 @@ export default function CbtPortalExam() {
         if (!data.isLocked && typeof data.remainingSeconds === 'number') {
           setRemainingSeconds(data.remainingSeconds);
         }
+        applySectionSync(data as Record<string, unknown>);
+        if (!data.isLocked && data.mustSubmit && !isFinished() && !isSubmitting()) {
+          handleAutoSubmitOnTimeout();
+        }
         setViolationCount((data.violationCount as number) || 0);
         setMaxViolations(typeof data.maxCheatViolations === 'number' ? data.maxCheatViolations : 5);
       }
@@ -1222,6 +1313,7 @@ export default function CbtPortalExam() {
         questionId: qId,
         selectedOptionIds: ans?.selectedOptionIds || [],
         answerText: ans?.answerText || '',
+        attachmentIds: (ans?.attachments || []).map((attachment) => attachment.id),
         isDoubtful: ans?.isDoubtful || false,
       };
     });
@@ -1263,7 +1355,9 @@ export default function CbtPortalExam() {
           latest &&
           (latest.answerText || '') === sent.answerText &&
           Boolean(latest.isDoubtful) === sent.isDoubtful &&
-          JSON.stringify(latest.selectedOptionIds || []) === JSON.stringify(sent.selectedOptionIds);
+          JSON.stringify(latest.selectedOptionIds || []) === JSON.stringify(sent.selectedOptionIds) &&
+          JSON.stringify((latest.attachments || []).map((attachment) => attachment.id)) ===
+            JSON.stringify(sent.attachmentIds || []);
         if (stillMatches) {
           dirtyQuestionIds.delete(qId);
           syncedIds.push(qId);
@@ -1339,6 +1433,7 @@ export default function CbtPortalExam() {
           answerText: '',
           isDoubtful: false,
           isSaved: false,
+          attachments: [],
         };
         return {
           ...prev,
@@ -1352,6 +1447,77 @@ export default function CbtPortalExam() {
     await flushDirtyAnswers();
   };
 
+  const handleAttachmentsChange = (qId: number, attachments: CbtEssayCameraAttachment[]) => {
+    setAnswersMap((prev) => {
+      const current = prev[qId] || {
+        selectedOptionIds: [],
+        answerText: '',
+        isDoubtful: false,
+        isSaved: false,
+        attachments: [],
+      };
+      return {
+        ...prev,
+        [qId]: { ...current, attachments, isSaved: false },
+      };
+    });
+    scheduleAnswerSync(qId, 400);
+  };
+
+  /**
+   * Maju ke kelompok berikutnya. Jawaban dirty di-flush lebih dulu agar tidak
+   * hilang saat section lama dikunci server.
+   */
+  const advanceSection = async (reason: 'MANUAL' | 'TIMEOUT' = 'MANUAL') => {
+    const attId = attemptId();
+    if (!attId || isAdvancingSection() || isFinished()) return;
+    setIsAdvancingSection(true);
+    setShowSectionAdvanceModal(false);
+    try {
+      await flushDirtyAnswers();
+      const sess = sessionData();
+      const deviceId = getOrCreateCbtDeviceId();
+      const res = await fetch(`${API_URL}/cbt/portal/session/advance`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': sess?.sessionToken || '',
+          'x-cbt-device-id': deviceId,
+        },
+        body: JSON.stringify({
+          attemptId: attId,
+          currentSectionKey: currentSectionKey(),
+          reason,
+          sessionToken: sess?.sessionToken,
+          deviceFingerprint: deviceId,
+        }),
+      });
+      const data = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) throw new Error((data.error as string) || 'Gagal berpindah kelompok soal.');
+
+      if (data.finish) {
+        stopAllExamIntervals();
+        setFinishResult(data.finish as CbtFinishResult);
+        setIsFinished(true);
+        setSectionNotice(null);
+        return;
+      }
+
+      applySectionSync({ ...data, autoAdvanced: true });
+      const nextName = currentSection()?.nama;
+      setSectionNotice(
+        reason === 'TIMEOUT'
+          ? `Waktu kelompok soal habis. Jawaban dikunci dan Anda dipindahkan ke ${nextName || 'kelompok berikutnya'}.`
+          : `Anda sekarang mengerjakan ${nextName || 'kelompok soal berikutnya'}.`,
+      );
+    } catch (err: unknown) {
+      setSectionNotice(err instanceof Error ? err.message : 'Gagal berpindah kelompok soal.');
+    } finally {
+      setIsAdvancingSection(false);
+    }
+  };
+
   const handleSelectOption = (optionId: number) => {
     const q = currentQuestion();
     if (!q || isFinished() || isLocked()) return;
@@ -1362,6 +1528,7 @@ export default function CbtPortalExam() {
         answerText: '',
         isDoubtful: false,
         isSaved: false,
+        attachments: [],
       };
 
       let newSelected: number[];
@@ -1396,6 +1563,7 @@ export default function CbtPortalExam() {
         answerText: '',
         isDoubtful: false,
         isSaved: false,
+        attachments: [],
       };
       return {
         ...prev,
@@ -1420,6 +1588,7 @@ export default function CbtPortalExam() {
         answerText: '',
         isDoubtful: false,
         isSaved: false,
+        attachments: [],
       };
       return {
         ...prev,
@@ -1472,6 +1641,7 @@ export default function CbtPortalExam() {
           questionId: qId,
           selectedOptionIds: ans?.selectedOptionIds || [],
           answerText: ans?.answerText || '',
+          attachmentIds: (ans?.attachments || []).map((attachment) => attachment.id),
           isDoubtful: ans?.isDoubtful || false,
         };
       });
@@ -1530,12 +1700,84 @@ export default function CbtPortalExam() {
   const currentQuestion = () => questions()[currentIndex()];
   const currentAnswer = () => (currentQuestion() ? answersMap()[currentQuestion().id] : null);
 
+  const sectionsEnabled = () => sections().length > 0;
+  const currentSection = () => sections().find((section) => section.key === currentSectionKey()) || null;
+  const nextSection = () => {
+    const list = sections();
+    const index = list.findIndex((section) => section.key === currentSectionKey());
+    return index >= 0 ? list[index + 1] || null : null;
+  };
+  const currentSectionRange = () => {
+    const list = questions();
+    let start = -1;
+    let end = -1;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].sectionKey === currentSectionKey()) {
+        if (start < 0) start = i;
+        end = i;
+      }
+    }
+    return { start, end };
+  };
+  const isQuestionLocked = (question: CbtQuestion) =>
+    sectionsEnabled() && Boolean(question.sectionKey) && question.sectionKey !== currentSectionKey();
+
+  const applySectionSync = (data: Record<string, unknown>) => {
+    const incomingSections = Array.isArray(data.sections) ? (data.sections as CbtSectionState[]) : null;
+    if (incomingSections) setSections(incomingSections);
+
+    const hasIncomingKey = Object.prototype.hasOwnProperty.call(data, 'currentSectionKey');
+    if (hasIncomingKey) {
+      const incomingKey = typeof data.currentSectionKey === 'string' ? data.currentSectionKey : null;
+      const previousKey = currentSectionKey();
+      setCurrentSectionKey(incomingKey);
+      if (incomingKey && previousKey && incomingKey !== previousKey) {
+        const nextIndex = questions().findIndex((question) => question.sectionKey === incomingKey);
+        if (nextIndex >= 0) setCurrentIndex(nextIndex);
+        if (data.autoAdvanced) {
+          const nextName = incomingSections?.find((section) => section.key === incomingKey)?.nama;
+          setSectionNotice(
+            `Waktu kelompok soal sebelumnya habis. Anda dipindahkan ke ${nextName || 'kelompok berikutnya'}.`,
+          );
+        }
+      }
+    }
+
+    if (typeof data.sectionRemainingSeconds === 'number') {
+      setSectionRemainingSeconds(data.sectionRemainingSeconds);
+    } else if (data.sectionRemainingSeconds === null) {
+      setSectionRemainingSeconds(null);
+    }
+  };
+
+  const goToQuestion = (index: number) => {
+    const question = questions()[index];
+    if (!question || isQuestionLocked(question)) return;
+    setCurrentIndex(index);
+  };
+
+  const goToNextQuestion = () => {
+    if (sectionsEnabled() && currentIndex() >= currentSectionRange().end) {
+      if (currentSection()?.status === 'ACTIVE') setShowSectionAdvanceModal(true);
+      return;
+    }
+    setCurrentIndex((prev) => Math.min(questions().length - 1, prev + 1));
+  };
+
+  const goToPreviousQuestion = () => {
+    if (sectionsEnabled() && currentIndex() <= currentSectionRange().start) return;
+    setCurrentIndex((prev) => Math.max(0, prev - 1));
+  };
+
   // Rekap Jawaban
   const countAnswered = () => {
     let count = 0;
     for (const q of questions()) {
       const ans = answersMap()[q.id];
-      if (ans && (ans.selectedOptionIds.length > 0 || ans.answerText.trim().length > 0)) {
+      if (
+        ans &&
+        (ans.selectedOptionIds.length > 0 || ans.answerText.trim().length > 0 || (ans.attachments?.length || 0) > 0)
+      ) {
         count++;
       }
     }
@@ -1546,6 +1788,24 @@ export default function CbtPortalExam() {
     let count = 0;
     for (const q of questions()) {
       if (answersMap()[q.id]?.isDoubtful) count++;
+    }
+    return count;
+  };
+
+  const countUnansweredInCurrentSection = () => {
+    const { start, end } = currentSectionRange();
+    if (start < 0 || end < 0) return 0;
+    let count = 0;
+    for (let i = start; i <= end; i++) {
+      const ans = answersMap()[questions()[i]?.id];
+      if (
+        !ans ||
+        (ans.selectedOptionIds.length === 0 &&
+          ans.answerText.trim().length === 0 &&
+          (ans.attachments?.length || 0) === 0)
+      ) {
+        count++;
+      }
     }
     return count;
   };
@@ -2183,6 +2443,59 @@ export default function CbtPortalExam() {
                     </div>
                   </div>
 
+                  {/* Bar Kelompok Soal & Timer */}
+                  <Show when={sectionsEnabled() && currentSection()}>
+                    {(section) => (
+                      <div class="mb-4 rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-secondary-50/80 dark:bg-secondary-800/40 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-[11px] font-bold uppercase tracking-wide text-secondary-500 dark:text-secondary-400">
+                              Kelompok
+                            </span>
+                            <span class="text-caption font-bold text-secondary-900 dark:text-secondary-100 truncate">
+                              {section().nama}
+                            </span>
+                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-secondary-200/80 dark:bg-secondary-700 text-secondary-600 dark:text-secondary-300">
+                              Soal {currentSectionRange().start + 1}–{currentSectionRange().end + 1}
+                            </span>
+                          </div>
+                          <p class="text-[11px] text-secondary-500 dark:text-secondary-400 mt-0.5">
+                            {section().durasiMenit == null
+                              ? 'Tanpa batas waktu kelompok — lanjutkan manual ke kelompok berikutnya.'
+                              : `Batas waktu kelompok ${section().durasiMenit} menit. Sisa waktu tidak dibawa ke kelompok berikutnya.`}
+                          </p>
+                        </div>
+                        <Show when={section().durasiMenit != null}>
+                          <div
+                            class={`px-3 py-1.5 rounded-full font-mono text-caption font-bold flex items-center gap-1.5 shrink-0 ${
+                              (sectionRemainingSeconds() ?? 0) <= 60
+                                ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400 border border-rose-300 dark:border-rose-800 animate-pulse'
+                                : (sectionRemainingSeconds() ?? 0) <= 300
+                                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-300 dark:border-amber-800'
+                                  : 'bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 border border-secondary-200 dark:border-secondary-700'
+                            }`}
+                          >
+                            <span>⏱</span>
+                            <span>{formatTimer(sectionRemainingSeconds() ?? 0)}</span>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
+
+                  <Show when={sectionNotice()}>
+                    <div class="mb-4 rounded-xl border border-action/30 bg-action/10 text-action dark:text-action-ondark px-4 py-2.5 text-caption font-semibold flex items-center justify-between gap-3">
+                      <span>{sectionNotice()}</span>
+                      <button
+                        type="button"
+                        class="text-xs font-bold hover:underline shrink-0"
+                        onClick={() => setSectionNotice(null)}
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  </Show>
+
                   {/* Wacana / Stimulus (Jika ada) */}
                   <Show when={q().passage}>
                     {(pas) => (
@@ -2252,6 +2565,10 @@ export default function CbtPortalExam() {
                         questionId={q().id}
                         value={currentAnswer()?.answerText || ''}
                         disabled={isFinished() || isLocked()}
+                        sessionToken={sessionData()?.sessionToken}
+                        deviceFingerprint={getOrCreateCbtDeviceId()}
+                        attachments={currentAnswer()?.attachments || []}
+                        onAttachmentsChange={(attachments) => handleAttachmentsChange(q().id, attachments)}
                         onSaveToServer={async (text) => {
                           await saveCurrentAnswerToServer(q().id, text);
                         }}
@@ -2280,8 +2597,10 @@ export default function CbtPortalExam() {
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={currentIndex() === 0}
-                      onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+                      disabled={
+                        currentIndex() === 0 || (sectionsEnabled() && currentIndex() <= currentSectionRange().start)
+                      }
+                      onClick={goToPreviousQuestion}
                       class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
                       title="Soal Sebelumnya"
                     >
@@ -2305,13 +2624,27 @@ export default function CbtPortalExam() {
                     <Button
                       type="button"
                       variant="primary"
-                      disabled={currentIndex() >= questions().length - 1}
-                      onClick={() => setCurrentIndex((prev) => Math.min(questions().length - 1, prev + 1))}
+                      disabled={
+                        !sectionsEnabled() && currentIndex() >= questions().length - 1
+                          ? true
+                          : sectionsEnabled() && currentIndex() >= currentSectionRange().end
+                            ? currentSection()?.status !== 'ACTIVE'
+                            : false
+                      }
+                      onClick={goToNextQuestion}
                       class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
                       title="Soal Selanjutnya"
                     >
-                      <span class="hidden sm:inline">Selanjutnya</span>
-                      <span class="text-base leading-none">→</span>
+                      <span class="hidden sm:inline">
+                        {sectionsEnabled() && currentIndex() >= currentSectionRange().end
+                          ? nextSection()
+                            ? `Lanjut ke ${nextSection()!.nama}`
+                            : 'Selesai & Kumpulkan'
+                          : 'Selanjutnya'}
+                      </span>
+                      <span class="text-base leading-none">
+                        {sectionsEnabled() && currentIndex() >= currentSectionRange().end ? '➜' : '→'}
+                      </span>
                     </Button>
                   </div>
                 </div>
@@ -2340,11 +2673,20 @@ export default function CbtPortalExam() {
               {/* Grid 1..N (Tersegmentasi per Kelompok/Topik & Wacana jika ada soal bergrup) */}
               {(() => {
                 const renderNavBtn = (q: CbtQuestion, idx: number) => {
+                  const locked = () => isQuestionLocked(q);
                   const getBtnClass = () => {
                     const ans = answersMap()[q.id];
-                    const isAnswered = ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0);
+                    const isAnswered =
+                      ans &&
+                      (ans.selectedOptionIds.length > 0 ||
+                        ans.answerText?.trim().length > 0 ||
+                        (ans.attachments?.length || 0) > 0);
                     const isDoubtful = ans?.isDoubtful;
                     const isCurrent = idx === currentIndex();
+
+                    if (locked()) {
+                      return 'h-11 rounded-xl text-caption font-semibold flex items-center justify-center transition-all bg-secondary-100/70 dark:bg-secondary-800/50 text-secondary-400 dark:text-secondary-600 border border-dashed border-secondary-300 dark:border-secondary-700 cursor-not-allowed';
+                    }
 
                     let bg =
                       'bg-secondary-100 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 hover:bg-secondary-200 dark:hover:bg-secondary-700';
@@ -2366,11 +2708,18 @@ export default function CbtPortalExam() {
                   return (
                     <button
                       type="button"
-                      onClick={() => setCurrentIndex(idx)}
+                      onClick={() => goToQuestion(idx)}
+                      disabled={locked()}
                       class={getBtnClass()}
-                      title={groupLabel ? `Soal No. ${idx + 1} (${groupLabel})` : `Soal No. ${idx + 1}`}
+                      title={
+                        locked()
+                          ? `Soal No. ${idx + 1} terkunci — selesaikan kelompok soal aktif terlebih dahulu`
+                          : groupLabel
+                            ? `Soal No. ${idx + 1} (${groupLabel})`
+                            : `Soal No. ${idx + 1}`
+                      }
                     >
-                      {idx + 1}
+                      {locked() ? '🔒' : idx + 1}
                     </button>
                   );
                 };
@@ -2390,11 +2739,15 @@ export default function CbtPortalExam() {
                       <For each={palette().groups}>
                         {(group) => {
                           const isActiveGroup = () => group.items.some((entry) => entry.globalIndex === currentIndex());
+                          const groupLocked = () => group.items.every((entry) => isQuestionLocked(entry.item));
                           const answeredInGroup = () =>
                             group.items.filter((entry) => {
                               const ans = answersMap()[entry.item.id];
                               return Boolean(
-                                ans && (ans.selectedOptionIds.length > 0 || ans.answerText?.trim().length > 0),
+                                ans &&
+                                  (ans.selectedOptionIds.length > 0 ||
+                                    ans.answerText?.trim().length > 0 ||
+                                    (ans.attachments?.length || 0) > 0),
                               );
                             }).length;
                           const rangeLabel = group.isContiguous
@@ -2435,6 +2788,7 @@ export default function CbtPortalExam() {
                                   {groupIcon} {group.groupType === 'passage' ? `Wacana: ${group.title}` : group.title}
                                 </span>
                                 <span class="text-[10px] font-mono text-secondary-500 dark:text-secondary-400 shrink-0">
+                                  {groupLocked() ? '🔒 Terkunci • ' : ''}
                                   {answeredInGroup()}/{group.items.length} • {rangeLabel}
                                 </span>
                               </div>
@@ -2618,6 +2972,78 @@ export default function CbtPortalExam() {
               onClick={handleFinishExam}
             >
               {isSubmitting() ? 'Mengumpulkan...' : 'Ya, Selesaikan Ujian'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Konfirmasi Pindah Kelompok Soal */}
+      <Modal
+        show={showSectionAdvanceModal()}
+        onClose={() => setShowSectionAdvanceModal(false)}
+        title={nextSection() ? 'Lanjut ke Kelompok Berikutnya' : 'Selesaikan Ujian'}
+        maxWidth="sm"
+      >
+        <div class="space-y-5">
+          <div class="w-14 h-14 rounded-full bg-action/10 text-action mx-auto flex items-center justify-center text-2xl">
+            {nextSection() ? '➜' : '✅'}
+          </div>
+          <div class="text-center">
+            <h4 class="text-headline font-bold text-secondary-900 dark:text-secondary-100">
+              {nextSection() ? `Pindah ke ${nextSection()!.nama}` : 'Kumpulkan jawaban sekarang?'}
+            </h4>
+            <p class="text-caption text-secondary-600 dark:text-secondary-400 mt-1 leading-relaxed">
+              {nextSection()
+                ? 'Kelompok saat ini akan dikunci dan tidak dapat dibuka kembali. Sisa waktu kelompok tidak dibawa ke kelompok berikutnya.'
+                : 'Anda berada di kelompok terakhir. Ujian akan dikumpulkan dan tidak dapat diubah lagi.'}
+            </p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200/80 dark:border-secondary-700/80 text-caption space-y-1.5">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-secondary-500 dark:text-secondary-400">Kelompok saat ini</span>
+              <span class="font-semibold text-secondary-800 dark:text-secondary-200">{currentSection()?.nama}</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-secondary-500 dark:text-secondary-400">Belum dijawab di kelompok ini</span>
+              <span class="font-semibold text-rose-600 dark:text-rose-400">
+                {countUnansweredInCurrentSection()} soal
+              </span>
+            </div>
+            <Show when={currentSection()?.durasiMenit != null}>
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-secondary-500 dark:text-secondary-400">Sisa waktu kelompok</span>
+                <span class="font-mono font-semibold text-secondary-800 dark:text-secondary-200">
+                  {formatTimer(sectionRemainingSeconds() ?? 0)}
+                </span>
+              </div>
+            </Show>
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-2 border-t border-secondary-200 dark:border-secondary-800">
+            <Button
+              type="button"
+              variant="secondary"
+              class="rounded-full"
+              disabled={isAdvancingSection()}
+              onClick={() => setShowSectionAdvanceModal(false)}
+            >
+              Kembali Periksa
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              class="rounded-full"
+              disabled={isAdvancingSection()}
+              onClick={() => {
+                if (nextSection()) void advanceSection('MANUAL');
+                else {
+                  setShowSectionAdvanceModal(false);
+                  setShowFinishModal(true);
+                }
+              }}
+            >
+              {isAdvancingSection() ? 'Memproses...' : nextSection() ? 'Ya, Lanjut' : 'Ya, Kumpulkan'}
             </Button>
           </div>
         </div>

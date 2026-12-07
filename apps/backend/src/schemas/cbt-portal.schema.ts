@@ -47,6 +47,7 @@ export const cbtPortalAnswerItemSchema = t.Object({
   questionId: t.Number({ error: 'Question ID wajib diisi' }),
   selectedOptionIds: t.Optional(t.Array(t.Number())),
   answerText: t.Optional(t.String()),
+  attachmentIds: t.Optional(t.Array(t.String({ maxLength: 64 }), { maxItems: 3 })),
   isDoubtful: t.Optional(t.Boolean()),
 });
 
@@ -56,6 +57,7 @@ export const cbtPortalAnswerSchema = {
     questionId: t.Number({ error: 'Question ID wajib diisi' }),
     selectedOptionIds: t.Optional(t.Array(t.Number())),
     answerText: t.Optional(t.String()),
+    attachmentIds: t.Optional(t.Array(t.String({ maxLength: 64 }), { maxItems: 3 })),
     isDoubtful: t.Optional(t.Boolean()),
     sessionToken: t.Optional(t.String()),
     deviceFingerprint: t.Optional(t.String()),
@@ -70,6 +72,16 @@ export const cbtPortalBatchAnswerSchema = {
       maxItems: 200,
       error: 'Daftar jawaban batch tidak valid',
     }),
+    sessionToken: t.Optional(t.String()),
+    deviceFingerprint: t.Optional(t.String()),
+  }),
+};
+
+export const cbtPortalAdvanceSectionSchema = {
+  body: t.Object({
+    attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
+    currentSectionKey: t.Optional(t.String({ maxLength: 80 })),
+    reason: t.Optional(t.Union([t.Literal('MANUAL'), t.Literal('TIMEOUT')])),
     sessionToken: t.Optional(t.String()),
     deviceFingerprint: t.Optional(t.String()),
   }),

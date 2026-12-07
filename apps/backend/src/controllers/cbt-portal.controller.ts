@@ -1,5 +1,3 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
 import { CbtCredentialError, CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
 import type { CbtClientInfoInput } from '../utils/device-info';
 import { createRateLimiter, rateLimitMessage } from '../utils/rate-limit';
@@ -178,6 +176,7 @@ export class CbtExamPortalController {
       questionId: number;
       selectedOptionIds?: number[];
       answerText?: string;
+      attachmentIds?: string[];
       isDoubtful?: boolean;
       sessionToken?: string;
       deviceFingerprint?: string;
@@ -195,6 +194,7 @@ export class CbtExamPortalController {
         questionId: Number(body.questionId),
         selectedOptionIds: body.selectedOptionIds,
         answerText: body.answerText,
+        attachmentIds: body.attachmentIds,
         isDoubtful: body.isDoubtful,
         sessionToken: ctx.sessionToken,
         deviceFingerprint: ctx.deviceFingerprint,
@@ -228,6 +228,7 @@ export class CbtExamPortalController {
         questionId: number;
         selectedOptionIds?: number[];
         answerText?: string;
+        attachmentIds?: string[];
         isDoubtful?: boolean;
       }>;
       sessionToken?: string;
@@ -247,6 +248,7 @@ export class CbtExamPortalController {
           questionId: Number(item.questionId),
           selectedOptionIds: item.selectedOptionIds,
           answerText: item.answerText,
+          attachmentIds: item.attachmentIds,
           isDoubtful: item.isDoubtful,
         })),
         sessionToken: ctx.sessionToken,
@@ -263,6 +265,50 @@ export class CbtExamPortalController {
       }
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal menyimpan batch jawaban.' };
+    }
+  }
+
+  /**
+   * Maju ke kelompok soal berikutnya / selesaikan ujian pada kelompok terakhir
+   */
+  static async advanceSection({
+    body,
+    set,
+    request,
+    headers,
+  }: {
+    body: {
+      attemptId: number;
+      currentSectionKey?: string;
+      reason?: 'MANUAL' | 'TIMEOUT';
+      sessionToken?: string;
+      deviceFingerprint?: string;
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+    set: any;
+    request: Request;
+    headers?: Record<string, string | undefined>;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  }): Promise<any> {
+    try {
+      const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
+      const result = await CbtExamPortalService.advanceAttemptSection({
+        attemptId: Number(body.attemptId),
+        currentSectionKey: body.currentSectionKey,
+        reason: body.reason,
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
+      });
+      return result;
+    } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal berpindah kelompok soal.' };
     }
   }
 
@@ -353,6 +399,7 @@ export class CbtExamPortalController {
         questionId: number;
         selectedOptionIds?: number[];
         answerText?: string;
+        attachmentIds?: string[];
         isDoubtful?: boolean;
       }>;
       sessionToken?: string;
@@ -370,6 +417,7 @@ export class CbtExamPortalController {
         questionId: Number(item.questionId),
         selectedOptionIds: item.selectedOptionIds,
         answerText: item.answerText,
+        attachmentIds: item.attachmentIds,
         isDoubtful: item.isDoubtful,
       }));
       const result = await CbtExamPortalService.finishExamAttempt(Number(body.attemptId), normalizedAnswers, {
@@ -432,50 +480,79 @@ export class CbtExamPortalController {
    * Upload Berkas / Gambar Lampiran Jawaban Esai Peserta CBT
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
-  static async uploadAttachment({ body, set }: any): Promise<any> {
+  static async uploadAttachment({ body, set, request, headers }: any): Promise<any> {
     try {
       const file = body?.file;
       if (!file || !(file instanceof File)) {
         set.status = 400;
         return { error: 'Berkas tidak ditemukan.' };
       }
-
-      const allowedExtensions = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.docx', '.xlsx', '.zip', '.txt'];
-      const ext = extname(file.name).toLowerCase();
-      if (!allowedExtensions.includes(ext)) {
+      const attemptId = Number(body?.attemptId);
+      const questionId = Number(body?.questionId);
+      if (!attemptId || !questionId) {
         set.status = 400;
-        return {
-          error: `Format berkas tidak didukung (${ext}). Gunakan Gambar (PNG, JPG, WEBP) atau Dokumen (PDF, DOCX, XLSX, ZIP).`,
-        };
+        return { error: 'Attempt ID dan Question ID wajib disertakan untuk mengunggah lampiran jawaban.' };
       }
-
-      const maxBytes = 20 * 1024 * 1024; // 20MB
-      if (file.size > maxBytes) {
-        set.status = 400;
-        return { error: 'Ukuran berkas melebihi batas maksimal 20MB.' };
-      }
-
-      const storageDir = join(process.cwd(), 'storage', 'cbt-attachments');
-      await mkdir(storageDir, { recursive: true });
-
-      const safeRandom = Math.random().toString(36).substring(2, 10);
-      const safeFilename = `${Date.now()}-${safeRandom}${ext}`;
-      const filePath = join(storageDir, safeFilename);
-
-      await writeFile(filePath, new Uint8Array(await file.arrayBuffer()));
-
-      const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext);
-
-      return {
-        success: true,
-        fileName: file.name,
-        fileUrl: `/storage/cbt-attachments/${safeFilename}`,
-        isImage,
-        size: file.size,
-      };
+      const ctx = CbtExamPortalController.extractPortalSession(
+        {
+          sessionToken: body?.sessionToken,
+          deviceFingerprint: body?.deviceFingerprint,
+        },
+        headers,
+        request,
+      );
+      const result = await CbtExamPortalService.uploadAnswerAttachment({
+        attemptId,
+        questionId,
+        file,
+        source: body?.source,
+        blurScore: body?.blurScore !== undefined ? Number(body.blurScore) : undefined,
+        width: body?.width !== undefined ? Number(body.width) : undefined,
+        height: body?.height !== undefined ? Number(body.height) : undefined,
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
+      });
+      return result;
     } catch (e: unknown) {
-      set.status = 500;
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
+      set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal mengunggah berkas.' };
+    }
+  }
+
+  /**
+   * Hapus lampiran foto jawaban esai peserta.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async deleteAttachment({ body, params, set, request, headers }: any): Promise<any> {
+    try {
+      const ctx = CbtExamPortalController.extractPortalSession(
+        {
+          sessionToken: body?.sessionToken,
+          deviceFingerprint: body?.deviceFingerprint,
+        },
+        headers,
+        request,
+      );
+      const result = await CbtExamPortalService.deleteAnswerAttachment({
+        attemptId: Number(body?.attemptId),
+        attachmentId: String(params?.attachmentId || ''),
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+      });
+      return result;
+    } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menghapus lampiran.' };
     }
   }
 }

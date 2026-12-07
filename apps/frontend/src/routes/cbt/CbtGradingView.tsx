@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { DropdownMenu } from '../../components/ui/DropdownMenu';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
-import { API_URL } from '../../utils/api';
+import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 import { exportAoaToExcel } from '../../utils/export';
 
@@ -99,6 +99,18 @@ interface PendingEssayItem {
   maxBobot: number;
   answerText: string;
   attachmentUrl: string | null;
+  attachments?: Array<{
+    id: string;
+    url: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+    width?: number | null;
+    height?: number | null;
+    source: string;
+    capturedAt: string;
+    blurScore?: number | null;
+  }>;
   currentScore: number;
   graderFeedback: string | null;
   isGraded: boolean;
@@ -247,6 +259,18 @@ interface ReviewData {
       selectedOptionIds: number[] | null;
       answerText: string | null;
       attachmentUrl: string | null;
+      attachments?: Array<{
+        id: string;
+        url: string;
+        fileName: string;
+        mimeType: string;
+        size: number;
+        width?: number | null;
+        height?: number | null;
+        source: string;
+        capturedAt: string;
+        blurScore?: number | null;
+      }>;
       isDoubtful: boolean;
       isCorrect: boolean;
       scoreEarned: number;
@@ -1833,6 +1857,60 @@ export default function CbtGradingView() {
                                   </div>
                                 </div>
 
+                                <Show when={(item.attachments || []).length > 0}>
+                                  <div class="mb-2 p-2.5 rounded-xl bg-blue-50/60 border border-blue-200/70">
+                                    <div class="text-[11px] font-bold text-blue-800 mb-2 flex items-center gap-1.5">
+                                      <span>📷</span> Foto Jawaban ({item.attachments?.length})
+                                    </div>
+                                    <div class="flex flex-wrap gap-2">
+                                      <For each={item.attachments || []}>
+                                        {(attachment) => (
+                                          <a
+                                            href={getAbsoluteStorageUrl(attachment.url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            class="relative block w-24 h-24 rounded-xl overflow-hidden border border-blue-200 bg-white hover:ring-2 hover:ring-blue-400 transition"
+                                            title={`${attachment.fileName} • ${attachment.source}`}
+                                          >
+                                            <Show
+                                              when={attachment.mimeType.startsWith('image/')}
+                                              fallback={
+                                                <div class="w-full h-full flex flex-col items-center justify-center text-blue-500 gap-1">
+                                                  <span class="text-3xl">📄</span>
+                                                  <span class="text-[9px] font-semibold">PDF</span>
+                                                </div>
+                                              }
+                                            >
+                                              <img
+                                                src={getAbsoluteStorageUrl(attachment.url)}
+                                                alt={attachment.fileName}
+                                                class="w-full h-full object-cover"
+                                                loading="lazy"
+                                              />
+                                            </Show>
+                                            <Show when={attachment.blurScore != null && attachment.blurScore < 100}>
+                                              <span class="absolute bottom-0 left-0 right-0 bg-amber-500/90 text-white text-[9px] font-bold text-center py-0.5">
+                                                Buram
+                                              </span>
+                                            </Show>
+                                            <span class="absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-black/55 text-white text-[8px] font-bold">
+                                              {attachment.source === 'CAMERA_REAR'
+                                                ? 'Belakang'
+                                                : attachment.source === 'CAMERA_FRONT'
+                                                  ? 'Depan'
+                                                  : attachment.source === 'WEBCAM'
+                                                    ? 'Webcam'
+                                                    : attachment.source === 'SCANNER'
+                                                      ? 'Scanner'
+                                                      : 'Unggah'}
+                                            </span>
+                                          </a>
+                                        )}
+                                      </For>
+                                    </div>
+                                  </div>
+                                </Show>
+
                                 <Show
                                   when={essayViewModes()[item.answerId] === 'raw'}
                                   fallback={
@@ -2418,7 +2496,8 @@ export default function CbtGradingView() {
                     each={(reviewData()?.questions || []).filter((q) => {
                       const hasAns =
                         (q.studentAnswer?.selectedOptionIds && q.studentAnswer.selectedOptionIds.length > 0) ||
-                        Boolean(q.studentAnswer?.answerText?.trim());
+                        Boolean(q.studentAnswer?.answerText?.trim()) ||
+                        Boolean((q.studentAnswer?.attachments || []).length);
                       if (reviewFilter() === 'CORRECT') return q.studentAnswer?.isCorrect === true;
                       if (reviewFilter() === 'INCORRECT') return hasAns && q.studentAnswer?.isCorrect === false;
                       if (reviewFilter() === 'UNANSWERED') return !hasAns;

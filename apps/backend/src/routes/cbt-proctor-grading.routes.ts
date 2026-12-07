@@ -31,6 +31,7 @@ import {
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
   cbtUpdateExamSchema,
+  cbtUpdateExamSectionsSchema,
   cbtUpdateScheduleSchema,
   cbtUpdateScheduleSettingsSchema,
   cbtUpsertQuestionSchema,
@@ -106,6 +107,10 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .get('/exams/:examId/topics', CbtProctorGradingController.getExamTopics)
   .post('/exams/:examId/topics', CbtProctorGradingController.createExamTopic, {
     body: cbtCreateTopicSchema,
+  })
+  .get('/exams/:examId/sections', CbtProctorGradingController.getExamSections)
+  .put('/exams/:examId/sections', CbtProctorGradingController.updateExamSections, {
+    body: cbtUpdateExamSectionsSchema,
   })
   .get('/exams/:examId/passages', CbtProctorGradingController.getExamPassages)
   .post('/exams/:examId/passages', CbtProctorGradingController.createExamPassage, {

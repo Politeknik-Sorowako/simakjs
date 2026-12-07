@@ -111,6 +111,10 @@ interface ProctorData {
       idleSeconds?: number;
       isIdle?: boolean;
       isPaused?: boolean;
+      currentSectionKey?: string | null;
+      currentSectionName?: string | null;
+      sectionRemainingSeconds?: number | null;
+      sectionStatus?: string | null;
     } | null;
   }>;
   contentChanges?: Array<{
@@ -2324,6 +2328,16 @@ export default function CbtLiveProctor() {
                                             : `Sisa: ${formatTimer(getRemainingSeconds(att))}`}
                                       </span>
                                     </span>
+                                    <Show when={att?.currentSectionName}>
+                                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                        📂 {att?.currentSectionName}
+                                        <Show when={att?.sectionRemainingSeconds != null}>
+                                          <span class="font-mono">
+                                            · {formatTimer(att?.sectionRemainingSeconds || 0)}
+                                          </span>
+                                        </Show>
+                                      </span>
+                                    </Show>
                                   </Show>
                                 </div>
                               </Show>

@@ -1,7 +1,8 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import { MarkdownViewer } from '../ui/MarkdownViewer';
 import { CbtDialogModal, createCbtDialog } from './CbtDialogModal';
+import { type CbtEssayCameraAttachment, CbtEssayCameraCapture } from './CbtEssayCameraCapture';
 
 export interface CbtEssayEditorProps {
   attemptId: number;
@@ -10,6 +11,10 @@ export interface CbtEssayEditorProps {
   onSaveToServer: (text: string) => Promise<void>;
   placeholder?: string;
   disabled?: boolean;
+  sessionToken?: string;
+  deviceFingerprint?: string;
+  attachments?: CbtEssayCameraAttachment[];
+  onAttachmentsChange?: (attachments: CbtEssayCameraAttachment[]) => void;
 }
 
 type SaveState = 'SAVED_SERVER' | 'SAVING_LOCAL' | 'SYNCING_SERVER' | 'OFFLINE_LOCAL';
@@ -150,9 +155,16 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
     try {
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('attemptId', String(props.attemptId));
+      formData.append('questionId', String(props.questionId));
 
       const res = await fetch(`${API_URL}/cbt/portal/upload`, {
         method: 'POST',
+        credentials: 'include',
+        headers: {
+          ...(props.sessionToken ? { 'x-cbt-session-token': props.sessionToken } : {}),
+          ...(props.deviceFingerprint ? { 'x-cbt-device-id': props.deviceFingerprint } : {}),
+        },
         body: formData,
       });
 
@@ -174,6 +186,43 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
     } finally {
       setIsUploading(false);
       window.dispatchEvent(new CustomEvent('cbt:file-picker-end'));
+    }
+  };
+
+  const handleCameraUploaded = async (attachment: CbtEssayCameraAttachment) => {
+    const next = [...(props.attachments || []), attachment];
+    props.onAttachmentsChange?.(next);
+    const absUrl = getAbsoluteStorageUrl(attachment.url);
+    insertText(`\n![${attachment.fileName}](${absUrl})\n`, '');
+    await flushSaveToServer(content());
+  };
+
+  const handleRemoveAttachment = async (attachmentId: string) => {
+    if (props.disabled) return;
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/session/attachments/${attachmentId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(props.sessionToken ? { 'x-cbt-session-token': props.sessionToken } : {}),
+          ...(props.deviceFingerprint ? { 'x-cbt-device-id': props.deviceFingerprint } : {}),
+        },
+        body: JSON.stringify({
+          attemptId: props.attemptId,
+          sessionToken: props.sessionToken,
+          deviceFingerprint: props.deviceFingerprint,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Gagal menghapus lampiran.');
+      props.onAttachmentsChange?.((props.attachments || []).filter((item) => item.id !== attachmentId));
+    } catch (e: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Menghapus Lampiran',
+        message: e instanceof Error ? e.message : 'Gagal menghapus lampiran.',
+        variant: 'danger',
+      });
     }
   };
 
@@ -301,6 +350,16 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
           >
             <span>∑ Rumus</span>
           </button>
+
+          {/* Ambil Foto dengan Kamera (HP/Webcam/Scanner) */}
+          <CbtEssayCameraCapture
+            attemptId={props.attemptId}
+            questionId={props.questionId}
+            sessionToken={props.sessionToken}
+            deviceFingerprint={props.deviceFingerprint}
+            disabled={props.disabled || isUploading()}
+            onUploaded={handleCameraUploaded}
+          />
 
           {/* Upload Gambar (Dengan Bypass Cheat Detection) */}
           <button
@@ -489,6 +548,60 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
           </Show>
         </div>
       </div>
+
+      {/* Strip Lampiran Foto Jawaban */}
+      <Show when={(props.attachments || []).length > 0}>
+        <div class="px-3 py-2 bg-secondary-50 dark:bg-secondary-800/60 border-t border-secondary-200 dark:border-secondary-700 flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <span class="text-[11px] font-bold text-secondary-500 dark:text-secondary-400 shrink-0">
+            📷 Foto Jawaban ({props.attachments?.length}/3)
+          </span>
+          <For each={props.attachments || []}>
+            {(attachment) => (
+              <div class="relative shrink-0 group">
+                <a
+                  href={getAbsoluteStorageUrl(attachment.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="block w-16 h-16 rounded-lg overflow-hidden border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900"
+                  title={attachment.fileName}
+                >
+                  <Show
+                    when={attachment.mimeType.startsWith('image/')}
+                    fallback={
+                      <div class="w-full h-full flex items-center justify-center text-2xl text-secondary-500">📄</div>
+                    }
+                  >
+                    <img
+                      src={getAbsoluteStorageUrl(attachment.url)}
+                      alt={attachment.fileName}
+                      class="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  </Show>
+                </a>
+                <Show when={!props.disabled}>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveAttachment(attachment.id)}
+                    class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-bold shadow-sm hover:bg-rose-700 active:scale-95 transition"
+                    title="Hapus foto jawaban"
+                  >
+                    ✕
+                  </button>
+                </Show>
+                <Show when={attachment.blurScore != null && attachment.blurScore < 100}>
+                  <span
+                    class="absolute bottom-0 left-0 right-0 bg-amber-500/90 text-white text-[9px] font-bold text-center py-0.5"
+                    title="Foto terdeteksi kurang tajam. Pertimbangkan mengambil ulang."
+                  >
+                    Buram
+                  </span>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
 
       {/* 3. Footer Bar: Hint & Manual Flush */}
       <div class="px-3.5 py-1.5 bg-secondary-50 dark:bg-secondary-800/50 border-t border-secondary-200/80 dark:border-secondary-700/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-secondary-500">
