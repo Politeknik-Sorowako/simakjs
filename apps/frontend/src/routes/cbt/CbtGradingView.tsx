@@ -3,10 +3,34 @@ import { createSignal, For, onMount, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
+import { DropdownMenu } from '../../components/ui/DropdownMenu';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { API_URL } from '../../utils/api';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
+import { exportAoaToExcel } from '../../utils/export';
+
+type ScoreExportMode = 'summary' | 'detailed';
+type ScoreExportFormat = 'csv' | 'xlsx';
+
+interface ScoreExportPayload {
+  meta: {
+    scheduleId: number;
+    namaSesi: string;
+    judulUjian: string;
+    kodeUjian: string;
+    passingGrade: string;
+    mode: ScoreExportMode;
+    totalParticipants: number;
+    generatedAtWita: string;
+  };
+  sheets: Array<{
+    name: string;
+    headers: string[];
+    rows: Array<Array<string | number | null>>;
+    numericHeaders: string[];
+  }>;
+}
 
 interface GradingOverviewData {
   schedule: {
@@ -739,29 +763,79 @@ export default function CbtGradingView() {
   };
 
   const [isRegrading, setIsRegrading] = createSignal(false);
+  const [exportingKey, setExportingKey] = createSignal<string | null>(null);
 
-  // Unduh CSV
-  const handleDownloadCsv = async (mode: 'summary' | 'detailed' = 'summary') => {
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+  };
+
+  const buildExportSlug = (label: string) =>
+    label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'sesi';
+
+  // Unduh rekap nilai sebagai CSV atau Excel (.xlsx)
+  const handleExport = async (mode: ScoreExportMode, format: ScoreExportFormat) => {
+    if (exportingKey()) return;
+    setExportingKey(`${mode}-${format}`);
+
     try {
-      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
+      if (format === 'csv') {
+        const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}`, {
+          credentials: 'include',
+        });
+        if (!res.ok) throw new Error('Gagal mengunduh berkas CSV rekap nilai.');
+        triggerBlobDownload(await res.blob(), `rekap-nilai-cbt-sesi-${scheduleId}-${mode}.csv`);
+        return;
+      }
+
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/export-scores?mode=${mode}&format=json`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error('Gagal mengunduh berkas CSV rekap nilai.');
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `rekap-nilai-cbt-sesi-${scheduleId}-${mode}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      if (!res.ok) throw new Error('Gagal menyiapkan data ekspor Excel.');
+      const json = (await res.json()) as { data?: ScoreExportPayload };
+      const payload = json?.data;
+      if (!payload?.sheets?.length) throw new Error('Tidak ada data yang bisa diekspor.');
+
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      exportAoaToExcel({
+        filename: `rekap-nilai-cbt-${buildExportSlug(payload.meta.namaSesi)}-${mode}-${stamp}.xlsx`,
+        info: {
+          title: 'Rekap Nilai CBT',
+          rows: [
+            ['Nama Sesi', payload.meta.namaSesi],
+            ['Ujian', payload.meta.judulUjian],
+            ['Kode Ujian', payload.meta.kodeUjian],
+            ['Passing Grade', payload.meta.passingGrade],
+            ['Jenis Ekspor', mode === 'detailed' ? 'Matriks Butir Soal' : 'Rekap Ringkas'],
+            ['Jumlah Peserta', payload.meta.totalParticipants],
+            ['Waktu Dibuat (WITA)', payload.meta.generatedAtWita],
+          ],
+        },
+        sheets: payload.sheets.map((sheet) => ({
+          name: sheet.name,
+          headers: sheet.headers,
+          rows: sheet.rows,
+          numericHeaders: sheet.numericHeaders,
+        })),
+      });
     } catch (err: unknown) {
       cbtDialog.alert({
         title: 'Gagal Mengunduh File',
-        message: err instanceof Error ? err.message : 'Gagal mengunduh CSV.',
+        message: err instanceof Error ? err.message : 'Gagal mengekspor rekap nilai.',
         variant: 'danger',
       });
+    } finally {
+      setExportingKey(null);
     }
   };
 
@@ -1005,25 +1079,87 @@ export default function CbtGradingView() {
               <span>{isRegrading() ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai (Re-Grade)'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => handleDownloadCsv('summary')}
-              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all active:scale-95"
-              title="Unduh Rekapitulasi Nilai Ringkas CSV"
-            >
-              <span>📥</span>
-              <span>Rekap Ringkas (CSV)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleDownloadCsv('detailed')}
-              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 hover:bg-indigo-100 shadow-sm transition-all active:scale-95"
-              title="Unduh Matriks Rincian Jawaban Per Butir Soal Lengkap CSV"
-            >
-              <span>📊</span>
-              <span>Matriks Butir Soal (CSV)</span>
-            </button>
+            <DropdownMenu
+              triggerAriaLabel="Ekspor nilai"
+              triggerClass="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all active:scale-95 disabled:opacity-50"
+              itemClass="min-h-11 py-2.5 sm:min-h-0 sm:py-2"
+              disabled={exportingKey() !== null}
+              items={[
+                {
+                  label: 'Rekap Ringkas — Excel (.xlsx)',
+                  iconNode: (
+                    <svg class="h-4 w-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.8"
+                        d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5M5 17.5V19a1 1 0 001 1h12a1 1 0 001-1v-1.5"
+                      />
+                    </svg>
+                  ),
+                  onClick: () => void handleExport('summary', 'xlsx'),
+                },
+                {
+                  label: 'Rekap Ringkas — CSV (.csv)',
+                  iconNode: (
+                    <svg class="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.8"
+                        d="M7 3h7l4 4v13a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1zm7 0v4h4M9 12h6M9 16h6"
+                      />
+                    </svg>
+                  ),
+                  onClick: () => void handleExport('summary', 'csv'),
+                },
+                { separator: true },
+                {
+                  label: 'Matriks Butir Soal — Excel (.xlsx)',
+                  iconNode: (
+                    <svg class="h-4 w-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.8"
+                        d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5M5 17.5V19a1 1 0 001 1h12a1 1 0 001-1v-1.5"
+                      />
+                    </svg>
+                  ),
+                  onClick: () => void handleExport('detailed', 'xlsx'),
+                },
+                {
+                  label: 'Matriks Butir Soal — CSV (.csv)',
+                  iconNode: (
+                    <svg class="h-4 w-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.8"
+                        d="M4 5h16M4 12h16M4 19h16"
+                      />
+                    </svg>
+                  ),
+                  onClick: () => void handleExport('detailed', 'csv'),
+                },
+              ]}
+              trigger={
+                <>
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="1.8"
+                      d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5M5 17.5V19a1 1 0 001 1h12a1 1 0 001-1v-1.5"
+                    />
+                  </svg>
+                  <span>{exportingKey() ? 'Menyiapkan...' : 'Ekspor'}</span>
+                  <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 9l6 6 6-6" />
+                  </svg>
+                </>
+              }
+            />
 
             <Button
               onClick={openSyncModal}

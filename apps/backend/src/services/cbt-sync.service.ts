@@ -45,6 +45,34 @@ export interface CbtSyncResult {
   logs: string[];
 }
 
+/** Satu lembar kerja ekspor nilai CBT (dipakai bersama oleh CSV & XLSX). */
+export interface CbtScoreExportSheet {
+  name: string;
+  headers: string[];
+  rows: Array<Array<string | number | null>>;
+  /** Header yang nilainya harus diperlakukan sebagai angka oleh Excel. */
+  numericHeaders: string[];
+}
+
+export interface CbtScoreExportPayload {
+  meta: {
+    scheduleId: number;
+    namaSesi: string;
+    judulUjian: string;
+    kodeUjian: string;
+    passingGrade: string;
+    mode: 'summary' | 'detailed';
+    totalParticipants: number;
+    generatedAtWita: string;
+  };
+  sheets: CbtScoreExportSheet[];
+}
+
+export interface CbtScoreExportResult {
+  csv: string;
+  payload: CbtScoreExportPayload;
+}
+
 export interface AcademicSyncTargetClass {
   id: number;
   kelasId: number;
@@ -732,9 +760,13 @@ export class CbtSyncService {
   }
 
   /**
-   * Menghasilkan file CSV rekapitulasi nilai ujian untuk diunduh (dengan UTF-8 BOM untuk Excel)
+   * Menyusun data rekapitulasi nilai ujian dalam bentuk terstruktur.
+   * Sumber tunggal untuk ekspor CSV (unduhan lama) dan XLSX (frontend).
    */
-  static async exportScoresCsv(scheduleId: number, mode: 'summary' | 'detailed' = 'summary'): Promise<string> {
+  static async buildScoresExport(
+    scheduleId: number,
+    mode: 'summary' | 'detailed' = 'summary',
+  ): Promise<CbtScoreExportResult> {
     const [scheduleRow] = await cbtDb
       .select({
         schedule: cbtSchedules,
@@ -880,7 +912,7 @@ export class CbtSyncService {
       }
     }
 
-    const headers = [
+    const baseHeaders = [
       'No',
       'Nomor Peserta / NIM',
       'Nama Lengkap',
@@ -902,17 +934,35 @@ export class CbtSyncService {
     ];
 
     if (parentScheduleId) {
-      headers.push('Nilai Awal (Induk)', 'Selisih Nilai', 'Tren Nilai');
+      baseHeaders.push('Nilai Awal (Induk)', 'Selisih Nilai', 'Tren Nilai');
     }
 
+    const matrixHeaders: string[] = [];
     if (mode === 'detailed') {
       examQuestionsList.forEach((q, idx) => {
-        headers.push(`Q${idx + 1} (${q.tipeSoal}) - Jawaban`);
-        headers.push(`Q${idx + 1} - Skor [Max ${q.bobot}]`);
+        matrixHeaders.push(`Q${idx + 1} (${q.tipeSoal}) - Jawaban`);
+        matrixHeaders.push(`Q${idx + 1} - Skor [Max ${q.bobot}]`);
       });
     }
 
-    const rows: string[] = [headers.join(',')];
+    const baseNumericHeaders = [
+      'No',
+      'Pelanggaran Integritas',
+      'Skor Objektif',
+      'Skor Esai',
+      'Total Skor',
+      'Bobot Maksimal',
+      'Nilai Skala (0-100)',
+      'Passing Grade (0-100)',
+      'Durasi Kerja (Menit)',
+      ...(parentScheduleId ? ['Nilai Awal (Induk)', 'Selisih Nilai'] : []),
+    ];
+    const matrixNumericHeaders = matrixHeaders.filter((header) => header.includes(' - Skor [Max '));
+
+    const csvHeaders = [...baseHeaders, ...matrixHeaders];
+    const csvRows: string[] = [];
+    const baseRows: Array<Array<string | number | null>> = [];
+    const matrixRows: Array<Array<string | number | null>> = [];
 
     participants.forEach((row, idx) => {
       const p = row.participant;
@@ -942,25 +992,25 @@ export class CbtSyncService {
         }
       }
 
-      const baseRow = [
+      const baseRow: Array<string | number | null> = [
         idx + 1,
-        escapeCsv(p.nomorPeserta),
-        escapeCsv(p.namaLengkap),
-        escapeCsv(p.participantType),
-        escapeCsv(p.email),
-        escapeCsv(p.instansiAtauProdi || '-'),
-        escapeCsv(a ? a.status : 'BELUM_MULAI'),
-        escapeCsv(a?.cheatViolationCount ?? 0),
-        escapeCsv(a?.objectiveScore ?? '-'),
-        escapeCsv(a?.essayScore ?? '-'),
-        escapeCsv(a?.finalScore ?? '-'),
-        escapeCsv(participantMaxScore.toFixed(2)),
-        escapeCsv(scaledScoreStr),
-        escapeCsv(exam.passingGrade),
-        escapeCsv(a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-'),
-        escapeCsv(formatDateWita(a?.startedAt)),
-        escapeCsv(formatDateWita(a?.submittedAt)),
-        escapeCsv(durasiMenitStr),
+        p.nomorPeserta,
+        p.namaLengkap,
+        p.participantType,
+        p.email,
+        p.instansiAtauProdi || '-',
+        a ? a.status : 'BELUM_MULAI',
+        a?.cheatViolationCount ?? 0,
+        a?.objectiveScore ?? '-',
+        a?.essayScore ?? '-',
+        a?.finalScore ?? '-',
+        participantMaxScore.toFixed(2),
+        scaledScoreStr,
+        exam.passingGrade,
+        a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-',
+        formatDateWita(a?.startedAt),
+        formatDateWita(a?.submittedAt),
+        durasiMenitStr,
       ];
 
       if (parentScheduleId) {
@@ -977,25 +1027,20 @@ export class CbtSyncService {
           deltaStr = delta > 0 ? `+${delta}` : `${delta}`;
           trendStr = delta > 0 ? 'MENINGKAT' : delta < 0 ? 'MENURUN' : 'TETAP';
         }
-        baseRow.push(
-          escapeCsv(prevScore !== null ? prevScore.toFixed(2) : '-'),
-          escapeCsv(deltaStr),
-          escapeCsv(trendStr),
-        );
+        baseRow.push(prevScore !== null ? prevScore.toFixed(2) : '-', deltaStr, trendStr);
       }
 
+      const matrixRow: Array<string | number | null> = [];
       if (mode === 'detailed') {
         examQuestionsList.forEach((q) => {
           if (!a) {
-            baseRow.push(escapeCsv('-'));
-            baseRow.push(escapeCsv('-'));
+            matrixRow.push('-', '-');
             return;
           }
 
           const ans = answersMap.get(`${a.id}_${q.id}`);
           if (!ans) {
-            baseRow.push(escapeCsv('[Tidak Dijawab]'));
-            baseRow.push(escapeCsv('0.00'));
+            matrixRow.push('[Tidak Dijawab]', '0.00');
             return;
           }
 
@@ -1005,15 +1050,52 @@ export class CbtSyncService {
             responseText = chosenLabels.join(', ');
           }
 
-          baseRow.push(escapeCsv(responseText || '-'));
-          baseRow.push(escapeCsv(ans.score));
+          matrixRow.push(responseText || '-', ans.score);
         });
       }
 
-      rows.push(baseRow.join(','));
+      baseRows.push(baseRow);
+      matrixRows.push(matrixRow);
+      // CSV tetap berupa satu tabel lebar (perilaku unduhan lama).
+      csvRows.push([...baseRow, ...matrixRow].map(escapeCsv).join(','));
     });
 
+    const sheets: CbtScoreExportSheet[] = [
+      { name: 'Rekap Nilai', headers: baseHeaders, rows: baseRows, numericHeaders: baseNumericHeaders },
+    ];
+    if (mode === 'detailed') {
+      sheets.push({
+        name: 'Matriks Butir',
+        headers: ['No', 'Nomor Peserta / NIM', 'Nama Lengkap', ...matrixHeaders],
+        rows: baseRows.map((b, i) => [b[0], b[1], b[2], ...matrixRows[i]]),
+        numericHeaders: matrixNumericHeaders,
+      });
+    }
+
+    const payload: CbtScoreExportPayload = {
+      meta: {
+        scheduleId,
+        namaSesi: schedule.namaSesi,
+        judulUjian: exam.judul,
+        kodeUjian: exam.kodeUjian,
+        passingGrade: String(exam.passingGrade),
+        mode,
+        totalParticipants: participants.length,
+        generatedAtWita: formatDateWita(new Date()),
+      },
+      sheets,
+    };
+
     // Awalan UTF-8 BOM agar rapi langsung dibuka di Excel
-    return `\uFEFF${rows.join('\r\n')}`;
+    const csv = `\uFEFF${[csvHeaders.join(','), ...csvRows].join('\r\n')}`;
+    return { csv, payload };
+  }
+
+  /**
+   * Menghasilkan file CSV rekapitulasi nilai ujian untuk diunduh (dengan UTF-8 BOM untuk Excel)
+   */
+  static async exportScoresCsv(scheduleId: number, mode: 'summary' | 'detailed' = 'summary'): Promise<string> {
+    const { csv } = await CbtSyncService.buildScoresExport(scheduleId, mode);
+    return csv;
   }
 }

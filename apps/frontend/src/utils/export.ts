@@ -66,6 +66,110 @@ export function exportToExcelMultipleSheets(sheets: ExportSheet[], filename: str
   XLSX.writeFile(wb, `${filename}.xlsx`);
 }
 
+export interface AoaExportSheet {
+  name: string;
+  headers: string[];
+  rows: Array<Array<string | number | null>>;
+  /** Header yang nilainya harus dikonversi menjadi angka di Excel. */
+  numericHeaders?: string[];
+}
+
+export interface AoaExcelOptions {
+  sheets: AoaExportSheet[];
+  filename: string;
+  info?: {
+    title: string;
+    rows: Array<[string, string | number | null]>;
+  };
+}
+
+function sanitizeSheetName(name: string, fallback: string): string {
+  const clean = name.replace(/[\\/*?:[\]]/g, ' ').trim();
+  return (clean || fallback).slice(0, 31);
+}
+
+function numericFormatForHeader(header: string): string {
+  if (header === 'No' || header === 'Pelanggaran Integritas') return '0';
+  if (header.includes('Durasi')) return '0.0';
+  return '0.00';
+}
+
+/**
+ * Ekspor array-of-arrays ke workbook .xlsx dengan tipe angka yang benar,
+ * lebar kolom otomatis, autofilter, dan sheet info opsional.
+ */
+export function exportAoaToExcel(options: AoaExcelOptions) {
+  const wb = XLSX.utils.book_new();
+
+  if (options.info) {
+    const infoRows: Array<Array<string | number | null>> = [['Informasi', 'Nilai'], ...options.info.rows];
+    const infoWs = XLSX.utils.aoa_to_sheet(infoRows);
+    infoWs['!cols'] = [{ wch: 26 }, { wch: 48 }];
+    XLSX.utils.book_append_sheet(wb, infoWs, 'Info');
+  }
+
+  const usedNames = new Set<string>(['Info']);
+
+  options.sheets.forEach((sheet, sheetIdx) => {
+    const numericIndexes = new Set<number>();
+    sheet.headers.forEach((header, idx) => {
+      if (sheet.numericHeaders?.includes(header)) numericIndexes.add(idx);
+    });
+
+    const normalizedRows = sheet.rows.map((row) =>
+      row.map((value, colIdx) => {
+        if (!numericIndexes.has(colIdx) || value === null || value === undefined || value === '') return value;
+        const numeric = typeof value === 'number' ? value : Number(String(value).trim());
+        return Number.isFinite(numeric) ? numeric : value;
+      }),
+    );
+
+    const ws = XLSX.utils.aoa_to_sheet([sheet.headers, ...normalizedRows]);
+
+    // Terapkan format angka agar nilai tampil konsisten (mis. 43.00).
+    normalizedRows.forEach((row, rowIdx) => {
+      row.forEach((value, colIdx) => {
+        if (!numericIndexes.has(colIdx) || typeof value !== 'number') return;
+        const address = XLSX.utils.encode_cell({ r: rowIdx + 1, c: colIdx });
+        const cell = ws[address];
+        if (cell) cell.z = numericFormatForHeader(sheet.headers[colIdx]);
+      });
+    });
+
+    // Lebar kolom adaptif berdasarkan isi (dibatasi agar tidak melebar berlebihan).
+    ws['!cols'] = sheet.headers.map((header, colIdx) => {
+      let longest = header.length;
+      for (const row of normalizedRows) {
+        const text = row[colIdx] === null || row[colIdx] === undefined ? '' : String(row[colIdx]);
+        if (text.length > longest) longest = text.length;
+      }
+      return { wch: Math.min(45, Math.max(10, longest + 2)) };
+    });
+
+    if (sheet.headers.length > 0) {
+      ws['!autofilter'] = {
+        ref: XLSX.utils.encode_range({
+          s: { r: 0, c: 0 },
+          e: { r: normalizedRows.length, c: sheet.headers.length - 1 },
+        }),
+      };
+    }
+
+    let sheetName = sanitizeSheetName(sheet.name, `Sheet${sheetIdx + 1}`);
+    let suffix = 2;
+    while (usedNames.has(sheetName)) {
+      const suffixText = ` (${suffix++})`;
+      sheetName = `${sanitizeSheetName(sheet.name, `Sheet${sheetIdx + 1}`).slice(0, 31 - suffixText.length)}${suffixText}`;
+    }
+    usedNames.add(sheetName);
+
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  });
+
+  const filename = options.filename.toLowerCase().endsWith('.xlsx') ? options.filename : `${options.filename}.xlsx`;
+  XLSX.writeFile(wb, filename);
+}
+
 export interface PdfKopOptions {
   logoDataUrl?: string;
   institusi?: string;
