@@ -113,6 +113,13 @@ interface ProctorData {
       isPaused?: boolean;
     } | null;
   }>;
+  contentChanges?: Array<{
+    id: number;
+    questionId: number | null;
+    action: string;
+    actorUserId: number | null;
+    createdAt: string;
+  }>;
 }
 
 type ProctorParticipant = ProctorData['participants'][number];
@@ -1479,6 +1486,20 @@ export default function CbtLiveProctor() {
   return (
     <MainLayout>
       <div class="space-y-6 pb-12">
+        <Show when={(data()?.contentChanges?.length ?? 0) > 0}>
+          <div class="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+            <p class="text-sm font-semibold">Konten ujian pernah diubah setelah sesi ini dipakai.</p>
+            <p class="mt-0.5 text-xs text-amber-800">
+              Peserta yang sudah mulai tetap memakai snapshot konten masing-masing. Perubahan terakhir:{' '}
+              <strong>
+                {new Date(data()?.contentChanges?.[0]?.createdAt || '').toLocaleString('id-ID', {
+                  timeZone: 'Asia/Makassar',
+                })}
+              </strong>
+              . Periksa kebenaran soal/kunci sebelum menilai ulang.
+            </p>
+          </div>
+        </Show>
         {/* Header Ruang Pengawas */}
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
           <div>

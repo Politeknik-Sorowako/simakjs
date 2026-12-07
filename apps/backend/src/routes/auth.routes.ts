@@ -21,6 +21,7 @@ import {
   validateResetTokenSchema,
   verifyInvitationSchema,
 } from '../schemas/auth.schema';
+import { rateLimitMessage } from '../utils/rate-limit';
 
 export const authRoutes = new Elysia({ prefix: '/auth' })
   .use(jwtPlugin)
@@ -30,7 +31,7 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
     if (globalResult.limited) {
       set.status = 429;
       return {
-        error: 'Terlalu banyak permintaan. Silakan coba lagi dalam 15 menit.',
+        error: rateLimitMessage('permintaan autentikasi dari jaringan ini', globalResult.retryAfter),
         retryAfter: globalResult.retryAfter,
       };
     }

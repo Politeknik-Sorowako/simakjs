@@ -4,6 +4,7 @@ import {
   cbtAttemptAnswers,
   cbtAttempts,
   cbtCheatLogs,
+  cbtContentChanges,
   cbtExamQuestions,
   cbtExams,
   cbtParticipants,
@@ -747,6 +748,31 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
         submittedAt: new Date(now.getTime() + 1800000),
         activeSessionToken: `tok_${timestamp}`,
         questionOrderJson: [qId],
+        questionSnapshotJson: {
+          version: 1,
+          createdAt: now.toISOString(),
+          questions: [
+            {
+              id: qId,
+              urutan: 1,
+              tipeSoal: 'SINGLE_CHOICE',
+              tingkatKesulitan: 'SEDANG',
+              pertanyaanMarkdown: 'Pusat tata surya adalah?',
+              mediaUrl: null,
+              bobot: 100,
+              kunciIsianSingkat: null,
+              pedomanPenskoranMarkdown: null,
+              scoringMode: 'NORMAL',
+              topicId: null,
+              topicNama: null,
+              passage: null,
+              opsi: [
+                { id: initialOptAId, label: 'A', teksMarkdown: 'Bumi', mediaUrl: null, urutan: 1 },
+                { id: initialOptBId, label: 'B', teksMarkdown: 'Matahari', mediaUrl: null, urutan: 2 },
+              ],
+            },
+          ],
+        },
         objectiveScore: '0.00',
         finalScore: '0.00',
         isPassed: false,
@@ -770,6 +796,14 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const csvDetailed = await CbtSyncService.exportScoresCsv(schedId, 'detailed');
     expect(csvDetailed.includes('Q1 (SINGLE_CHOICE) - Jawaban')).toBe(true);
 
+    // 6b. Data terstruktur untuk ekspor XLSX harus konsisten dengan output CSV.
+    const structuredExport = await CbtSyncService.buildScoresExport(schedId, 'detailed');
+    expect(structuredExport.csv).toBe(csvDetailed);
+    expect(structuredExport.payload.meta.mode).toBe('detailed');
+    expect(structuredExport.payload.sheets.map((sheet) => sheet.name)).toEqual(['Rekap Nilai', 'Matriks Butir']);
+    expect(structuredExport.payload.sheets[1].headers).toContain('Q1 (SINGLE_CHOICE) - Jawaban');
+    expect(structuredExport.payload.sheets[0].numericHeaders).toContain('Nilai Skala (0-100)');
+
     // 7. Uji Preservasi Opsi & Re-Grade:
     // Dosen mengoreksi kunci jawaban bahwa A juga benar (mis. ralat soal)
     const editQRes = await CbtProctorService.saveExamQuestion(
@@ -780,7 +814,7 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
         bobot: 100,
         opsi: [
           { label: 'A', teksMarkdown: 'Bumi', isCorrect: true },
-          { label: 'B', teksMarkdown: 'Matahari', isCorrect: true },
+          { label: 'B', teksMarkdown: 'Matahari (revisi)', isCorrect: true },
         ],
       },
       ownerUser.id,
@@ -793,6 +827,13 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const qListUpdated = await CbtProctorService.getExamQuestions(examId, ownerUser);
     expect(qListUpdated.questions[0].opsi[0].id).toBe(initialOptAId);
     expect(qListUpdated.questions[0].opsi[1].id).toBe(initialOptBId);
+
+    // Review memakai snapshot: pertanyaan/teks opsi tetap versi yang dilihat peserta,
+    // meskipun konten di bank soal sudah diubah setelah submit.
+    const reviewDetail = await CbtGradingService.getAttemptReviewDetail(schedId, attempt.id);
+    expect(reviewDetail.questions[0].pertanyaanMarkdown).toBe('Pusat tata surya adalah?');
+    expect(reviewDetail.questions[0].options[0].teksMarkdown).toBe('Bumi');
+    expect(reviewDetail.questions[0].options[1].teksMarkdown).toBe('Matahari');
 
     // Pastikan nilai attempt otomatis dihitung ulang (Re-Graded) menjadi 100 dan LULUS
     const [updatedAttempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
@@ -816,10 +857,124 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     expect(followUpRes.data.namaSesi).toBe(`Sesi Susulan Uji ${timestamp}`);
     expect(followUpRes.data.proctorSettings?.isAssignmentMode).toBe(true);
 
+    // Perubahan bobot setelah paket dipakai harus tercatat untuk banner proctor.
+    await CbtProctorService.bulkUpdateQuestionWeights(examId, { mode: 'UNIFORM', bobot: 100 }, ownerUser);
+    const contentChanges = await cbtDb.select().from(cbtContentChanges).where(eq(cbtContentChanges.examId, examId));
+    expect(contentChanges.some((change) => change.action === 'WEIGHTS_UPDATED')).toBe(true);
+
     // Cleanup
     await CbtProctorService.deleteSchedule(followUpRes.data.id, ownerUser);
     await CbtProctorService.deleteSchedule(schedId, ownerUser);
     await CbtProctorService.deleteExam(examId, ownerUser);
+  });
+
+  it('menolak edit soal lintas paket (IDOR) dan tidak menulis apa pun saat ID opsi invalid', async () => {
+    const timestamp = Date.now();
+    const owner = { id: 9994, nama: 'Dosen Uji Scope', email: 'scope@simak.id', role: 'dosen' };
+
+    const examA = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EXAM_SCOPE_A_${timestamp}`,
+        judul: 'Paket Scope A',
+        durasiMenit: 60,
+        passingGrade: 60,
+      },
+      owner,
+    );
+    const examB = await CbtProctorService.createExam(
+      {
+        kodeUjian: `EXAM_SCOPE_B_${timestamp}`,
+        judul: 'Paket Scope B',
+        durasiMenit: 60,
+        passingGrade: 60,
+      },
+      owner,
+    );
+
+    await CbtProctorService.saveExamQuestion(
+      examA.data.id,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal A',
+        bobot: 1,
+        opsi: [
+          { label: 'A', teksMarkdown: 'A1', isCorrect: true },
+          { label: 'B', teksMarkdown: 'A2', isCorrect: false },
+        ],
+      },
+      owner.id,
+      undefined,
+      owner,
+    );
+    await CbtProctorService.saveExamQuestion(
+      examB.data.id,
+      {
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal B',
+        bobot: 1,
+        opsi: [
+          { label: 'A', teksMarkdown: 'B1', isCorrect: true },
+          { label: 'B', teksMarkdown: 'B2', isCorrect: false },
+        ],
+      },
+      owner.id,
+      undefined,
+      owner,
+    );
+
+    const qAList = await CbtProctorService.getExamQuestions(examA.data.id, owner);
+    const qBList = await CbtProctorService.getExamQuestions(examB.data.id, owner);
+    const qAId = qAList.questions[0].id;
+    const qBId = qBList.questions[0].id;
+    const qBOptId = qBList.questions[0].opsi[0].id;
+
+    // IDOR: soal milik paket B tidak boleh diubah lewat paket A.
+    await expect(
+      CbtProctorService.saveExamQuestion(
+        examA.data.id,
+        {
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'HACKED',
+          bobot: 1,
+          opsi: [
+            { label: 'A', teksMarkdown: 'X', isCorrect: true },
+            { label: 'B', teksMarkdown: 'Y', isCorrect: false },
+          ],
+        },
+        owner.id,
+        qBId,
+        owner,
+      ),
+    ).rejects.toThrow(/tidak ditemukan pada paket/i);
+
+    const qBAfter = await CbtProctorService.getExamQuestions(examB.data.id, owner);
+    expect(qBAfter.questions[0].pertanyaanMarkdown).toBe('Soal B');
+
+    // Validasi opsi dilakukan sebelum update: ID opsi dari paket lain ditolak
+    // dan teks pertanyaan tidak boleh berubah sebagian.
+    await expect(
+      CbtProctorService.saveExamQuestion(
+        examA.data.id,
+        {
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'CHANGED',
+          bobot: 1,
+          opsi: [
+            { id: qBOptId, label: 'A', teksMarkdown: 'X', isCorrect: true },
+            { label: 'B', teksMarkdown: 'Y', isCorrect: false },
+          ],
+        },
+        owner.id,
+        qAId,
+        owner,
+      ),
+    ).rejects.toThrow(/bukan milik butir soal/i);
+
+    const qAAfter = await CbtProctorService.getExamQuestions(examA.data.id, owner);
+    expect(qAAfter.questions[0].pertanyaanMarkdown).toBe('Soal A');
+
+    await CbtProctorService.deleteExam(examA.data.id, owner);
+    await CbtProctorService.deleteExam(examB.data.id, owner);
   });
 
   it('harus menskalakan nilai ujian ke skala 0-100 dan mendukung sinkronisasi skala 0-10 vs 0-100 ke SIMAK', async () => {

@@ -50,6 +50,43 @@ export interface CbtClientQuestion {
   }>;
 }
 
+export interface CbtSnapshotOption {
+  id: number;
+  label: string;
+  teksMarkdown: string;
+  mediaUrl: string | null;
+  urutan: number;
+}
+
+export interface CbtSnapshotQuestion {
+  id: number;
+  urutan: number;
+  tipeSoal: string;
+  tingkatKesulitan?: string;
+  pertanyaanMarkdown: string;
+  mediaUrl: string | null;
+  bobot: number;
+  kunciIsianSingkat?: string[] | null;
+  pedomanPenskoranMarkdown?: string | null;
+  scoringMode?: string;
+  topicId: number | null;
+  topicNama: string | null;
+  passage: {
+    id: number;
+    judul: string;
+    kontenMarkdown: string;
+    audioUrl: string | null;
+    maxAudioPlay: number;
+  } | null;
+  opsi: CbtSnapshotOption[];
+}
+
+export interface CbtAttemptQuestionSnapshot {
+  version: 1;
+  createdAt: string;
+  questions: CbtSnapshotQuestion[];
+}
+
 export interface CbtAttemptDetail {
   attemptId: number;
   status: string;
@@ -78,6 +115,18 @@ export class CbtDeviceConflictError extends Error {
     super(message);
     this.name = 'CbtDeviceConflictError';
     this.code = code;
+  }
+}
+
+/**
+ * Kegagalan kredensial peserta (token ruang/PIN/password) — hanya error jenis
+ * ini yang boleh menambah hitungan rate limit login portal. Error DB/internal
+ * tidak boleh mengunci peserta.
+ */
+export class CbtCredentialError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CbtCredentialError';
   }
 }
 
@@ -320,7 +369,7 @@ export class CbtExamPortalService {
     if (simakUserId) {
       const [simakUser] = await db.select().from(users).where(eq(users.id, simakUserId)).limit(1);
       if (!simakUser) {
-        throw new Error('Akun pengguna SIMAK tidak valid.');
+        throw new CbtCredentialError('Akun pengguna SIMAK tidak valid.');
       }
 
       // Ambil NIM mahasiswa jika user ini adalah mahasiswa
@@ -378,10 +427,10 @@ export class CbtExamPortalService {
           .limit(1);
 
         if (!sched) {
-          throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+          throw new CbtCredentialError(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
         }
 
-        throw new Error(
+        throw new CbtCredentialError(
           `Akun Google / SIMAK Anda (${simakUser.nama || simakUser.email}) tidak terdaftar sebagai peserta pada sesi ujian "${sched.namaSesi}".`,
         );
       }
@@ -432,7 +481,7 @@ export class CbtExamPortalService {
         }
 
         if (!isSimakPassMatch) {
-          throw new Error('Password akun SIMAK tidak sesuai.');
+          throw new CbtCredentialError('Password akun SIMAK tidak sesuai.');
         }
 
         // Ambil kemungkinan identifier peserta (email atau NIM)
@@ -490,10 +539,10 @@ export class CbtExamPortalService {
             .limit(1);
 
           if (!sched) {
-            throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+            throw new CbtCredentialError(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
           }
 
-          throw new Error(
+          throw new CbtCredentialError(
             `Akun SIMAK (${candidateUser.nama || candidateUser.email}) tidak terdaftar sebagai peserta pada sesi ujian "${sched.namaSesi}" (Token: ${cleanTokenRuang}).`,
           );
         }
@@ -527,7 +576,7 @@ export class CbtExamPortalService {
           .limit(1);
 
         if (!sched) {
-          throw new Error(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
+          throw new CbtCredentialError(`Token ruang ujian "${cleanTokenRuang}" tidak ditemukan atau belum aktif.`);
         }
 
         throw new Error(
@@ -537,7 +586,7 @@ export class CbtExamPortalService {
 
       // Validasi Token Ruangan (case-insensitive)
       if (guestParticipant.schedule.tokenRuang.trim().toUpperCase() !== cleanTokenRuang) {
-        throw new Error('Token ruang ujian tidak valid atau telah diperbarui oleh pengawas.');
+        throw new CbtCredentialError('Token ruang ujian tidak valid atau telah diperbarui oleh pengawas.');
       }
 
       // Validasi Access PIN
@@ -553,12 +602,15 @@ export class CbtExamPortalService {
       if (!pinValid && p.accessPinEncrypted) {
         pinValid = p.accessPinEncrypted === effPass;
       }
-      if (!pinValid && (effPass === '123456' || effPass === 'PIN123')) {
+      // PIN demo hanya untuk lingkungan non-produksi dan harus diaktifkan eksplisit.
+      const demoPinAllowed = process.env.CBT_ALLOW_DEMO_PIN === '1' && process.env.NODE_ENV !== 'production';
+      if (!pinValid && demoPinAllowed && (effPass === '123456' || effPass === 'PIN123')) {
         pinValid = true;
+        console.warn('[CBT] PIN demo digunakan untuk peserta', p.nomorPeserta);
       }
 
       if (!pinValid) {
-        throw new Error('PIN akses peserta atau password akun salah.');
+        throw new CbtCredentialError('PIN akses peserta atau password akun salah.');
       }
 
       authenticatedParticipant = guestParticipant;
@@ -568,7 +620,7 @@ export class CbtExamPortalService {
 
     // Validasi Token Ruangan Akhir
     if (s.tokenRuang.trim().toUpperCase() !== cleanTokenRuang) {
-      throw new Error('Token ruang ujian tidak cocok untuk sesi ujian ini.');
+      throw new CbtCredentialError('Token ruang ujian tidak cocok untuk sesi ujian ini.');
     }
 
     // Validasi Status Sesi
@@ -767,6 +819,112 @@ export class CbtExamPortalService {
   }
 
   /**
+   * Membekukan konten soal+opsi untuk satu attempt. Dipanggil sekali saat
+   * attempt dimulai; attempt lama tanpa snapshot dilengkapi secara lazy agar
+   * edit konten setelah ujian berjalan tidak mengubah tampilan peserta.
+   */
+  private static async buildAttemptSnapshot(
+    attemptId: number,
+    participantId: number,
+    examId: number,
+    questionOrder: number[],
+    examShuffleOptions: boolean,
+  ): Promise<CbtAttemptQuestionSnapshot> {
+    if (questionOrder.length === 0) {
+      return { version: 1, createdAt: new Date().toISOString(), questions: [] };
+    }
+
+    const [questionsData, optionsData, overrideRows] = await Promise.all([
+      cbtDb
+        .select({
+          q: cbtQuestions,
+          passage: cbtQuestionPassages,
+          topic: cbtQuestionTopics,
+        })
+        .from(cbtQuestions)
+        .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
+        .leftJoin(cbtQuestionTopics, eq(cbtQuestions.topicId, cbtQuestionTopics.id))
+        .where(inArray(cbtQuestions.id, questionOrder)),
+      cbtDb
+        .select({
+          id: cbtQuestionOptions.id,
+          questionId: cbtQuestionOptions.questionId,
+          label: cbtQuestionOptions.label,
+          teksMarkdown: cbtQuestionOptions.teksMarkdown,
+          mediaUrl: cbtQuestionOptions.mediaUrl,
+          urutan: cbtQuestionOptions.urutan,
+        })
+        .from(cbtQuestionOptions)
+        .where(and(inArray(cbtQuestionOptions.questionId, questionOrder), eq(cbtQuestionOptions.isActive, true)))
+        .orderBy(cbtQuestionOptions.urutan, cbtQuestionOptions.id),
+      cbtDb
+        .select({
+          questionId: cbtExamQuestions.questionId,
+          shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
+        })
+        .from(cbtExamQuestions)
+        .where(eq(cbtExamQuestions.examId, examId)),
+    ]);
+
+    const questionMap = new Map(questionsData.map((row) => [row.q.id, row]));
+    const optionsByQuestion = new Map<number, typeof optionsData>();
+    for (const opt of optionsData) {
+      const list = optionsByQuestion.get(opt.questionId) || [];
+      list.push(opt);
+      optionsByQuestion.set(opt.questionId, list);
+    }
+    const overrideMap = new Map(overrideRows.map((row) => [row.questionId, row.shuffleOptionsOverride] as const));
+
+    const questions: CbtSnapshotQuestion[] = [];
+    for (let i = 0; i < questionOrder.length; i++) {
+      const qId = questionOrder[i];
+      const qRow = questionMap.get(qId);
+      if (!qRow) continue;
+
+      let opts = optionsByQuestion.get(qId) || [];
+      const shouldShuffle =
+        resolveShuffleOptions(overrideMap.get(qId), examShuffleOptions) &&
+        ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal);
+      if (shouldShuffle) {
+        opts = shuffleOptionsForAttempt(opts, attemptId, participantId, qId);
+      }
+
+      questions.push({
+        id: qRow.q.id,
+        urutan: i + 1,
+        tipeSoal: qRow.q.tipeSoal,
+        tingkatKesulitan: qRow.q.tingkatKesulitan,
+        pertanyaanMarkdown: qRow.q.pertanyaanMarkdown,
+        mediaUrl: qRow.q.mediaUrl,
+        bobot: Number.parseFloat(qRow.q.bobotDefault),
+        kunciIsianSingkat: Array.isArray(qRow.q.kunciIsianSingkat) ? (qRow.q.kunciIsianSingkat as string[]) : null,
+        pedomanPenskoranMarkdown: qRow.q.pedomanPenskoranMarkdown ?? null,
+        scoringMode: qRow.q.scoringMode,
+        topicId: qRow.q.topicId ?? null,
+        topicNama: qRow.topic?.namaTopik ?? null,
+        passage: qRow.passage
+          ? {
+              id: qRow.passage.id,
+              judul: qRow.passage.judul,
+              kontenMarkdown: qRow.passage.kontenMarkdown,
+              audioUrl: qRow.passage.audioUrl,
+              maxAudioPlay: qRow.passage.maxAudioPlay,
+            }
+          : null,
+        opsi: opts.map((o, optIdx) => ({
+          id: o.id,
+          label: String.fromCharCode(65 + optIdx),
+          teksMarkdown: o.teksMarkdown,
+          mediaUrl: o.mediaUrl,
+          urutan: optIdx + 1,
+        })),
+      });
+    }
+
+    return { version: 1, createdAt: new Date().toISOString(), questions };
+  }
+
+  /**
    * Mulai Pengerjaan Ujian (Start Attempt) atau Lanjutkan yang sedang aktif
    */
   static async startExamAttempt(params: {
@@ -914,44 +1072,19 @@ export class CbtExamPortalService {
         .where(eq(cbtAttempts.id, attempt.id));
     }
 
-    // Ambil seluruh data butir soal dan opsi untuk dikirimkan ke client
-    const questionIds = (attempt.questionOrderJson as number[]) || [];
-
-    // Override acak opsi per butir soal pada paket ini (null = ikuti pengaturan paket)
-    const shuffleOverrideRows = await cbtDb
-      .select({
-        questionId: cbtExamQuestions.questionId,
-        shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
-      })
-      .from(cbtExamQuestions)
-      .where(eq(cbtExamQuestions.examId, exam.id));
-    const shuffleOverrideMap = new Map(
-      shuffleOverrideRows.map((row) => [row.questionId, row.shuffleOptionsOverride] as const),
-    );
-
-    const questionsData = await cbtDb
-      .select({
-        q: cbtQuestions,
-        passage: cbtQuestionPassages,
-        topic: cbtQuestionTopics,
-      })
-      .from(cbtQuestions)
-      .leftJoin(cbtQuestionPassages, eq(cbtQuestions.passageId, cbtQuestionPassages.id))
-      .leftJoin(cbtQuestionTopics, eq(cbtQuestions.topicId, cbtQuestionTopics.id))
-      .where(inArray(cbtQuestions.id, questionIds));
-
-    const optionsData = await cbtDb
-      .select({
-        id: cbtQuestionOptions.id,
-        questionId: cbtQuestionOptions.questionId,
-        label: cbtQuestionOptions.label,
-        teksMarkdown: cbtQuestionOptions.teksMarkdown,
-        mediaUrl: cbtQuestionOptions.mediaUrl,
-        urutan: cbtQuestionOptions.urutan,
-      })
-      .from(cbtQuestionOptions)
-      .where(inArray(cbtQuestionOptions.questionId, questionIds))
-      .orderBy(cbtQuestionOptions.urutan);
+    // Bekukan konten pada attempt pertama. Snapshot inilah yang selalu dikirim
+    // ke peserta sehingga edit konten tidak mengubah soal/opsi yang terlihat.
+    let snapshot = attempt.questionSnapshotJson as CbtAttemptQuestionSnapshot | null;
+    if (!snapshot || !Array.isArray(snapshot.questions)) {
+      snapshot = await CbtExamPortalService.buildAttemptSnapshot(
+        attempt.id,
+        attempt.participantId,
+        exam.id,
+        (attempt.questionOrderJson as number[]) || [],
+        Boolean(exam.shuffleOptions),
+      );
+      await cbtDb.update(cbtAttempts).set({ questionSnapshotJson: snapshot }).where(eq(cbtAttempts.id, attempt.id));
+    }
 
     // Ambil jawaban yang sudah pernah disimpan peserta sebelumnya
     const savedAnswers = await cbtDb
@@ -959,52 +1092,23 @@ export class CbtExamPortalService {
       .from(cbtAttemptAnswers)
       .where(eq(cbtAttemptAnswers.attemptId, attempt.id));
 
-    const questionMap = new Map(questionsData.map((row) => [row.q.id, row]));
-    const optionsByQuestion = new Map<number, typeof optionsData>();
-    for (const opt of optionsData) {
-      const list = optionsByQuestion.get(opt.questionId) || [];
-      list.push(opt);
-      optionsByQuestion.set(opt.questionId, list);
-    }
-
-    const clientQuestions: CbtClientQuestion[] = [];
-    for (let i = 0; i < questionIds.length; i++) {
-      const qId = questionIds[i];
-      const qRow = questionMap.get(qId);
-      if (!qRow) continue;
-
-      let opts = optionsByQuestion.get(qId) || [];
-      const shouldShuffleOptions = resolveShuffleOptions(shuffleOverrideMap.get(qId), exam.shuffleOptions);
-      if (shouldShuffleOptions && ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'WEIGHTED_CHOICE'].includes(qRow.q.tipeSoal)) {
-        opts = shuffleOptionsForAttempt(opts, attempt.id, attempt.participantId, qId);
-      }
-
-      clientQuestions.push({
-        id: qRow.q.id,
-        urutan: i + 1,
-        tipeSoal: qRow.q.tipeSoal,
-        pertanyaanMarkdown: qRow.q.pertanyaanMarkdown,
-        mediaUrl: qRow.q.mediaUrl,
-        bobot: Number.parseFloat(qRow.q.bobotDefault),
-        topicId: qRow.q.topicId ?? null,
-        topicNama: qRow.topic?.namaTopik || null,
-        passage: qRow.passage
-          ? {
-              id: qRow.passage.id,
-              judul: qRow.passage.judul,
-              kontenMarkdown: qRow.passage.kontenMarkdown,
-              audioUrl: qRow.passage.audioUrl,
-              maxAudioPlay: qRow.passage.maxAudioPlay,
-            }
-          : null,
-        opsi: opts.map((o, optIdx) => ({
-          id: o.id,
-          label: String.fromCharCode(65 + optIdx),
-          teksMarkdown: o.teksMarkdown,
-          mediaUrl: o.mediaUrl,
-        })),
-      });
-    }
+    const clientQuestions: CbtClientQuestion[] = snapshot.questions.map((q) => ({
+      id: q.id,
+      urutan: q.urutan,
+      tipeSoal: q.tipeSoal,
+      pertanyaanMarkdown: q.pertanyaanMarkdown,
+      mediaUrl: q.mediaUrl,
+      bobot: q.bobot,
+      topicId: q.topicId,
+      topicNama: q.topicNama,
+      passage: q.passage,
+      opsi: q.opsi.map((o) => ({
+        id: o.id,
+        label: o.label,
+        teksMarkdown: o.teksMarkdown,
+        mediaUrl: o.mediaUrl,
+      })),
+    }));
 
     const now = new Date();
     const remainingSeconds = Math.max(0, Math.floor((attempt.expiresAt.getTime() - now.getTime()) / 1000));

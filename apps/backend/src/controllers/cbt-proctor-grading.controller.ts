@@ -704,7 +704,7 @@ export class CbtProctorGradingController {
   }
 
   /**
-   * Mengunduh file CSV rekapitulasi nilai (Summary atau Detailed)
+   * Mengunduh rekapitulasi nilai (CSV default, atau JSON terstruktur untuk ekspor XLSX).
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
   static async exportScoresCsv({ params, query, set, getCurrentUser }: AuthContext<any>): Promise<any> {
@@ -718,6 +718,13 @@ export class CbtProctorGradingController {
       const scheduleId = Number(params?.scheduleId);
       await CbtProctorService.verifyScheduleAccess(scheduleId, user, { requireOwnerOrAdmin: true });
       const mode = query?.mode === 'detailed' ? 'detailed' : 'summary';
+      const format = query?.format === 'json' ? 'json' : 'csv';
+
+      if (format === 'json') {
+        const { payload } = await CbtSyncService.buildScoresExport(scheduleId, mode);
+        return { success: true, data: payload };
+      }
+
       const csvStr = await CbtSyncService.exportScoresCsv(scheduleId, mode);
 
       set.headers['Content-Type'] = 'text/csv; charset=utf-8';
@@ -1102,6 +1109,7 @@ export class CbtProctorGradingController {
       if (Array.isArray(body.opsi)) {
         // biome-ignore lint/suspicious/noExplicitAny: request body normalization
         opsi = body.opsi.map((o: any) => ({
+          id: o.id !== undefined && o.id !== null && o.id !== '' ? Number(o.id) : undefined,
           label: String(o.label || '').toUpperCase(),
           teksMarkdown: o.teksMarkdown || o.text || '',
           isCorrect:

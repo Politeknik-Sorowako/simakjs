@@ -14,7 +14,7 @@ import {
   cbtQuestions,
   cbtSchedules,
 } from '../models/cbt-schema';
-import { CbtExamPortalService } from '../services/cbt-portal.service';
+import { CbtCredentialError, CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
 
@@ -1543,5 +1543,84 @@ describe('CBT Exam Portal & Security Guard', () => {
     const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.attemptId));
     const rebindLog = logs.find((log) => (log.metadataJson as { autoRebind?: boolean } | null)?.autoRebind === true);
     expect(rebindLog).toBeDefined();
+  });
+
+  it('membekukan konten soal/opsi per attempt & menolak edit saat peserta masih mengerjakan', async () => {
+    const timestamp = Date.now();
+    const fixture = await seedCbtPortalFixture({
+      timestamp,
+      tokenRuang: `SNP${String(timestamp).slice(-5)}`,
+      namaSesi: 'Sesi Snapshot',
+    });
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: fixture.schedule.id,
+        nomorPeserta: `SNP${String(timestamp).slice(-5)}`,
+        namaLengkap: 'Peserta Snapshot',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    // Kegagalan kredensial harus bertipe khusus agar controller tidak
+    // menghitung error DB/internal sebagai percobaan PIN.
+    await expect(
+      CbtExamPortalService.loginParticipant({
+        nomorPeserta: participant.nomorPeserta,
+        accessPin: 'PIN-SALAH',
+        tokenRuang: fixture.schedule.tokenRuang,
+      }),
+    ).rejects.toBeInstanceOf(CbtCredentialError);
+
+    const startParams = {
+      participantId: participant.id,
+      scheduleId: fixture.schedule.id,
+      activeSessionToken: `sess_snapshot_${timestamp}`,
+      deviceFingerprint: `fp_snapshot_${timestamp}`,
+      ipAddress: '10.10.10.10',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36',
+    };
+
+    const first = await CbtExamPortalService.startExamAttempt(startParams);
+    expect(first.questions[0].pertanyaanMarkdown).toBe('Pilih A.');
+    expect(first.questions[0].opsi[0].teksMarkdown).toBe('A');
+
+    // Snapshot tersimpan.
+    const [attemptRow] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, first.attemptId)).limit(1);
+    expect(attemptRow.questionSnapshotJson).toBeTruthy();
+
+    // Edit langsung ke DB (mensimulasikan perubahan konten oleh penulis).
+    await cbtDb
+      .update(cbtQuestions)
+      .set({ pertanyaanMarkdown: 'Pertanyaan sudah diubah.' })
+      .where(eq(cbtQuestions.id, fixture.question.id));
+    await cbtDb
+      .update(cbtQuestionOptions)
+      .set({ teksMarkdown: 'Opsi sudah diubah.' })
+      .where(eq(cbtQuestionOptions.questionId, fixture.question.id));
+
+    // Peserta reload/reconnect: tetap melihat konten snapshot.
+    const resumed = await CbtExamPortalService.startExamAttempt(startParams);
+    expect(resumed.questions[0].pertanyaanMarkdown).toBe('Pilih A.');
+    expect(resumed.questions[0].opsi[0].teksMarkdown).toBe('A');
+
+    // Perubahan konten via API ditolak saat attempt masih berjalan.
+    await expect(
+      CbtProctorService.saveExamQuestion(
+        fixture.exam.id,
+        {
+          tipeSoal: 'SINGLE_CHOICE',
+          pertanyaanMarkdown: 'Pertanyaan baru.',
+          bobot: 1,
+          opsi: [
+            { label: 'A', teksMarkdown: 'A', isCorrect: true },
+            { label: 'B', teksMarkdown: 'B', isCorrect: false },
+          ],
+        },
+        1,
+        fixture.question.id,
+      ),
+    ).rejects.toThrow(/tidak dapat diubah/i);
   });
 });
