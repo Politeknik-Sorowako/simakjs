@@ -1996,4 +1996,88 @@ describe('CBT Exam Portal & Security Guard', () => {
       .limit(1);
     expect((clearedAnswer.attachmentsJson as unknown[]).length).toBe(0);
   });
+
+  it('mengizinkan simpan jawaban selama grace penutupan sesi lalu memfinalisasi attempt', async () => {
+    const timestamp = Date.now() + 3;
+    const fixture = await seedCbtPortalFixture({
+      timestamp,
+      tokenRuang: `CLS${String(timestamp).slice(-5)}`,
+      namaSesi: 'Sesi Closing Grace',
+    });
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: fixture.schedule.id,
+        nomorPeserta: `CLS${String(timestamp).slice(-5)}`,
+        namaLengkap: 'Peserta Closing',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    const sessionToken = `sess_closing_${timestamp}`;
+    const deviceFingerprint = `fp_closing_${timestamp}`;
+    const started = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: fixture.schedule.id,
+      activeSessionToken: sessionToken,
+      deviceFingerprint,
+      ipAddress: '10.20.30.50',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36',
+    });
+
+    await cbtDb
+      .update(cbtSchedules)
+      .set({ closingAt: new Date(), finalizedAt: null, statusSesi: 'SELESAI' })
+      .where(eq(cbtSchedules.id, fixture.schedule.id));
+    await cbtDb
+      .update(cbtAttempts)
+      .set({ status: 'LOCKED', lockReason: 'Sesi ujian ditutup oleh pengawas.' })
+      .where(eq(cbtAttempts.id, started.attemptId));
+
+    const statusDuringGrace = await CbtExamPortalService.getAttemptStatus({
+      attemptId: started.attemptId,
+      sessionToken,
+      deviceFingerprint,
+    });
+    expect(statusDuringGrace.sessionClosing).toBe(true);
+    expect(statusDuringGrace.finalized).toBe(false);
+
+    // Simpan jawaban terakhir selama grace harus diterima.
+    await CbtExamPortalService.saveAnswersBatch({
+      attemptId: started.attemptId,
+      answers: [{ questionId: fixture.question.id, answerText: 'Jawaban terakhir saat sesi ditutup' }],
+      sessionToken,
+      deviceFingerprint,
+    });
+
+    // Setelah grace habis, simpan ditolak.
+    await cbtDb
+      .update(cbtSchedules)
+      .set({ closingAt: new Date(Date.now() - 60_000) })
+      .where(eq(cbtSchedules.id, fixture.schedule.id));
+    await expect(
+      CbtExamPortalService.saveAnswersBatch({
+        attemptId: started.attemptId,
+        answers: [{ questionId: fixture.question.id, answerText: 'Jawaban terakhir saat sesi ditutup' }],
+        sessionToken,
+        deviceFingerprint,
+      }),
+    ).rejects.toThrow(/tidak dapat diubah|berakhir/i);
+
+    // Finalisasi lazy mengumpulkan attempt yang masih LOCKED.
+    const finalization = await CbtProctorService.finalizeClosingSchedulesIfDue(fixture.schedule.id);
+    expect(finalization.finalizedCount).toBe(1);
+    expect(finalization.submitted).toBe(1);
+
+    const [submitted] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, started.attemptId));
+    expect(submitted.status).toBe('SUBMITTED');
+
+    const statusAfterFinalize = await CbtExamPortalService.getAttemptStatus({
+      attemptId: started.attemptId,
+      sessionToken,
+      deviceFingerprint,
+    });
+    expect(statusAfterFinalize.finalized).toBe(true);
+    expect(statusAfterFinalize.attemptStatus).toBe('SUBMITTED');
+  });
 });

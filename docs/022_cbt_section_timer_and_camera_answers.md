@@ -59,8 +59,9 @@ Menambahkan dua kemampuan pada modul CBT:
 
 - `cbt_schedules.waktu_selesai` boleh `NULL`. Sesi tanpa batas akhir tetap membatasi durasi tiap attempt; sesi berakhir saat pengawas menutup.
 - Form sesi menampilkan label **Opsional** dan dapat mengosongkan kembali waktu selesai saat edit.
-- Menutup sesi (`SELESAI`/`DITUTUP`) mengumpulkan seluruh attempt `IN_PROGRESS`/`LOCKED` secara otomatis. Jika ada yang gagal, sesi tidak ditutup dan pengawas menerima pesan kegagalan.
-- Live Proctor menampilkan waktu mulai/selesai (WITA), durasi, daftar pengawas, dan kelas kuliah terkait.
+- Menutup sesi (`SELESAI`/`DITUTUP`) memakai **two-phase close**: attempt aktif dikunci, peserta diberi grace period ±10 detik untuk menyimpan jawaban terakhir, lalu attempt sisa difinalisasi otomatis. `cbt_schedules.closing_at`/`finalized_at` menandai fase ini.
+- Selama grace, klien peserta mempoll status ringan tiap 3 detik, mengunci UI, mengirim jawaban terakhir, lalu submit. Setelah finalisasi, peserta tidak dapat melanjutkan.
+- Live Proctor menampilkan waktu mulai/selesai (WITA), durasi, daftar pengawas, dan kelas kuliah terkait, serta progres “Menyimpan jawaban peserta…” saat sesi ditutup.
 - **Lanjutkan setelah submit tidak sengaja**: pengawas dapat mengembalikan attempt `SUBMITTED` ke `IN_PROGRESS` dengan jawaban utuh dan sisa waktu saat submit. Resume ditolak untuk attempt `GRADED`, nilai yang sudah disinkronkan, sisa waktu 0, atau sesi yang sudah berakhir.
 
 ## Verifikasi

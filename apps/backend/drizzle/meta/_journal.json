@@ -848,6 +848,13 @@
       "when": 1790011000000,
       "tag": "0120_cbt_schedule_nullable_end_time",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1790012000000,
+      "tag": "0121_cbt_schedule_closing_handshake",
+      "breakpoints": true
     }
   ]
 }

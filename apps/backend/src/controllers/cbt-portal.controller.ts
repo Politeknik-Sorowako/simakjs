@@ -313,6 +313,28 @@ export class CbtExamPortalController {
   }
 
   /**
+   * Status ringan sesi peserta (tanpa heartbeat/webcam)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getStatus({ query, set, request, headers }: any): Promise<any> {
+    try {
+      const ctx = CbtExamPortalController.extractPortalSession(undefined, headers, request);
+      return await CbtExamPortalService.getAttemptStatus({
+        attemptId: Number(query?.attemptId),
+        sessionToken: ctx.sessionToken,
+        deviceFingerprint: ctx.deviceFingerprint,
+      });
+    } catch (e: unknown) {
+      if (e instanceof CbtDeviceConflictError) {
+        set.status = 409;
+        return { error: e.message, code: e.code };
+      }
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat status ujian.' };
+    }
+  }
+
+  /**
    * Heartbeat & Proctoring Security Guard (Deteksi Pindah Tab, Fullscreen, Devtools, & Sync Offline)
    */
   static async heartbeat({

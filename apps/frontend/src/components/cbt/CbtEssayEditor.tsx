@@ -9,6 +9,7 @@ export interface CbtEssayEditorProps {
   questionId: number;
   value: string;
   onSaveToServer: (text: string) => Promise<void>;
+  onContentChange?: (text: string) => void;
   placeholder?: string;
   disabled?: boolean;
   sessionToken?: string;
@@ -107,6 +108,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
   const handleInput = (newText: string) => {
     setContent(newText);
     setSaveStatus('SAVING_LOCAL');
+    props.onContentChange?.(newText);
 
     // 1. Simpan instan ke memori lokal browser (0ms latency, zero load ke database/server)
     try {
