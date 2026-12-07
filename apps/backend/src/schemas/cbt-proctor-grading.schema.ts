@@ -219,6 +219,18 @@ export const cbtCreateTopicSchema = t.Object({
   deskripsi: t.Optional(t.Union([t.String(), t.Null()])),
 });
 
+export const cbtUpdateExamSectionsSchema = t.Object({
+  enabled: t.Boolean(),
+  sections: t.Array(
+    t.Object({
+      sectionKey: t.String({ minLength: 1, maxLength: 80 }),
+      durasiMenit: t.Optional(t.Union([t.Number({ minimum: 0, maximum: 600 }), t.Null()])),
+      urutan: t.Integer({ minimum: 1 }),
+    }),
+    { maxItems: 100 },
+  ),
+});
+
 export const cbtCreatePassageSchema = t.Object({
   judul: t.String({ minLength: 2, maxLength: 255 }),
   kontenMarkdown: t.String({ minLength: 5 }),

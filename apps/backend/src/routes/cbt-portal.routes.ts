@@ -3,6 +3,7 @@ import { CbtExamPortalController } from '../controllers/cbt-portal.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
   cbtClientInfoSchema,
+  cbtPortalAdvanceSectionSchema,
   cbtPortalAnswerSchema,
   cbtPortalBatchAnswerSchema,
   cbtPortalFinishSchema,
@@ -33,10 +34,26 @@ export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
   })
   .post('/session/answer', CbtExamPortalController.saveAnswer, cbtPortalAnswerSchema)
   .post('/session/answers', CbtExamPortalController.saveAnswersBatch, cbtPortalBatchAnswerSchema)
+  .post('/session/advance', CbtExamPortalController.advanceSection, cbtPortalAdvanceSectionSchema)
   .post('/session/heartbeat', CbtExamPortalController.heartbeat, cbtPortalHeartbeatSchema)
   .post('/session/finish', CbtExamPortalController.finishAttempt, cbtPortalFinishSchema)
   .post('/upload', CbtExamPortalController.uploadAttachment, {
     body: t.Object({
       file: t.File(),
+      attemptId: t.Optional(t.Numeric()),
+      questionId: t.Optional(t.Numeric()),
+      sessionToken: t.Optional(t.String()),
+      deviceFingerprint: t.Optional(t.String()),
+      source: t.Optional(t.String({ maxLength: 20 })),
+      blurScore: t.Optional(t.Numeric()),
+      width: t.Optional(t.Numeric()),
+      height: t.Optional(t.Numeric()),
+    }),
+  })
+  .delete('/session/attachments/:attachmentId', CbtExamPortalController.deleteAttachment, {
+    body: t.Object({
+      attemptId: t.Numeric(),
+      sessionToken: t.Optional(t.String()),
+      deviceFingerprint: t.Optional(t.String()),
     }),
   });

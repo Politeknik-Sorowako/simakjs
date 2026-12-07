@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -257,6 +258,10 @@ export const cbtExams = pgTable(
     sebConfigKeyHash: text('seb_config_key_hash'),
     resultVisibility: cbtResultVisibilityEnum('result_visibility').default('AFTER_SESSION_END').notNull(),
     showExplanation: boolean('show_explanation').default(false).notNull(),
+    /** Aktifkan kelompok soal berurutan + timer per kelompok. */
+    sectionsEnabled: boolean('sections_enabled').default(false).notNull(),
+    /** Attempt yang dimulai sebelum timestamp ini tidak terkena aturan section. */
+    sectionsEnabledAt: timestamp('sections_enabled_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -267,6 +272,35 @@ export const cbtExams = pgTable(
     uqKode: unique('uq_cbt_exam_kode').on(t.kodeUjian),
     ownerIdx: index('idx_cbt_exam_owner').on(t.ownerUserId),
     contextIdx: index('idx_cbt_exam_context').on(t.contextType, t.programStudiId),
+  }),
+);
+
+export type CbtExamSectionGroupType = 'PASSAGE' | 'TOPIC' | 'STANDALONE';
+
+// 7. Konfigurasi Kelompok Soal & Durasi per Paket Ujian
+export const cbtExamSections = pgTable(
+  'cbt_exam_sections',
+  {
+    id: serial('id').primaryKey(),
+    examId: integer('exam_id')
+      .notNull()
+      .references(() => cbtExams.id, { onDelete: 'cascade' }),
+    /** 'passage:<id>' | 'topic:<id>' | 'standalone' */
+    sectionKey: varchar('section_key', { length: 80 }).notNull(),
+    groupType: varchar('group_type', { length: 20 }).$type<CbtExamSectionGroupType>().notNull(),
+    nama: varchar('nama', { length: 255 }).notNull(),
+    urutan: integer('urutan').default(1).notNull(),
+    /** NULL = tanpa batas waktu kelompok (tetap dibatasi durasi total ujian). */
+    durasiMenit: integer('durasi_menit'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    uqSectionKey: unique('uq_cbt_exam_section_key').on(t.examId, t.sectionKey),
+    examOrderIdx: index('idx_cbt_exam_sections_order').on(t.examId, t.urutan),
   }),
 );
 
@@ -436,6 +470,8 @@ export const cbtAttempts = pgTable(
     questionOrderJson: jsonb('question_order_json').notNull(),
     /** Snapshot konten (teks soal, opsi, urutan acak) saat attempt dimulai. */
     questionSnapshotJson: jsonb('question_snapshot_json'),
+    /** Section yang sedang dikerjakan (NULL untuk paket tanpa timer kelompok). */
+    currentSectionKey: varchar('current_section_key', { length: 80 }),
     cheatViolationCount: integer('cheat_violation_count').default(0).notNull(),
     lockReason: text('lock_reason'),
     lastWebcamSnapshot: text('last_webcam_snapshot'),
@@ -460,6 +496,74 @@ export const cbtAttempts = pgTable(
 );
 
 // 12. Jawaban Butir Soal & Log Pelanggaran Ujian
+export type CbtAttemptSectionStatus = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'EXPIRED';
+
+export const cbtAttemptSections = pgTable(
+  'cbt_attempt_sections',
+  {
+    id: serial('id').primaryKey(),
+    attemptId: integer('attempt_id')
+      .notNull()
+      .references(() => cbtAttempts.id, { onDelete: 'cascade' }),
+    sectionKey: varchar('section_key', { length: 80 }).notNull(),
+    nama: varchar('nama', { length: 255 }).notNull(),
+    urutan: integer('urutan').notNull(),
+    /** Snapshot durasi konfigurasi saat attempt dimulai. NULL = tanpa batas. */
+    durasiMenit: integer('durasi_menit'),
+    status: varchar('status', { length: 20 }).$type<CbtAttemptSectionStatus>().default('PENDING').notNull(),
+    startedAt: timestamp('started_at'),
+    expiresAt: timestamp('expires_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    uqAttemptSectionKey: unique('uq_cbt_attempt_section_key').on(t.attemptId, t.sectionKey),
+    attemptOrderIdx: index('idx_cbt_attempt_sections_order').on(t.attemptId, t.urutan),
+  }),
+);
+
+export type CbtAnswerAttachmentSource = 'CAMERA_REAR' | 'CAMERA_FRONT' | 'WEBCAM' | 'SCANNER' | 'UPLOAD';
+
+export interface CbtAnswerAttachment {
+  id: string;
+  url: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  width?: number | null;
+  height?: number | null;
+  source: CbtAnswerAttachmentSource;
+  capturedAt: string;
+  blurScore?: number | null;
+}
+
+export const cbtAttemptAttachments = pgTable(
+  'cbt_attempt_attachments',
+  {
+    id: text('id').primaryKey(),
+    attemptId: integer('attempt_id')
+      .notNull()
+      .references(() => cbtAttempts.id, { onDelete: 'cascade' }),
+    questionId: integer('question_id')
+      .notNull()
+      .references(() => cbtQuestions.id, { onDelete: 'cascade' }),
+    fileUrl: text('file_url').notNull(),
+    fileName: varchar('file_name', { length: 255 }).notNull(),
+    mimeType: varchar('mime_type', { length: 100 }).notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    source: varchar('source', { length: 20 }).$type<CbtAnswerAttachmentSource>().notNull(),
+    blurScore: numeric('blur_score', { precision: 6, scale: 2 }),
+    capturedAt: timestamp('captured_at'),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    lookupIdx: index('idx_cbt_attempt_attachments_lookup').on(t.attemptId, t.questionId, t.isActive),
+  }),
+);
+
 export const cbtAttemptAnswers = pgTable(
   'cbt_attempt_answers',
   {
@@ -473,6 +577,8 @@ export const cbtAttemptAnswers = pgTable(
     selectedOptionIds: jsonb('selected_option_ids'),
     answerText: text('answer_text'),
     attachmentUrl: text('attachment_url'),
+    /** Daftar lampiran foto esai (maks. 3) hasil kamera/scanner. */
+    attachmentsJson: jsonb('attachments_json').$type<CbtAnswerAttachment[]>(),
     isDoubtful: boolean('is_doubtful').default(false).notNull(),
     isCorrect: boolean('is_correct'),
     scoreEarned: numeric('score_earned', { precision: 5, scale: 2 }).default('0.00').notNull(),

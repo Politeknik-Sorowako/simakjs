@@ -1,0 +1,70 @@
+# 022 — CBT: Kelompok Soal Berdurasi & Jawaban Esai via Kamera
+
+Tanggal: 2026-12-07
+Modul: CBT (`apps/backend`, `apps/frontend`)
+
+## Ringkasan
+
+Menambahkan dua kemampuan pada modul CBT:
+
+1. **Kelompok soal berurutan + timer per kelompok.** Pembuat soal dapat menentukan durasi tiap kelompok (topik, wacana, atau soal mandiri). Peserta wajib menyelesaikan kelompok aktif; saat waktu habis jawaban dikunci dan peserta otomatis dipindahkan ke kelompok berikutnya. Sisa waktu tidak dibawa.
+2. **Jawaban esai via kamera.** Peserta dapat memotret jawaban tulis tangan menggunakan kamera belakang/depan (HP), webcam (desktop), atau file/scanner. Foto ditinjau (zoom/putar), diberi peringatan blur/resolusi/cahaya, lalu diunggah sebagai lampiran terstruktur dan/atau disisipkan ke teks Markdown.
+
+## Perubahan Utama
+
+### Skema & migrasi
+- `0118_cbt_exam_section_timers.sql`
+  - `cbt_exams.sections_enabled`, `cbt_exams.sections_enabled_at`
+  - `cbt_attempts.current_section_key`
+  - tabel `cbt_exam_sections`, `cbt_attempt_sections`
+- `0119_cbt_answer_camera_attachments.sql`
+  - tabel `cbt_attempt_attachments`
+  - `cbt_attempt_answers.attachments_json`
+
+### Backend
+- `utils/cbt-sections.ts`: resolve section key, penyusunan urutan per kelompok, window timer, normalisasi durasi.
+- `services/cbt-portal.service.ts`:
+  - `ensureAttemptSections`, `reconcileAttemptSections`, `getAttemptSectionContext`
+  - `advanceAttemptSection`
+  - validasi section pada `saveAnswersBatch`
+  - snapshot v2 dengan `sectionKey`
+  - `uploadAnswerAttachment`, `deleteAnswerAttachment`
+- `services/cbt-proctor.service.ts`: konfigurasi section paket, tambah waktu/pause/unlock sadar section, badge section pada Live Proctor.
+- `services/cbt-grading.service.ts`: lampiran pada koreksi esai dan hitungan jawaban kosong.
+- Endpoint baru:
+  - `GET/PUT /cbt/exams/:examId/sections`
+  - `POST /cbt/portal/session/advance`
+  - `POST /cbt/portal/upload` (sekarang wajib `attemptId` + `questionId`)
+  - `DELETE /cbt/portal/session/attachments/:attachmentId`
+
+### Frontend
+- `CbtManagement.tsx`: panel **Kelompok Soal & Durasi** (toggle, input durasi, urutan).
+- `CbtPortalExam.tsx`: section bar, timer kelompok, navigasi terkunci, modal konfirmasi, auto-advance, sinkronisasi heartbeat.
+- `CbtEssayEditor.tsx` + `CbtEssayCameraCapture.tsx`: tombol kamera, pratinjau/zoom/putar, peringatan kualitas, strip lampiran.
+- `CbtGradingView.tsx`: galeri foto jawaban.
+- `CbtLiveProctor.tsx`: badge kelompok aktif + sisa waktu kelompok.
+
+## Aturan Perilaku
+
+- Timer kelompok hanya aktif jika `sections_enabled = true`.
+- Kelompok tanpa durasi (`null`) berjalan sampai peserta menekan **Lanjut** atau batas total ujian habis.
+- Total durasi kelompok ber-timer tidak boleh melebihi `cbt_exams.durasi_menit`.
+- Maju lebih awal diperbolehkan dengan konfirmasi; kelompok sebelumnya langsung terkunci.
+- Attempt yang dimulai sebelum `sections_enabled_at` tidak terkena aturan section.
+- Foto esai maksimal 3 per butir; jawaban boleh foto saja tanpa teks.
+- Upload ditolak jika attempt bukan `IN_PROGRESS`, session/device tidak cocok, atau butir berada di kelompok yang tidak aktif.
+
+## Verifikasi
+
+- `bunx tsc --noEmit` backend & frontend lulus.
+- `bunx biome ci .` lulus.
+- Test scoped:
+  - `cbt-sections.test.ts` (6 test)
+  - `cbt-portal.test.ts` (16 test, termasuk section manual/auto-advance dan lampiran kamera)
+  - `drizzle-journal.test.ts`
+- Uji manual staging diperlukan untuk kamera perangkat nyata (Android/iPhone/desktop/scanner) dan timer kelompok lintas tab/offline.
+
+## Catatan
+
+- Soal tetap dikirim sekali dalam snapshot; pembatasan section berlaku pada perubahan jawaban di server, bukan penyembunyian soal.
+- File lampiran disimpan di `storage/cbt-attachments` dengan nama UUID. Hardening signed URL dapat dilakukan pada fase berikutnya.
