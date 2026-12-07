@@ -1331,6 +1331,25 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Mengunggah aset gambar/berkas untuk konten soal atau opsi (khusus pembuat soal)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async uploadExamContentAsset({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const result = await CbtProctorService.uploadExamContentAsset(Number(params?.examId), body.file, user);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengunggah aset soal.' };
+    }
+  }
+
+  /**
    * Mengambil daftar wacana stimulus bersama pada paket ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

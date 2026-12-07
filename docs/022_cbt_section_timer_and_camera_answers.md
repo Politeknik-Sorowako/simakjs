@@ -33,6 +33,7 @@ Menambahkan dua kemampuan pada modul CBT:
 - `services/cbt-grading.service.ts`: lampiran pada koreksi esai dan hitungan jawaban kosong.
 - Endpoint baru:
   - `GET/PUT /cbt/exams/:examId/sections`
+  - `POST /cbt/exams/:examId/uploads` (aset gambar/PDF konten soal oleh pembuat soal)
   - `POST /cbt/portal/session/advance`
   - `POST /cbt/portal/upload` (sekarang wajib `attemptId` + `questionId`)
   - `DELETE /cbt/portal/session/attachments/:attachmentId`
