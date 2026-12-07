@@ -292,6 +292,30 @@ export class CbtProctorService {
       .from(cbtScheduleProctors)
       .where(eq(cbtScheduleProctors.scheduleId, scheduleId));
 
+    // Informasi kelas kuliah yang terhubung (jika ada).
+    let kelasInfo: {
+      id: number;
+      namaKelas: string;
+      periodeId: string;
+      mataKuliahKode: string | null;
+      mataKuliahNama: string | null;
+    } | null = null;
+    if (schedule.kelasKuliahId) {
+      const [row] = await db
+        .select({
+          id: kelasKuliah.id,
+          namaKelas: kelasKuliah.namaKelas,
+          periodeId: kelasKuliah.periodeId,
+          mataKuliahKode: mataKuliah.kode,
+          mataKuliahNama: mataKuliah.nama,
+        })
+        .from(kelasKuliah)
+        .leftJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+        .where(eq(kelasKuliah.id, schedule.kelasKuliahId))
+        .limit(1);
+      kelasInfo = row || null;
+    }
+
     // Ambil daftar seluruh peserta di jadwal ini
     const participants = await cbtDb.select().from(cbtParticipants).where(eq(cbtParticipants.scheduleId, scheduleId));
 
@@ -539,13 +563,18 @@ export class CbtProctorService {
         namaSesi: schedule.namaSesi,
         ruangan: schedule.ruangan,
         waktuMulai: schedule.waktuMulai.toISOString(),
-        waktuSelesai: schedule.waktuSelesai.toISOString(),
+        waktuSelesai: schedule.waktuSelesai?.toISOString() ?? null,
         tokenRuang: schedule.tokenRuang,
         tokenUpdatedAt: schedule.tokenUpdatedAt.toISOString(),
         statusSesi: schedule.statusSesi,
         examJudul: exam.judul,
         examKode: exam.kodeUjian,
         durasiMenit: exam.durasiMenit,
+        kelasKuliahId: schedule.kelasKuliahId,
+        kelasNama: kelasInfo?.namaKelas ?? null,
+        mataKuliahKode: kelasInfo?.mataKuliahKode ?? null,
+        mataKuliahNama: kelasInfo?.mataKuliahNama ?? null,
+        periodeId: kelasInfo?.periodeId ?? null,
         maxCheatViolations: schedule.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 5,
         proctorSettings: schedule.proctorSettings || {
           allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
@@ -772,6 +801,59 @@ export class CbtProctorService {
       extraMinutes,
       affectedAttemptsCount: activeAttempts.length,
       message: `Berhasil menambahkan waktu ${extraMinutes} menit untuk ${activeAttempts.length} peserta aktif.`,
+    };
+  }
+
+  /**
+   * Mengumpulkan seluruh attempt aktif pada satu jadwal dengan penanganan
+   * error per peserta. Dipakai saat pengawas menutup sesi.
+   */
+  private static async finalizeScheduleAttempts(
+    scheduleId: number,
+    proctorUserId: number,
+    proctorName: string,
+    reason: string,
+  ): Promise<{ total: number; submitted: number; failed: number; errors: string[] }> {
+    const activeAttempts = await cbtDb
+      .select({ id: cbtAttempts.id })
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, scheduleId), inArray(cbtAttempts.status, ['IN_PROGRESS', 'LOCKED'])));
+
+    let submitted = 0;
+    const errors: string[] = [];
+    const batchSize = 5;
+
+    for (let i = 0; i < activeAttempts.length; i += batchSize) {
+      const batch = activeAttempts.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async (attempt) => {
+          try {
+            await cbtDb.insert(cbtCheatLogs).values({
+              attemptId: attempt.id,
+              eventType: 'PROCTOR_FORCE_SUBMIT',
+              keterangan: `Sesi ujian ditutup oleh ${proctorName}. Seluruh progres jawaban dikumpulkan otomatis. Alasan: ${reason}.`,
+              metadataJson: {
+                proctorUserId,
+                proctorName,
+                reason,
+                sessionClosed: true,
+                forceSubmittedAt: new Date().toISOString(),
+              },
+            });
+            await CbtExamPortalService.finishExamAttempt(attempt.id);
+            submitted += 1;
+          } catch (error) {
+            errors.push(`Attempt ${attempt.id}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }),
+      );
+    }
+
+    return {
+      total: activeAttempts.length,
+      submitted,
+      failed: errors.length,
+      errors,
     };
   }
 
@@ -1864,7 +1946,7 @@ export class CbtProctorService {
         namaSesi: schedule.namaSesi,
         ruangan: schedule.ruangan,
         waktuMulai: schedule.waktuMulai.toISOString(),
-        waktuSelesai: schedule.waktuSelesai.toISOString(),
+        waktuSelesai: schedule.waktuSelesai?.toISOString() ?? null,
         tokenRuang: schedule.tokenRuang,
         durasiMenit: exam.durasiMenit,
         contextType: exam.contextType,
@@ -2010,7 +2092,7 @@ export class CbtProctorService {
       resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
       passingGrade?: number;
       waktuMulai?: string;
-      waktuSelesai?: string;
+      waktuSelesai?: string | null;
       durasiMenit?: number;
       batasGabungMenit?: number;
       proctorSettings?: CbtProctorSettings;
@@ -2021,6 +2103,7 @@ export class CbtProctorService {
     const [schedule] = await cbtDb
       .select({
         examId: cbtSchedules.examId,
+        waktuMulai: cbtSchedules.waktuMulai,
         catatanPengawas: cbtSchedules.catatanPengawas,
         proctorSettings: cbtSchedules.proctorSettings,
       })
@@ -2062,7 +2145,7 @@ export class CbtProctorService {
 
     const schedUpdate: {
       waktuMulai?: Date;
-      waktuSelesai?: Date;
+      waktuSelesai?: Date | null;
       catatanPengawas?: string;
       proctorSettings?: CbtProctorSettings;
     } = {};
@@ -2070,8 +2153,12 @@ export class CbtProctorService {
     if (settings.waktuMulai) {
       schedUpdate.waktuMulai = new Date(settings.waktuMulai);
     }
-    if (settings.waktuSelesai) {
-      schedUpdate.waktuSelesai = new Date(settings.waktuSelesai);
+    if (settings.waktuSelesai !== undefined) {
+      schedUpdate.waktuSelesai = settings.waktuSelesai ? new Date(settings.waktuSelesai) : null;
+    }
+    const effectiveStart = schedUpdate.waktuMulai || schedule.waktuMulai;
+    if (schedUpdate.waktuSelesai && schedUpdate.waktuSelesai.getTime() <= effectiveStart.getTime()) {
+      throw new Error('Waktu selesai harus setelah waktu mulai.');
     }
     if (settings.proctorSettings) {
       schedUpdate.proctorSettings = {
@@ -3823,7 +3910,7 @@ export class CbtProctorService {
       namaSesi?: string;
       sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN';
       waktuMulai: string;
-      waktuSelesai?: string;
+      waktuSelesai?: string | null;
       ruangan?: string;
       modePelaksanaan?: 'SERENTAK' | 'MANDIRI' | 'PENUGASAN';
       participantFilter?:
@@ -3855,10 +3942,10 @@ export class CbtProctorService {
     const defaultPrefix = sessionType === 'REMEDIAL' ? '[Remedial]' : '[Susulan]';
     const namaSesi = params.namaSesi?.trim() || `${defaultPrefix} ${parent.namaSesi}`;
     const waktuMulaiDate = new Date(params.waktuMulai);
-    const durasiMenit = exam.durasiMenit || 90;
-    const waktuSelesaiDate = params.waktuSelesai
-      ? new Date(params.waktuSelesai)
-      : new Date(waktuMulaiDate.getTime() + durasiMenit * 60 * 1000);
+    const waktuSelesaiDate = params.waktuSelesai ? new Date(params.waktuSelesai) : null;
+    if (waktuSelesaiDate && waktuSelesaiDate.getTime() <= waktuMulaiDate.getTime()) {
+      throw new Error('Waktu selesai harus setelah waktu mulai.');
+    }
 
     const parentParticipants = await cbtDb
       .select({
@@ -4077,7 +4164,7 @@ export class CbtProctorService {
       namaSesi: string;
       ruangan?: string;
       waktuMulai: string;
-      waktuSelesai?: string;
+      waktuSelesai?: string | null;
       modePelaksanaan?: 'SERENTAK' | 'MANDIRI' | 'PENUGASAN';
       tokenRuang?: string;
       statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
@@ -4099,14 +4186,11 @@ export class CbtProctorService {
   ) {
     const exam = await CbtProctorService.verifyExamAccess(Number(params.examId), user);
 
-    if ((params.modePelaksanaan === 'MANDIRI' || params.modePelaksanaan === 'PENUGASAN') && !params.waktuSelesai) {
-      throw new Error('Waktu selesai wajib diisi untuk mode pengerjaan mandiri dan penugasan.');
-    }
-
     const waktuMulaiDate = new Date(params.waktuMulai);
-    const waktuSelesaiDate = params.waktuSelesai
-      ? new Date(params.waktuSelesai)
-      : new Date(waktuMulaiDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const waktuSelesaiDate = params.waktuSelesai ? new Date(params.waktuSelesai) : null;
+    if (waktuSelesaiDate && waktuSelesaiDate.getTime() <= waktuMulaiDate.getTime()) {
+      throw new Error('Waktu selesai harus setelah waktu mulai.');
+    }
 
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let token = params.tokenRuang?.trim().toUpperCase();
@@ -4239,7 +4323,7 @@ export class CbtProctorService {
       namaSesi?: string;
       ruangan?: string;
       waktuMulai?: string;
-      waktuSelesai?: string;
+      waktuSelesai?: string | null;
       modePelaksanaan?: 'SERENTAK' | 'MANDIRI' | 'PENUGASAN';
       tokenRuang?: string;
       statusSesi?: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
@@ -4283,7 +4367,13 @@ export class CbtProctorService {
     if (params.namaSesi !== undefined) updateSched.namaSesi = params.namaSesi.trim();
     if (params.ruangan !== undefined) updateSched.ruangan = params.ruangan.trim();
     if (params.waktuMulai !== undefined) updateSched.waktuMulai = new Date(params.waktuMulai);
-    if (params.waktuSelesai !== undefined) updateSched.waktuSelesai = new Date(params.waktuSelesai);
+    if (params.waktuSelesai !== undefined) {
+      updateSched.waktuSelesai = params.waktuSelesai ? new Date(params.waktuSelesai) : null;
+      const effectiveStart = updateSched.waktuMulai instanceof Date ? updateSched.waktuMulai : schedule.waktuMulai;
+      if (updateSched.waktuSelesai instanceof Date && updateSched.waktuSelesai.getTime() <= effectiveStart.getTime()) {
+        throw new Error('Waktu selesai harus setelah waktu mulai.');
+      }
+    }
     if (params.statusSesi !== undefined) updateSched.statusSesi = params.statusSesi;
     if (params.tokenRuang !== undefined) updateSched.tokenRuang = params.tokenRuang.trim().toUpperCase();
     if (params.kelasKuliahId !== undefined)
@@ -4317,6 +4407,24 @@ export class CbtProctorService {
 
     updateSched.proctorSettings = mergedSettings;
 
+    // Menutup sesi berarti seluruh attempt aktif dikumpulkan otomatis.
+    let closeSummary: { total: number; submitted: number; failed: number; errors: string[] } | null = null;
+    const targetClosingStatus = params.statusSesi === 'SELESAI' || params.statusSesi === 'DITUTUP';
+    if (targetClosingStatus && params.statusSesi !== schedule.statusSesi) {
+      const proctorName = user?.nama || user?.email || 'Sistem';
+      closeSummary = await CbtProctorService.finalizeScheduleAttempts(
+        scheduleId,
+        user?.id ?? 0,
+        proctorName,
+        'Sesi ujian ditutup oleh pengawas',
+      );
+      if (closeSummary.failed > 0) {
+        throw new Error(
+          `Sesi belum ditutup karena ${closeSummary.failed} dari ${closeSummary.total} peserta gagal dikumpulkan. ${closeSummary.errors[0] || ''}`.trim(),
+        );
+      }
+    }
+
     if (Object.keys(updateSched).length > 0) {
       await cbtDb.update(cbtSchedules).set(updateSched).where(eq(cbtSchedules.id, scheduleId));
     }
@@ -4339,7 +4447,19 @@ export class CbtProctorService {
 
     return {
       success: true,
-      message: 'Jadwal sesi ujian berhasil diperbarui.',
+      message:
+        closeSummary && closeSummary.submitted > 0
+          ? `Sesi ditutup. ${closeSummary.submitted} peserta aktif berhasil dikumpulkan otomatis.`
+          : closeSummary
+            ? 'Sesi ditutup. Tidak ada peserta aktif yang perlu dikumpulkan.'
+            : 'Jadwal sesi ujian berhasil diperbarui.',
+      ...(closeSummary
+        ? {
+            closedAttemptsCount: closeSummary.submitted,
+            failedAttemptsCount: closeSummary.failed,
+            totalActiveAttempts: closeSummary.total,
+          }
+        : {}),
     };
   }
 

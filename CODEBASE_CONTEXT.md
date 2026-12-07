@@ -395,6 +395,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Tabel `cbt_attempt_attachments` menyimpan metadata foto/scanner (maks. 3 per soal, JPG/PNG/WEBP/PDF, validasi magic bytes) dan `cbt_attempt_answers.attachments_json` menyimpan snapshot lampiran jawaban. Jawaban foto-only dihitung sebagai jawaban terisi.
   - Komponen `CbtEssayCameraCapture` mendukung kamera belakang/depan (HP), webcam (desktop), fallback file/scanner, pratinjau layar penuh, putar, serta peringatan blur/resolusi/cahaya sebelum foto digunakan.
   - Lampiran dapat disisipkan ke teks Markdown jawaban dan ditampilkan sebagai galeri ber-zoom di `CbtGradingView`. Upload divalidasi terhadap attempt, session token, perangkat, section aktif, dan kepemilikan butir soal.
+- **Sesi Tanpa Batas Akhir & Tutup Sesi Otomatis**:
+  - `cbt_schedules.waktu_selesai` nullable. Jika kosong, sesi tidak membatasi waktu bergabung; setiap attempt tetap dibatasi `durasi_menit` ujian (plus extra time) sejak peserta mulai. Sesi berakhir saat pengawas menutupnya.
+  - Menutup sesi (`status_sesi = SELESAI/DITUTUP`) otomatis mengumpulkan seluruh attempt `IN_PROGRESS`/`LOCKED` melalui `finishExamAttempt`, dengan penanganan error per peserta dan ringkasan `closedAttemptsCount`.
+  - Live Proctor menampilkan metadata `Waktu`, `Durasi`, `Pengawas`, dan `Kelas` (nama kelas + kode/nama mata kuliah) pada header ruang.
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.

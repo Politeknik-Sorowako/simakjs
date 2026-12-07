@@ -26,7 +26,7 @@ interface CbtScheduleItem {
   namaSesi: string;
   ruangan: string | null;
   waktuMulai: string;
-  waktuSelesai: string;
+  waktuSelesai: string | null;
   tokenRuang: string;
   tokenUpdatedAt: string;
   statusSesi: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
@@ -533,28 +533,48 @@ export default function CbtManagement() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
-  const formatScheduleDateTime = (waktuMulaiStr?: string, waktuSelesaiStr?: string) => {
+  const formatScheduleDateTime = (waktuMulaiStr?: string, waktuSelesaiStr?: string | null, statusSesi?: string) => {
     if (!waktuMulaiStr) return { dateStr: '-', timeStr: '-', statusType: 'upcoming', statusLabel: 'Terjadwal' };
     const start = new Date(waktuMulaiStr);
     const end = waktuSelesaiStr ? new Date(waktuSelesaiStr) : null;
     const now = new Date();
+    const timeZone = 'Asia/Makassar';
 
     const dateStr = start.toLocaleDateString('id-ID', {
+      timeZone,
       weekday: 'long',
       day: 'numeric',
       month: 'short',
       year: 'numeric',
     });
 
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const startHours = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
-    const endHours = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
-    const timeStr = end ? `${startHours} - ${endHours} WITA` : `${startHours} WITA`;
+    const startHours = start.toLocaleTimeString('id-ID', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const endHours = end
+      ? end.toLocaleTimeString('id-ID', {
+          timeZone,
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
+    const timeStr = end ? `${startHours} - ${endHours} WITA` : `${startHours} WITA • Tanpa batas`;
 
     let statusType: 'upcoming' | 'ongoing' | 'finished' = 'upcoming';
     let statusLabel = 'Akan Datang';
 
-    if (end && now > end) {
+    if (statusSesi === 'SELESAI' || statusSesi === 'DITUTUP') {
+      statusType = 'finished';
+      statusLabel = 'Telah Selesai';
+    } else if (statusSesi === 'BERLANGSUNG') {
+      statusType = 'ongoing';
+      statusLabel = 'Sedang Berlangsung';
+    } else if (statusSesi === 'TERJADWAL') {
+      statusType = 'upcoming';
+      statusLabel = now >= start ? 'Menunggu Dibuka' : 'Akan Datang';
+    } else if (end && now > end) {
       statusType = 'finished';
       statusLabel = 'Telah Selesai';
     } else if (now >= start && (!end || now <= end)) {
@@ -654,7 +674,7 @@ export default function CbtManagement() {
 
       // Status filter
       if (statusFilter !== 'ALL') {
-        const schedInfo = formatScheduleDateTime(s.waktuMulai, s.waktuSelesai);
+        const schedInfo = formatScheduleDateTime(s.waktuMulai, s.waktuSelesai, s.statusSesi);
         if (statusFilter === 'BERLANGSUNG' && schedInfo.statusType !== 'ongoing' && s.statusSesi !== 'BERLANGSUNG') {
           return false;
         }
@@ -1840,10 +1860,10 @@ export default function CbtManagement() {
       return;
     }
 
-    if (formModePelaksanaan() === 'MANDIRI' && !formWaktuSelesai()) {
+    if (formWaktuSelesai() && formWaktuMulai() && new Date(formWaktuSelesai()) <= new Date(formWaktuMulai())) {
       cbtDialog.alert({
-        title: 'Batas Waktu Diperlukan',
-        message: 'Waktu selesai wajib diisi untuk mode pengerjaan mandiri sebagai batas akhir pengumpulan.',
+        title: 'Rentang Waktu Tidak Valid',
+        message: 'Waktu selesai harus setelah waktu mulai.',
         variant: 'warning',
       });
       return;
@@ -1855,7 +1875,7 @@ export default function CbtManagement() {
         namaSesi: formNamaSesi().trim(),
         ruangan: formRuangan().trim() || null,
         waktuMulai: formWaktuMulai() ? new Date(formWaktuMulai()).toISOString() : undefined,
-        waktuSelesai: formWaktuSelesai() ? new Date(formWaktuSelesai()).toISOString() : undefined,
+        waktuSelesai: formWaktuSelesai() ? new Date(formWaktuSelesai()).toISOString() : null,
         modePelaksanaan: formModePelaksanaan(),
         durasiMenit: Number(formDurasiMenit()) || 90,
         passingGrade: Number(formPassingGrade()) || 60,
@@ -2334,14 +2354,24 @@ export default function CbtManagement() {
   };
 
   const updateExamSectionDuration = (sectionKey: string, value: string) => {
-    const parsed = value.trim() === '' ? null : Math.max(0, Number(value));
+    const digits = value.replace(/\D/g, '').slice(0, 3);
+    const parsed = digits === '' ? null : Math.min(600, Math.max(0, Number(digits)));
     setExamSections((prev) =>
-      prev.map((section) =>
-        section.sectionKey === sectionKey
-          ? { ...section, durasiMenit: Number.isFinite(parsed as number) ? parsed : null }
-          : section,
-      ),
+      prev.map((section) => (section.sectionKey === sectionKey ? { ...section, durasiMenit: parsed } : section)),
     );
+  };
+
+  const clearExamSectionDuration = (sectionKey: string) => {
+    setExamSections((prev) =>
+      prev.map((section) => (section.sectionKey === sectionKey ? { ...section, durasiMenit: null } : section)),
+    );
+  };
+
+  const totalTimedSectionMinutes = () => examSections().reduce((sum, section) => sum + (section.durasiMenit || 0), 0);
+
+  const isSectionTotalInvalid = () => {
+    const examDuration = Number(selectedExamForQuestions()?.durasiMenit || 0);
+    return examDuration > 0 && totalTimedSectionMinutes() > examDuration;
   };
 
   const moveExamSection = (sectionKey: string, direction: -1 | 1) => {
@@ -3680,7 +3710,7 @@ export default function CbtManagement() {
                   <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
                     <For each={paginatedSchedules()}>
                       {(item) => {
-                        const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai);
+                        const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai, item.statusSesi);
                         return (
                           <div class="p-4 sm:p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-5 last:rounded-b-3xl">
                             {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
@@ -4534,16 +4564,29 @@ export default function CbtManagement() {
                               </div>
                               <div class="flex items-center gap-1 shrink-0">
                                 <input
-                                  type="number"
-                                  min="0"
-                                  max="600"
+                                  type="text"
+                                  inputmode="numeric"
+                                  pattern="[0-9]*"
+                                  maxlength={3}
                                   value={section.durasiMenit ?? ''}
+                                  onFocus={(e) => e.currentTarget.select()}
                                   onInput={(e) => updateExamSectionDuration(section.sectionKey, e.currentTarget.value)}
                                   placeholder="∞"
-                                  class="w-16 px-2 py-1 rounded-lg border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-[11px] font-semibold text-center focus:ring-2 focus:ring-action"
-                                  title="Durasi kelompok dalam menit. Kosongkan untuk tanpa batas."
+                                  aria-label={`Durasi ${section.nama} dalam menit`}
+                                  class="w-20 px-2 py-1 rounded-lg border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-[12px] font-semibold text-center focus:ring-2 focus:ring-action"
+                                  title="Ketik durasi kelompok dalam menit. Kosongkan untuk tanpa batas."
                                 />
                                 <span class="text-[10px] text-secondary-400">mnt</span>
+                                <Show when={section.durasiMenit != null}>
+                                  <button
+                                    type="button"
+                                    onClick={() => clearExamSectionDuration(section.sectionKey)}
+                                    class="w-5 h-5 rounded-full text-secondary-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[10px] font-bold transition"
+                                    title="Hapus durasi (tanpa batas)"
+                                  >
+                                    ✕
+                                  </button>
+                                </Show>
                               </div>
                               <div class="flex flex-col gap-0.5 shrink-0">
                                 <button
@@ -4570,22 +4613,36 @@ export default function CbtManagement() {
                         </For>
                       </div>
 
-                      <div class="flex items-center justify-between gap-2 flex-wrap">
-                        <p class="text-[10px] text-secondary-500">
-                          Total timer:{' '}
-                          <strong class="text-secondary-700 dark:text-secondary-300">
-                            {examSections().reduce((sum, section) => sum + (section.durasiMenit || 0), 0)} menit
-                          </strong>{' '}
-                          dari durasi ujian {selectedExamForQuestions()?.durasiMenit ?? 0} menit
-                        </p>
-                        <button
-                          type="button"
-                          disabled={isSavingExamSections()}
-                          onClick={handleSaveExamSections}
-                          class="px-3 py-1.5 rounded-full bg-action text-white text-[11px] font-semibold hover:bg-action-focus active:scale-95 transition disabled:opacity-50"
-                        >
-                          {isSavingExamSections() ? 'Menyimpan...' : 'Simpan Kelompok'}
-                        </button>
+                      <div class="space-y-1.5">
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                          <p class="text-[10px] text-secondary-500">
+                            Total timer:{' '}
+                            <strong class="text-secondary-700 dark:text-secondary-300">
+                              {totalTimedSectionMinutes()} menit
+                            </strong>{' '}
+                            dari durasi ujian {selectedExamForQuestions()?.durasiMenit ?? 0} menit
+                          </p>
+                          <button
+                            type="button"
+                            disabled={isSavingExamSections() || isSectionTotalInvalid()}
+                            onClick={handleSaveExamSections}
+                            class="px-3 py-1.5 rounded-full bg-action text-white text-[11px] font-semibold hover:bg-action-focus active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                            title={
+                              isSectionTotalInvalid()
+                                ? 'Total timer kelompok melebihi durasi ujian'
+                                : 'Simpan kelompok dan durasi'
+                            }
+                          >
+                            {isSavingExamSections() ? 'Menyimpan...' : 'Simpan Kelompok'}
+                          </button>
+                        </div>
+                        <Show when={isSectionTotalInvalid()}>
+                          <p class="text-[10px] font-semibold text-rose-600 dark:text-rose-400" role="alert">
+                            Total timer {totalTimedSectionMinutes()} menit melebihi durasi ujian{' '}
+                            {selectedExamForQuestions()?.durasiMenit ?? 0} menit. Kurangi durasi kelompok sebelum
+                            menyimpan.
+                          </p>
+                        </Show>
                       </div>
                     </Show>
                   </div>
@@ -7825,32 +7882,49 @@ export default function CbtManagement() {
                     </div>
 
                     <div>
-                      <div class="flex items-center justify-between mb-1">
+                      <div class="flex items-center justify-between mb-1 gap-2">
                         <label class="block font-semibold text-secondary-700 dark:text-secondary-300 text-xs">
                           Waktu Selesai:
                         </label>
-                        <span
-                          class={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                            formModePelaksanaan() === 'SERENTAK'
-                              ? 'text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40'
-                              : 'text-rose-700 bg-rose-50 dark:bg-rose-950/40'
-                          }`}
-                        >
-                          {formModePelaksanaan() === 'SERENTAK' ? 'Opsional' : 'Wajib Diisi'}
-                        </span>
+                        <div class="flex items-center gap-1.5">
+                          <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40">
+                            Opsional
+                          </span>
+                          <Show when={formWaktuSelesai()}>
+                            <button
+                              type="button"
+                              onClick={() => setFormWaktuSelesai('')}
+                              class="text-[10px] font-semibold text-secondary-500 hover:text-rose-600 transition"
+                              title="Hapus batas waktu sesi"
+                            >
+                              Hapus
+                            </button>
+                          </Show>
+                        </div>
                       </div>
                       <input
                         type="datetime-local"
                         value={formWaktuSelesai()}
                         onInput={(e) => setFormWaktuSelesai(e.currentTarget.value)}
+                        aria-describedby="schedule-end-hint"
                         class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
-                        required={formModePelaksanaan() === 'MANDIRI'}
                       />
-                      <span class="text-[11px] text-secondary-400 mt-0.5 block">
-                        {formModePelaksanaan() === 'SERENTAK'
-                          ? 'Dapat dikosongkan. Sesi serentak diakhiri langsung oleh Pengawas.'
-                          : 'Batas akhir waktu pengerjaan mandiri.'}
+                      <span id="schedule-end-hint" class="text-[11px] text-secondary-400 mt-0.5 block">
+                        {formWaktuSelesai()
+                          ? 'Sesi berhenti menerima peserta baru setelah waktu ini. Peserta tetap dibatasi durasi pengerjaan.'
+                          : 'Tanpa batas waktu sesi. Peserta tetap dibatasi durasi pengerjaan; sesi berakhir saat pengawas menutup.'}
                       </span>
+                      <Show
+                        when={
+                          formWaktuSelesai() &&
+                          formWaktuMulai() &&
+                          new Date(formWaktuSelesai()) <= new Date(formWaktuMulai())
+                        }
+                      >
+                        <p class="text-[11px] font-semibold text-rose-600 dark:text-rose-400 mt-1" role="alert">
+                          Waktu selesai harus setelah waktu mulai.
+                        </p>
+                      </Show>
                     </div>
                   </div>
 

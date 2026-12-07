@@ -360,7 +360,8 @@ export const cbtSchedules = pgTable(
     namaSesi: varchar('nama_sesi', { length: 255 }).notNull(),
     ruangan: varchar('ruangan', { length: 100 }),
     waktuMulai: timestamp('waktu_mulai').notNull(),
-    waktuSelesai: timestamp('waktu_selesai').notNull(),
+    /** NULL = sesi tanpa batas akhir; berakhir saat pengawas menutup sesi. */
+    waktuSelesai: timestamp('waktu_selesai'),
     tokenRuang: varchar('token_ruang', { length: 10 }).notNull(),
     tokenUpdatedAt: timestamp('token_updated_at').defaultNow().notNull(),
     // Logical References ke Core SIMAK

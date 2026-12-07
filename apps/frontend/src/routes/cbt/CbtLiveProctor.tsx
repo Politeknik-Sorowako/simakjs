@@ -26,7 +26,7 @@ interface ProctorData {
     namaSesi: string;
     ruangan: string | null;
     waktuMulai: string;
-    waktuSelesai: string;
+    waktuSelesai: string | null;
     tokenRuang: string;
     tokenUpdatedAt: string;
     statusSesi: string;
@@ -36,10 +36,15 @@ interface ProctorData {
     maxCheatViolations: number;
     accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR';
     proctorPasscode?: string | null;
+    kelasKuliahId?: number | null;
+    kelasNama?: string | null;
+    mataKuliahKode?: string | null;
+    mataKuliahNama?: string | null;
+    periodeId?: string | null;
     proctors?: Array<{
       id: number;
       userId: number;
-      namaPengawas: string;
+      namaPengawasSnapshot: string | null;
       isKoordinator: boolean;
     }>;
     proctorSettings?: ProctorSettingsData;
@@ -1171,19 +1176,23 @@ export default function CbtLiveProctor() {
     });
   };
 
-  // Buka Sesi atau Selesaikan Sesi Ujian oleh Pengawas
+  // Buka Sesi atau Tutup & Kumpulkan Sesi Ujian oleh Pengawas
   const handleToggleScheduleStatus = (targetStatus: 'BERLANGSUNG' | 'SELESAI') => {
     const actionText =
       targetStatus === 'BERLANGSUNG'
         ? 'Membuka Sesi Ujian (peserta dapat langsung login & mulai pengerjaan)'
-        : 'Menyelesaikan & Mengunci Sesi Ujian';
+        : 'Menutup sesi dan mengumpulkan seluruh peserta aktif';
     const sName = data()?.schedule.namaSesi || 'Sesi Ujian';
+    const activeCount = (data()?.statistics.inProgress || 0) + (data()?.statistics.locked || 0);
 
     cbtDialog.confirm({
-      title: targetStatus === 'BERLANGSUNG' ? 'Buka Sesi Ujian' : 'Selesaikan & Kunci Sesi',
-      message: `Konfirmasi Pengawas: Apakah Anda yakin ingin ${actionText} untuk "${sName}" sekarang?`,
-      variant: targetStatus === 'BERLANGSUNG' ? 'primary' : 'warning',
-      confirmText: targetStatus === 'BERLANGSUNG' ? 'Buka Sesi' : 'Selesaikan & Kunci',
+      title: targetStatus === 'BERLANGSUNG' ? 'Buka Sesi Ujian' : 'Tutup & Kumpulkan Sesi',
+      message:
+        targetStatus === 'BERLANGSUNG'
+          ? `Konfirmasi Pengawas: Apakah Anda yakin ingin ${actionText} untuk "${sName}" sekarang?`
+          : `Sesi "${sName}" akan ditutup permanen. ${activeCount} peserta yang masih mengerjakan/terkunci akan dikumpulkan otomatis beserta seluruh progres jawaban yang tersimpan.`,
+      variant: targetStatus === 'BERLANGSUNG' ? 'primary' : 'danger',
+      confirmText: targetStatus === 'BERLANGSUNG' ? 'Buka Sesi' : 'Tutup & Kumpulkan',
       onConfirm: async () => {
         setIsSubmittingAction(true);
         try {
@@ -1198,7 +1207,7 @@ export default function CbtLiveProctor() {
           const resJson = await res.json();
           if (!res.ok) throw new Error(resJson.error || 'Gagal mengubah status sesi ujian.');
           cbtDialog.alert({
-            title: 'Status Sesi Diperbarui',
+            title: targetStatus === 'BERLANGSUNG' ? 'Sesi Dibuka' : 'Sesi Ditutup',
             message: resJson.message || `Status sesi ujian berhasil diubah menjadi ${targetStatus}!`,
             variant: 'success',
           });
@@ -1319,6 +1328,56 @@ export default function CbtLiveProctor() {
     const m = Math.floor((seconds % 3600) / 60);
     const s = seconds % 60;
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const formatWitaDate = (iso: string) =>
+    new Date(iso).toLocaleDateString('id-ID', {
+      timeZone: 'Asia/Makassar',
+      weekday: 'long',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+
+  const formatWitaTime = (iso: string) =>
+    new Date(iso).toLocaleTimeString('id-ID', {
+      timeZone: 'Asia/Makassar',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+  const scheduleWindowLabel = () => {
+    const start = data()?.schedule.waktuMulai;
+    if (!start) return '-';
+    const end = data()?.schedule.waktuSelesai;
+    if (!end) return `${formatWitaDate(start)} • ${formatWitaTime(start)} WITA • Tanpa batas`;
+    const sameDay =
+      new Date(start).toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' }) ===
+      new Date(end).toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
+    if (sameDay) {
+      return `${formatWitaDate(start)} • ${formatWitaTime(start)}–${formatWitaTime(end)} WITA`;
+    }
+    return `${formatWitaDate(start)} ${formatWitaTime(start)} – ${formatWitaDate(end)} ${formatWitaTime(end)} WITA`;
+  };
+
+  const proctorNamesLabel = () => {
+    const proctors = data()?.schedule.proctors || [];
+    if (proctors.length === 0) return 'Belum ada pengawas ditugaskan';
+    return proctors
+      .map(
+        (proctor) =>
+          `${proctor.namaPengawasSnapshot || `Pengguna #${proctor.userId}`}${proctor.isKoordinator ? ' (Koordinator)' : ''}`,
+      )
+      .join(', ');
+  };
+
+  const kelasLabel = () => {
+    const schedule = data()?.schedule;
+    if (!schedule?.kelasNama && !schedule?.mataKuliahKode && !schedule?.mataKuliahNama) {
+      return 'Tidak terhubung ke kelas kuliah';
+    }
+    const mataKuliah = [schedule.mataKuliahKode, schedule.mataKuliahNama].filter(Boolean).join(' - ');
+    return [schedule.kelasNama, mataKuliah].filter(Boolean).join(' • ');
   };
 
   const formatRelativeHeartbeat = (iso: string | null | undefined) => {
@@ -1521,6 +1580,23 @@ export default function CbtLiveProctor() {
               {data()?.schedule.examKode})
             </p>
 
+            {/* Metadata Waktu, Durasi, Pengawas & Kelas */}
+            <div class="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-slate-600">
+              <span>
+                <strong class="font-semibold text-slate-700">Waktu:</strong> {scheduleWindowLabel()}
+              </span>
+              <span>
+                <strong class="font-semibold text-slate-700">Durasi:</strong> {data()?.schedule.durasiMenit ?? '-'}{' '}
+                menit
+              </span>
+              <span>
+                <strong class="font-semibold text-slate-700">Pengawas:</strong> {proctorNamesLabel()}
+              </span>
+              <span>
+                <strong class="font-semibold text-slate-700">Kelas:</strong> {kelasLabel()}
+              </span>
+            </div>
+
             {/* Badges Kebijakan Keamanan Proctoring */}
             <div class="flex items-center gap-2 flex-wrap text-xs mt-2">
               <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
@@ -1597,12 +1673,13 @@ export default function CbtLiveProctor() {
             <Show when={data()?.schedule.statusSesi === 'BERLANGSUNG'}>
               <button
                 type="button"
+                disabled={isSubmittingAction()}
                 onClick={() => handleToggleScheduleStatus('SELESAI')}
-                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all active:scale-95"
-                title="Selesaikan & kunci sesi ujian ini"
+                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Tutup sesi dan kumpulkan seluruh peserta yang masih aktif"
               >
                 <span>🏁</span>
-                <span>Selesaikan & Kunci Sesi</span>
+                <span>{isSubmittingAction() ? 'Mengumpulkan...' : 'Tutup & Kumpulkan Sesi'}</span>
               </button>
             </Show>
 
@@ -1769,8 +1846,7 @@ export default function CbtLiveProctor() {
                 <span class="text-3xl font-bold text-slate-900">{data()?.statistics.submitted || 0}</span>
                 <span class="text-xs text-emerald-600 font-medium">selesai</span>
               </div>
-              <div class="mt-3 text-xs text-slate-500 flex justify-between items-center gap-2">
-                <span>Durasi: {data()?.schedule.durasiMenit} Menit</span>
+              <div class="mt-3 text-xs text-slate-500 flex justify-end items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
