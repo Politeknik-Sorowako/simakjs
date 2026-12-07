@@ -192,6 +192,57 @@ backup_database() {
   ok "Keeping last $BACKUP_RETENTION backups"
 }
 
+# Backup/restore folder storage backend (gambar CBT, lampiran, dsb) saat deploy.
+# Volume persisten baru tetap perlu diisi dari container lama pada deploy pertama.
+STORAGE_BACKUP_DIR="$PROJECT_DIR/.deployment/storage-backups"
+
+backup_storage_assets() {
+  log "Step 3b: Backing up backend storage..."
+  mkdir -p "$STORAGE_BACKUP_DIR"
+  if ! docker ps --filter "name=$BACKEND_CONTAINER" --format "{{.Names}}" | grep -q "$BACKEND_CONTAINER"; then
+    warn "Backend container not running; skip storage backup"
+    return
+  fi
+  local file="$STORAGE_BACKUP_DIR/storage-$(date +%Y%m%d-%H%M%S).tar.gz"
+  if docker exec "$BACKEND_CONTAINER" sh -c 'test -d /app/apps/backend/storage' 2>/dev/null; then
+    if docker exec "$BACKEND_CONTAINER" tar -czf - -C /app/apps/backend storage > "$file" 2>/dev/null; then
+      if [ -s "$file" ]; then
+        ok "Storage backup created: $(basename "$file") ($(du -h "$file" | cut -f1))"
+      else
+        rm -f "$file"
+        warn "Storage backup empty; skip"
+      fi
+    else
+      rm -f "$file"
+      warn "Storage backup failed"
+    fi
+  else
+    warn "Storage directory not found in backend container"
+  fi
+  ls -t "$STORAGE_BACKUP_DIR"/storage-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
+}
+
+restore_storage_assets() {
+  local file
+  file=$(ls -t "$STORAGE_BACKUP_DIR"/storage-*.tar.gz 2>/dev/null | head -1)
+  if [ -z "$file" ] || [ ! -s "$file" ]; then
+    log "No storage backup to restore"
+    return
+  fi
+  log "Restoring backend storage from $(basename "$file")..."
+  local i
+  for i in $(seq 1 10); do
+    if docker ps --filter "name=$BACKEND_CONTAINER" --format "{{.Names}}" | grep -q "$BACKEND_CONTAINER"; then
+      if cat "$file" | docker exec -i "$BACKEND_CONTAINER" tar -xzf - -C /app/apps/backend 2>/dev/null; then
+        ok "Storage restored"
+        return
+      fi
+    fi
+    sleep 2
+  done
+  warn "Storage restore failed (container may still be starting)"
+}
+
 cleanup_containers() {
   log "Step 4: Cleaning up containers and Docker images..."
   
@@ -222,7 +273,7 @@ cleanup_containers() {
   # Strategy 5: Clean old Docker images (keep last 72h)
   log "  Strategy 5: Clean old Docker images..."
   docker image prune -f --filter "until=72h" 2>/dev/null || true
-  docker volume prune -f 2>/dev/null || true
+  # Jangan prune volume: backup_data/app_logs/storage_data menyimpan data persisten.
   log "  Strategy 6: Clean Docker build cache..."
   docker builder prune -f --filter "until=24h" 2>/dev/null || true
   ok "Docker images and build cache cleaned"
@@ -377,8 +428,10 @@ main() {
   check_prerequisites
   run_pre_tests
   backup_database
+  backup_storage_assets
   cleanup_containers
   build_and_deploy
+  restore_storage_assets
   verify_deployment
   run_post_tests
   send_notification "$branch"

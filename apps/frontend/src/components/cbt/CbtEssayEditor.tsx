@@ -173,11 +173,11 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Gagal mengunggah berkas.');
 
-      const absUrl = getAbsoluteStorageUrl(json.fileUrl);
+      const fileUrl = json.fileUrl;
       if (isImage || json.isImage) {
-        insertText(`\n![${json.fileName}](${absUrl})\n`, '');
+        insertText(`\n![${json.fileName}](${fileUrl})\n`, '');
       } else {
-        insertText(`\n[📎 Unduh Lampiran: ${json.fileName}](${absUrl})\n`, '');
+        insertText(`\n[📎 Unduh Lampiran: ${json.fileName}](${fileUrl})\n`, '');
       }
     } catch (e: unknown) {
       cbtDialog.alert({
@@ -194,8 +194,7 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
   const handleCameraUploaded = async (attachment: CbtEssayCameraAttachment) => {
     const next = [...(props.attachments || []), attachment];
     props.onAttachmentsChange?.(next);
-    const absUrl = getAbsoluteStorageUrl(attachment.url);
-    insertText(`\n![${attachment.fileName}](${absUrl})\n`, '');
+    insertText(`\n![${attachment.fileName}](${attachment.url})\n`, '');
     await flushSaveToServer(content());
   };
 

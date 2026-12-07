@@ -5,6 +5,7 @@ import '../../utils/cbtMathScale';
 import { marked } from 'marked';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
+import { getAbsoluteStorageUrl } from '../../utils/api';
 
 export interface MarkdownViewerProps {
   content?: string | null;
@@ -110,7 +111,10 @@ export function renderMarkdown(markdown: string): string {
     return DOMPurify.sanitize(parsed, {
       ADD_TAGS: ['semantics', 'annotation', 'annotation-xml'],
       ADD_ATTR: ['target', 'rel'],
-    });
+    }).replace(
+      /(src|href)="(\/storage\/[^"]+)"/g,
+      (_match, attr: string, path: string) => `${attr}="${getAbsoluteStorageUrl(path)}"`,
+    );
   } catch {
     return markdown;
   }

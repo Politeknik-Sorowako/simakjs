@@ -165,9 +165,24 @@ else
   warn "Database container not running, skipping backup"
 fi
 
+# Backup folder storage backend sebelum container staging dibuat ulang.
+STORAGE_BACKUP_DIR="$SCRIPT_DIR/.deployment/storage-backups-staging"
+mkdir -p "$STORAGE_BACKUP_DIR"
+if docker ps --filter "name=$BACKEND_CONTAINER" --format "{{.Names}}" | grep -q "$BACKEND_CONTAINER"; then
+  STORAGE_BACKUP_FILE="$STORAGE_BACKUP_DIR/storage-$(date +%Y%m%d-%H%M%S).tar.gz"
+  if docker exec "$BACKEND_CONTAINER" sh -c 'test -d /app/apps/backend/storage' 2>/dev/null; then
+    if docker exec "$BACKEND_CONTAINER" tar -czf - -C /app/apps/backend storage > "$STORAGE_BACKUP_FILE" 2>/dev/null && [ -s "$STORAGE_BACKUP_FILE" ]; then
+      ok "Storage backup created: $(basename "$STORAGE_BACKUP_FILE")"
+    else
+      rm -f "$STORAGE_BACKUP_FILE"
+      warn "Storage backup failed/empty"
+    fi
+  fi
+fi
+ls -t "$STORAGE_BACKUP_DIR"/storage-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
+
 # Step 4: Build and deploy
 log "Step 4: Building and deploying..."
-# OVERRIDE NODE_ENV=.env/dev agar staging tak salah env (Swagger/E2E mati, cookie Secure).
 export NODE_ENV=staging
 export COMPOSE_PARALLEL_LIMIT=1
 docker compose -f "$COMPOSE_FILE" build 2>&1 | tee -a "$LOG_FILE" || {
@@ -190,6 +205,26 @@ if docker compose -f "$COMPOSE_FILE" up -d --wait 2>&1 | tee -a "$LOG_FILE"; the
   ok "All services are healthy"
 else
   warn "Some services may not be healthy yet; proceeding"
+fi
+
+# Restore storage ke volume persisten setelah container staging berjalan.
+STORAGE_RESTORE_FILE=$(ls -t "$STORAGE_BACKUP_DIR"/storage-*.tar.gz 2>/dev/null | head -1)
+if [ -n "$STORAGE_RESTORE_FILE" ] && [ -s "$STORAGE_RESTORE_FILE" ]; then
+  log "Restoring backend storage from $(basename "$STORAGE_RESTORE_FILE")..."
+  restored=false
+  for _ in $(seq 1 10); do
+    if docker ps --filter "name=$BACKEND_CONTAINER" --format "{{.Names}}" | grep -q "$BACKEND_CONTAINER"; then
+      if cat "$STORAGE_RESTORE_FILE" | docker exec -i "$BACKEND_CONTAINER" tar -xzf - -C /app/apps/backend 2>/dev/null; then
+        ok "Storage restored"
+        restored=true
+        break
+      fi
+    fi
+    sleep 2
+  done
+  if [ "$restored" != "true" ]; then
+    warn "Storage restore failed (container may still be starting)"
+  fi
 fi
 
 # Pre-flight: verifikasi backend container dapat me-resolve hostname db_staging

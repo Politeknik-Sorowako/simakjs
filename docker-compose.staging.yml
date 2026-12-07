@@ -72,6 +72,7 @@ services:
       - backup_data_staging:/app/apps/backend/backups
       - app_logs_staging:/app/apps/backend/logs
       - upload_data_staging:/app/apps/backend/uploads
+      - storage_data_staging:/app/apps/backend/storage
     mem_limit: 256m
     memswap_limit: 512m
     logging:
@@ -116,6 +117,7 @@ volumes:
   backup_data_staging:
   app_logs_staging:
   upload_data_staging:
+  storage_data_staging:
 
 networks:
   default:
