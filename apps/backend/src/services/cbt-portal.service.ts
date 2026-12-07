@@ -2315,6 +2315,22 @@ export class CbtExamPortalService {
 
     if (!row) throw new Error('Sesi pengerjaan ujian tidak ditemukan.');
 
+    if (!params.sessionToken) {
+      throw new CbtDeviceConflictError('SESSION_REVOKED', 'Token sesi ujian wajib disertakan.');
+    }
+    if (row.attempt.activeSessionToken !== params.sessionToken) {
+      throw new CbtDeviceConflictError(
+        'SESSION_REVOKED',
+        'Sesi perangkat ini telah dihentikan atau dipindahkan ke perangkat lain oleh Pengawas Ruang.',
+      );
+    }
+    if (row.attempt.deviceFingerprint && !params.deviceFingerprint) {
+      throw new CbtDeviceConflictError(
+        'DEVICE_MISMATCH',
+        'Identitas perangkat wajib disertakan untuk mengakses status ujian.',
+      );
+    }
+
     await CbtExamPortalService.assertAttemptDeviceAndSession(row.attempt, {
       sessionToken: params.sessionToken,
       deviceFingerprint: params.deviceFingerprint,

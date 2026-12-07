@@ -2042,6 +2042,13 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(statusDuringGrace.sessionClosing).toBe(true);
     expect(statusDuringGrace.finalized).toBe(false);
 
+    await expect(
+      CbtExamPortalService.getAttemptStatus({
+        attemptId: started.attemptId,
+        deviceFingerprint,
+      }),
+    ).rejects.toThrow(/Token sesi ujian wajib/i);
+
     // Simpan jawaban terakhir selama grace harus diterima.
     await CbtExamPortalService.saveAnswersBatch({
       attemptId: started.attemptId,
