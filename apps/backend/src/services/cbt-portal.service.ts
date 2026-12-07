@@ -31,6 +31,7 @@ import {
   resolveSectionKey,
 } from '../utils/cbt-sections';
 import { buildGroupedQuestionOrder, resolveShuffleOptions, shuffleOptionsForAttempt } from '../utils/cbt-shuffle';
+import { CBT_ATTACHMENT_UPLOAD_MIME_TYPES, cbtMimeExtension, detectCbtFileMime } from '../utils/cbt-upload';
 import { db } from '../utils/db';
 import {
   buildCbtDeviceInfo,
@@ -2037,43 +2038,6 @@ export class CbtExamPortalService {
   }
 
   /**
-   * Mendeteksi MIME berdasarkan magic bytes (bukan ekstensi/nama file klien).
-   */
-  private static detectAttachmentMime(bytes: Uint8Array): string | null {
-    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-    if (
-      bytes.length >= 8 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47 &&
-      bytes[4] === 0x0d &&
-      bytes[5] === 0x0a &&
-      bytes[6] === 0x1a &&
-      bytes[7] === 0x0a
-    ) {
-      return 'image/png';
-    }
-    if (
-      bytes.length >= 12 &&
-      bytes[0] === 0x52 &&
-      bytes[1] === 0x49 &&
-      bytes[2] === 0x46 &&
-      bytes[3] === 0x46 &&
-      bytes[8] === 0x57 &&
-      bytes[9] === 0x45 &&
-      bytes[10] === 0x42 &&
-      bytes[11] === 0x50
-    ) {
-      return 'image/webp';
-    }
-    if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
-      return 'application/pdf';
-    }
-    return null;
-  }
-
-  /**
    * Unggah foto/lampiran jawaban esai. Validasi attempt, session, section aktif,
    * jumlah lampiran, dan magic bytes sebelum file disimpan.
    */
@@ -2154,9 +2118,11 @@ export class CbtExamPortalService {
     }
 
     const buffer = new Uint8Array(await params.file.arrayBuffer());
-    const mimeType = CbtExamPortalService.detectAttachmentMime(buffer);
-    const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!mimeType || !allowedMimes.includes(mimeType)) {
+    const mimeType = detectCbtFileMime(buffer);
+    if (
+      !mimeType ||
+      !CBT_ATTACHMENT_UPLOAD_MIME_TYPES.includes(mimeType as (typeof CBT_ATTACHMENT_UPLOAD_MIME_TYPES)[number])
+    ) {
       throw new Error('Format lampiran tidak didukung. Gunakan JPG, PNG, WEBP, atau PDF.');
     }
     const maxBytes = mimeType === 'application/pdf' ? 20 * 1024 * 1024 : 10 * 1024 * 1024;
@@ -2164,13 +2130,7 @@ export class CbtExamPortalService {
       throw new Error(`Ukuran lampiran melebihi batas ${mimeType === 'application/pdf' ? '20' : '10'} MB.`);
     }
 
-    const extByMime: Record<string, string> = {
-      'image/jpeg': '.jpg',
-      'image/png': '.png',
-      'image/webp': '.webp',
-      'application/pdf': '.pdf',
-    };
-    const extension = extByMime[mimeType] || extname(params.file.name || '').toLowerCase() || '.bin';
+    const extension = cbtMimeExtension(mimeType) || extname(params.file.name || '').toLowerCase() || '.bin';
     const attachmentId = randomUUID();
     const safeFilename = `${attachmentId}${extension}`;
     const storageDir = join(process.cwd(), 'storage', 'cbt-attachments');

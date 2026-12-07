@@ -112,6 +112,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .put('/exams/:examId/sections', CbtProctorGradingController.updateExamSections, {
     body: cbtUpdateExamSectionsSchema,
   })
+  .post('/exams/:examId/uploads', CbtProctorGradingController.uploadExamContentAsset, {
+    body: t.Object({ file: t.File() }),
+  })
   .get('/exams/:examId/passages', CbtProctorGradingController.getExamPassages)
   .post('/exams/:examId/passages', CbtProctorGradingController.createExamPassage, {
     body: cbtCreatePassageSchema,
