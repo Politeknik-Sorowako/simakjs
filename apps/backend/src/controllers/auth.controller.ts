@@ -14,17 +14,10 @@ import { isValidNormalizedEmail, normalizeEmailInput } from '../utils/email-norm
 import { getFrontendBaseUrl } from '../utils/frontend-url';
 import { escapeHtml } from '../utils/html-escape';
 import { PasswordValidationError, validatePassword } from '../utils/password-policy';
+import { createRateLimiter, rateLimitMessage, sweepAllRateLimiters } from '../utils/rate-limit';
 import { isSuperAdmin, isSuperAdminOrAdmin } from '../utils/role';
 import { verifyTurnstile } from '../utils/turnstile';
 import type { AuthContext } from '../utils/types';
-
-const loginRateLimit = new Map<string, { count: number; resetTime: number }>();
-const forgotRateLimit = new Map<string, { count: number; resetTime: number }>();
-const registerRateLimit = new Map<string, { count: number; resetTime: number }>();
-const resendRateLimit = new Map<string, { count: number; resetTime: number }>();
-const resetRateLimit = new Map<string, { count: number; resetTime: number }>();
-const activateRateLimit = new Map<string, { count: number; resetTime: number }>();
-const authGlobalRateLimit = new Map<string, { count: number; resetTime: number }>();
 
 const TWO_FA_INTERIM_TTL_SECONDS = 10 * 60;
 
@@ -35,9 +28,54 @@ const REGISTER_MAX_ATTEMPTS = 5;
 const RESEND_MAX_ATTEMPTS = 3;
 const RESET_MAX_ATTEMPTS = 5;
 const ACTIVATE_MAX_ATTEMPTS = 10;
-const AUTH_GLOBAL_MAX_ATTEMPTS = 60;
+/**
+ * Plafon langit-langit per-IP untuk endpoint kredensial. Sengaja longgar:
+ * satu laboratorium bisa berbagi satu IP publik (NAT), sehingga 60 request
+ * membuat seluruh ruangan terkunci. GET (/auth/me) tidak dihitung.
+ */
+const AUTH_GLOBAL_MAX_ATTEMPTS = 300;
+
+const rateLimitEnabled = process.env.NODE_ENV !== 'test';
+
+const loginRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: LOGIN_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
+const forgotRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: FORGOT_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
+const registerRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: REGISTER_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
+const resendRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: RESEND_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
+const resetRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: RESET_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
+const activateRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: ACTIVATE_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
+const authGlobalRateLimit = createRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxAttempts: AUTH_GLOBAL_MAX_ATTEMPTS,
+  enabled: rateLimitEnabled,
+});
 
 function getClientIp(request: Request): string {
+  const cfIp = request.headers.get('cf-connecting-ip');
+  if (cfIp) return cfIp.trim();
   const forwarded = request.headers.get('x-forwarded-for');
   if (forwarded) return forwarded.split(',')[0].trim();
   return request.headers.get('x-real-ip') ?? 'unknown';
@@ -47,58 +85,25 @@ function rateLimitKey(prefix: string, request: Request, email: string): string {
   return `${prefix}:${getClientIp(request)}:${email.toLowerCase().trim()}`;
 }
 
-function rateLimitCheck(
-  map: Map<string, { count: number; resetTime: number }>,
-  key: string,
-  maxAttempts: number,
-): { limited: boolean; retryAfter?: number } {
-  const now = Date.now();
-  const record = map.get(key);
-  if (!record || now >= record.resetTime) {
-    map.set(key, { count: 1, resetTime: now + RATE_LIMIT_WINDOW_MS });
-    return { limited: false };
-  }
-  record.count++;
-  if (record.count >= maxAttempts) {
-    return { limited: true, retryAfter: Math.max(1, Math.ceil((record.resetTime - now) / 1000)) };
-  }
-  return { limited: false };
-}
-
 // Bersihkan entri kedaluwarsa agar Map tidak bocor tak terbatas.
 let rateLimitSweepTimer: ReturnType<typeof setInterval> | undefined;
 function ensureRateLimitSweep() {
   if (rateLimitSweepTimer) return;
   rateLimitSweepTimer = setInterval(() => {
-    const now = Date.now();
-    for (const map of [
-      loginRateLimit,
-      forgotRateLimit,
-      registerRateLimit,
-      resendRateLimit,
-      resetRateLimit,
-      activateRateLimit,
-      authGlobalRateLimit,
-    ]) {
-      for (const [key, record] of map) {
-        if (now >= record.resetTime) map.delete(key);
-      }
-    }
+    sweepAllRateLimiters();
   }, RATE_LIMIT_WINDOW_MS);
   if (rateLimitSweepTimer.unref) rateLimitSweepTimer.unref();
 }
 
-/** Rate-limit per endpoint publik auth. Selalu dilewati saat NODE_ENV=test. */
-function checkRateLimit(
-  map: Map<string, { count: number; resetTime: number }>,
+/** Rate-limit endpoint aksi (forgot/reset/resend/register) — hitung tiap request. */
+function consumeRateLimit(
+  limiter: ReturnType<typeof createRateLimiter>,
   prefix: string,
   request: Request,
   email: string,
-  maxAttempts: number,
 ): { limited: boolean; retryAfter?: number } {
-  if (process.env.NODE_ENV === 'test') return { limited: false };
   ensureRateLimitSweep();
-  return rateLimitCheck(map, rateLimitKey(prefix, request, email), maxAttempts);
+  return limiter.consume(rateLimitKey(prefix, request, email));
 }
 
 export class AuthController {
@@ -107,7 +112,14 @@ export class AuthController {
    * agar rotasi email/IP tidak membypass limiter per-endpoint.
    */
   static checkAuthGlobalRateLimit(request: Request): { limited: boolean; retryAfter?: number } {
-    return checkRateLimit(authGlobalRateLimit, 'authGlobal', request, '', AUTH_GLOBAL_MAX_ATTEMPTS);
+    const path = new URL(request.url).pathname;
+    // Hanya endpoint kredensial yang dihitung. Probe sesi (/auth/me), logout,
+    // dan SSO URL tidak boleh menghabiskan kuota IP bersama.
+    if (request.method.toUpperCase() === 'GET') return { limited: false };
+    if (path.endsWith('/auth/logout') || path.endsWith('/auth/impersonate/stop')) return { limited: false };
+
+    ensureRateLimitSweep();
+    return authGlobalRateLimit.consume(`authGlobal:${getClientIp(request)}:`);
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -162,10 +174,13 @@ export class AuthController {
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async register({ body, set, request }: AuthContext): Promise<any> {
-    const regResult = checkRateLimit(registerRateLimit, 'register', request, body.email, REGISTER_MAX_ATTEMPTS);
+    const regResult = consumeRateLimit(registerRateLimit, 'register', request, body.email);
     if (regResult.limited) {
       set.status = 429;
-      return { error: 'Terlalu banyak percobaan pendaftaran. Silakan coba lagi.', retryAfter: regResult.retryAfter };
+      return {
+        error: rateLimitMessage('percobaan pendaftaran', regResult.retryAfter),
+        retryAfter: regResult.retryAfter,
+      };
     }
 
     const turnstile = await verifyTurnstile(
@@ -206,10 +221,15 @@ export class AuthController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async login({ body, jwt, set, cookie, request }: AuthContext & { jwt: any }): Promise<any> {
     const normalizedEmail = normalizeEmailInput(body.email);
-    const loginResult = checkRateLimit(loginRateLimit, 'login', request, normalizedEmail, LOGIN_MAX_ATTEMPTS);
+    const loginKey = rateLimitKey('login', request, normalizedEmail);
+    ensureRateLimitSweep();
+    const loginResult = loginRateLimit.isLimited(loginKey);
     if (loginResult.limited) {
       set.status = 429;
-      return { error: 'Terlalu banyak percobaan login. Silakan coba lagi.', retryAfter: loginResult.retryAfter };
+      return {
+        error: rateLimitMessage('percobaan login', loginResult.retryAfter),
+        retryAfter: loginResult.retryAfter,
+      };
     }
 
     // Turnstile di login bersifat opsional via konfigurasi admin.
@@ -226,12 +246,14 @@ export class AuthController {
     }
 
     if (!normalizedEmail || !isValidNormalizedEmail(normalizedEmail)) {
+      loginRateLimit.record(loginKey);
       set.status = 401;
       return { error: 'Email atau password salah' };
     }
 
     const user = await AuthService.validateUser(normalizedEmail, body.password);
     if (!user) {
+      loginRateLimit.record(loginKey);
       set.status = 401;
       return { error: 'Email atau password salah' };
     }
@@ -241,6 +263,7 @@ export class AuthController {
     }
 
     if (user.twoFactorEnabled) {
+      loginRateLimit.reset(loginKey);
       const now = Math.floor(Date.now() / 1000);
       const twoFactorToken = await jwt.sign({
         id: user.id,
@@ -282,6 +305,8 @@ export class AuthController {
         maxAge: sessionDurationSeconds,
       });
     }
+
+    loginRateLimit.reset(loginKey);
 
     set.status = 200;
     const userResponse: Record<string, unknown> = {
@@ -407,10 +432,13 @@ export class AuthController {
       const token = payload?.token;
       const password = payload?.password;
 
-      const actResult = checkRateLimit(activateRateLimit, 'activate', request, email || '', ACTIVATE_MAX_ATTEMPTS);
+      const actResult = consumeRateLimit(activateRateLimit, 'activate', request, email || '');
       if (actResult.limited) {
         set.status = 429;
-        return { error: 'Terlalu banyak permintaan aktivasi. Silakan coba lagi.', retryAfter: actResult.retryAfter };
+        return {
+          error: rateLimitMessage('permintaan aktivasi', actResult.retryAfter),
+          retryAfter: actResult.retryAfter,
+        };
       }
 
       if (password !== undefined && password.length > 0) {
@@ -498,10 +526,13 @@ export class AuthController {
         return { error: 'Format email atau username tidak valid.' };
       }
 
-      const resendResult = checkRateLimit(resendRateLimit, 'resend', request, email, RESEND_MAX_ATTEMPTS);
+      const resendResult = consumeRateLimit(resendRateLimit, 'resend', request, email);
       if (resendResult.limited) {
         set.status = 429;
-        return { error: 'Terlalu banyak permintaan. Silakan coba lagi.', retryAfter: resendResult.retryAfter };
+        return {
+          error: rateLimitMessage('permintaan kirim ulang', resendResult.retryAfter),
+          retryAfter: resendResult.retryAfter,
+        };
       }
 
       const turnstile = await verifyTurnstile(
@@ -546,11 +577,11 @@ export class AuthController {
         return { error: 'Format email atau username tidak valid.' };
       }
 
-      const forgotResult = checkRateLimit(forgotRateLimit, 'forgot', request, email, FORGOT_MAX_ATTEMPTS);
+      const forgotResult = consumeRateLimit(forgotRateLimit, 'forgot', request, email);
       if (forgotResult.limited) {
         set.status = 429;
         return {
-          error: 'Terlalu banyak permintaan. Silakan coba lagi dalam 15 menit.',
+          error: rateLimitMessage('permintaan reset password', forgotResult.retryAfter),
           retryAfter: forgotResult.retryAfter,
         };
       }
@@ -594,10 +625,13 @@ export class AuthController {
         return { error: 'Password baru wajib diisi' };
       }
 
-      const resetResult = checkRateLimit(resetRateLimit, 'reset', request, email || '', RESET_MAX_ATTEMPTS);
+      const resetResult = consumeRateLimit(resetRateLimit, 'reset', request, email || '');
       if (resetResult.limited) {
         set.status = 429;
-        return { error: 'Terlalu banyak permintaan. Silakan coba lagi.', retryAfter: resetResult.retryAfter };
+        return {
+          error: rateLimitMessage('permintaan reset password', resetResult.retryAfter),
+          retryAfter: resetResult.retryAfter,
+        };
       }
 
       const passwordError = validatePassword(password);
@@ -916,10 +950,13 @@ export class AuthController {
         return { error: 'Token wajib diisi' };
       }
 
-      const validateResult = checkRateLimit(resetRateLimit, 'reset', request, '', RESET_MAX_ATTEMPTS);
+      const validateResult = consumeRateLimit(resetRateLimit, 'reset', request, '');
       if (validateResult.limited) {
         set.status = 429;
-        return { error: 'Terlalu banyak permintaan. Silakan coba lagi.', retryAfter: validateResult.retryAfter };
+        return {
+          error: rateLimitMessage('permintaan validasi token', validateResult.retryAfter),
+          retryAfter: validateResult.retryAfter,
+        };
       }
 
       const resetRecord = await AuthService.getPasswordReset(token);
@@ -942,7 +979,7 @@ export class AuthController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async clearRateLimit({ body, set, getCurrentUser }: AuthContext): Promise<any> {
+  static async clearRateLimit({ body, request, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {
       set.status = 401;
@@ -959,31 +996,29 @@ export class AuthController {
       set.status = 400;
       return { error: 'Email wajib diisi' };
     }
-    const loginPrefix = `login:`;
-    const forgotPrefix = `forgot:`;
 
-    // Kumpulkan key dulu, baru hapus (hindari mutasi Map saat iterasi).
-    const loginKeysToDelete = Array.from(loginRateLimit.keys()).filter(
-      (key) => key.startsWith(loginPrefix) && key.endsWith(`:${emailLower}`),
+    const requestedIp = (body as { ip?: string })?.ip?.trim();
+    const targetIp = requestedIp || getClientIp(request);
+
+    const loginCleared = loginRateLimit.clearWhere((key) => key.startsWith('login:') && key.endsWith(`:${emailLower}`));
+    const forgotCleared = forgotRateLimit.clearWhere(
+      (key) => key.startsWith('forgot:') && key.endsWith(`:${emailLower}`),
     );
-    const forgotKeysToDelete = Array.from(forgotRateLimit.keys()).filter(
-      (key) => key.startsWith(forgotPrefix) && key.endsWith(`:${emailLower}`),
-    );
-    const loginCleared = loginKeysToDelete.length > 0;
-    const forgotCleared = forgotKeysToDelete.length > 0;
+    // Bucket global per-IP tidak lagi memakai email; tanpa ini admin tidak bisa
+    // membuka lock seluruh jaringan setelah akumulasi percobaan.
+    const globalCleared = authGlobalRateLimit.clearWhere((key) => key === `authGlobal:${targetIp}:`);
 
-    for (const key of loginKeysToDelete) loginRateLimit.delete(key);
-    for (const key of forgotKeysToDelete) forgotRateLimit.delete(key);
-
-    if (!loginCleared && !forgotCleared) {
+    if (loginCleared === 0 && forgotCleared === 0 && globalCleared === 0) {
       set.status = 404;
-      return { error: 'Tidak ada rate limit aktif untuk email tersebut.' };
+      return { error: 'Tidak ada rate limit aktif untuk email/IP tersebut.' };
     }
 
     return {
       message: 'Rate limit berhasil dibersihkan.',
-      loginCleared,
-      forgotCleared,
+      loginCleared: loginCleared > 0,
+      forgotCleared: forgotCleared > 0,
+      globalCleared: globalCleared > 0,
+      ip: targetIp,
     };
   }
 
