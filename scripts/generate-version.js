@@ -28,7 +28,8 @@ function buildNumber() {
 }
 
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-const environment = process.env.VITE_APP_ENV || process.env.NODE_ENV || 'development';
+const environment =
+  process.env.VITE_APP_ENV || process.env.NODE_ENV || process.env.VITE_APP_MODE || 'development';
 
 const version = {
   name: pkg.name || 'simak-vokasi',

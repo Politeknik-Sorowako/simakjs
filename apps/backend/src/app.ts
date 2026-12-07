@@ -75,6 +75,7 @@ import { verifikasiUnknownRoutes } from './routes/verifikasi-unknown.routes';
 import { visiMisiRoutes } from './routes/visi-misi.routes';
 import { yudisiumRoutes } from './routes/yudisium.routes';
 import { SystemParameterService } from './services/system-parameter.service';
+import { getMemoryPressure } from './utils/memory-health';
 import { isSessionClaimsValid } from './utils/session-token';
 
 const isDevelopment = process.env.NODE_ENV === 'development';
@@ -330,15 +331,19 @@ export const app = new Elysia()
       checks.database = 'error';
     }
 
-    const memUsage = process.memoryUsage();
-    const memPercent = (memUsage.heapUsed / memUsage.heapTotal) * 100;
-    checks.memory = memPercent < 98 ? 'ok' : 'warning';
+    const memory = getMemoryPressure();
+    checks.memory = memory.status;
 
     const isDbError = checks.database === 'error';
     return {
       status: isDbError ? 'error' : 'ok',
       timestamp: new Date().toISOString(),
       checks,
+      memory: {
+        usedMb: memory.usedMb,
+        limitMb: memory.limitMb,
+        percent: memory.percent,
+      },
     };
   })
   .use(jwtPlugin)

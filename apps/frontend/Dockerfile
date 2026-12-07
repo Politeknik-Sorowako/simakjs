@@ -10,6 +10,10 @@ ARG VITE_API_URL=/api
 ENV VITE_API_URL=$VITE_API_URL
 ARG VITE_APP_MODE=production
 ENV VITE_APP_MODE=$VITE_APP_MODE
+# Label environment untuk version.json (About page & gating UI dev).
+# Diisi compose: production untuk prod, staging untuk staging.
+ARG VITE_APP_ENV=production
+ENV VITE_APP_ENV=$VITE_APP_ENV
 ARG VITE_TURNSTILE_SITE_KEY=
 ENV VITE_TURNSTILE_SITE_KEY=$VITE_TURNSTILE_SITE_KEY
 ENV NODE_OPTIONS="--max-old-space-size=1024"
