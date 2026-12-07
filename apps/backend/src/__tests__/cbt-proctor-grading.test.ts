@@ -1695,15 +1695,33 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const [cleared] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedRes.data.id));
     expect(cleared.waktuSelesai).toBeNull();
 
-    // Tutup sesi: attempt aktif harus dikumpulkan otomatis.
+    // Tutup sesi: attempt aktif dikunci dan diberi grace period, belum langsung submit.
     const closeRes = await CbtProctorService.updateSchedule(schedRes.data.id, { statusSesi: 'SELESAI' }, adminUser);
-    expect(closeRes.closedAttemptsCount).toBe(1);
+    expect(closeRes.closingAttemptsCount).toBe(1);
+    expect(closeRes.closing).toBe(true);
 
     const [closedSchedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedRes.data.id));
     expect(closedSchedule.statusSesi).toBe('SELESAI');
+    expect(closedSchedule.closingAt).not.toBeNull();
+    expect(closedSchedule.finalizedAt).toBeNull();
+
+    const [lockedAttempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    expect(lockedAttempt.status).toBe('LOCKED');
+
+    // Simulasikan grace habis lalu finalisasi.
+    await cbtDb
+      .update(cbtSchedules)
+      .set({ closingAt: new Date(Date.now() - 60_000) })
+      .where(eq(cbtSchedules.id, schedRes.data.id));
+    const finalization = await CbtProctorService.finalizeClosingSchedulesIfDue(schedRes.data.id);
+    expect(finalization.finalizedCount).toBe(1);
+    expect(finalization.submitted).toBe(1);
 
     const [closedAttempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
     expect(closedAttempt.status).toBe('SUBMITTED');
+
+    const [finalizedSchedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedRes.data.id));
+    expect(finalizedSchedule.finalizedAt).not.toBeNull();
 
     const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.id));
     expect(logs.some((log) => log.eventType === 'PROCTOR_FORCE_SUBMIT')).toBe(true);

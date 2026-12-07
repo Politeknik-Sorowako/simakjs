@@ -35,6 +35,9 @@ export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
   .post('/session/answer', CbtExamPortalController.saveAnswer, cbtPortalAnswerSchema)
   .post('/session/answers', CbtExamPortalController.saveAnswersBatch, cbtPortalBatchAnswerSchema)
   .post('/session/advance', CbtExamPortalController.advanceSection, cbtPortalAdvanceSectionSchema)
+  .get('/session/status', CbtExamPortalController.getStatus, {
+    query: t.Object({ attemptId: t.Numeric() }),
+  })
   .post('/session/heartbeat', CbtExamPortalController.heartbeat, cbtPortalHeartbeatSchema)
   .post('/session/finish', CbtExamPortalController.finishAttempt, cbtPortalFinishSchema)
   .post('/upload', CbtExamPortalController.uploadAttachment, {

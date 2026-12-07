@@ -141,6 +141,10 @@ export default function CbtPortalExam() {
   const [isFinished, setIsFinished] = createSignal(false);
   const [isLocked, setIsLocked] = createSignal(false);
   const [lockReason, setLockReason] = createSignal('');
+  const [isSessionClosing, setIsSessionClosing] = createSignal(false);
+  const [sessionClosingMessage, setSessionClosingMessage] = createSignal(
+    'Sesi ujian ditutup oleh pengawas. Menyimpan jawaban terakhir Anda...',
+  );
 
   // Data Soal & Jawaban
   const [questions, setQuestions] = createSignal<CbtQuestion[]>([]);
@@ -323,6 +327,7 @@ export default function CbtPortalExam() {
   let timerInterval: number | undefined;
   let heartbeatInterval: number | undefined;
   let watchdogInterval: number | undefined;
+  let statusInterval: number | undefined;
   let lastFullscreenViolationAt = 0;
   let fullscreenEnteredAt = 0;
   let lastHiddenViolationAt = 0;
@@ -415,6 +420,10 @@ export default function CbtPortalExam() {
     if (watchdogInterval) {
       clearInterval(watchdogInterval);
       watchdogInterval = undefined;
+    }
+    if (statusInterval) {
+      clearInterval(statusInterval);
+      statusInterval = undefined;
     }
     if (syncTimer) {
       clearTimeout(syncTimer);
@@ -712,6 +721,52 @@ export default function CbtPortalExam() {
   });
 
   // Mulai Ujian (Request Start Attempt & Fullscreen)
+  const handleServerSessionClosing = async () => {
+    if (isSessionClosing() || isFinished()) return;
+    setIsSessionClosing(true);
+    setSessionClosingMessage('Sesi ujian ditutup oleh pengawas. Menyimpan jawaban terakhir Anda...');
+    stopAllExamIntervals();
+    stopCamera();
+    await handleFinishExam();
+    if (!isFinished()) {
+      setSessionClosingMessage(
+        'Sesi ujian ditutup. Koneksi terputus saat menyimpan jawaban terakhir; jawaban yang sudah tersimpan akan dikumpulkan otomatis. Anda tidak dapat melanjutkan pengerjaan.',
+      );
+    }
+  };
+
+  const checkSessionStatus = async () => {
+    const attId = attemptId();
+    if (!attId || isFinished() || isSessionClosing() || deviceConflictError()) return;
+    const sess = sessionData();
+    const deviceId = getOrCreateCbtDeviceId();
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/session/status?attemptId=${attId}`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          ...(sess?.sessionToken ? { 'x-cbt-session-token': sess.sessionToken } : {}),
+          'x-cbt-device-id': deviceId,
+        },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as Record<string, unknown>;
+      if (data.sessionClosing) {
+        await handleServerSessionClosing();
+        return;
+      }
+      if (data.finalized || data.attemptStatus === 'SUBMITTED' || data.attemptStatus === 'GRADED') {
+        stopAllExamIntervals();
+        stopCamera();
+        setIsSessionClosing(false);
+        setIsFinished(true);
+        setFinishResult(null);
+      }
+    } catch {
+      // Status polling bersifat best-effort; heartbeat tetap berjalan.
+    }
+  };
+
   const handleStartExam = async () => {
     const sess = sessionData();
     if (!sess) return;
@@ -938,6 +993,14 @@ export default function CbtPortalExam() {
       window.setTimeout(() => {
         void sendHeartbeat();
       }, 2500);
+
+      // Polling status sesi ringan (3 detik) untuk mendeteksi penutupan sesi.
+      statusInterval = window.setInterval(() => {
+        void checkSessionStatus();
+      }, 3000);
+      window.setTimeout(() => {
+        void checkSessionStatus();
+      }, 1200);
 
       // Proctor Watchdog (Tetap berjalan saat perangkat idle / offline)
       watchdogInterval = window.setInterval(() => {
@@ -1603,6 +1666,30 @@ export default function CbtPortalExam() {
     scheduleAnswerSync(q.id, 1600);
   };
 
+  const handleEssayDraftChange = (qId: number, text: string) => {
+    if (isFinished() || isLocked()) return;
+    setAnswersMap((prev) => {
+      const current = prev[qId] || {
+        selectedOptionIds: [],
+        answerText: '',
+        isDoubtful: false,
+        isSaved: false,
+        attachments: [],
+      };
+      return {
+        ...prev,
+        [qId]: {
+          ...current,
+          answerText: text,
+          isSaved: false,
+        },
+      };
+    });
+    dirtyQuestionIds.add(qId);
+    const attId = attemptId();
+    if (attId) saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
+  };
+
   const handleAutoSubmitOnTimeout = () => {
     setIsTimeoutSubmitted(true);
     setShowFinishModal(false);
@@ -2097,6 +2184,24 @@ export default function CbtPortalExam() {
         </div>
       </Show>
 
+      {/* 2b. Overlay Sesi Ditutup (Auto-save & submit) */}
+      <Show when={isSessionClosing() && !isFinished()}>
+        <div class="fixed inset-0 z-[115] bg-black/85 backdrop-blur-md flex items-center justify-center p-6 text-center">
+          <div class="max-w-md w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-amber-400 shadow-2xl space-y-4">
+            <div class="w-16 h-16 rounded-full bg-amber-100 text-amber-600 dark:bg-amber-950 dark:text-amber-400 mx-auto flex items-center justify-center">
+              <span class="w-8 h-8 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
+            </div>
+            <h3 class="text-title-2 font-bold text-secondary-900 dark:text-secondary-100">Sesi Ujian Ditutup</h3>
+            <p class="text-caption text-secondary-600 dark:text-secondary-300 leading-relaxed">
+              {sessionClosingMessage()}
+            </p>
+            <p class="text-[11px] text-secondary-400 italic">
+              Jangan tutup halaman ini sampai proses pengumpulan selesai.
+            </p>
+          </div>
+        </div>
+      </Show>
+
       {/* 3. Layar Terkunci (Screen Lock Modal) */}
       <Show when={isLocked() && !isFinished()}>
         <div class="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-6 text-center">
@@ -2587,6 +2692,7 @@ export default function CbtPortalExam() {
                         deviceFingerprint={getOrCreateCbtDeviceId()}
                         attachments={currentAnswer()?.attachments || []}
                         onAttachmentsChange={(attachments) => handleAttachmentsChange(q().id, attachments)}
+                        onContentChange={(text) => handleEssayDraftChange(q().id, text)}
                         onSaveToServer={async (text) => {
                           await saveCurrentAnswerToServer(q().id, text);
                         }}
