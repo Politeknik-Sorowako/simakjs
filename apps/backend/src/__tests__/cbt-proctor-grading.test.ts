@@ -1620,4 +1620,123 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     expect(schedRes.data.proctorSettings?.blockMobile).toBe(false);
     expect(schedRes.data.proctorSettings?.maxCheatViolations).toBe(5);
   });
+
+  it('mengizinkan sesi tanpa waktu selesai, menghapus batas akhir, dan mengumpulkan peserta saat sesi ditutup', async () => {
+    const timestamp = Date.now();
+    const ownerUser = { id: 9301, nama: 'Pemilik Sesi', email: `owner9301_${timestamp}@simak.id`, role: 'dosen' };
+    const adminUser = { id: 9302, nama: 'Admin Penutup', email: `admin9302_${timestamp}@simak.id`, role: 'admin' };
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_OPEN_${timestamp}`, judul: 'Bank Sesi Tanpa Batas', ownerUserId: ownerUser.id })
+      .returning();
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_OPEN_${timestamp}`,
+        judul: 'Ujian Tanpa Batas',
+        ownerUserId: ownerUser.id,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '60.00',
+      })
+      .returning();
+
+    const now = new Date();
+    const schedRes = await CbtProctorService.createSchedule(
+      {
+        examId: exam.id,
+        namaSesi: `Sesi Tanpa Batas ${timestamp}`,
+        waktuMulai: now.toISOString(),
+        waktuSelesai: null,
+        modePelaksanaan: 'MANDIRI',
+      },
+      ownerUser.id,
+      ownerUser,
+    );
+    expect(schedRes.data.waktuSelesai).toBeNull();
+
+    const overview = await CbtProctorService.getProctorRoomOverview(schedRes.data.id, ownerUser);
+    expect(overview.schedule.waktuSelesai).toBeNull();
+    expect(overview.schedule.kelasNama).toBeNull();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedRes.data.id,
+        nomorPeserta: `OPEN_${timestamp}`,
+        namaLengkap: 'Peserta Sesi Terbuka',
+        participantType: 'EXTERNAL',
+      })
+      .returning();
+
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedRes.data.id,
+        participantId: participant.id,
+        status: 'IN_PROGRESS',
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+        activeSessionToken: `token_open_${timestamp}`,
+        questionOrderJson: [],
+        lastHeartbeatAt: now,
+      })
+      .returning();
+
+    // Update dengan batas akhir lalu hapus kembali (null) harus didukung.
+    await CbtProctorService.updateSchedule(
+      schedRes.data.id,
+      { waktuSelesai: new Date(now.getTime() + 3600 * 1000).toISOString() },
+      adminUser,
+    );
+    await CbtProctorService.updateSchedule(schedRes.data.id, { waktuSelesai: null }, adminUser);
+    const [cleared] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedRes.data.id));
+    expect(cleared.waktuSelesai).toBeNull();
+
+    // Tutup sesi: attempt aktif harus dikumpulkan otomatis.
+    const closeRes = await CbtProctorService.updateSchedule(schedRes.data.id, { statusSesi: 'SELESAI' }, adminUser);
+    expect(closeRes.closedAttemptsCount).toBe(1);
+
+    const [closedSchedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, schedRes.data.id));
+    expect(closedSchedule.statusSesi).toBe('SELESAI');
+
+    const [closedAttempt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    expect(closedAttempt.status).toBe('SUBMITTED');
+
+    const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.id));
+    expect(logs.some((log) => log.eventType === 'PROCTOR_FORCE_SUBMIT')).toBe(true);
+  });
+
+  it('menolak waktu selesai yang tidak setelah waktu mulai', async () => {
+    const timestamp = Date.now();
+    const ownerUser = { id: 9303, nama: 'Pemilik Waktu', email: `owner9303_${timestamp}@simak.id`, role: 'dosen' };
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_TIME_${timestamp}`, judul: 'Bank Validasi Waktu', ownerUserId: ownerUser.id })
+      .returning();
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_TIME_${timestamp}`,
+        judul: 'Ujian Validasi Waktu',
+        ownerUserId: ownerUser.id,
+        bankId: bank.id,
+      })
+      .returning();
+    const start = new Date();
+
+    await expect(
+      CbtProctorService.createSchedule(
+        {
+          examId: exam.id,
+          namaSesi: `Sesi Waktu Salah ${timestamp}`,
+          waktuMulai: start.toISOString(),
+          waktuSelesai: new Date(start.getTime() - 60_000).toISOString(),
+        },
+        ownerUser.id,
+        ownerUser,
+      ),
+    ).rejects.toThrow(/Waktu selesai harus setelah waktu mulai/i);
+  });
 });

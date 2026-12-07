@@ -22,7 +22,7 @@ export interface CardsData {
     namaSesi: string;
     ruangan: string | null;
     waktuMulai: string;
-    waktuSelesai: string;
+    waktuSelesai: string | null;
     tokenRuang: string;
     durasiMenit: number;
     contextType: string;

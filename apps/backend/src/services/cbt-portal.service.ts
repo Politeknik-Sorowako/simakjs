@@ -1203,7 +1203,7 @@ export class CbtExamPortalService {
         namaSesi: s.namaSesi,
         ruangan: s.ruangan,
         waktuMulai: s.waktuMulai.toISOString(),
-        waktuSelesai: s.waktuSelesai.toISOString(),
+        waktuSelesai: s.waktuSelesai?.toISOString() ?? null,
       },
       exam: {
         id: e.id,

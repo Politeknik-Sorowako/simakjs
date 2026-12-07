@@ -13,7 +13,7 @@ interface StudentSessionItem {
   namaSesi: string;
   ruangan: string | null;
   waktuMulai: string;
-  waktuSelesai: string;
+  waktuSelesai: string | null;
   statusSesi: 'TERJADWAL' | 'BERLANGSUNG' | 'SELESAI' | 'DITUTUP';
   examJudul: string;
   examKode: string;
@@ -295,7 +295,9 @@ export default function CbtStudentDashboard() {
                           </div>
                           <div class="flex justify-between text-secondary-600 dark:text-secondary-300">
                             <span>Batas Selesai:</span>
-                            <span class="font-semibold">{formatDatetime(item.waktuSelesai)}</span>
+                            <span class="font-semibold">
+                              {item.waktuSelesai ? formatDatetime(item.waktuSelesai) : 'Tanpa batas (ditutup pengawas)'}
+                            </span>
                           </div>
                           <div class="flex justify-between text-secondary-600 dark:text-secondary-300">
                             <span>Passing Grade:</span>
@@ -349,7 +351,10 @@ export default function CbtStudentDashboard() {
                         >
                           <div class="space-y-2">
                             <div class="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-200 dark:border-blue-800 flex items-center justify-between">
-                              <span>📋 Penugasan Mandiri (Batas Akhir: {formatDatetime(item.waktuSelesai)})</span>
+                              <span>
+                                📋 Penugasan Mandiri (Batas Akhir:{' '}
+                                {item.waktuSelesai ? formatDatetime(item.waktuSelesai) : 'Tanpa batas waktu sesi'})
+                              </span>
                               <span class="text-[11px] font-bold">Tanpa Pengawas</span>
                             </div>
                             <Button

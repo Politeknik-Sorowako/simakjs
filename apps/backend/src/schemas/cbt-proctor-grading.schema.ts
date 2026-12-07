@@ -134,7 +134,7 @@ export const cbtUpdateScheduleSettingsSchema = t.Object({
   resultVisibility: t.Optional(t.Union([t.Literal('IMMEDIATE'), t.Literal('AFTER_SESSION_END'), t.Literal('HIDDEN')])),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   waktuMulai: t.Optional(t.String()),
-  waktuSelesai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.Union([t.String(), t.Null()])),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
   batasGabungMenit: t.Optional(t.Numeric({ minimum: 0, maximum: 180 })),
   proctorSettings: cbtProctorSettingsSchema,
@@ -242,7 +242,7 @@ export const cbtCreateScheduleSchema = t.Object({
   namaSesi: t.String({ minLength: 3, maxLength: 255 }),
   ruangan: t.Optional(t.String()),
   waktuMulai: t.String(),
-  waktuSelesai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.Union([t.String(), t.Null()])),
   modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
   tokenRuang: t.Optional(t.String()),
   statusSesi: t.Optional(
@@ -267,7 +267,7 @@ export const cbtUpdateScheduleSchema = t.Object({
   namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
   ruangan: t.Optional(t.String()),
   waktuMulai: t.Optional(t.String()),
-  waktuSelesai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.Union([t.String(), t.Null()])),
   modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
   tokenRuang: t.Optional(t.String()),
   statusSesi: t.Optional(
@@ -300,7 +300,7 @@ export const cbtCreateFollowUpScheduleSchema = t.Object({
   namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
   sessionType: t.Optional(t.Union([t.Literal('REGULAR'), t.Literal('REMEDIAL'), t.Literal('SUSULAN')])),
   waktuMulai: t.String(),
-  waktuSelesai: t.Optional(t.String()),
+  waktuSelesai: t.Optional(t.Union([t.String(), t.Null()])),
   ruangan: t.Optional(t.String()),
   modePelaksanaan: t.Optional(t.Union([t.Literal('SERENTAK'), t.Literal('MANDIRI'), t.Literal('PENUGASAN')])),
   participantFilter: t.Optional(

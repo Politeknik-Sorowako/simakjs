@@ -841,6 +841,13 @@
       "when": 1790010000000,
       "tag": "0119_cbt_answer_camera_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1790011000000,
+      "tag": "0120_cbt_schedule_nullable_end_time",
+      "breakpoints": true
     }
   ]
 }
