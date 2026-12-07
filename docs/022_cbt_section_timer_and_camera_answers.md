@@ -54,6 +54,7 @@ Menambahkan dua kemampuan pada modul CBT:
 - Attempt yang dimulai sebelum `sections_enabled_at` tidak terkena aturan section.
 - Foto esai maksimal 3 per butir; jawaban boleh foto saja tanpa teks.
 - Upload ditolak jika attempt bukan `IN_PROGRESS`, session/device tidak cocok, atau butir berada di kelompok yang tidak aktif.
+- **Penyimpanan aset**: folder `/app/apps/backend/storage` wajib memakai volume persisten (`storage_data` / `storage_data_staging`) agar gambar soal dan lampiran tidak hilang saat container dibuat ulang. URL gambar disimpan sebagai path relatif `/storage/...` dan diresolusi ke origin aktif saat dirender.
 
 ## Sesi Tanpa Batas Akhir & Tutup Sesi
 

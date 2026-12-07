@@ -395,6 +395,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Tabel `cbt_attempt_attachments` menyimpan metadata foto/scanner (maks. 3 per soal, JPG/PNG/WEBP/PDF, validasi magic bytes) dan `cbt_attempt_answers.attachments_json` menyimpan snapshot lampiran jawaban. Jawaban foto-only dihitung sebagai jawaban terisi.
   - Komponen `CbtEssayCameraCapture` mendukung kamera belakang/depan (HP), webcam (desktop), fallback file/scanner, pratinjau layar penuh, putar, serta peringatan blur/resolusi/cahaya sebelum foto digunakan.
   - Lampiran dapat disisipkan ke teks Markdown jawaban dan ditampilkan sebagai galeri ber-zoom di `CbtGradingView`. Upload divalidasi terhadap attempt, session token, perangkat, section aktif, dan kepemilikan butir soal.
+  - Aset gambar soal/opsi disimpan relatif (`/storage/...`) dan folder `storage` backend dipasang sebagai volume persisten (`storage_data`/`storage_data_staging`) agar tidak hilang saat redeploy.
 - **Sesi Tanpa Batas Akhir & Tutup Sesi Otomatis**:
   - `cbt_schedules.waktu_selesai` nullable. Jika kosong, sesi tidak membatasi waktu bergabung; setiap attempt tetap dibatasi `durasi_menit` ujian (plus extra time) sejak peserta mulai. Sesi berakhir saat pengawas menutupnya.
   - Menutup sesi (`status_sesi = SELESAI/DITUTUP`) memakai two-phase close: attempt aktif dikunci, peserta diberi grace period singkat untuk mengirim jawaban terakhir, lalu sisa attempt difinalisasi otomatis (`finalized_at`). Peserta tidak dapat melanjutkan setelah sesi ditutup.

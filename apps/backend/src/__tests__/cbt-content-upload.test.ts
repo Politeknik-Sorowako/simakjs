@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { app } from '../app';
 import { cbtExams, cbtQuestionBanks } from '../models/cbt-schema';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { cbtDb } from '../utils/cbt-db';
@@ -52,6 +55,16 @@ describe('CBT Content Asset Upload', () => {
     expect(result.isImage).toBe(true);
     expect(result.mimeType).toBe('image/png');
     expect(result.fileUrl).toContain('/storage/cbt-attachments/');
+
+    const filename = result.fileUrl.split('/').pop() || '';
+    const direct = await app.handle(new Request(`http://localhost/storage/cbt-attachments/${filename}`));
+    expect(direct.status).toBe(200);
+    expect(direct.headers.get('content-type')).toContain('image/png');
+
+    const aliased = await app.handle(new Request(`http://localhost/api/storage/cbt-attachments/${filename}`));
+    expect(aliased.status).toBe(200);
+
+    await unlink(join(process.cwd(), 'storage', 'cbt-attachments', filename)).catch(() => undefined);
   });
 
   it('menolak dosen yang bukan pemilik paket', async () => {
