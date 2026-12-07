@@ -342,6 +342,19 @@ export default function CbtManagement() {
   // State Topik & Wacana
   const [examTopics, setExamTopics] = createSignal<CbtTopicItem[]>([]);
   const [examPassages, setExamPassages] = createSignal<CbtPassageItem[]>([]);
+  const [examSections, setExamSections] = createSignal<
+    Array<{
+      sectionKey: string;
+      groupType: string;
+      nama: string;
+      urutan: number;
+      durasiMenit: number | null;
+      questionCount: number;
+    }>
+  >([]);
+  const [examSectionsEnabled, setExamSectionsEnabled] = createSignal(false);
+  const [showExamSectionsPanel, setShowExamSectionsPanel] = createSignal(false);
+  const [isSavingExamSections, setIsSavingExamSections] = createSignal(false);
   const [qTopicId, setQTopicId] = createSignal<number | null>(null);
   const [qPassageId, setQPassageId] = createSignal<number | null>(null);
   const [qEditorTab, setQEditorTab] = createSignal<'edit' | 'split' | 'preview'>('edit');
@@ -2267,12 +2280,87 @@ export default function CbtManagement() {
     }
   };
 
+  const fetchExamSections = async (examId: number) => {
+    try {
+      const res = await fetch(`${API_URL}/cbt/exams/${examId}/sections`, { credentials: 'include' });
+      if (!res.ok) throw new Error('Gagal memuat kelompok soal');
+      const json = await res.json();
+      const data = json.data || {};
+      setExamSections(Array.isArray(data.sections) ? data.sections : []);
+      setExamSectionsEnabled(Boolean(data.enabled));
+    } catch {
+      setExamSections([]);
+      setExamSectionsEnabled(false);
+    }
+  };
+
+  const handleSaveExamSections = async () => {
+    const exam = selectedExamForQuestions();
+    if (!exam || isSavingExamSections()) return;
+    setIsSavingExamSections(true);
+    try {
+      const res = await fetch(`${API_URL}/cbt/exams/${exam.id}/sections`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: examSectionsEnabled(),
+          sections: examSections().map((section) => ({
+            sectionKey: section.sectionKey,
+            durasiMenit: section.durasiMenit,
+            urutan: section.urutan,
+          })),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Gagal menyimpan kelompok soal');
+      const data = json.data || {};
+      setExamSections(Array.isArray(data.sections) ? data.sections : []);
+      setExamSectionsEnabled(Boolean(data.enabled));
+      cbtDialog.alert({
+        title: 'Kelompok Soal Tersimpan',
+        message: 'Pengaturan kelompok dan durasi berhasil disimpan.',
+        variant: 'success',
+      });
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Kelompok Soal',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan kelompok soal',
+        variant: 'danger',
+      });
+    } finally {
+      setIsSavingExamSections(false);
+    }
+  };
+
+  const updateExamSectionDuration = (sectionKey: string, value: string) => {
+    const parsed = value.trim() === '' ? null : Math.max(0, Number(value));
+    setExamSections((prev) =>
+      prev.map((section) =>
+        section.sectionKey === sectionKey
+          ? { ...section, durasiMenit: Number.isFinite(parsed as number) ? parsed : null }
+          : section,
+      ),
+    );
+  };
+
+  const moveExamSection = (sectionKey: string, direction: -1 | 1) => {
+    setExamSections((prev) => {
+      const index = prev.findIndex((section) => section.sectionKey === sectionKey);
+      const targetIndex = index + direction;
+      if (index < 0 || targetIndex < 0 || targetIndex >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+      return next.map((section, idx) => ({ ...section, urutan: idx + 1 }));
+    });
+  };
+
   const handleOpenQuestionsModal = async (exam: CbtExamItem) => {
     setSelectedExamForQuestions(exam);
     setSelectedQuestionIdsForBulk([]);
     setShowQuestionToolsMenu(false);
     setShowQuestionsModal(true);
-    await Promise.all([fetchExamQuestions(exam.id), fetchTopicsAndPassages(exam.id)]);
+    await Promise.all([fetchExamQuestions(exam.id), fetchTopicsAndPassages(exam.id), fetchExamSections(exam.id)]);
   };
 
   const isCurrentQuestionShuffleable = () => {
@@ -4372,6 +4460,130 @@ export default function CbtManagement() {
                 >
                   ✕
                 </button>
+              </div>
+
+              {/* Panel Kelompok Soal & Durasi */}
+              <div class="mt-3 rounded-2xl border border-secondary-200 dark:border-secondary-800 bg-secondary-50/70 dark:bg-secondary-800/40 overflow-hidden shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowExamSectionsPanel(!showExamSectionsPanel())}
+                  class="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-secondary-100/60 dark:hover:bg-secondary-800/60 transition"
+                >
+                  <span class="flex items-center gap-2 text-xs font-bold text-secondary-800 dark:text-secondary-200">
+                    <span>⏱️</span>
+                    <span>Kelompok Soal & Durasi</span>
+                    <span
+                      class={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                        examSectionsEnabled()
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'bg-secondary-200 text-secondary-600 dark:bg-secondary-700 dark:text-secondary-300'
+                      }`}
+                    >
+                      {examSectionsEnabled() ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </span>
+                  <span class="text-xs text-secondary-500">{showExamSectionsPanel() ? '▲' : '▼'}</span>
+                </button>
+
+                <Show when={showExamSectionsPanel()}>
+                  <div class="px-3.5 pb-3.5 space-y-3 border-t border-secondary-200/70 dark:border-secondary-700/70 pt-3">
+                    <label class="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={examSectionsEnabled()}
+                        onChange={(e) => setExamSectionsEnabled(e.currentTarget.checked)}
+                        class="mt-0.5 w-4 h-4 accent-[#0066cc]"
+                      />
+                      <span class="text-[11px] text-secondary-600 dark:text-secondary-400 leading-relaxed">
+                        <strong class="text-secondary-800 dark:text-secondary-200">
+                          Aktifkan kelompok berurutan & timer
+                        </strong>
+                        <br />
+                        Peserta harus menyelesaikan kelompok aktif sebelum pindah. Durasi kosong = tanpa batas kelompok.
+                      </span>
+                    </label>
+
+                    <Show
+                      when={examSections().length > 0}
+                      fallback={
+                        <p class="text-[11px] text-secondary-500 italic">
+                          Belum ada kelompok terdeteksi. Tambahkan topik/wacana atau butir soal terlebih dahulu.
+                        </p>
+                      }
+                    >
+                      <div class="space-y-2">
+                        <For each={examSections()}>
+                          {(section, index) => (
+                            <div class="flex items-center gap-2 rounded-xl bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 px-2.5 py-2">
+                              <span class="text-sm shrink-0">
+                                {section.groupType === 'PASSAGE' ? '📖' : section.groupType === 'TOPIC' ? '📂' : '📝'}
+                              </span>
+                              <div class="min-w-0 flex-1">
+                                <div class="text-[11px] font-semibold text-secondary-800 dark:text-secondary-200 truncate">
+                                  {section.nama}
+                                </div>
+                                <div class="text-[10px] text-secondary-500">
+                                  {section.questionCount} soal • {section.sectionKey}
+                                </div>
+                              </div>
+                              <div class="flex items-center gap-1 shrink-0">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="600"
+                                  value={section.durasiMenit ?? ''}
+                                  onInput={(e) => updateExamSectionDuration(section.sectionKey, e.currentTarget.value)}
+                                  placeholder="∞"
+                                  class="w-16 px-2 py-1 rounded-lg border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-[11px] font-semibold text-center focus:ring-2 focus:ring-action"
+                                  title="Durasi kelompok dalam menit. Kosongkan untuk tanpa batas."
+                                />
+                                <span class="text-[10px] text-secondary-400">mnt</span>
+                              </div>
+                              <div class="flex flex-col gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={index() === 0}
+                                  onClick={() => moveExamSection(section.sectionKey, -1)}
+                                  class="text-[10px] px-1 text-secondary-500 hover:text-action disabled:opacity-30"
+                                  title="Naikkan urutan"
+                                >
+                                  ▲
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={index() === examSections().length - 1}
+                                  onClick={() => moveExamSection(section.sectionKey, 1)}
+                                  class="text-[10px] px-1 text-secondary-500 hover:text-action disabled:opacity-30"
+                                  title="Turunkan urutan"
+                                >
+                                  ▼
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <p class="text-[10px] text-secondary-500">
+                          Total timer:{' '}
+                          <strong class="text-secondary-700 dark:text-secondary-300">
+                            {examSections().reduce((sum, section) => sum + (section.durasiMenit || 0), 0)} menit
+                          </strong>{' '}
+                          dari durasi ujian {selectedExamForQuestions()?.durasiMenit ?? 0} menit
+                        </p>
+                        <button
+                          type="button"
+                          disabled={isSavingExamSections()}
+                          onClick={handleSaveExamSections}
+                          class="px-3 py-1.5 rounded-full bg-action text-white text-[11px] font-semibold hover:bg-action-focus active:scale-95 transition disabled:opacity-50"
+                        >
+                          {isSavingExamSections() ? 'Menyimpan...' : 'Simpan Kelompok'}
+                        </button>
+                      </div>
+                    </Show>
+                  </div>
+                </Show>
               </div>
 
               {/* Banner Peringatan Paket Terpakai */}

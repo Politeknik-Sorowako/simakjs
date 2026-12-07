@@ -1278,6 +1278,59 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Mengambil konfigurasi kelompok soal & durasi paket ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getExamSections({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.getExamSections(examId, user);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat kelompok soal.' };
+    }
+  }
+
+  /**
+   * Menyimpan konfigurasi kelompok soal & durasi paket ujian
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async updateExamSections({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const examId = Number(params?.examId);
+      const data = await CbtProctorService.updateExamSections(
+        examId,
+        {
+          enabled: Boolean(body.enabled),
+          sections: (body.sections || []).map(
+            (section: { sectionKey: string; durasiMenit?: number | null; urutan: number }) => ({
+              sectionKey: String(section.sectionKey),
+              durasiMenit: section.durasiMenit ?? null,
+              urutan: Number(section.urutan),
+            }),
+          ),
+        },
+        user,
+      );
+      return { success: true, message: 'Kelompok soal berhasil disimpan.', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan kelompok soal.' };
+    }
+  }
+
+  /**
    * Mengambil daftar wacana stimulus bersama pada paket ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

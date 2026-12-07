@@ -385,6 +385,16 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Halaman cetak kartu ujian resmi A4 mandiri di rute `/cbt/cards/:scheduleId` (`CbtParticipantCardsCetak.tsx`) dengan layout cetak 2 kolom standar A4 (`@media print`) tanpa elemen navigasi manajemen.
   - Kontrol pembesaran formula matematika KaTeX (100%–200%) dengan tombol `A-`, persentase, `A+`, dan siklus instan melalui modul utilitas `cbtMathScale.ts` yang menginjeksi tag `<style id="cbt-katex-dynamic-scale">` ke `document.head` secara dinamis dan auto-initialize di `MarkdownViewer.tsx`.
   - Fitur toggle mode terang dan gelap (*light/dark mode*) pada portal ujian peserta (`CbtPortalLogin.tsx` dan `CbtPortalExam.tsx`).
+- **Kelompok Soal Berdurasi & Auto-Advance**:
+  - Konfigurasi per paket di `cbt_exam_sections` (`section_key`: `passage:<id>` / `topic:<id>` / `standalone`, `durasi_menit` nullable = tanpa batas) dan state per attempt di `cbt_attempt_sections` (`PENDING`/`ACTIVE`/`COMPLETED`/`EXPIRED`), dengan `cbt_attempts.current_section_key` sebagai penanda kelompok aktif.
+  - Saat `cbt_exams.sections_enabled = true`, urutan soal disusun per kelompok kontigu (`buildSectionedQuestionOrder`) dan server menolak autosave jawaban ke kelompok yang belum aktif/sudah dikunci.
+  - Timer bersifat server-authoritative. `reconcileAttemptSections` melakukan auto-advance berbasis waktu absolut saat heartbeat/start, termasuk mengejar kelompok yang terlewat saat peserta offline. Sisa waktu kelompok tidak dibawa ke kelompok berikutnya.
+  - `POST /cbt/portal/session/advance` untuk maju manual/ timeout; pengawas dapat menambah waktu, pause/unlock (kompensasi timer kelompok), dan melihat badge kelompok aktif di Live Proctor.
+  - Snapshot attempt versi 2 menyimpan `sectionKey` per soal dan metadata section, sehingga perubahan topik/wacana tidak mengubah pembagian kelompok attempt berjalan.
+- **Jawaban Esai via Kamera & Lampiran Foto**:
+  - Tabel `cbt_attempt_attachments` menyimpan metadata foto/scanner (maks. 3 per soal, JPG/PNG/WEBP/PDF, validasi magic bytes) dan `cbt_attempt_answers.attachments_json` menyimpan snapshot lampiran jawaban. Jawaban foto-only dihitung sebagai jawaban terisi.
+  - Komponen `CbtEssayCameraCapture` mendukung kamera belakang/depan (HP), webcam (desktop), fallback file/scanner, pratinjau layar penuh, putar, serta peringatan blur/resolusi/cahaya sebelum foto digunakan.
+  - Lampiran dapat disisipkan ke teks Markdown jawaban dan ditampilkan sebagai galeri ber-zoom di `CbtGradingView`. Upload divalidasi terhadap attempt, session token, perangkat, section aktif, dan kepemilikan butir soal.
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).
   - Admin & Super Admin memiliki hak akses penuh untuk mengelola seluruh paket soal dan jadwal sesi ujian dari semua dosen/admin.

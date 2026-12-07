@@ -827,6 +827,20 @@
       "when": 1790008000000,
       "tag": "0117_cbt_attempt_content_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1790009000000,
+      "tag": "0118_cbt_exam_section_timers",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1790010000000,
+      "tag": "0119_cbt_answer_camera_attachments",
+      "breakpoints": true
     }
   ]
 }

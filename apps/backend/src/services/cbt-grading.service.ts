@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
+  type CbtAnswerAttachment,
   cbtAttemptAnswers,
   cbtAttempts,
   cbtExamQuestions,
@@ -389,6 +390,7 @@ export class CbtGradingService {
         questionId: cbtAttemptAnswers.questionId,
         answerText: cbtAttemptAnswers.answerText,
         attachmentUrl: cbtAttemptAnswers.attachmentUrl,
+        attachmentsJson: cbtAttemptAnswers.attachmentsJson,
         scoreEarned: cbtAttemptAnswers.scoreEarned,
         graderUserId: cbtAttemptAnswers.graderUserId,
         graderFeedback: cbtAttemptAnswers.graderFeedback,
@@ -439,6 +441,7 @@ export class CbtGradingService {
         maxBobot,
         answerText: r.answerText || '',
         attachmentUrl: r.attachmentUrl,
+        attachments: (r.attachmentsJson as CbtAnswerAttachment[] | null) || [],
         currentScore: r.scoreEarned ? Number.parseFloat(r.scoreEarned) : 0,
         graderFeedback: r.graderFeedback,
         isGraded: r.graderUserId !== null,
@@ -965,7 +968,8 @@ export class CbtGradingService {
         : currentOpts;
       const selectedOptionIds = (ans?.selectedOptionIds as number[]) || [];
       const answerText = ans?.answerText || null;
-      const hasAnswer = selectedOptionIds.length > 0 || Boolean(answerText?.trim());
+      const attachmentCount = Array.isArray(ans?.attachmentsJson) ? (ans?.attachmentsJson as unknown[]).length : 0;
+      const hasAnswer = selectedOptionIds.length > 0 || Boolean(answerText?.trim()) || attachmentCount > 0;
 
       const isCorrect = ans?.isCorrect ?? false;
       const scoreEarned = ans?.scoreEarned ? Number.parseFloat(ans.scoreEarned) : 0;
@@ -1021,6 +1025,7 @@ export class CbtGradingService {
               selectedOptionIds,
               answerText,
               attachmentUrl: ans.attachmentUrl,
+              attachments: (ans.attachmentsJson as CbtAnswerAttachment[] | null) || [],
               isDoubtful: ans.isDoubtful,
               isCorrect: ans.isCorrect,
               scoreEarned,

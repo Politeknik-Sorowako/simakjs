@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { app } from '../app';
 import {
   cbtAttemptAnswers,
+  cbtAttemptAttachments,
+  cbtAttemptSections,
   cbtAttempts,
   cbtCheatLogs,
   cbtExamQuestions,
+  cbtExamSections,
   cbtExams,
   cbtParticipants,
   cbtQuestionBanks,
   cbtQuestionOptions,
   cbtQuestionPassages,
   cbtQuestions,
+  cbtQuestionTopics,
   cbtSchedules,
 } from '../models/cbt-schema';
 import { CbtCredentialError, CbtExamPortalService } from '../services/cbt-portal.service';
@@ -80,6 +84,105 @@ async function seedCbtPortalFixture(params: { timestamp: number; tokenRuang: str
     .returning();
 
   return { bank, question, exam, schedule };
+}
+
+async function seedCbtSectionFixture(params: { timestamp: number; tokenRuang: string; namaSesi: string }) {
+  const now = new Date();
+  const [bank] = await cbtDb
+    .insert(cbtQuestionBanks)
+    .values({ kode: `BANK_SEC_${params.timestamp}`, judul: 'Bank Soal Section', ownerUserId: 1 })
+    .returning();
+
+  const [topicA] = await cbtDb
+    .insert(cbtQuestionTopics)
+    .values({ bankId: bank.id, namaTopik: `Kelompok A ${params.timestamp}`, urutan: 1 })
+    .returning();
+  const [topicB] = await cbtDb
+    .insert(cbtQuestionTopics)
+    .values({ bankId: bank.id, namaTopik: `Kelompok B ${params.timestamp}`, urutan: 2 })
+    .returning();
+
+  const [questionA] = await cbtDb
+    .insert(cbtQuestions)
+    .values({
+      bankId: bank.id,
+      topicId: topicA.id,
+      tipeSoal: 'SINGLE_CHOICE',
+      pertanyaanMarkdown: 'Soal kelompok A.',
+      bobotDefault: '1.00',
+    })
+    .returning();
+  const [questionB] = await cbtDb
+    .insert(cbtQuestions)
+    .values({
+      bankId: bank.id,
+      topicId: topicB.id,
+      tipeSoal: 'SINGLE_CHOICE',
+      pertanyaanMarkdown: 'Soal kelompok B.',
+      bobotDefault: '1.00',
+    })
+    .returning();
+
+  const [optionA] = await cbtDb
+    .insert(cbtQuestionOptions)
+    .values({ questionId: questionA.id, label: 'A', teksMarkdown: 'A', isCorrect: true, urutan: 1 })
+    .returning();
+  const [optionB] = await cbtDb
+    .insert(cbtQuestionOptions)
+    .values({ questionId: questionB.id, label: 'A', teksMarkdown: 'A', isCorrect: true, urutan: 1 })
+    .returning();
+
+  const [exam] = await cbtDb
+    .insert(cbtExams)
+    .values({
+      kodeUjian: `EXAM_SEC_${params.timestamp}`,
+      judul: 'Ujian Section Fixture',
+      ownerUserId: 1,
+      durasiMenit: 60,
+      passingGrade: '1.00',
+      maxCheatViolations: 5,
+      resultVisibility: 'IMMEDIATE',
+      sectionsEnabled: true,
+      sectionsEnabledAt: now,
+    })
+    .returning();
+
+  await cbtDb.insert(cbtExamQuestions).values([
+    { examId: exam.id, questionId: questionA.id, urutan: 1, bobot: '1.00' },
+    { examId: exam.id, questionId: questionB.id, urutan: 2, bobot: '1.00' },
+  ]);
+  await cbtDb.insert(cbtExamSections).values([
+    {
+      examId: exam.id,
+      sectionKey: `topic:${topicA.id}`,
+      groupType: 'TOPIC',
+      nama: 'Kelompok A',
+      urutan: 1,
+      durasiMenit: 1,
+    },
+    {
+      examId: exam.id,
+      sectionKey: `topic:${topicB.id}`,
+      groupType: 'TOPIC',
+      nama: 'Kelompok B',
+      urutan: 2,
+      durasiMenit: null,
+    },
+  ]);
+
+  const [schedule] = await cbtDb
+    .insert(cbtSchedules)
+    .values({
+      examId: exam.id,
+      namaSesi: params.namaSesi,
+      tokenRuang: params.tokenRuang,
+      waktuMulai: now,
+      waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+      statusSesi: 'BERLANGSUNG',
+    })
+    .returning();
+
+  return { bank, topicA, topicB, questionA, questionB, optionA, optionB, exam, schedule };
 }
 
 describe('CBT Exam Portal & Security Guard', () => {
@@ -1622,5 +1725,275 @@ describe('CBT Exam Portal & Security Guard', () => {
         fixture.question.id,
       ),
     ).rejects.toThrow(/tidak dapat diubah/i);
+  });
+
+  it('menerapkan kelompok soal berurutan, mengunci jawaban kelompok lama, dan menyelesaikan ujian di kelompok terakhir', async () => {
+    const timestamp = Date.now();
+    const fixture = await seedCbtSectionFixture({
+      timestamp,
+      tokenRuang: `SEC${String(timestamp).slice(-5)}`,
+      namaSesi: 'Sesi Section Manual',
+    });
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: fixture.schedule.id,
+        nomorPeserta: `SEC${String(timestamp).slice(-5)}`,
+        namaLengkap: 'Peserta Section',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    const sessionToken = `sess_section_${timestamp}`;
+    const deviceFingerprint = `fp_section_${timestamp}`;
+    const started = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: fixture.schedule.id,
+      activeSessionToken: sessionToken,
+      deviceFingerprint,
+      ipAddress: '10.20.30.40',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36',
+    });
+
+    expect(started.sectionsEnabled).toBe(true);
+    expect(started.sections).toHaveLength(2);
+    expect(started.currentSectionKey).toBe(`topic:${fixture.topicA.id}`);
+    expect(started.questions.every((question) => Boolean(question.sectionKey))).toBe(true);
+
+    // Jawaban ke kelompok yang belum aktif ditolak.
+    await expect(
+      CbtExamPortalService.saveAnswersBatch({
+        attemptId: started.attemptId,
+        answers: [{ questionId: fixture.questionB.id, selectedOptionIds: [fixture.optionB.id] }],
+        sessionToken,
+        deviceFingerprint,
+      }),
+    ).rejects.toThrow(/kelompok soal lain|dikunci/i);
+
+    // Jawaban kelompok aktif diterima.
+    await CbtExamPortalService.saveAnswersBatch({
+      attemptId: started.attemptId,
+      answers: [{ questionId: fixture.questionA.id, selectedOptionIds: [fixture.optionA.id] }],
+      sessionToken,
+      deviceFingerprint,
+    });
+
+    // Maju manual ke kelompok B.
+    const advanced = await CbtExamPortalService.advanceAttemptSection({
+      attemptId: started.attemptId,
+      currentSectionKey: `topic:${fixture.topicA.id}`,
+      reason: 'MANUAL',
+      sessionToken,
+      deviceFingerprint,
+    });
+    expect(advanced.done).toBe(false);
+    expect(advanced.currentSectionKey).toBe(`topic:${fixture.topicB.id}`);
+
+    // Jawaban kelompok A sekarang terkunci.
+    await expect(
+      CbtExamPortalService.saveAnswersBatch({
+        attemptId: started.attemptId,
+        answers: [{ questionId: fixture.questionA.id, selectedOptionIds: [fixture.optionA.id] }],
+        sessionToken,
+        deviceFingerprint,
+      }),
+    ).rejects.toThrow(/sudah dikunci|tidak aktif/i);
+
+    // Jawaban kelompok B diterima.
+    await CbtExamPortalService.saveAnswersBatch({
+      attemptId: started.attemptId,
+      answers: [{ questionId: fixture.questionB.id, selectedOptionIds: [fixture.optionB.id] }],
+      sessionToken,
+      deviceFingerprint,
+    });
+
+    // Maju dari kelompok terakhir -> submit.
+    const finished = await CbtExamPortalService.advanceAttemptSection({
+      attemptId: started.attemptId,
+      currentSectionKey: `topic:${fixture.topicB.id}`,
+      reason: 'MANUAL',
+      sessionToken,
+      deviceFingerprint,
+    });
+    expect(finished.done).toBe(true);
+
+    const [attemptRow] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, started.attemptId)).limit(1);
+    expect(attemptRow.status).toBe('SUBMITTED');
+  });
+
+  it('auto-advance kelompok ber-timer saat heartbeat dan mempertahankan waktu absolut', async () => {
+    const timestamp = Date.now() + 1;
+    const fixture = await seedCbtSectionFixture({
+      timestamp,
+      tokenRuang: `SAT${String(timestamp).slice(-5)}`,
+      namaSesi: 'Sesi Section Auto',
+    });
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: fixture.schedule.id,
+        nomorPeserta: `SAT${String(timestamp).slice(-5)}`,
+        namaLengkap: 'Peserta Auto Section',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    const sessionToken = `sess_auto_section_${timestamp}`;
+    const deviceFingerprint = `fp_auto_section_${timestamp}`;
+    const started = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: fixture.schedule.id,
+      activeSessionToken: sessionToken,
+      deviceFingerprint,
+      ipAddress: '10.20.30.41',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36',
+    });
+
+    // Paksa timer kelompok A habis.
+    await cbtDb
+      .update(cbtAttemptSections)
+      .set({ expiresAt: new Date(Date.now() - 5_000) })
+      .where(
+        and(
+          eq(cbtAttemptSections.attemptId, started.attemptId),
+          eq(cbtAttemptSections.sectionKey, `topic:${fixture.topicA.id}`),
+        ),
+      );
+
+    const heartbeat = await CbtExamPortalService.heartbeat({
+      attemptId: started.attemptId,
+      sessionToken,
+      deviceFingerprint,
+      ipAddress: '10.20.30.41',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36',
+    });
+
+    expect(heartbeat.sectionsEnabled).toBe(true);
+    expect(heartbeat.currentSectionKey).toBe(`topic:${fixture.topicB.id}`);
+    expect(heartbeat.autoAdvanced).toBe(true);
+
+    const [sectionA] = await cbtDb
+      .select()
+      .from(cbtAttemptSections)
+      .where(
+        and(
+          eq(cbtAttemptSections.attemptId, started.attemptId),
+          eq(cbtAttemptSections.sectionKey, `topic:${fixture.topicA.id}`),
+        ),
+      )
+      .limit(1);
+    expect(sectionA.status).toBe('EXPIRED');
+
+    await expect(
+      CbtExamPortalService.saveAnswersBatch({
+        attemptId: started.attemptId,
+        answers: [{ questionId: fixture.questionA.id, selectedOptionIds: [fixture.optionA.id] }],
+        sessionToken,
+        deviceFingerprint,
+      }),
+    ).rejects.toThrow(/sudah dikunci|tidak aktif/i);
+  });
+
+  it('mengunggah lampiran foto esai, menyimpan jawaban foto-only, dan menghapus lampiran', async () => {
+    const timestamp = Date.now() + 2;
+    const fixture = await seedCbtPortalFixture({
+      timestamp,
+      tokenRuang: `CAM${String(timestamp).slice(-5)}`,
+      namaSesi: 'Sesi Kamera Esai',
+    });
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: fixture.schedule.id,
+        nomorPeserta: `CAM${String(timestamp).slice(-5)}`,
+        namaLengkap: 'Peserta Kamera',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    const sessionToken = `sess_camera_${timestamp}`;
+    const deviceFingerprint = `fp_camera_${timestamp}`;
+    const started = await CbtExamPortalService.startExamAttempt({
+      participantId: participant.id,
+      scheduleId: fixture.schedule.id,
+      activeSessionToken: sessionToken,
+      deviceFingerprint,
+      ipAddress: '10.20.30.42',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36',
+    });
+
+    // PNG 1×1 valid — cukup untuk memverifikasi magic bytes.
+    const pngBytes = new Uint8Array(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    );
+    const file = new File([pngBytes], 'jawaban.png', { type: 'image/png' });
+    const uploaded = await CbtExamPortalService.uploadAnswerAttachment({
+      attemptId: started.attemptId,
+      questionId: fixture.question.id,
+      file,
+      source: 'CAMERA_REAR',
+      width: 1,
+      height: 1,
+      blurScore: 120,
+      sessionToken,
+      deviceFingerprint,
+    });
+    expect(uploaded.attachment.url).toContain('/storage/cbt-attachments/');
+    expect(uploaded.attachment.mimeType).toBe('image/png');
+    expect(uploaded.attachment.id).toBeTruthy();
+
+    // Simpan jawaban hanya dengan lampiran (tanpa teks).
+    await CbtExamPortalService.saveAnswersBatch({
+      attemptId: started.attemptId,
+      answers: [{ questionId: fixture.question.id, attachmentIds: [uploaded.attachment.id] }],
+      sessionToken,
+      deviceFingerprint,
+    });
+
+    const [answerRow] = await cbtDb
+      .select()
+      .from(cbtAttemptAnswers)
+      .where(
+        and(eq(cbtAttemptAnswers.attemptId, started.attemptId), eq(cbtAttemptAnswers.questionId, fixture.question.id)),
+      )
+      .limit(1);
+    expect(Array.isArray(answerRow.attachmentsJson)).toBe(true);
+    expect((answerRow.attachmentsJson as unknown[]).length).toBe(1);
+
+    // Session token salah ditolak.
+    await expect(
+      CbtExamPortalService.uploadAnswerAttachment({
+        attemptId: started.attemptId,
+        questionId: fixture.question.id,
+        file,
+        source: 'CAMERA_REAR',
+        sessionToken: 'token-palsu',
+        deviceFingerprint,
+      }),
+    ).rejects.toThrow(/sesi perangkat|token/i);
+
+    // Hapus lampiran -> soft delete + snapshot jawaban dibersihkan.
+    await CbtExamPortalService.deleteAnswerAttachment({
+      attemptId: started.attemptId,
+      attachmentId: uploaded.attachment.id,
+      sessionToken,
+      deviceFingerprint,
+    });
+    const [deletedAttachment] = await cbtDb
+      .select()
+      .from(cbtAttemptAttachments)
+      .where(eq(cbtAttemptAttachments.id, uploaded.attachment.id))
+      .limit(1);
+    expect(deletedAttachment.isActive).toBe(false);
+
+    const [clearedAnswer] = await cbtDb
+      .select()
+      .from(cbtAttemptAnswers)
+      .where(eq(cbtAttemptAnswers.id, answerRow.id))
+      .limit(1);
+    expect((clearedAnswer.attachmentsJson as unknown[]).length).toBe(0);
   });
 });
