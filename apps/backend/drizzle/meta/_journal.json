@@ -820,6 +820,13 @@
       "when": 1790007000000,
       "tag": "0116_reconcile_user_prodi_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1790008000000,
+      "tag": "0117_cbt_attempt_content_snapshot",
+      "breakpoints": true
     }
   ]
 }

@@ -219,10 +219,13 @@ export const cbtQuestionOptions = pgTable(
     isCorrect: boolean('is_correct').default(false).notNull(),
     scoreWeight: numeric('score_weight', { precision: 5, scale: 2 }).default('0.00').notNull(),
     urutan: integer('urutan').default(1).notNull(),
+    /** Soft-delete: opsi lama tetap disimpan agar jawaban peserta tidak menggantung. */
+    isActive: boolean('is_active').default(true).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => ({
     questionIdx: index('idx_cbt_option_question').on(t.questionId, t.urutan),
+    activeIdx: index('idx_cbt_option_active').on(t.questionId, t.isActive, t.urutan),
   }),
 );
 
@@ -431,6 +434,8 @@ export const cbtAttempts = pgTable(
     userAgent: text('user_agent'),
     deviceInfo: jsonb('device_info').$type<CbtClientDeviceInfo>(),
     questionOrderJson: jsonb('question_order_json').notNull(),
+    /** Snapshot konten (teks soal, opsi, urutan acak) saat attempt dimulai. */
+    questionSnapshotJson: jsonb('question_snapshot_json'),
     cheatViolationCount: integer('cheat_violation_count').default(0).notNull(),
     lockReason: text('lock_reason'),
     lastWebcamSnapshot: text('last_webcam_snapshot'),
@@ -499,6 +504,29 @@ export const cbtCheatLogs = pgTable(
   },
   (t) => ({
     attemptIdx: index('idx_cbt_cheat_attempt').on(t.attemptId, t.createdAt),
+  }),
+);
+
+/**
+ * Jejak perubahan konten ujian (teks soal/opsi/kunci) yang terjadi setelah
+ * paket dipakai pada sesi ujian. Dipakai untuk audit & peringatan pengawas.
+ */
+export const cbtContentChanges = pgTable(
+  'cbt_content_changes',
+  {
+    id: serial('id').primaryKey(),
+    examId: integer('exam_id')
+      .notNull()
+      .references(() => cbtExams.id, { onDelete: 'cascade' }),
+    questionId: integer('question_id').references(() => cbtQuestions.id, { onDelete: 'set null' }),
+    actorUserId: integer('actor_user_id'),
+    action: varchar('action', { length: 40 }).notNull(),
+    beforeJson: jsonb('before_json'),
+    afterJson: jsonb('after_json'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    examIdx: index('idx_cbt_content_changes_exam').on(t.examId, t.createdAt),
   }),
 );
 

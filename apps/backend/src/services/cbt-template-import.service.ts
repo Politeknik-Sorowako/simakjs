@@ -1015,7 +1015,7 @@ CONTOH FORMAT SOAL FLEKSIBEL:
       }
 
       // Bila opsi jawaban tidak memiliki prefix huruf (mis. 'A.', 'B.') pada Word/naskah bebas,
-      // ekstraksi baris-baris opsi yang terletak di akhir teks pertanyaan sebelum tag Kunci
+      // ekstraksi baris-baris opsi yang terletak di akhir teks pertanyaan sebelum tag Kunci.
       if (optionMap.size === 0 && kunciSet.size > 0) {
         const promptLines = item.pertanyaanMarkdown
           .split('\n')
@@ -1049,6 +1049,17 @@ CONTOH FORMAT SOAL FLEKSIBEL:
             scoreWeight: bobotOpsiMap.get(label) || (isCorrect ? item.bobot : 0),
           });
         }
+      }
+
+      // Validasi opsi duplikat (teks kosong/gambar sering identik dan sah).
+      const seenOptionTexts = new Set<string>();
+      for (const opt of item.opsi) {
+        const normalized = opt.teksMarkdown.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (!normalized || normalized.includes('![')) continue;
+        if (seenOptionTexts.has(normalized)) {
+          item.errors?.push(`Teks opsi ${opt.label} duplikat dengan opsi lain.`);
+        }
+        seenOptionTexts.add(normalized);
       }
 
       // Validasi Butir Soal
