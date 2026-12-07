@@ -371,6 +371,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Generator sesi ujian susulan/remedial otomatis dari sesi induk berdasarkan kriteria pengerjaan/kelulusan peserta.
   - Pemeliharaan ID opsi jawaban in-place saat revisi soal serta layanan hitung ulang nilai (*re-grading*) otomatis.
   - Ekspor hasil ujian dalam format CSV UTF-8 BOM untuk Rekapitulasi Ringkas maupun Matriks Rincian Butir Soal Lengkap.
+  - Ekspor **Excel (.xlsx)** multi-sheet dari data terstruktur yang sama (`GET /cbt/schedules/:id/export-scores?format=json` + `exportAoaToExcel` di frontend): sheet `Info`, `Rekap Nilai`, dan `Matriks Butir` (mode detailed), dengan tipe angka asli, format `0.00`, autofilter, dan lebar kolom adaptif. Tombol CSV lama digabung ke satu menu **Ekspor** (`DropdownMenu`) agar hemat ruang.
   - Pengelompokan baris sesi menjadi menu dropdown terpadu `⚙️ Opsi Sesi ▾`.
   - Dukungan duplikasi paket soal (`POST /cbt/exams/:examId/duplicate`), rincian komposisi butir soal (PG, Esai, Isian, Bobot Poin), dan penguncian tambah/impor butir jika paket soal telah terpakai di sesi ujian (`isUsed = true`).
   - Mekanisme koreksi kunci dan status penskoran bonus: `NORMAL`, `ALL_CORRECT` (bonus penuh), dan `VOID` (diabaikan dengan mengecualikan bobot soal dari pembagi `maxScore`).

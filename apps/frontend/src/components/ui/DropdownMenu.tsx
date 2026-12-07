@@ -138,6 +138,43 @@ export function DropdownMenu(props: DropdownMenuProps) {
     }
   };
 
+  /** Pindahkan fokus antar item menu (roving focus) sesuai pedoman menu ARIA. */
+  const focusMenuItem = (direction: 1 | -1 | 'first' | 'last') => {
+    if (!panelRef) return;
+    const items = Array.from(panelRef.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'));
+    if (items.length === 0) return;
+
+    const active = document.activeElement as HTMLButtonElement | null;
+    const currentIndex = active ? items.indexOf(active) : -1;
+
+    let nextIndex = 0;
+    if (direction === 'first') nextIndex = 0;
+    else if (direction === 'last') nextIndex = items.length - 1;
+    else if (direction === 1) nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+    else nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+
+    items[nextIndex]?.focus();
+  };
+
+  const handlePanelKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      focusMenuItem(1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      focusMenuItem(-1);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      focusMenuItem('first');
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      focusMenuItem('last');
+    } else if (e.key === 'Tab') {
+      // Biarkan fokus keluar menu, lalu tutup agar tidak menggantung di portal.
+      setOpen(false);
+    }
+  };
+
   onMount(() => {
     document.addEventListener('click', handleDocumentClick);
     document.addEventListener('keydown', handleKeyDown);
@@ -161,8 +198,19 @@ export function DropdownMenu(props: DropdownMenuProps) {
         ref={triggerRef}
         type="button"
         aria-label={local.triggerAriaLabel || 'Aksi'}
+        aria-haspopup="menu"
         aria-expanded={open()}
         disabled={local.disabled}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!open()) {
+              resolvePosition();
+              setOpen(true);
+            }
+            window.setTimeout(() => focusMenuItem(e.key === 'ArrowUp' ? 'last' : 'first'), 0);
+          }
+        }}
         onClick={(e) => {
           if (local.disabled) return;
           e.stopPropagation();
@@ -184,6 +232,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
             ref={panelRef}
             role="menu"
             aria-label={local.triggerAriaLabel || 'Aksi'}
+            onKeyDown={handlePanelKeyDown}
             class="fixed z-[9999] min-w-48 max-w-xs rounded-2xl border border-hairline dark:border-secondary-700/80 bg-white/95 dark:bg-secondary-800/95 backdrop-blur-md p-1.5 shadow-xl ring-1 ring-black/5 dark:ring-white/10 overflow-y-auto transition-opacity duration-150 animate-in fade-in"
             style={{
               top: coords().top !== undefined ? `${coords().top}px` : undefined,
@@ -225,6 +274,14 @@ export function DropdownMenu(props: DropdownMenuProps) {
                   }
                 >
                   <div class="my-1 border-t border-hairline dark:border-secondary-700/60" />
+                  <Show when={item.label}>
+                    <div
+                      role="presentation"
+                      class="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-secondary-400 dark:text-secondary-500"
+                    >
+                      {item.label}
+                    </div>
+                  </Show>
                 </Show>
               )}
             </For>

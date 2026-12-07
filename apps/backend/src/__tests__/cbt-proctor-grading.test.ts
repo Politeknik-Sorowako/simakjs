@@ -770,6 +770,14 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const csvDetailed = await CbtSyncService.exportScoresCsv(schedId, 'detailed');
     expect(csvDetailed.includes('Q1 (SINGLE_CHOICE) - Jawaban')).toBe(true);
 
+    // 6b. Data terstruktur untuk ekspor XLSX harus konsisten dengan output CSV.
+    const structuredExport = await CbtSyncService.buildScoresExport(schedId, 'detailed');
+    expect(structuredExport.csv).toBe(csvDetailed);
+    expect(structuredExport.payload.meta.mode).toBe('detailed');
+    expect(structuredExport.payload.sheets.map((sheet) => sheet.name)).toEqual(['Rekap Nilai', 'Matriks Butir']);
+    expect(structuredExport.payload.sheets[1].headers).toContain('Q1 (SINGLE_CHOICE) - Jawaban');
+    expect(structuredExport.payload.sheets[0].numericHeaders).toContain('Nilai Skala (0-100)');
+
     // 7. Uji Preservasi Opsi & Re-Grade:
     // Dosen mengoreksi kunci jawaban bahwa A juga benar (mis. ralat soal)
     const editQRes = await CbtProctorService.saveExamQuestion(
