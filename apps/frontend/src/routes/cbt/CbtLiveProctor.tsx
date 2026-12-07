@@ -91,6 +91,8 @@ interface ProctorData {
       essayScore: number | null;
       finalScore: number | null;
       isPassed: boolean | null;
+      isSyncedToTarget?: boolean;
+      remainingAtSubmitSeconds?: number | null;
       ipAddress: string | null;
       deviceFingerprint: string | null;
       userAgent?: string | null;
@@ -699,6 +701,70 @@ export default function CbtLiveProctor() {
           cbtDialog.alert({
             title: 'Gagal Force Submit',
             message: err instanceof Error ? err.message : 'Gagal force submit.',
+            variant: 'danger',
+          });
+        } finally {
+          setIsSubmittingAction(false);
+        }
+      },
+    });
+  };
+
+  // Handler Lanjutkan Peserta Setelah Submit Tidak Sengaja
+  const handleResumeSubmitted = (attempt: NonNullable<ProctorParticipant['attempt']>, nama: string) => {
+    const remainingSeconds = attempt.remainingAtSubmitSeconds ?? 0;
+    const minutes = Math.floor(remainingSeconds / 60);
+    const seconds = remainingSeconds % 60;
+    const submittedLabel = attempt.submittedAt
+      ? new Date(attempt.submittedAt).toLocaleString('id-ID', {
+          timeZone: 'Asia/Makassar',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '-';
+
+    cbtDialog.confirm({
+      title: 'Lanjutkan Peserta Setelah Submit',
+      message: `Peserta ${nama} submit pada ${submittedLabel} WITA. Sisa waktu saat submit: ${minutes} menit ${seconds} detik. Lanjutkan pengerjaan dengan sisa waktu tersebut? Seluruh jawaban yang sudah tersimpan tidak akan dihapus.`,
+      submessage:
+        'Timer peserta akan kembali berjalan dari sisa waktu terakhir. Minta peserta memuat ulang halaman ujian setelah dilanjutkan.',
+      variant: 'warning',
+      confirmText: 'Lanjutkan Pekerjaan',
+      onConfirm: async () => {
+        setIsSubmittingAction(true);
+        try {
+          const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/resume-submitted`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ attemptId: attempt.id, reason: 'Submit tidak sengaja' }),
+          });
+
+          let resJson: Record<string, unknown> | null = null;
+          try {
+            resJson = (await res.json()) as Record<string, unknown>;
+          } catch {
+            // non-json
+          }
+          if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal melanjutkan peserta.');
+
+          cbtDialog.alert({
+            title: 'Peserta Dilanjutkan',
+            message:
+              (resJson?.message as string) ||
+              `Peserta ${nama} dapat melanjutkan dengan sisa waktu terakhir. Minta peserta memuat ulang halaman ujian.`,
+            variant: 'success',
+          });
+          await fetchRoomData();
+        } catch (err: unknown) {
+          cbtDialog.alert({
+            title: 'Gagal Melanjutkan Peserta',
+            message: err instanceof Error ? err.message : 'Gagal melanjutkan peserta.',
             variant: 'danger',
           });
         } finally {
@@ -1498,6 +1564,22 @@ export default function CbtLiveProctor() {
         onClick: () =>
           att.isPaused ? handleResumeExam(att.id, p.namaLengkap) : handlePauseExam(att.id, p.namaLengkap),
       });
+    } else if (att.status === 'SUBMITTED') {
+      const remainingAtSubmit = att.remainingAtSubmitSeconds ?? 0;
+      const sessionActive = data()?.schedule.statusSesi === 'BERLANGSUNG';
+      const canResume = sessionActive && remainingAtSubmit > 0 && !att.isSyncedToTarget;
+      items.push({
+        label: !sessionActive
+          ? 'Tidak Dapat Dilanjutkan — Sesi Ditutup'
+          : att.isSyncedToTarget
+            ? 'Terkunci — Nilai Sudah Disinkronkan'
+            : remainingAtSubmit <= 0
+              ? 'Tidak Dapat Dilanjutkan — Waktu Habis'
+              : 'Lanjutkan Pekerjaan',
+        disabled: !canResume,
+        onClick: () => handleResumeSubmitted(att, p.namaLengkap),
+      });
+      items.push({ separator: true });
     }
 
     if (att.status === 'IN_PROGRESS' || att.status === 'LOCKED') {

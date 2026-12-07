@@ -84,6 +84,36 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Melanjutkan peserta yang tidak sengaja submit dengan sisa waktu terakhir.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async resumeSubmittedAttempt({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+      const result = await CbtProctorService.resumeSubmittedAttempt({
+        scheduleId,
+        attemptId: Number(body?.attemptId),
+        proctorUserId: user.id,
+        proctorName: user.nama || user.email || 'Pengawas',
+        reason: body?.reason,
+      });
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal melanjutkan peserta.' };
+    }
+  }
+
+  /**
    * Tambah kompensasi waktu pengerjaan
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

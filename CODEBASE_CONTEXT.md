@@ -398,6 +398,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - **Sesi Tanpa Batas Akhir & Tutup Sesi Otomatis**:
   - `cbt_schedules.waktu_selesai` nullable. Jika kosong, sesi tidak membatasi waktu bergabung; setiap attempt tetap dibatasi `durasi_menit` ujian (plus extra time) sejak peserta mulai. Sesi berakhir saat pengawas menutupnya.
   - Menutup sesi (`status_sesi = SELESAI/DITUTUP`) otomatis mengumpulkan seluruh attempt `IN_PROGRESS`/`LOCKED` melalui `finishExamAttempt`, dengan penanganan error per peserta dan ringkasan `closedAttemptsCount`.
+  - Pengawas dapat melanjutkan peserta yang tidak sengaja submit (`SUBMITTED`) dengan mempertahankan seluruh jawaban dan sisa waktu saat submit; resume ditolak jika nilai sudah `GRADED`/disinkronkan ke KHS atau sesi sudah berakhir.
   - Live Proctor menampilkan metadata `Waktu`, `Durasi`, `Pengawas`, dan `Kelas` (nama kelas + kode/nama mata kuliah) pada header ruang.
 - **Scoping Hak Akses Dosen vs Admin**:
   - Dosen dibatasi hanya dapat mengelola paket soal dan sesi ujian yang dibuat sendiri (`owner_user_id === user.id` dan `created_by === user.id`).

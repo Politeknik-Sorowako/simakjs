@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
+  cbtAttemptSections,
   cbtAttempts,
   cbtCheatLogs,
   cbtContentChanges,
@@ -1738,5 +1739,215 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
         ownerUser,
       ),
     ).rejects.toThrow(/Waktu selesai harus setelah waktu mulai/i);
+  });
+
+  it('melanjutkan peserta yang tidak sengaja submit dengan jawaban utuh dan sisa waktu terakhir', async () => {
+    const timestamp = Date.now();
+    const ownerUser = { id: 9401, nama: 'Pengawas Resume', email: `owner9401_${timestamp}@simak.id`, role: 'dosen' };
+    const now = new Date();
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_RESUME_${timestamp}`, judul: 'Bank Resume Submit', ownerUserId: ownerUser.id })
+      .returning();
+    const [question] = await cbtDb
+      .insert(cbtQuestions)
+      .values({ bankId: bank.id, tipeSoal: 'ESSAY', pertanyaanMarkdown: 'Jelaskan.' })
+      .returning();
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_RESUME_${timestamp}`,
+        judul: 'Ujian Resume Submit',
+        ownerUserId: ownerUser.id,
+        bankId: bank.id,
+        durasiMenit: 60,
+      })
+      .returning();
+    const schedule = await CbtProctorService.createSchedule(
+      {
+        examId: exam.id,
+        namaSesi: `Sesi Resume ${timestamp}`,
+        waktuMulai: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+        waktuSelesai: new Date(now.getTime() + 2 * 60 * 60 * 1000).toISOString(),
+        statusSesi: 'BERLANGSUNG',
+      },
+      ownerUser.id,
+      ownerUser,
+    );
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.data.id,
+        nomorPeserta: `RES_${timestamp}`,
+        namaLengkap: 'Peserta Resume',
+        participantType: 'EXTERNAL',
+      })
+      .returning();
+
+    const submittedAt = new Date(now.getTime() - 2 * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.data.id,
+        participantId: participant.id,
+        status: 'SUBMITTED',
+        startedAt: new Date(now.getTime() - 20 * 60 * 1000),
+        submittedAt,
+        expiresAt,
+        lastHeartbeatAt: submittedAt,
+        activeSessionToken: `token_resume_${timestamp}`,
+        questionOrderJson: [question.id],
+        currentSectionKey: 'standalone',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtAttemptAnswers).values({
+      attemptId: attempt.id,
+      questionId: question.id,
+      answerText: 'Jawaban asli sebelum submit',
+    });
+    await cbtDb.insert(cbtAttemptSections).values({
+      attemptId: attempt.id,
+      sectionKey: 'standalone',
+      nama: 'Soal Mandiri',
+      urutan: 1,
+      durasiMenit: 15,
+      status: 'ACTIVE',
+      startedAt: new Date(now.getTime() - 15 * 60 * 1000),
+      expiresAt: new Date(submittedAt.getTime() + 5 * 60 * 1000),
+    });
+
+    const result = await CbtProctorService.resumeSubmittedAttempt({
+      scheduleId: schedule.data.id,
+      attemptId: attempt.id,
+      proctorUserId: ownerUser.id,
+      proctorName: ownerUser.nama,
+      reason: 'Submit tidak sengaja',
+    });
+
+    expect(result.status).toBe('IN_PROGRESS');
+    expect(result.remainingSeconds).toBeGreaterThan(11 * 60);
+    expect(result.remainingSeconds).toBeLessThanOrEqual(12 * 60);
+
+    const [resumed] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    expect(resumed.status).toBe('IN_PROGRESS');
+    expect(resumed.submittedAt).toBeNull();
+    expect(resumed.expiresAt.getTime()).toBeGreaterThan(now.getTime() + 11 * 60 * 1000);
+
+    const [answer] = await cbtDb.select().from(cbtAttemptAnswers).where(eq(cbtAttemptAnswers.attemptId, attempt.id));
+    expect(answer.answerText).toBe('Jawaban asli sebelum submit');
+
+    const [section] = await cbtDb.select().from(cbtAttemptSections).where(eq(cbtAttemptSections.attemptId, attempt.id));
+    expect(section.status).toBe('ACTIVE');
+    expect(section.expiresAt.getTime()).toBeGreaterThan(now.getTime() + 4 * 60 * 1000);
+
+    const logs = await cbtDb.select().from(cbtCheatLogs).where(eq(cbtCheatLogs.attemptId, attempt.id));
+    expect(
+      logs.some((log) => (log.metadataJson as { resumeAfterSubmit?: boolean } | null)?.resumeAfterSubmit === true),
+    ).toBe(true);
+  });
+
+  it('menolak resume setelah submit jika nilai sudah sinkron, sudah graded, waktu habis, atau sesi ditutup', async () => {
+    const timestamp = Date.now();
+    const ownerUser = { id: 9402, nama: 'Pengawas Resume 2', email: `owner9402_${timestamp}@simak.id`, role: 'dosen' };
+    const now = new Date();
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_RESUME2_${timestamp}`, judul: 'Bank Resume Reject', ownerUserId: ownerUser.id })
+      .returning();
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_RESUME2_${timestamp}`,
+        judul: 'Ujian Resume Reject',
+        ownerUserId: ownerUser.id,
+        bankId: bank.id,
+      })
+      .returning();
+    const schedule = await CbtProctorService.createSchedule(
+      {
+        examId: exam.id,
+        namaSesi: `Sesi Resume Reject ${timestamp}`,
+        waktuMulai: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+        statusSesi: 'BERLANGSUNG',
+      },
+      ownerUser.id,
+      ownerUser,
+    );
+
+    const seedAttempt = async (nomor: string, overrides: Partial<typeof cbtAttempts.$inferInsert>) => {
+      const [participant] = await cbtDb
+        .insert(cbtParticipants)
+        .values({
+          scheduleId: schedule.data.id,
+          nomorPeserta: nomor,
+          namaLengkap: `Peserta ${nomor}`,
+          participantType: 'EXTERNAL',
+        })
+        .returning();
+      const [attempt] = await cbtDb
+        .insert(cbtAttempts)
+        .values({
+          scheduleId: schedule.data.id,
+          participantId: participant.id,
+          status: 'SUBMITTED',
+          startedAt: new Date(now.getTime() - 20 * 60 * 1000),
+          submittedAt: new Date(now.getTime() - 2 * 60 * 1000),
+          expiresAt: new Date(now.getTime() + 10 * 60 * 1000),
+          lastHeartbeatAt: now,
+          activeSessionToken: `token_${nomor}`,
+          questionOrderJson: [],
+          ...overrides,
+        })
+        .returning();
+      return attempt;
+    };
+
+    const synced = await seedAttempt(`SYN_${timestamp}`, { isSyncedToTarget: true });
+    await expect(
+      CbtProctorService.resumeSubmittedAttempt({
+        scheduleId: schedule.data.id,
+        attemptId: synced.id,
+        proctorUserId: ownerUser.id,
+        proctorName: ownerUser.nama,
+      }),
+    ).rejects.toThrow(/disinkronkan/i);
+
+    const graded = await seedAttempt(`GRD_${timestamp}`, { status: 'GRADED' });
+    await expect(
+      CbtProctorService.resumeSubmittedAttempt({
+        scheduleId: schedule.data.id,
+        attemptId: graded.id,
+        proctorUserId: ownerUser.id,
+        proctorName: ownerUser.nama,
+      }),
+    ).rejects.toThrow(/GRADED|dinilai/i);
+
+    const expired = await seedAttempt(`EXP_${timestamp}`, {
+      submittedAt: new Date(now.getTime() + 2 * 60 * 1000),
+      expiresAt: new Date(now.getTime() - 60 * 1000),
+    });
+    await expect(
+      CbtProctorService.resumeSubmittedAttempt({
+        scheduleId: schedule.data.id,
+        attemptId: expired.id,
+        proctorUserId: ownerUser.id,
+        proctorName: ownerUser.nama,
+      }),
+    ).rejects.toThrow(/sisa waktu|habis/i);
+
+    await cbtDb.update(cbtSchedules).set({ statusSesi: 'SELESAI' }).where(eq(cbtSchedules.id, schedule.data.id));
+    const closed = await seedAttempt(`CLS_${timestamp}`, {});
+    await expect(
+      CbtProctorService.resumeSubmittedAttempt({
+        scheduleId: schedule.data.id,
+        attemptId: closed.id,
+        proctorUserId: ownerUser.id,
+        proctorName: ownerUser.nama,
+      }),
+    ).rejects.toThrow(/sesi ujian sedang berlangsung/i);
   });
 });
