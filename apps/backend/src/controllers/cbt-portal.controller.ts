@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
+import { CbtCredentialError, CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
 import type { CbtClientInfoInput } from '../utils/device-info';
 import { createRateLimiter, rateLimitMessage } from '../utils/rate-limit';
 
@@ -94,7 +94,9 @@ export class CbtExamPortalController {
         portalLoginRateLimit.reset(loginKey);
         return result;
       } catch (loginError: unknown) {
-        if (!(loginError instanceof CbtDeviceConflictError)) {
+        // Hanya kegagalan kredensial yang dihitung; error DB/internal jangan
+        // sampai mengunci peserta selama 15 menit.
+        if (loginError instanceof CbtCredentialError) {
           portalLoginRateLimit.record(loginKey);
         }
         throw loginError;

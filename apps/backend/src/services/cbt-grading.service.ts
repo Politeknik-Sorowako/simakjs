@@ -15,6 +15,7 @@ import { cbtDb } from '../utils/cbt-db';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import { db } from '../utils/db';
 import { type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
+import type { CbtAttemptQuestionSnapshot } from './cbt-portal.service';
 
 export class CbtGradingService {
   /**
@@ -89,8 +90,23 @@ export class CbtGradingService {
     // Ambil seluruh peserta
     const participants = await cbtDb.select().from(cbtParticipants).where(eq(cbtParticipants.scheduleId, scheduleId));
 
-    // Ambil seluruh attempt yang telah disubmit atau dinilai
-    const attempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    // Ambil seluruh attempt yang telah disubmit atau dinilai (kolom eksplisit,
+    // tanpa question_snapshot_json yang besar).
+    const attempts = await cbtDb
+      .select({
+        id: cbtAttempts.id,
+        participantId: cbtAttempts.participantId,
+        status: cbtAttempts.status,
+        startedAt: cbtAttempts.startedAt,
+        submittedAt: cbtAttempts.submittedAt,
+        questionOrderJson: cbtAttempts.questionOrderJson,
+        objectiveScore: cbtAttempts.objectiveScore,
+        essayScore: cbtAttempts.essayScore,
+        finalScore: cbtAttempts.finalScore,
+        isPassed: cbtAttempts.isPassed,
+      })
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.scheduleId, scheduleId));
 
     const attemptMap = new Map(attempts.map((a) => [a.participantId, a]));
 
@@ -349,7 +365,10 @@ export class CbtGradingService {
    * Mengambil daftar lembar jawaban esai yang perlu dikoreksi
    */
   static async getPendingEssaysForGrading(scheduleId: number, questionId?: number) {
-    const attempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    const attempts = await cbtDb
+      .select({ id: cbtAttempts.id })
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.scheduleId, scheduleId));
 
     const attemptIds = attempts.map((a) => a.id);
     if (attemptIds.length === 0) return [];
@@ -904,6 +923,9 @@ export class CbtGradingService {
       .where(eq(cbtAttemptAnswers.attemptId, attempt.id));
 
     const questionMap = new Map(questionsData.map((r) => [r.q.id, r]));
+    const snapshot = attempt.questionSnapshotJson as CbtAttemptQuestionSnapshot | null;
+    const snapshotQuestionMap = new Map((snapshot?.questions ?? []).map((q) => [q.id, q]));
+    const currentOptionsById = new Map(optionsData.map((opt) => [opt.id, opt]));
     const optionsByQ = new Map<number, typeof optionsData>();
     for (const opt of optionsData) {
       const list = optionsByQ.get(opt.questionId) || [];
@@ -921,14 +943,26 @@ export class CbtGradingService {
     for (let i = 0; i < questionIds.length; i++) {
       const qId = questionIds[i];
       const qRow = questionMap.get(qId);
-      if (!qRow) continue;
+      // Snapshot adalah sumber kebenaran untuk apa yang dilihat peserta; tetap
+      // tampilkan butir walau baris pertanyaannya sudah dihapus dari bank.
+      const snapQ = snapshotQuestionMap.get(qId);
+      if (!qRow && !snapQ) continue;
 
       const ans = answerMap.get(qId);
       const eqMeta = eqMap.get(qId);
-      const bobot = Number.parseFloat(eqMeta?.bobot || qRow.q.bobotDefault) || 1.0;
-      const scoringMode = eqMeta?.scoringMode || qRow.q.scoringMode || 'NORMAL';
+      const bobot = Number.parseFloat(eqMeta?.bobot || qRow?.q.bobotDefault || '') || snapQ?.bobot || 1.0;
+      const scoringMode = eqMeta?.scoringMode || qRow?.q.scoringMode || snapQ?.scoringMode || 'NORMAL';
 
-      const opts = optionsByQ.get(qId) || [];
+      const currentOpts = optionsByQ.get(qId) || [];
+      const opts = snapQ
+        ? snapQ.opsi.map((o) => ({
+            ...o,
+            // Kunci/bobot diambil dari baris opsi saat ini (kalau masih ada),
+            // teks & urutan tetap dari snapshot.
+            isCorrect: currentOptionsById.get(o.id)?.isCorrect ?? false,
+            scoreWeight: currentOptionsById.get(o.id)?.scoreWeight ?? '0.00',
+          }))
+        : currentOpts;
       const selectedOptionIds = (ans?.selectedOptionIds as number[]) || [];
       const answerText = ans?.answerText || null;
       const hasAnswer = selectedOptionIds.length > 0 || Boolean(answerText?.trim());
@@ -950,22 +984,28 @@ export class CbtGradingService {
 
       reviewQuestions.push({
         urutan: i + 1,
-        questionId: qRow.q.id,
-        tipeSoal: qRow.q.tipeSoal,
-        tingkatKesulitan: qRow.q.tingkatKesulitan,
-        pertanyaanMarkdown: qRow.q.pertanyaanMarkdown,
-        mediaUrl: qRow.q.mediaUrl,
+        questionId: qId,
+        tipeSoal: snapQ?.tipeSoal || qRow?.q.tipeSoal || 'SINGLE_CHOICE',
+        tingkatKesulitan: snapQ?.tingkatKesulitan || qRow?.q.tingkatKesulitan || 'SEDANG',
+        pertanyaanMarkdown: snapQ?.pertanyaanMarkdown ?? qRow?.q.pertanyaanMarkdown ?? '',
+        mediaUrl: snapQ?.mediaUrl ?? qRow?.q.mediaUrl ?? null,
         bobot,
         scoringMode,
-        passage: qRow.passage
+        passage: snapQ?.passage
           ? {
-              judul: qRow.passage.judul,
-              kontenMarkdown: qRow.passage.kontenMarkdown,
-              audioUrl: qRow.passage.audioUrl,
+              judul: snapQ.passage.judul,
+              kontenMarkdown: snapQ.passage.kontenMarkdown,
+              audioUrl: snapQ.passage.audioUrl,
             }
-          : null,
-        kunciIsianSingkat: qRow.q.kunciIsianSingkat,
-        pedomanPenskoranMarkdown: qRow.q.pedomanPenskoranMarkdown,
+          : qRow?.passage
+            ? {
+                judul: qRow.passage.judul,
+                kontenMarkdown: qRow.passage.kontenMarkdown,
+                audioUrl: qRow.passage.audioUrl,
+              }
+            : null,
+        kunciIsianSingkat: snapQ?.kunciIsianSingkat ?? qRow?.q.kunciIsianSingkat ?? null,
+        pedomanPenskoranMarkdown: snapQ?.pedomanPenskoranMarkdown ?? qRow?.q.pedomanPenskoranMarkdown ?? null,
         options: opts.map((opt) => ({
           id: opt.id,
           label: opt.label,

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import {
   type CbtParticipantProctorOverride,
   type CbtProctorSettings,
@@ -157,6 +157,33 @@ export class CbtProctorService {
   }
 
   /**
+   * Catat perubahan konten/konfigurasi ujian untuk peringatan Live Proctor.
+   * Hanya ditulis bila paket sudah pernah dipakai pada attempt.
+   */
+  private static async logExamContentChange(params: {
+    examId: number;
+    actorUserId?: number | null;
+    action: string;
+    beforeJson?: unknown;
+    afterJson?: unknown;
+  }): Promise<void> {
+    try {
+      const hasAttempts = await CbtProctorService.hasExamAttempts(params.examId);
+      if (!hasAttempts) return;
+      await cbtDb.insert(cbtContentChanges).values({
+        examId: params.examId,
+        questionId: null,
+        actorUserId: params.actorUserId ?? null,
+        action: params.action,
+        beforeJson: params.beforeJson ?? null,
+        afterJson: params.afterJson ?? null,
+      });
+    } catch (err) {
+      console.error('Gagal mencatat perubahan konten CBT:', err);
+    }
+  }
+
+  /**
    * Memvalidasi hak akses sesi jadwal ujian CBT
    * Admin / Super Admin: Bebas mengelola semua sesi ujian
    * Dosen: Hanya boleh mengelola sesi ujian yang dibuat sendiri
@@ -252,8 +279,33 @@ export class CbtProctorService {
     // Ambil daftar seluruh peserta di jadwal ini
     const participants = await cbtDb.select().from(cbtParticipants).where(eq(cbtParticipants.scheduleId, scheduleId));
 
-    // Ambil seluruh attempt untuk jadwal ini
-    const attempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    // Ambil seluruh attempt untuk jadwal ini (kolom eksplisit: jangan memuat
+    // `question_snapshot_json` karena endpoint ini dipolling tiap beberapa detik).
+    const attempts = await cbtDb
+      .select({
+        id: cbtAttempts.id,
+        participantId: cbtAttempts.participantId,
+        status: cbtAttempts.status,
+        startedAt: cbtAttempts.startedAt,
+        expiresAt: cbtAttempts.expiresAt,
+        submittedAt: cbtAttempts.submittedAt,
+        lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+        questionOrderJson: cbtAttempts.questionOrderJson,
+        cheatViolationCount: cbtAttempts.cheatViolationCount,
+        lockReason: cbtAttempts.lockReason,
+        ipAddress: cbtAttempts.ipAddress,
+        deviceFingerprint: cbtAttempts.deviceFingerprint,
+        userAgent: cbtAttempts.userAgent,
+        deviceInfo: cbtAttempts.deviceInfo,
+        objectiveScore: cbtAttempts.objectiveScore,
+        essayScore: cbtAttempts.essayScore,
+        finalScore: cbtAttempts.finalScore,
+        isPassed: cbtAttempts.isPassed,
+        lastWebcamSnapshot: cbtAttempts.lastWebcamSnapshot,
+        lastWebcamCapturedAt: cbtAttempts.lastWebcamCapturedAt,
+      })
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.scheduleId, scheduleId));
 
     // Ambil jumlah soal per attempt dari attemptAnswers
     const attemptIds = attempts.map((a) => a.id);
@@ -423,7 +475,13 @@ export class CbtProctorService {
         createdAt: cbtContentChanges.createdAt,
       })
       .from(cbtContentChanges)
-      .where(eq(cbtContentChanges.examId, exam.id))
+      .where(
+        and(
+          eq(cbtContentChanges.examId, exam.id),
+          // Hanya perubahan sejak sesi ini dimulai; perubahan lama tidak relevan.
+          gte(cbtContentChanges.createdAt, schedule.waktuMulai),
+        ),
+      )
       .orderBy(desc(cbtContentChanges.createdAt))
       .limit(5);
 
@@ -2428,12 +2486,30 @@ export class CbtProctorService {
     }
 
     // Jalankan update database
+    const beforeWeights = await cbtDb
+      .select({ questionId: cbtExamQuestions.questionId, bobot: cbtExamQuestions.bobot })
+      .from(cbtExamQuestions)
+      .where(
+        inArray(
+          cbtExamQuestions.id,
+          updates.map((u) => u.examQuestionId),
+        ),
+      );
+
     for (const u of updates) {
       await cbtDb.update(cbtExamQuestions).set({ bobot: u.newBobot }).where(eq(cbtExamQuestions.id, u.examQuestionId));
 
       // Juga sinkronkan bobotDefault di cbtQuestions
       await cbtDb.update(cbtQuestions).set({ bobotDefault: u.newBobot }).where(eq(cbtQuestions.id, u.questionId));
     }
+
+    await CbtProctorService.logExamContentChange({
+      examId,
+      actorUserId: user?.id ?? null,
+      action: 'WEIGHTS_UPDATED',
+      beforeJson: beforeWeights,
+      afterJson: updates.map((u) => ({ questionId: u.questionId, bobot: u.newBobot })),
+    });
 
     // Hitung total bobot paket saat ini (kecualikan VOID)
     const [totalRow] = await cbtDb
@@ -2518,10 +2594,26 @@ export class CbtProctorService {
     const overrideValue = params.mode === 'INHERIT' ? null : params.mode === 'SHUFFLE';
     const overrideIds = targetRows.map((row) => row.examQuestionId);
 
+    const beforeOverrides = await cbtDb
+      .select({
+        questionId: cbtExamQuestions.questionId,
+        shuffleOptionsOverride: cbtExamQuestions.shuffleOptionsOverride,
+      })
+      .from(cbtExamQuestions)
+      .where(inArray(cbtExamQuestions.id, overrideIds));
+
     await cbtDb
       .update(cbtExamQuestions)
       .set({ shuffleOptionsOverride: overrideValue })
       .where(inArray(cbtExamQuestions.id, overrideIds));
+
+    await CbtProctorService.logExamContentChange({
+      examId,
+      actorUserId: user?.id ?? null,
+      action: 'SHUFFLE_OPTIONS_UPDATED',
+      beforeJson: beforeOverrides,
+      afterJson: { mode: params.mode, questionIds: targetRows.map((row) => row.questionId) },
+    });
 
     return {
       success: true,
@@ -2573,6 +2665,16 @@ export class CbtProctorService {
       throw new Error('Tidak ada butir soal yang cocok dengan filter yang dipilih.');
     }
 
+    const beforePinned = await cbtDb
+      .select({ questionId: cbtExamQuestions.questionId, orderPinned: cbtExamQuestions.orderPinned })
+      .from(cbtExamQuestions)
+      .where(
+        inArray(
+          cbtExamQuestions.id,
+          targetRows.map((row) => row.examQuestionId),
+        ),
+      );
+
     await cbtDb
       .update(cbtExamQuestions)
       .set({ orderPinned: Boolean(params.pinned) })
@@ -2582,6 +2684,14 @@ export class CbtProctorService {
           targetRows.map((row) => row.examQuestionId),
         ),
       );
+
+    await CbtProctorService.logExamContentChange({
+      examId,
+      actorUserId: user?.id ?? null,
+      action: 'ORDER_PIN_UPDATED',
+      beforeJson: beforePinned,
+      afterJson: { pinned: Boolean(params.pinned), questionIds: targetRows.map((row) => row.questionId) },
+    });
 
     return {
       success: true,
@@ -2618,6 +2728,8 @@ export class CbtProctorService {
     let totalQuestions = 0;
     let movedCount = 0;
     let appliedPosition = 1;
+    let beforeOrderSummary: Array<{ questionId: number; urutan: number }> = [];
+    let afterOrderSummary: Array<{ questionId: number; urutan: number }> = [];
 
     await cbtDb.transaction(async (tx) => {
       const ordered = await tx
@@ -2636,6 +2748,8 @@ export class CbtProctorService {
       if (ordered.length === 0) {
         throw new Error('Paket ujian belum memiliki butir soal yang terdaftar.');
       }
+
+      beforeOrderSummary = ordered.map((row) => ({ questionId: row.questionId, urutan: row.urutan }));
 
       const selectedSet = new Set(uniqueIds);
       const selectedRows = ordered.filter((row) => selectedSet.has(row.questionId));
@@ -2664,6 +2778,15 @@ export class CbtProctorService {
             .where(eq(cbtExamQuestions.id, newOrder[i].id));
         }
       }
+      afterOrderSummary = newOrder.map((row, idx) => ({ questionId: row.questionId, urutan: idx + 1 }));
+    });
+
+    await CbtProctorService.logExamContentChange({
+      examId,
+      actorUserId: user?.id ?? null,
+      action: 'ORDER_UPDATED',
+      beforeJson: beforeOrderSummary,
+      afterJson: afterOrderSummary,
     });
 
     return {
@@ -2794,26 +2917,74 @@ export class CbtProctorService {
       parsedKunciIsian = (parsedKunciIsian || []).filter((s) => s.length > 0);
     }
 
-    const examHasAttempts = questionId ? await CbtProctorService.hasExamAttempts(examId) : false;
-    const contentBefore =
-      questionId && examHasAttempts ? await CbtProctorService.captureQuestionContent(questionId) : null;
-
     if (questionId) {
-      // Update existing question
-      await cbtDb
-        .update(cbtQuestions)
-        .set({
-          tipeSoal: params.tipeSoal,
-          tingkatKesulitan: params.tingkatKesulitan || 'SEDANG',
-          pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
-          bobotDefault: (params.bobot || 1).toFixed(2),
-          pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
-          kunciIsianSingkat: parsedKunciIsian,
-          scoringMode: params.scoringMode || 'NORMAL',
-          topicId: params.topicId !== undefined ? params.topicId : undefined,
-          passageId: params.passageId !== undefined ? params.passageId : undefined,
-        })
-        .where(eq(cbtQuestions.id, questionId));
+      // Anti-IDOR: pastikan butir soal benar-benar bagian dari paket ujian ini
+      // sebelum menyentuh baris cbt_questions (yang tidak menyimpan exam_id).
+      const [linkedQuestion] = await cbtDb
+        .select({ id: cbtExamQuestions.id })
+        .from(cbtExamQuestions)
+        .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)))
+        .limit(1);
+      if (!linkedQuestion) {
+        throw new Error('Butir soal tidak ditemukan pada paket ujian ini.');
+      }
+
+      const examHasAttempts = await CbtProctorService.hasExamAttempts(examId);
+      const contentBefore = examHasAttempts ? await CbtProctorService.captureQuestionContent(questionId) : null;
+
+      // Siapkan & validasi opsi SEBELUM menulis apa pun, agar payload invalid
+      // tidak meninggalkan perubahan setengah jadi.
+      type IncomingOption = {
+        id?: number;
+        label: string;
+        teksMarkdown: string;
+        isCorrect: boolean;
+        scoreWeight: string;
+        urutan: number;
+      };
+      let incomingOptions: IncomingOption[] = [];
+      const usedIncomingIds = new Set<number>();
+      let existingOptions: Array<typeof cbtQuestionOptions.$inferSelect> = [];
+      let removedOptions: Array<typeof cbtQuestionOptions.$inferSelect> = [];
+
+      if (params.opsi) {
+        existingOptions = await cbtDb
+          .select()
+          .from(cbtQuestionOptions)
+          .where(eq(cbtQuestionOptions.questionId, questionId))
+          .orderBy(cbtQuestionOptions.urutan, cbtQuestionOptions.id);
+
+        incomingOptions = params.opsi.map((o, idx) => ({
+          id: o.id !== undefined && Number.isInteger(Number(o.id)) && Number(o.id) > 0 ? Number(o.id) : undefined,
+          label: o.label.toUpperCase(),
+          teksMarkdown: o.teksMarkdown,
+          isCorrect: o.isCorrect,
+          scoreWeight: (o.scoreWeight ?? (o.isCorrect ? 1 : 0)).toFixed(2),
+          urutan: idx + 1,
+        }));
+
+        // Kompatibilitas klien lama yang belum mengirim ID: petakan berdasarkan
+        // posisi agar ID lama tetap dipertahankan (klien baru mengirim ID eksplisit).
+        if (!incomingOptions.some((o) => o.id !== undefined)) {
+          incomingOptions.forEach((inc, idx) => {
+            if (idx < existingOptions.length) inc.id = existingOptions[idx].id;
+          });
+        }
+
+        const existingIds = new Set(existingOptions.map((o) => o.id));
+        for (const inc of incomingOptions) {
+          if (inc.id === undefined) continue;
+          if (!existingIds.has(inc.id)) {
+            throw new Error('Opsi yang dikirim bukan milik butir soal ini.');
+          }
+          if (usedIncomingIds.has(inc.id)) {
+            throw new Error('Terdapat ID opsi duplikat pada payload.');
+          }
+          usedIncomingIds.add(inc.id);
+        }
+
+        removedOptions = existingOptions.filter((o) => !usedIncomingIds.has(o.id));
+      }
 
       const updateEqPayload: Record<string, unknown> = {};
       if (params.bobot !== undefined) {
@@ -2828,55 +2999,35 @@ export class CbtProctorService {
       if (params.orderPinned !== undefined) {
         updateEqPayload.orderPinned = params.orderPinned;
       }
-      if (Object.keys(updateEqPayload).length > 0) {
-        await cbtDb
-          .update(cbtExamQuestions)
-          .set(updateEqPayload)
-          .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
-      }
 
-      // Perbarui opsi berbasis ID: reorder/insert tidak boleh memakai ulang ID
-      // yang sudah dipilih peserta (menyebabkan teks jawaban terlihat berubah).
-      if (params.opsi) {
-        const incomingOptions = params.opsi.map((o, idx) => ({
-          id: o.id !== undefined && Number.isInteger(Number(o.id)) && Number(o.id) > 0 ? Number(o.id) : undefined,
-          label: o.label.toUpperCase(),
-          teksMarkdown: o.teksMarkdown,
-          isCorrect: o.isCorrect,
-          scoreWeight: (o.scoreWeight ?? (o.isCorrect ? 1 : 0)).toFixed(2),
-          urutan: idx + 1,
-        }));
+      await cbtDb.transaction(async (tx) => {
+        await tx
+          .update(cbtQuestions)
+          .set({
+            tipeSoal: params.tipeSoal,
+            tingkatKesulitan: params.tingkatKesulitan || 'SEDANG',
+            pertanyaanMarkdown: params.pertanyaanMarkdown.trim(),
+            bobotDefault: (params.bobot || 1).toFixed(2),
+            pedomanPenskoranMarkdown: params.pedomanPenskoranMarkdown,
+            kunciIsianSingkat: parsedKunciIsian,
+            scoringMode: params.scoringMode || 'NORMAL',
+            topicId: params.topicId !== undefined ? params.topicId : undefined,
+            passageId: params.passageId !== undefined ? params.passageId : undefined,
+          })
+          .where(eq(cbtQuestions.id, questionId));
 
-        const existingOptions = await cbtDb
-          .select()
-          .from(cbtQuestionOptions)
-          .where(eq(cbtQuestionOptions.questionId, questionId))
-          .orderBy(cbtQuestionOptions.urutan, cbtQuestionOptions.id);
-        const existingIds = new Set(existingOptions.map((o) => o.id));
-        const usedIncomingIds = new Set<number>();
-
-        // Kompatibilitas klien lama yang belum mengirim ID: petakan berdasarkan
-        // posisi agar ID lama tetap dipertahankan (klien baru mengirim ID eksplisit).
-        if (!incomingOptions.some((o) => o.id !== undefined)) {
-          incomingOptions.forEach((inc, idx) => {
-            if (idx < existingOptions.length) inc.id = existingOptions[idx].id;
-          });
+        if (Object.keys(updateEqPayload).length > 0) {
+          await tx
+            .update(cbtExamQuestions)
+            .set(updateEqPayload)
+            .where(and(eq(cbtExamQuestions.examId, examId), eq(cbtExamQuestions.questionId, questionId)));
         }
 
-        for (const inc of incomingOptions) {
-          if (inc.id === undefined) continue;
-          if (!existingIds.has(inc.id)) {
-            throw new Error('Opsi yang dikirim bukan milik butir soal ini.');
-          }
-          if (usedIncomingIds.has(inc.id)) {
-            throw new Error('Terdapat ID opsi duplikat pada payload.');
-          }
-          usedIncomingIds.add(inc.id);
-        }
+        if (!params.opsi) return;
 
         for (const inc of incomingOptions) {
           if (inc.id !== undefined) {
-            await cbtDb
+            await tx
               .update(cbtQuestionOptions)
               .set({
                 label: inc.label,
@@ -2888,7 +3039,7 @@ export class CbtProctorService {
               })
               .where(eq(cbtQuestionOptions.id, inc.id));
           } else {
-            await cbtDb.insert(cbtQuestionOptions).values({
+            await tx.insert(cbtQuestionOptions).values({
               questionId,
               label: inc.label,
               teksMarkdown: inc.teksMarkdown,
@@ -2902,9 +3053,8 @@ export class CbtProctorService {
 
         // Opsi yang tidak lagi dikirim: soft-delete jika pernah dipilih peserta,
         // agar `selected_option_ids` lama tidak menunjuk baris yang hilang.
-        const removedOptions = existingOptions.filter((o) => !usedIncomingIds.has(o.id));
         for (const old of removedOptions) {
-          const [used] = await cbtDb
+          const [used] = await tx
             .select({ id: cbtAttemptAnswers.id })
             .from(cbtAttemptAnswers)
             .where(
@@ -2916,12 +3066,12 @@ export class CbtProctorService {
             .limit(1);
 
           if (used) {
-            await cbtDb.update(cbtQuestionOptions).set({ isActive: false }).where(eq(cbtQuestionOptions.id, old.id));
+            await tx.update(cbtQuestionOptions).set({ isActive: false }).where(eq(cbtQuestionOptions.id, old.id));
           } else {
-            await cbtDb.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.id, old.id));
+            await tx.delete(cbtQuestionOptions).where(eq(cbtQuestionOptions.id, old.id));
           }
         }
-      }
+      });
 
       // Automatically re-grade all completed exam attempts
       let regradeSummary: { totalRegraded: number; totalScoreChanged: number } | null = null;

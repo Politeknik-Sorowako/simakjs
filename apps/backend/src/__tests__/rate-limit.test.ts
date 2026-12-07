@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { resolveAuthGlobalLimit } from '../utils/auth-rate-limit-paths';
 import { createRateLimiter, rateLimitMessage, sweepAllRateLimiters } from '../utils/rate-limit';
 
 describe('RateLimiter', () => {
@@ -75,5 +76,24 @@ describe('RateLimiter', () => {
     expect(rateLimitMessage('percobaan login', 30)).toContain('1 menit');
     expect(rateLimitMessage('percobaan login', 120)).toContain('2 menit');
     expect(rateLimitMessage('percobaan login', 5)).toContain('1 menit');
+  });
+});
+
+describe('resolveAuthGlobalLimit', () => {
+  it('tidak memblokir endpoint pemulihan rate limit', () => {
+    expect(resolveAuthGlobalLimit('POST', '/auth/clear-rate-limit')).toBe('skip');
+  });
+
+  it('menghitung POST kredensial, bukan logout', () => {
+    expect(resolveAuthGlobalLimit('POST', '/auth/login')).toBe('credential');
+    expect(resolveAuthGlobalLimit('POST', '/auth/2fa/verify')).toBe('credential');
+    expect(resolveAuthGlobalLimit('POST', '/auth/logout')).toBe('skip');
+    expect(resolveAuthGlobalLimit('POST', '/auth/impersonate/stop')).toBe('skip');
+  });
+
+  it('GET probe sesi memakai bucket read, GET lain dilewati', () => {
+    expect(resolveAuthGlobalLimit('GET', '/auth/me')).toBe('read');
+    expect(resolveAuthGlobalLimit('GET', '/auth/invitation/verify')).toBe('read');
+    expect(resolveAuthGlobalLimit('GET', '/auth/google/url')).toBe('skip');
   });
 });
