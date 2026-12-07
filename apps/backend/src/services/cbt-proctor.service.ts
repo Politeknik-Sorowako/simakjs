@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { and, desc, eq, gte, inArray, notInArray, or, sql } from 'drizzle-orm';
 import {
   type CbtParticipantProctorOverride,
@@ -32,6 +35,12 @@ import {
 import { cbtDb } from '../utils/cbt-db';
 import { buildSectionedQuestionOrder, normalizeSectionDuration, resolveSectionKey } from '../utils/cbt-sections';
 import { buildGroupedQuestionOrder, SHUFFLEABLE_OPTION_TYPES } from '../utils/cbt-shuffle';
+import {
+  CBT_CONTENT_UPLOAD_MIME_TYPES,
+  cbtMimeExtension,
+  detectCbtFileMime,
+  isCbtImageMime,
+} from '../utils/cbt-upload';
 import { db } from '../utils/db';
 import { buildCbtDeviceInfo, type CbtClientDeviceInfo } from '../utils/device-info';
 import { isSuperAdminOrAdmin } from '../utils/role';
@@ -3122,6 +3131,47 @@ export class CbtProctorService {
     });
 
     return CbtProctorService.getExamSections(examId, user);
+  }
+
+  /**
+   * Unggah aset konten soal/opsi (gambar/PDF) oleh pembuat soal. Berbeda dari
+   * upload jawaban peserta: tidak terkait attempt dan tidak menulis lampiran.
+   */
+  static async uploadExamContentAsset(examId: number, file: File, user?: UserPayload) {
+    await CbtProctorService.verifyExamAccess(examId, user);
+    if (!file || !(file instanceof File)) {
+      throw new Error('Berkas tidak ditemukan.');
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error('Ukuran berkas melebihi batas maksimal 20 MB.');
+    }
+
+    const buffer = new Uint8Array(await file.arrayBuffer());
+    const mimeType = detectCbtFileMime(buffer);
+    if (
+      !mimeType ||
+      !CBT_CONTENT_UPLOAD_MIME_TYPES.includes(mimeType as (typeof CBT_CONTENT_UPLOAD_MIME_TYPES)[number])
+    ) {
+      throw new Error('Format berkas tidak didukung. Gunakan PNG, JPG, WEBP, GIF, atau PDF.');
+    }
+    const maxBytes = mimeType === 'application/pdf' ? 20 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (buffer.byteLength > maxBytes) {
+      throw new Error(`Ukuran berkas melebihi batas ${mimeType === 'application/pdf' ? '20' : '10'} MB.`);
+    }
+
+    const safeFilename = `${randomUUID()}${cbtMimeExtension(mimeType)}`;
+    const storageDir = join(process.cwd(), 'storage', 'cbt-attachments');
+    await mkdir(storageDir, { recursive: true });
+    await writeFile(join(storageDir, safeFilename), buffer);
+
+    return {
+      success: true as const,
+      fileName: file.name || safeFilename,
+      fileUrl: `/storage/cbt-attachments/${safeFilename}`,
+      isImage: isCbtImageMime(mimeType),
+      mimeType,
+      size: buffer.byteLength,
+    };
   }
 
   /**

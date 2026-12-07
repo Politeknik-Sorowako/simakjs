@@ -2509,11 +2509,14 @@ export default function CbtManagement() {
 
     setIsUploadingOptionImage(idx);
     try {
+      const examId = selectedExamForQuestions()?.id;
+      if (!examId) throw new Error('Paket soal belum dipilih.');
       const formData = new FormData();
       formData.append('file', file);
 
-      const res = await fetch(`${API_URL}/cbt/portal/upload`, {
+      const res = await fetch(`${API_URL}/cbt/exams/${examId}/uploads`, {
         method: 'POST',
+        credentials: 'include',
         body: formData,
       });
 
@@ -2571,11 +2574,14 @@ export default function CbtManagement() {
 
     setIsUploadingQuestionImage(true);
     try {
+      const examId = selectedExamForQuestions()?.id;
+      if (!examId) throw new Error('Paket soal belum dipilih.');
       const formData = new FormData();
       formData.append('file', file);
 
-      const res = await fetch(`${API_URL}/cbt/portal/upload`, {
+      const res = await fetch(`${API_URL}/cbt/exams/${examId}/uploads`, {
         method: 'POST',
+        credentials: 'include',
         body: formData,
       });
 
