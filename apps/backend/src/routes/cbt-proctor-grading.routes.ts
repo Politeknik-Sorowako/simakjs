@@ -27,6 +27,7 @@ import {
   cbtResetAttemptSchema,
   cbtResetDeviceSchema,
   cbtResumeExamSchema,
+  cbtResumeSubmittedSchema,
   cbtSyncScheduleProctorsSchema,
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
@@ -157,6 +158,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   })
   .post('/schedules/:scheduleId/proctor/resume', CbtProctorGradingController.resumeExam, {
     body: cbtResumeExamSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/resume-submitted', CbtProctorGradingController.resumeSubmittedAttempt, {
+    body: cbtResumeSubmittedSchema,
   })
   .post('/schedules/:scheduleId/proctor/force-submit', CbtProctorGradingController.forceSubmit, {
     body: cbtForceSubmitSchema,

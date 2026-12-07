@@ -2064,17 +2064,35 @@ export default function CbtPortalExam() {
               </div>
             </Show>
 
-            <Button
-              type="button"
-              variant="secondary"
-              class="w-full rounded-full"
-              onClick={() => {
-                sessionStorage.clear();
-                navigate('/cbt/login');
-              }}
-            >
-              Keluar ke Halaman Login
-            </Button>
+            <div class="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 text-left mb-4">
+              <p class="text-[11px] text-blue-800 dark:text-blue-300 leading-relaxed">
+                <strong class="font-semibold">Ingin melanjutkan pekerjaan?</strong> Jika pengawas mengizinkan Anda
+                melanjutkan setelah submit tidak sengaja, tekan <strong>Muat Ulang Ujian</strong>. Jawaban yang sudah
+                tersimpan tetap ada dan timer akan memakai sisa waktu terakhir.
+              </p>
+            </div>
+
+            <div class="space-y-2">
+              <Button
+                type="button"
+                variant="primary"
+                class="w-full rounded-full font-semibold"
+                onClick={() => window.location.reload()}
+              >
+                Muat Ulang Ujian
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                class="w-full rounded-full"
+                onClick={() => {
+                  sessionStorage.clear();
+                  navigate('/cbt/login');
+                }}
+              >
+                Keluar ke Halaman Login
+              </Button>
+            </div>
           </div>
         </div>
       </Show>

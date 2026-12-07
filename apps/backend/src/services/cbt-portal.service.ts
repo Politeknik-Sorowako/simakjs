@@ -2789,7 +2789,17 @@ export class CbtExamPortalService {
       `);
     }
 
-    const finalScore = objectiveScore;
+    // Nilai esai yang sudah pernah dinilai manual tetap dipertahankan saat
+    // peserta submit ulang setelah dilanjutkan pengawas.
+    let existingEssayScore = 0;
+    for (const ans of answers) {
+      const q = questionMap.get(ans.questionId);
+      if (q?.tipeSoal === 'ESSAY' && ans.graderUserId) {
+        existingEssayScore += Number.parseFloat(ans.scoreEarned) || 0;
+      }
+    }
+
+    const finalScore = objectiveScore + existingEssayScore;
     let attMaxScore = 0;
     for (const qId of questionIds) {
       const eqData = examQMap.get(qId);
@@ -2812,6 +2822,7 @@ export class CbtExamPortalService {
         status: 'SUBMITTED',
         submittedAt: now,
         objectiveScore: objectiveScore.toFixed(2),
+        essayScore: existingEssayScore.toFixed(2),
         finalScore: finalScore.toFixed(2),
         isPassed,
         updatedAt: now,
@@ -2822,6 +2833,7 @@ export class CbtExamPortalService {
       success: true,
       submittedAt: now.toISOString(),
       objectiveScore,
+      essayScore: existingEssayScore,
       finalScore,
       rawScore: finalScore,
       maxScore: attMaxScore,

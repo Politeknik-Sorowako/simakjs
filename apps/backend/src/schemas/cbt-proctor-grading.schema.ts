@@ -5,6 +5,11 @@ export const cbtUnlockParticipantSchema = t.Object({
   reason: t.Optional(t.String()),
 });
 
+export const cbtResumeSubmittedSchema = t.Object({
+  attemptId: t.Numeric(),
+  reason: t.Optional(t.String()),
+});
+
 export const cbtAddExtraTimeSchema = t.Object({
   attemptId: t.Optional(t.Numeric()),
   extraMinutes: t.Integer({ minimum: 1, maximum: 180 }),
