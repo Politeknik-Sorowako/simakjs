@@ -174,7 +174,7 @@ export const clearRateLimitSchema = {
     tags: ['Autentikasi'],
     summary: 'Bersihkan Rate Limit Login',
     description:
-      'Menghapus rate limit percobaan login dan forgot-password untuk sebuah email. Hanya dapat diakses oleh Admin/Super Admin.',
+      'Menghapus rate limit percobaan login/forgot-password untuk sebuah email sekaligus rate limit global per-IP (opsional IP target). Hanya dapat diakses oleh Admin/Super Admin.',
   },
   body: t.Object({
     email: t.String({
@@ -182,12 +182,21 @@ export const clearRateLimitSchema = {
       maxLength: 255,
       description: 'Alamat email atau username yang rate limit-nya akan dibersihkan',
     }),
+    ip: t.Optional(
+      t.String({
+        minLength: 1,
+        maxLength: 45,
+        description: 'IP yang bucket global-nya dibersihkan (default: IP pemanggil)',
+      }),
+    ),
   }),
   response: {
     200: t.Object({
       message: t.String({ default: 'Rate limit berhasil dibersihkan.' }),
       loginCleared: t.Boolean(),
       forgotCleared: t.Boolean(),
+      globalCleared: t.Boolean(),
+      ip: t.String(),
     }),
     400: t.Object({
       error: t.String({ default: 'Email wajib diisi' }),
@@ -196,7 +205,7 @@ export const clearRateLimitSchema = {
       error: t.String({ default: 'Akses ditolak. Hanya Admin.' }),
     }),
     404: t.Object({
-      error: t.String({ default: 'Tidak ada rate limit aktif untuk email tersebut.' }),
+      error: t.String({ default: 'Tidak ada rate limit aktif untuk email/IP tersebut.' }),
     }),
   },
 };
