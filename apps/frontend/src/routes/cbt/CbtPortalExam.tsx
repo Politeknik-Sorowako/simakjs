@@ -74,7 +74,7 @@ interface CbtSessionData {
     namaSesi: string;
     ruangan: string | null;
     waktuMulai: string;
-    waktuSelesai: string;
+    waktuSelesai: string | null;
   };
   exam: {
     id: number;

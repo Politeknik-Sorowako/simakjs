@@ -55,6 +55,13 @@ Menambahkan dua kemampuan pada modul CBT:
 - Foto esai maksimal 3 per butir; jawaban boleh foto saja tanpa teks.
 - Upload ditolak jika attempt bukan `IN_PROGRESS`, session/device tidak cocok, atau butir berada di kelompok yang tidak aktif.
 
+## Sesi Tanpa Batas Akhir & Tutup Sesi
+
+- `cbt_schedules.waktu_selesai` boleh `NULL`. Sesi tanpa batas akhir tetap membatasi durasi tiap attempt; sesi berakhir saat pengawas menutup.
+- Form sesi menampilkan label **Opsional** dan dapat mengosongkan kembali waktu selesai saat edit.
+- Menutup sesi (`SELESAI`/`DITUTUP`) mengumpulkan seluruh attempt `IN_PROGRESS`/`LOCKED` secara otomatis. Jika ada yang gagal, sesi tidak ditutup dan pengawas menerima pesan kegagalan.
+- Live Proctor menampilkan waktu mulai/selesai (WITA), durasi, daftar pengawas, dan kelas kuliah terkait.
+
 ## Verifikasi
 
 - `bunx tsc --noEmit` backend & frontend lulus.
