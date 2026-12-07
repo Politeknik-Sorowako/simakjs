@@ -369,7 +369,9 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Akses pengawas darurat berbasis passcode (`proctorPasscode`) untuk pengambilalihan instan tanpa penugasan awal.
   - Mode pengerjaan tugas mandiri tanpa pengawasan (`PENUGASAN` / *deadline-only*).
   - Generator sesi ujian susulan/remedial otomatis dari sesi induk berdasarkan kriteria pengerjaan/kelulusan peserta.
-  - Pemeliharaan ID opsi jawaban in-place saat revisi soal serta layanan hitung ulang nilai (*re-grading*) otomatis.
+  - Pemeliharaan ID opsi jawaban: editor mengirim `id` opsi dan backend memperbarui per ID (bukan index); klien lama tetap didukung dengan pemetaan posisi. Opsi yang dihapus tetapi pernah dipilih peserta di-soft-delete (`is_active = false`) agar `selected_option_ids` tidak menggantung, serta layanan hitung ulang nilai (*re-grading*) otomatis.
+  - **Snapshot konten per attempt** (`cbt_attempts.question_snapshot_json`, migrasi `0117`): teks soal, opsi, urutan acak, bobot, topik, dan wacana dibekukan saat peserta mulai; reload/reconnect selalu memakai snapshot sehingga edit konten tidak mengubah tampilan/jawaban peserta. Edit konten (`saveExamQuestion`, reorder, bulk-delete, bulk weight/shuffle/pin) ditolak selama ada attempt `IN_PROGRESS`/`LOCKED`, dan perubahan setelah paket dipakai dicatat ke `cbt_content_changes` serta ditampilkan sebagai banner di Live Proctor.
+  - PIN universal `123456`/`PIN123` hanya aktif bila `CBT_ALLOW_DEMO_PIN=1` dan bukan produksi; login portal dibatasi 10 percobaan/15 menit per nomor peserta + IP.
   - Ekspor hasil ujian dalam format CSV UTF-8 BOM untuk Rekapitulasi Ringkas maupun Matriks Rincian Butir Soal Lengkap.
   - Ekspor **Excel (.xlsx)** multi-sheet dari data terstruktur yang sama (`GET /cbt/schedules/:id/export-scores?format=json` + `exportAoaToExcel` di frontend): sheet `Info`, `Rekap Nilai`, dan `Matriks Butir` (mode detailed), dengan tipe angka asli, format `0.00`, autofilter, dan lebar kolom adaptif. Tombol CSV lama digabung ke satu menu **Ekspor** (`DropdownMenu`) agar hemat ruang.
   - Pengelompokan baris sesi menjadi menu dropdown terpadu `⚙️ Opsi Sesi ▾`.
@@ -427,6 +429,13 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - `deploy-staging.yml` dan `deploy-production.yml` dikonfigurasi dengan `cancel-in-progress: false` untuk menjamin proses deployment SSH ke VPS dieksekusi secara sekuensial dan aman dari race condition.
 - **Docker Layer Cache**:
   - Job `docker-build-check` memanfaatkan cache GitHub Actions (`cache-from: type=gha`, `cache-to: type=gha,mode=max`).
+
+### AA. Rate Limit Autentikasi & Pencegahan Lockout
+- Util terpusat `apps/backend/src/utils/rate-limit.ts` (`RateLimiter`): mode **failure-only** (`isLimited`/`record`/`reset`) untuk kredensial, `consume` untuk endpoint aksi, `clearWhere`, dan sweeper global.
+- Login hanya menambah hitungan saat kredensial gagal; login sukses (termasuk challenge 2FA) mereset bucket akun.
+- Limiter global per-IP **300 request / 15 menit** dan hanya menghitung POST kredensial; `GET /auth/me`, logout, dan SSO URL tidak dihitung. Ini mencegah satu laboratorium/NAT mengunci seluruh pengguna.
+- `POST /auth/clear-rate-limit` membersihkan bucket login/forgot per email **dan** bucket global per-IP (default IP pemanggil, bisa `ip` eksplisit).
+- Pesan 429 memakai `retryAfter` aktual; `getClientIp` menghormati `cf-connecting-ip`.
 
 ---
 

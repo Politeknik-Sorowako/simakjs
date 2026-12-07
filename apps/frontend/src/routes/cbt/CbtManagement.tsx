@@ -374,7 +374,7 @@ export default function CbtManagement() {
   const [qShuffleOverride, setQShuffleOverride] = createSignal<'INHERIT' | 'ON' | 'OFF'>('INHERIT');
   const [qOrderPinned, setQOrderPinned] = createSignal(false);
   const [qKunciIsianSingkat, setQKunciIsianSingkat] = createSignal('');
-  const [qOpsi, setQOpsi] = createSignal<Array<{ label: string; text: string; showPreview?: boolean }>>([
+  const [qOpsi, setQOpsi] = createSignal<Array<{ id?: number; label: string; text: string; showPreview?: boolean }>>([
     { label: 'A', text: '', showPreview: false },
     { label: 'B', text: '', showPreview: false },
     { label: 'C', text: '', showPreview: false },
@@ -2353,6 +2353,7 @@ export default function CbtManagement() {
     if (currentOps.length > 0) {
       setQOpsi(
         currentOps.map((o, idx) => ({
+          id: o.id,
           label: o.label || String.fromCharCode(65 + idx),
           text: o.text || '',
           showPreview: false,
@@ -2708,6 +2709,7 @@ export default function CbtManagement() {
             ? qOpsi()
                 .filter((o) => o.text.trim().length > 0)
                 .map((o) => ({
+                  id: o.id,
                   label: o.label.toUpperCase(),
                   teksMarkdown: o.text.trim(),
                   text: o.text.trim(),

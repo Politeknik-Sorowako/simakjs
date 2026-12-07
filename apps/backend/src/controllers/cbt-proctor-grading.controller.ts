@@ -1109,6 +1109,7 @@ export class CbtProctorGradingController {
       if (Array.isArray(body.opsi)) {
         // biome-ignore lint/suspicious/noExplicitAny: request body normalization
         opsi = body.opsi.map((o: any) => ({
+          id: o.id !== undefined && o.id !== null && o.id !== '' ? Number(o.id) : undefined,
           label: String(o.label || '').toUpperCase(),
           teksMarkdown: o.teksMarkdown || o.text || '',
           isCorrect:

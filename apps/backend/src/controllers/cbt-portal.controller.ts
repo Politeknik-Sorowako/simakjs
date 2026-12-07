@@ -2,6 +2,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
 import type { CbtClientInfoInput } from '../utils/device-info';
+import { createRateLimiter, rateLimitMessage } from '../utils/rate-limit';
+
+/** Cegah brute-force PIN peserta per nomor peserta + IP (10 percobaan / 15 menit). */
+const portalLoginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxAttempts: 10,
+  enabled: process.env.NODE_ENV !== 'test',
+});
 
 export class CbtExamPortalController {
   private static extractPortalSession(
@@ -57,21 +65,40 @@ export class CbtExamPortalController {
   }): Promise<any> {
     try {
       const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
+      const loginIdentity = String(body.nomorPeserta || body.identifier || '')
+        .trim()
+        .toLowerCase();
+      const loginKey = `cbtLogin:${ctx.ipAddress || 'unknown'}:${loginIdentity}`;
+      const limited = portalLoginRateLimit.isLimited(loginKey);
+      if (limited.limited) {
+        set.status = 429;
+        return {
+          error: rateLimitMessage('percobaan login ujian', limited.retryAfter),
+          retryAfter: limited.retryAfter,
+        };
+      }
 
-      const result = await CbtExamPortalService.loginParticipant({
-        identifier: body.identifier,
-        nomorPeserta: body.nomorPeserta,
-        passwordOrPin: body.passwordOrPin,
-        accessPin: body.accessPin,
-        tokenRuang: body.tokenRuang,
-        simakUserId: body.simakUserId,
-        deviceFingerprint: ctx.deviceFingerprint,
-        clientInfo: ctx.clientInfo,
-        ipAddress: ctx.ipAddress,
-        userAgent: ctx.userAgent,
-      });
-
-      return result;
+      try {
+        const result = await CbtExamPortalService.loginParticipant({
+          identifier: body.identifier,
+          nomorPeserta: body.nomorPeserta,
+          passwordOrPin: body.passwordOrPin,
+          accessPin: body.accessPin,
+          tokenRuang: body.tokenRuang,
+          simakUserId: body.simakUserId,
+          deviceFingerprint: ctx.deviceFingerprint,
+          clientInfo: ctx.clientInfo,
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+        });
+        portalLoginRateLimit.reset(loginKey);
+        return result;
+      } catch (loginError: unknown) {
+        if (!(loginError instanceof CbtDeviceConflictError)) {
+          portalLoginRateLimit.record(loginKey);
+        }
+        throw loginError;
+      }
     } catch (e: unknown) {
       if (e instanceof CbtDeviceConflictError) {
         set.status = 409;
