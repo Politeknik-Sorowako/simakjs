@@ -363,6 +363,20 @@ export class CbtGradingService {
   }
 
   /**
+   * Mengambil scheduleId dari sebuah attempt answer (untuk otorisasi grading).
+   */
+  static async getScheduleIdByAnswerId(attemptAnswerId: number): Promise<number> {
+    const [row] = await cbtDb
+      .select({ scheduleId: cbtAttempts.scheduleId })
+      .from(cbtAttemptAnswers)
+      .innerJoin(cbtAttempts, eq(cbtAttemptAnswers.attemptId, cbtAttempts.id))
+      .where(eq(cbtAttemptAnswers.id, attemptAnswerId))
+      .limit(1);
+    if (!row) throw new Error('Jawaban tidak ditemukan.');
+    return row.scheduleId;
+  }
+
+  /**
    * Mengambil daftar lembar jawaban esai yang perlu dikoreksi
    */
   static async getPendingEssaysForGrading(scheduleId: number, questionId?: number) {

@@ -196,6 +196,10 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   )
 
   // 4. Grading & Essay Assessment
+  .get('/schedules/:scheduleId/essay-graders', CbtProctorGradingController.getEssayGraders)
+  .put('/schedules/:scheduleId/essay-graders', CbtProctorGradingController.setEssayGraders, {
+    body: t.Object({ userIds: t.Array(t.Numeric()) }),
+  })
   .get('/schedules/:scheduleId/grading', CbtProctorGradingController.getGradingOverview)
   .get('/schedules/:scheduleId/grading/essays', CbtProctorGradingController.getPendingEssays)
   .post('/schedules/:scheduleId/grading/essays', CbtProctorGradingController.gradeEssay, {

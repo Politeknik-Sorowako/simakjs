@@ -1,7 +1,8 @@
 import { CbtGradingService } from '../services/cbt-grading.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { CbtSyncService } from '../services/cbt-sync.service';
-import { isStaff } from '../utils/role';
+import { getDosenAllowedKelasIds, getDosenIdByEmail, guardKelasScope, isPrivilegedScope } from '../utils/dosen-scope';
+import { isStaff, isSuperAdminOrAdmin } from '../utils/role';
 import type { AuthContext } from '../utils/types';
 
 export class CbtProctorGradingController {
@@ -541,6 +542,45 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Daftar dosen pemeriksa esai + kandidat (admin only)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getEssayGraders({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const data = await CbtProctorService.getEssayGraderAssignments(Number(params?.scheduleId), user);
+      return { success: true, data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat pemeriksa esai.' };
+    }
+  }
+
+  /**
+   * Simpan daftar dosen pemeriksa esai (admin only)
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async setEssayGraders({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+      const userIds = Array.isArray(body?.userIds) ? body.userIds.map((id: unknown) => Number(id)) : [];
+      const data = await CbtProctorService.setEssayGraderAssignments(Number(params?.scheduleId), userIds, user);
+      return { success: true, message: 'Pemeriksa esai berhasil disimpan.', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menyimpan pemeriksa esai.' };
+    }
+  }
+
+  /**
    * Mengambil rekapitulasi nilai ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
@@ -553,9 +593,20 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      const { schedule, accessRole } = await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
       const data = await CbtGradingService.getScheduleGradingOverview(scheduleId);
-      return { success: true, data };
+      const canSyncScores =
+        isSuperAdminOrAdmin(user) ||
+        (schedule.kelasKuliahId ? (await guardKelasScope(user, schedule.kelasKuliahId)) === null : false);
+      return {
+        success: true,
+        data: {
+          ...data,
+          accessRole,
+          canSyncScores,
+          syncScopeMessage: 'Sinkronisasi nilai hanya tersedia untuk kelas yang Anda ampu.',
+        },
+      };
     } catch (e: unknown) {
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Gagal memuat ikhtisar penilaian.' };
@@ -575,7 +626,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
       const questionId = query?.questionId ? Number(query.questionId) : undefined;
 
       const data = await CbtGradingService.getPendingEssaysForGrading(scheduleId, questionId);
@@ -601,6 +652,9 @@ export class CbtProctorGradingController {
       const attemptAnswerId = Number(body?.attemptAnswerId);
       const score = Number(body?.score);
       const feedback = body?.feedback;
+
+      const scheduleId = await CbtGradingService.getScheduleIdByAnswerId(attemptAnswerId);
+      await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
 
       const result = await CbtGradingService.gradeEssayAnswer({
         attemptAnswerId,
@@ -629,7 +683,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
       const attemptId = Number(params?.attemptId);
 
       const data = await CbtGradingService.getAttemptReviewDetail(scheduleId, attemptId);
@@ -653,7 +707,7 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
 
       const data = await CbtGradingService.getScheduleItemAnalysis(scheduleId);
       return { success: true, data };
@@ -697,10 +751,23 @@ export class CbtProctorGradingController {
       }
 
       const scheduleId = Number(params?.scheduleId);
-      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      const { schedule, exam } = await CbtProctorService.verifyScheduleAccess(scheduleId, user);
       const targetType = body?.targetType;
       const targetScale = body?.targetScale;
       const kelasKuliahId = body?.kelasKuliahId ? Number(body.kelasKuliahId) : undefined;
+      const effectiveContext = targetType && targetType !== 'AUTO' ? targetType : exam.contextType;
+      const targetKelasId = kelasKuliahId || schedule.kelasKuliahId;
+
+      if (effectiveContext !== 'AKADEMIK' && !isSuperAdminOrAdmin(user)) {
+        throw new Error('Sinkronisasi nilai non-akademik hanya dapat dilakukan oleh admin.');
+      }
+      if (effectiveContext === 'AKADEMIK') {
+        if (!targetKelasId) {
+          throw new Error('Kelas mata kuliah belum dipilih untuk sinkronisasi nilai.');
+        }
+        const scopeError = await guardKelasScope(user, targetKelasId);
+        if (scopeError) throw new Error(scopeError);
+      }
       const rawKomponenId = body?.komponenNilaiId ?? body?.componentId;
       const rawSubKomponenId = body?.subKomponenNilaiId ?? body?.subComponentId;
       const komponenNilaiId = rawKomponenId ? Number(rawKomponenId) : undefined;
@@ -822,7 +889,16 @@ export class CbtProctorGradingController {
       const includeKelasId = query?.includeKelasId ? Number(query.includeKelasId) : undefined;
       const q = query?.q ? String(query.q).trim() : undefined;
 
-      const data = await CbtSyncService.getAcademicSyncTargets(periodeId, includeKelasId, q);
+      let allowedKelasIds: number[] | undefined;
+      if (!isPrivilegedScope(user)) {
+        const dosenId = await getDosenIdByEmail(user.email);
+        allowedKelasIds = dosenId ? await getDosenAllowedKelasIds(dosenId) : [];
+        if (allowedKelasIds.length === 0) {
+          return { success: true, data: [] };
+        }
+      }
+
+      const data = await CbtSyncService.getAcademicSyncTargets(periodeId, includeKelasId, q, allowedKelasIds);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;

@@ -64,6 +64,8 @@ Menambahkan dua kemampuan pada modul CBT:
 - Selama grace, klien peserta mempoll status ringan tiap 3 detik, mengunci UI, mengirim jawaban terakhir, lalu submit. Setelah finalisasi, peserta tidak dapat melanjutkan.
 - Live Proctor menampilkan waktu mulai/selesai (WITA), durasi, daftar pengawas, dan kelas kuliah terkait, serta progres “Menyimpan jawaban peserta…” saat sesi ditutup.
 - **Lanjutkan setelah submit tidak sengaja**: pengawas dapat mengembalikan attempt `SUBMITTED` ke `IN_PROGRESS` dengan jawaban utuh dan sisa waktu saat submit. Resume ditolak untuk attempt `GRADED`, nilai yang sudah disinkronkan, sisa waktu 0, atau sesi yang sudah berakhir.
+- **Pemeriksa esai**: admin dapat menugaskan dosen lain per sesi melalui `cbt_schedule_essay_graders`. Dosen pemeriksa hanya memiliki akses rekap/review/nilai esai.
+- **Sinkronisasi nilai**: dosen/instruktur hanya dapat menyinkronkan kelas yang diampu (`dosen_pengajar_kelas`); target kelas di modal sinkronisasi juga difilter. Admin dapat menyinkronkan semua kelas.
 
 ## Verifikasi
 
