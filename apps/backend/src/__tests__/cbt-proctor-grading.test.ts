@@ -731,6 +731,66 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
       ),
     ).rejects.toThrow(/Alasan reset/);
 
+    // EXTRA TIME: batas atas 180 menit dan bilangan bulat (validasi level service).
+    await expect(
+      CbtProctorService.bulkParticipantAction(
+        schedule.id,
+        { action: 'EXTRA_TIME', attemptIds: [a1.id], extraMinutes: 200 },
+        adminUser.id,
+        adminUser.nama,
+      ),
+    ).rejects.toThrow(/1-180/);
+
+    await expect(
+      CbtProctorService.bulkParticipantAction(
+        schedule.id,
+        { action: 'EXTRA_TIME', attemptIds: [a1.id], extraMinutes: 2.5 },
+        adminUser.id,
+        adminUser.nama,
+      ),
+    ).rejects.toThrow(/1-180/);
+
+    // RESET ATTEMPT: attempt GRADED / tersinkron KHS ditolak per item (partial success).
+    const pGraded = await makeParticipant(schedule.id, 'G');
+    const pSynced = await makeParticipant(schedule.id, 'S');
+    const [aGraded] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: pGraded.id,
+        status: 'GRADED',
+        activeSessionToken: `SESS_BULK_G_${timestamp}`,
+        deviceFingerprint: `DEV_BULK_G_${timestamp}`,
+        questionOrderJson: [question.id],
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+      })
+      .returning();
+    const [aSynced] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: pSynced.id,
+        status: 'SUBMITTED',
+        isSyncedToTarget: true,
+        activeSessionToken: `SESS_BULK_S_${timestamp}`,
+        deviceFingerprint: `DEV_BULK_S_${timestamp}`,
+        questionOrderJson: [question.id],
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+      })
+      .returning();
+    const guardedReset = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'RESET_ATTEMPT', attemptIds: [aGraded.id, aSynced.id], reason: 'Coba reset nilai final' },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(guardedReset.succeeded).toBe(0);
+    expect(guardedReset.failed.length).toBe(2);
+    expect(guardedReset.failed.some((f) => f.error.includes('GRADED'))).toBe(true);
+    expect(guardedReset.failed.some((f) => f.error.includes('sinkron'))).toBe(true);
+
     // Attempt milik sesi lain tidak boleh diproses melalui sesi ini.
     const crossSession = await CbtProctorService.bulkParticipantAction(
       schedule.id,

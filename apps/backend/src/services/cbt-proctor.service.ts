@@ -1076,8 +1076,12 @@ export class CbtProctorService {
     proctorName: string,
     reason?: string,
   ) {
+    const minutes = Number(extraMinutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+      throw new Error('Durasi tambahan wajib diisi (1-180 menit).');
+    }
     const now = new Date();
-    const addedMs = extraMinutes * 60 * 1000;
+    const addedMs = minutes * 60 * 1000;
 
     if (attemptId) {
       const [attempt] = await cbtDb
@@ -1547,6 +1551,15 @@ export class CbtProctorService {
 
     if (!attempt) {
       throw new Error('Sesi pengerjaan peserta tidak ditemukan.');
+    }
+
+    if (attempt.status === 'GRADED') {
+      throw new Error('Sesi tidak dapat di-reset karena nilainya sudah selesai dinilai (GRADED).');
+    }
+    if (attempt.isSyncedToTarget) {
+      throw new Error(
+        'Sesi tidak dapat di-reset karena nilainya sudah disinkronkan ke KHS. Batalkan sinkronisasi terlebih dahulu.',
+      );
     }
 
     // Hapus jawaban dan attempt agar peserta dapat login/start ulang dari awal
@@ -2247,8 +2260,11 @@ export class CbtProctorService {
     const ids = normalizeIds(params.attemptIds);
     if (ids.length === 0) throw new Error('Pilih minimal satu peserta untuk diproses.');
     if (ids.length > 50) throw new Error('Maksimal 50 peserta per permintaan aksi massal.');
-    if (action === 'EXTRA_TIME' && (!params.extraMinutes || params.extraMinutes < 1)) {
-      throw new Error('Durasi tambahan wajib diisi (1-180 menit).');
+    if (action === 'EXTRA_TIME') {
+      const minutes = Number(params.extraMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+        throw new Error('Durasi tambahan wajib diisi (1-180 menit).');
+      }
     }
     if (action === 'RESET_ATTEMPT' && (!reason || reason.length < 3)) {
       throw new Error('Alasan reset sesi wajib diisi minimal 3 karakter.');
