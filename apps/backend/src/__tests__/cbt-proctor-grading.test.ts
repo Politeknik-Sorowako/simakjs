@@ -24,6 +24,8 @@ import {
   nilaiKomponenMahasiswa,
   periodeAkademik,
   programStudi,
+  userRoles,
+  users,
 } from '../models/schema';
 import { CbtGradingService } from '../services/cbt-grading.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
@@ -1967,5 +1969,133 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
         proctorName: ownerUser.nama,
       }),
     ).rejects.toThrow(/sesi ujian sedang berlangsung/i);
+  });
+
+  it('admin dapat menugaskan dosen pemeriksa esai tanpa memberi akses ruang pengawas', async () => {
+    const timestamp = Date.now();
+    const adminUser = { id: 9501, nama: 'Admin CBT', email: `admin9501_${timestamp}@simak.id`, role: 'admin' };
+    const ownerUser = { id: 9502, nama: 'Dosen Pemilik', email: `owner9502_${timestamp}@simak.id`, role: 'dosen' };
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_GRD_${timestamp}`, judul: 'Bank Pemeriksa Esai', ownerUserId: ownerUser.id })
+      .returning();
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_GRD_${timestamp}`,
+        judul: 'Ujian Pemeriksa Esai',
+        ownerUserId: ownerUser.id,
+        bankId: bank.id,
+      })
+      .returning();
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Pemeriksa ${timestamp}`,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000),
+        tokenRuang: `GR${String(timestamp).slice(-4)}`,
+        statusSesi: 'BERLANGSUNG',
+        createdBy: ownerUser.id,
+      })
+      .returning();
+
+    const [graderUser] = await db
+      .insert(users)
+      .values({
+        email: `grader9503_${timestamp}@simak.id`,
+        password: 'x',
+        nama: 'Dosen Pemeriksa Esai',
+        role: 'dosen',
+        isActive: true,
+      })
+      .returning();
+    await db.insert(userRoles).values({ userId: graderUser.id, role: 'dosen' });
+
+    const saved = await CbtProctorService.setEssayGraderAssignments(schedule.id, [graderUser.id], adminUser);
+    expect(saved.assigned.map((row) => row.userId)).toContain(graderUser.id);
+
+    const gradingAccess = await CbtProctorService.verifyScheduleGradingAccess(schedule.id, {
+      id: graderUser.id,
+      email: graderUser.email,
+      nama: graderUser.nama,
+      role: 'dosen',
+      roles: ['dosen'],
+    });
+    expect(gradingAccess.accessRole).toBe('GRADER');
+
+    await expect(
+      CbtProctorService.verifyScheduleAccess(schedule.id, {
+        id: graderUser.id,
+        email: graderUser.email,
+        nama: graderUser.nama,
+        role: 'dosen',
+        roles: ['dosen'],
+      }),
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    const schedules = await CbtProctorService.getAllSchedules({
+      id: graderUser.id,
+      email: graderUser.email,
+      nama: graderUser.nama,
+      role: 'dosen',
+      roles: ['dosen'],
+    });
+    expect(schedules.find((row) => row.id === schedule.id)?.accessRole).toBe('GRADER');
+
+    await expect(CbtProctorService.setEssayGraderAssignments(schedule.id, [], ownerUser)).rejects.toThrow(
+      /hanya admin/i,
+    );
+
+    await CbtProctorService.setEssayGraderAssignments(schedule.id, [], adminUser);
+    await expect(
+      CbtProctorService.verifyScheduleGradingAccess(schedule.id, {
+        id: graderUser.id,
+        email: graderUser.email,
+        nama: graderUser.nama,
+        role: 'dosen',
+        roles: ['dosen'],
+      }),
+    ).rejects.toThrow(/Akses ditolak/i);
+  });
+
+  it('memfilter target sinkronisasi akademik sesuai daftar kelas yang diizinkan', async () => {
+    const timestamp = Date.now();
+    let [periode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.aktif, true)).limit(1);
+    if (!periode) {
+      [periode] = await db
+        .insert(periodeAkademik)
+        .values({ id: `T${String(timestamp).slice(-4)}`, nama: 'Periode Filter Sync', aktif: true })
+        .returning();
+    }
+    const [prodi] = await db
+      .insert(programStudi)
+      .values({ kode: `PR_FS_${timestamp}`, nama: 'Prodi Filter Sync', jenjang: 'D3' })
+      .returning();
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({
+        kode: `MK_FS_${timestamp}`,
+        nama: 'MK Filter Sync',
+        sksTotal: 3,
+        programStudiId: prodi.id,
+      })
+      .returning();
+    const [kelasA] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mk.id, periodeId: periode.id, namaKelas: `A_${timestamp}` })
+      .returning();
+    const [kelasB] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mk.id, periodeId: periode.id, namaKelas: `B_${timestamp}` })
+      .returning();
+
+    const targets = await CbtSyncService.getAcademicSyncTargets(periode.id, undefined, undefined, [kelasA.id]);
+    const ids = targets.map((row) => row.kelasId);
+    expect(ids).toContain(kelasA.id);
+    expect(ids).not.toContain(kelasB.id);
   });
 });

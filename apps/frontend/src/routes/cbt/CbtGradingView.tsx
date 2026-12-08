@@ -33,6 +33,9 @@ interface ScoreExportPayload {
 }
 
 interface GradingOverviewData {
+  accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR' | 'GRADER';
+  canSyncScores?: boolean;
+  syncScopeMessage?: string;
   schedule: {
     id: number;
     namaSesi: string;
@@ -1070,12 +1073,17 @@ export default function CbtGradingView() {
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
           <div>
             <div class="flex items-center gap-2 mb-1">
-              <A
-                href={`/cbt/proctor/${scheduleId}`}
-                class="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors"
+              <Show
+                when={data()?.accessRole !== 'GRADER'}
+                fallback={<span class="text-xs font-semibold text-teal-700">📝 Pemeriksa Esai</span>}
               >
-                <span>← Kembali ke Ruang Pengawas</span>
-              </A>
+                <A
+                  href={`/cbt/proctor/${scheduleId}`}
+                  class="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors"
+                >
+                  <span>← Kembali ke Ruang Pengawas</span>
+                </A>
+              </Show>
               <span class="text-xs text-slate-400">• Sesi #{scheduleId}</span>
             </div>
             <h1 class="text-2xl font-bold tracking-tight text-slate-900">Rekapitulasi Nilai & Penilaian Ujian</h1>
@@ -1092,22 +1100,24 @@ export default function CbtGradingView() {
           </div>
 
           <div class="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={handleRegrade}
-              disabled={isRegrading()}
-              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 shadow-sm transition-all active:scale-95 disabled:opacity-50"
-              title="Hitung ulang otomatis seluruh skor objektif (misal setelah revisi kunci jawaban)"
-            >
-              <span>🔄</span>
-              <span>{isRegrading() ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai (Re-Grade)'}</span>
-            </button>
+            <Show when={data()?.accessRole !== 'GRADER'}>
+              <button
+                type="button"
+                onClick={handleRegrade}
+                disabled={isRegrading()}
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 shadow-sm transition-all active:scale-95 disabled:opacity-50"
+                title="Hitung ulang otomatis seluruh skor objektif (misal setelah revisi kunci jawaban)"
+              >
+                <span>🔄</span>
+                <span>{isRegrading() ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai (Re-Grade)'}</span>
+              </button>
+            </Show>
 
             <DropdownMenu
               triggerAriaLabel="Ekspor nilai"
               triggerClass="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 shadow-sm transition-all active:scale-95 disabled:opacity-50"
               itemClass="min-h-11 py-2.5 sm:min-h-0 sm:py-2"
-              disabled={exportingKey() !== null}
+              disabled={data()?.accessRole === 'GRADER' || exportingKey() !== null}
               items={[
                 {
                   label: 'Rekap Ringkas — Excel (.xlsx)',
@@ -1185,13 +1195,23 @@ export default function CbtGradingView() {
               }
             />
 
-            <Button
-              onClick={openSyncModal}
-              class="rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
+            <Show
+              when={data()?.canSyncScores === true}
+              fallback={
+                <span class="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-[11px] font-semibold text-slate-500 bg-slate-100 border border-slate-200">
+                  <span>🔒</span>
+                  <span>{data()?.syncScopeMessage || 'Sinkronisasi hanya untuk kelas yang Anda ampu.'}</span>
+                </span>
+              }
             >
-              <span>⚡</span>
-              <span>Sinkronkan ke SIMAK</span>
-            </Button>
+              <Button
+                onClick={openSyncModal}
+                class="rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 px-4"
+              >
+                <span>⚡</span>
+                <span>Sinkronkan ke SIMAK</span>
+              </Button>
+            </Show>
           </div>
         </div>
 

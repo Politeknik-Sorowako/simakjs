@@ -416,6 +416,29 @@ export const cbtScheduleProctors = pgTable(
   }),
 );
 
+/**
+ * Penugasan dosen pemeriksa esai per sesi CBT. Berbeda dari pengawas ruang:
+ * hanya boleh melihat rekap, review, dan memberi skor esai; tidak boleh
+ * mengubah sesi, mengawasi ruang, atau menyinkronkan nilai.
+ */
+export const cbtScheduleEssayGraders = pgTable(
+  'cbt_schedule_essay_graders',
+  {
+    id: serial('id').primaryKey(),
+    scheduleId: integer('schedule_id')
+      .notNull()
+      .references(() => cbtSchedules.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').notNull(),
+    namaDosenSnapshot: varchar('nama_dosen_snapshot', { length: 255 }),
+    assignedByUserId: integer('assigned_by_user_id'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    uqSchedEssayGrader: unique('uq_cbt_schedule_essay_grader').on(t.scheduleId, t.userId),
+    userIdx: index('idx_cbt_schedule_essay_graders_user').on(t.userId, t.scheduleId),
+  }),
+);
+
 // 10. Daftar Peserta Terdaftar & Eksternal (ID Ditentukan Panitia)
 export const cbtParticipants = pgTable(
   'cbt_participants',

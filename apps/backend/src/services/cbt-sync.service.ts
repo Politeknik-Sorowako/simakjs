@@ -141,6 +141,7 @@ export class CbtSyncService {
     requestedPeriodeId?: string,
     includeKelasId?: number,
     searchQuery?: string,
+    allowedKelasIds?: number[],
   ): Promise<AcademicSyncTargetClass[]> {
     const rawPeriode = requestedPeriodeId ? String(requestedPeriodeId).trim() : undefined;
     const isAllPeriodes = rawPeriode?.toUpperCase() === 'ALL';
@@ -163,6 +164,11 @@ export class CbtSyncService {
     }
 
     const whereConditions = [];
+    if (allowedKelasIds && allowedKelasIds.length > 0) {
+      whereConditions.push(inArray(kelasKuliah.id, allowedKelasIds));
+    } else if (allowedKelasIds && allowedKelasIds.length === 0) {
+      return [];
+    }
     if (!isAllPeriodes) {
       if (targetPeriodeId && includeKelasId) {
         whereConditions.push(
@@ -445,6 +451,9 @@ export class CbtSyncService {
       if (!compRecord) {
         throw new Error(`Komponen nilai ID ${targetKomponenId} tidak ditemukan di sistem SIMAK.`);
       }
+      if (compRecord.kelas.id !== targetKelasId) {
+        throw new Error('Komponen nilai yang dipilih bukan milik kelas kuliah target.');
+      }
 
       const isOverridingComp = Boolean(
         komponenNilaiId && schedule.komponenNilaiId && komponenNilaiId !== schedule.komponenNilaiId,
@@ -485,6 +494,9 @@ export class CbtSyncService {
           .from(subKomponenNilai)
           .where(eq(subKomponenNilai.id, targetSubKomponenId))
           .limit(1);
+        if (sub && sub.komponenNilaiId !== targetKomponenId) {
+          throw new Error('Sub-komponen nilai yang dipilih bukan milik komponen nilai target.');
+        }
         subRecordName = sub?.nama;
       }
 

@@ -19,6 +19,7 @@ import {
   cbtQuestionPassages,
   cbtQuestions,
   cbtQuestionTopics,
+  cbtScheduleEssayGraders,
   cbtScheduleProctors,
   cbtSchedules,
 } from '../models/cbt-schema';
@@ -281,6 +282,155 @@ export class CbtProctorService {
       ...row,
       accessRole,
     };
+  }
+
+  /**
+   * Validasi akses khusus halaman penilaian/koreksi esai. Menambahkan peran
+   * GRADER untuk dosen yang ditugaskan admin, tanpa memberi akses ke Live
+   * Proctor atau aksi pengelolaan sesi.
+   */
+  static async verifyScheduleGradingAccess(
+    scheduleId: number,
+    user?: UserPayload,
+  ): Promise<{
+    schedule: typeof cbtSchedules.$inferSelect;
+    exam: typeof cbtExams.$inferSelect;
+    accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR' | 'GRADER';
+  }> {
+    const [row] = await cbtDb
+      .select({
+        schedule: cbtSchedules,
+        exam: cbtExams,
+      })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
+    if (!row) throw new Error('Jadwal sesi ujian tidak ditemukan.');
+    if (!user) throw new Error('Sesi pengguna tidak valid.');
+
+    if (isSuperAdminOrAdmin(user)) {
+      return { ...row, accessRole: 'ADMIN' };
+    }
+    if (row.schedule.createdBy === user.id || row.exam.ownerUserId === user.id) {
+      return { ...row, accessRole: 'OWNER' };
+    }
+
+    const [proctor] = await cbtDb
+      .select({ id: cbtScheduleProctors.id })
+      .from(cbtScheduleProctors)
+      .where(and(eq(cbtScheduleProctors.scheduleId, scheduleId), eq(cbtScheduleProctors.userId, user.id)))
+      .limit(1);
+    if (proctor) return { ...row, accessRole: 'PROCTOR' };
+
+    const [grader] = await cbtDb
+      .select({ id: cbtScheduleEssayGraders.id })
+      .from(cbtScheduleEssayGraders)
+      .where(and(eq(cbtScheduleEssayGraders.scheduleId, scheduleId), eq(cbtScheduleEssayGraders.userId, user.id)))
+      .limit(1);
+    if (grader) return { ...row, accessRole: 'GRADER' };
+
+    throw new Error('Akses ditolak: Anda tidak memiliki izin untuk menilai sesi ujian ini.');
+  }
+
+  /**
+   * Daftar dosen pemeriksa esai + kandidat dosen aktif (admin only).
+   */
+  static async getEssayGraderAssignments(scheduleId: number, user?: UserPayload) {
+    if (!isSuperAdminOrAdmin(user)) {
+      throw new Error('Akses ditolak: hanya admin yang dapat mengelola pemeriksa esai.');
+    }
+
+    const [schedule] = await cbtDb
+      .select({ id: cbtSchedules.id })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+    if (!schedule) throw new Error('Jadwal sesi ujian tidak ditemukan.');
+
+    const assignedRows = await cbtDb
+      .select({
+        userId: cbtScheduleEssayGraders.userId,
+        nama: users.nama,
+        email: users.email,
+        namaSnapshot: cbtScheduleEssayGraders.namaDosenSnapshot,
+      })
+      .from(cbtScheduleEssayGraders)
+      .leftJoin(users, eq(cbtScheduleEssayGraders.userId, users.id))
+      .where(eq(cbtScheduleEssayGraders.scheduleId, scheduleId))
+      .orderBy(cbtScheduleEssayGraders.id);
+
+    const candidateRows = await db
+      .selectDistinct({
+        userId: users.id,
+        nama: users.nama,
+        email: users.email,
+      })
+      .from(users)
+      .leftJoin(userRoles, eq(userRoles.userId, users.id))
+      .where(and(eq(users.isActive, true), or(eq(users.role, 'dosen'), eq(userRoles.role, 'dosen'))))
+      .orderBy(users.nama);
+
+    return {
+      assigned: assignedRows.map((row) => ({
+        userId: row.userId,
+        nama: row.nama || row.namaSnapshot || `Pengguna #${row.userId}`,
+        email: row.email || null,
+      })),
+      candidates: candidateRows,
+    };
+  }
+
+  /**
+   * Simpan daftar dosen pemeriksa esai (replace) — admin only.
+   */
+  static async setEssayGraderAssignments(scheduleId: number, userIds: number[], user?: UserPayload) {
+    if (!isSuperAdminOrAdmin(user)) {
+      throw new Error('Akses ditolak: hanya admin yang dapat mengelola pemeriksa esai.');
+    }
+
+    const [schedule] = await cbtDb
+      .select({ id: cbtSchedules.id })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+    if (!schedule) throw new Error('Jadwal sesi ujian tidak ditemukan.');
+
+    const uniqueIds = [...new Set(userIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    let selectedUsers: Array<{ id: number; nama: string }> = [];
+    if (uniqueIds.length > 0) {
+      selectedUsers = await db
+        .selectDistinct({ id: users.id, nama: users.nama })
+        .from(users)
+        .leftJoin(userRoles, eq(userRoles.userId, users.id))
+        .where(
+          and(
+            inArray(users.id, uniqueIds),
+            eq(users.isActive, true),
+            or(eq(users.role, 'dosen'), eq(userRoles.role, 'dosen')),
+          ),
+        );
+      if (selectedUsers.length !== uniqueIds.length) {
+        throw new Error('Beberapa pengguna yang dipilih bukan dosen aktif.');
+      }
+    }
+
+    await cbtDb.transaction(async (tx) => {
+      await tx.delete(cbtScheduleEssayGraders).where(eq(cbtScheduleEssayGraders.scheduleId, scheduleId));
+      if (selectedUsers.length > 0) {
+        await tx.insert(cbtScheduleEssayGraders).values(
+          selectedUsers.map((row) => ({
+            scheduleId,
+            userId: row.id,
+            namaDosenSnapshot: row.nama,
+            assignedByUserId: user?.id ?? null,
+          })),
+        );
+      }
+    });
+
+    return CbtProctorService.getEssayGraderAssignments(scheduleId, user);
   }
 
   /**
@@ -2194,12 +2344,20 @@ export class CbtProctorService {
    */
   static async getAllSchedules(user?: UserPayload) {
     let assignedScheduleIds: number[] = [];
+    let assignedGraderScheduleIds: number[] = [];
     if (user && !isSuperAdminOrAdmin(user)) {
-      const assigned = await cbtDb
-        .select({ scheduleId: cbtScheduleProctors.scheduleId })
-        .from(cbtScheduleProctors)
-        .where(eq(cbtScheduleProctors.userId, user.id));
+      const [assigned, graderAssigned] = await Promise.all([
+        cbtDb
+          .select({ scheduleId: cbtScheduleProctors.scheduleId })
+          .from(cbtScheduleProctors)
+          .where(eq(cbtScheduleProctors.userId, user.id)),
+        cbtDb
+          .select({ scheduleId: cbtScheduleEssayGraders.scheduleId })
+          .from(cbtScheduleEssayGraders)
+          .where(eq(cbtScheduleEssayGraders.userId, user.id)),
+      ]);
       assignedScheduleIds = assigned.map((a) => a.scheduleId);
+      assignedGraderScheduleIds = graderAssigned.map((a) => a.scheduleId);
     }
 
     let query = cbtDb
@@ -2235,12 +2393,13 @@ export class CbtProctorService {
       .leftJoin(cbtParticipants, eq(cbtSchedules.id, cbtParticipants.scheduleId));
 
     if (user && !isSuperAdminOrAdmin(user)) {
-      if (assignedScheduleIds.length > 0) {
+      const accessScheduleIds = [...assignedScheduleIds, ...assignedGraderScheduleIds];
+      if (accessScheduleIds.length > 0) {
         query = query.where(
           or(
             eq(cbtSchedules.createdBy, user.id),
             eq(cbtExams.ownerUserId, user.id),
-            inArray(cbtSchedules.id, assignedScheduleIds),
+            inArray(cbtSchedules.id, accessScheduleIds),
           ),
         ) as typeof query;
       } else {
@@ -2280,13 +2439,17 @@ export class CbtProctorService {
     }
 
     return schedules.map((s) => {
-      let accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR' = 'PROCTOR';
+      let accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR' | 'GRADER' = 'PROCTOR';
+      const isProctorAssigned = assignedScheduleIds.includes(s.id);
+      const isGraderAssigned = assignedGraderScheduleIds.includes(s.id);
       if (user && isSuperAdminOrAdmin(user)) {
         accessRole = 'ADMIN';
       } else if (user && (s.createdBy === user.id || s.examOwnerUserId === user.id)) {
         accessRole = 'OWNER';
-      } else {
+      } else if (isProctorAssigned) {
         accessRole = 'PROCTOR';
+      } else if (isGraderAssigned) {
+        accessRole = 'GRADER';
       }
 
       const assignedProctors = proctorsBySchedule.get(s.id) || [];

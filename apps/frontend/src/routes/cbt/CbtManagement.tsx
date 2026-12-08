@@ -45,7 +45,7 @@ interface CbtScheduleItem {
   resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
   contextType: string;
   totalPeserta: number;
-  accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR';
+  accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR' | 'GRADER';
   proctorPasscode?: string | null;
   proctors?: Array<{
     id: number;
@@ -245,6 +245,13 @@ export default function CbtManagement() {
   const [proctorRoleFilter, setProctorRoleFilter] = createSignal<'ALL' | 'DOSEN' | 'PLP' | 'ADMIN'>('ALL');
   const [selectedProctorUserIds, setSelectedProctorUserIds] = createSignal<number[]>([]);
   const [proctorPasscodeValue, setProctorPasscodeValue] = createSignal('');
+  const [essayGraderSchedule, setEssayGraderSchedule] = createSignal<CbtScheduleItem | null>(null);
+  const [essayGraderCandidates, setEssayGraderCandidates] = createSignal<
+    Array<{ userId: number; nama: string; email: string | null }>
+  >([]);
+  const [selectedEssayGraderIds, setSelectedEssayGraderIds] = createSignal<number[]>([]);
+  const [essayGraderSearch, setEssayGraderSearch] = createSignal('');
+  const [isSavingEssayGraders, setIsSavingEssayGraders] = createSignal(false);
   const [isSavingProctors, setIsSavingProctors] = createSignal(false);
 
   const normalizeCandidateRoles = (cand: { roles?: string[]; role?: string }): string[] => {
@@ -1672,6 +1679,71 @@ export default function CbtManagement() {
     } finally {
       setIsSavingProctors(false);
     }
+  };
+
+  // 3b. Kelola Dosen Pemeriksa Esai (admin only)
+  const handleOpenEssayGradersModal = async (item: CbtScheduleItem) => {
+    setEssayGraderSchedule(item);
+    setEssayGraderSearch('');
+    setSelectedEssayGraderIds([]);
+    setEssayGraderCandidates([]);
+    try {
+      const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/essay-graders`, {
+        credentials: 'include',
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal memuat pemeriksa esai.');
+      const data = resJson.data || {};
+      setEssayGraderCandidates(Array.isArray(data.candidates) ? data.candidates : []);
+      setSelectedEssayGraderIds(
+        Array.isArray(data.assigned) ? data.assigned.map((row: { userId: number }) => row.userId) : [],
+      );
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Memuat Pemeriksa Esai',
+        message: err instanceof Error ? err.message : 'Gagal memuat pemeriksa esai.',
+        variant: 'danger',
+      });
+    }
+  };
+
+  const handleSaveEssayGraders = async () => {
+    const item = essayGraderSchedule();
+    if (!item) return;
+    setIsSavingEssayGraders(true);
+    try {
+      const res = await fetch(`${API_URL}/cbt/schedules/${item.id}/essay-graders`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userIds: selectedEssayGraderIds() }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) throw new Error(resJson.error || 'Gagal menyimpan pemeriksa esai.');
+      cbtDialog.alert({
+        title: 'Pemeriksa Esai Disimpan',
+        message: 'Dosen pemeriksa esai berhasil diperbarui.',
+        variant: 'success',
+      });
+      setEssayGraderSchedule(null);
+      refetchSchedules();
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan Pemeriksa Esai',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan pemeriksa esai.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsSavingEssayGraders(false);
+    }
+  };
+
+  const filteredEssayGraderCandidates = () => {
+    const q = essayGraderSearch().trim().toLowerCase();
+    if (!q) return essayGraderCandidates();
+    return essayGraderCandidates().filter(
+      (candidate) => candidate.nama.toLowerCase().includes(q) || (candidate.email || '').toLowerCase().includes(q),
+    );
   };
 
   // 4. Buka Modal Sesi Remedial / Susulan
@@ -3756,6 +3828,11 @@ export default function CbtManagement() {
                                     👮 Ditugaskan Mengawas
                                   </span>
                                 </Show>
+                                <Show when={item.accessRole === 'GRADER'}>
+                                  <span class="px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 text-[11px] font-bold border border-teal-200">
+                                    📝 Pemeriksa Esai
+                                  </span>
+                                </Show>
                                 {/* Tanggal & Waktu Pelaksanaan */}
                                 <span class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-200 text-[11px] font-semibold border border-secondary-200 dark:border-secondary-700">
                                   <span>📅</span>
@@ -3884,15 +3961,17 @@ export default function CbtManagement() {
                               </div>
 
                               {/* Tombol Utama (Quick Action — icon-only below xl, full label on xl+) */}
-                              <A
-                                href={`/cbt/proctor/${item.id}`}
-                                aria-label="Buka Ruang Pengawas"
-                                class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
-                                title="Buka Ruang Pengawas & Pemantauan Real-time"
-                              >
-                                <span aria-hidden="true">📡</span>
-                                <span class="hidden xl:inline">Pengawas</span>
-                              </A>
+                              <Show when={item.accessRole !== 'GRADER'}>
+                                <A
+                                  href={`/cbt/proctor/${item.id}`}
+                                  aria-label="Buka Ruang Pengawas"
+                                  class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                  title="Buka Ruang Pengawas & Pemantauan Real-time"
+                                >
+                                  <span aria-hidden="true">📡</span>
+                                  <span class="hidden xl:inline">Pengawas</span>
+                                </A>
+                              </Show>
 
                               <A
                                 href={`/cbt/grading/${item.id}`}
@@ -3905,7 +3984,7 @@ export default function CbtManagement() {
                               </A>
 
                               {/* Dropdown Menu Button: Opsi Sesi */}
-                              <Show when={item.accessRole !== 'PROCTOR'}>
+                              <Show when={item.accessRole !== 'PROCTOR' && item.accessRole !== 'GRADER'}>
                                 <div class="relative">
                                   <button
                                     type="button"
@@ -3976,6 +4055,17 @@ export default function CbtManagement() {
                                             {(item.proctors || []).length}
                                           </span>
                                         </button>
+                                        <Show when={isAdmin()}>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenEssayGradersModal(item)}
+                                            class="w-full text-left px-3.5 py-2 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-700 dark:text-teal-300 flex items-center gap-2 font-medium"
+                                            title="Tugaskan dosen lain untuk memeriksa jawaban esai sesi ini"
+                                          >
+                                            <span>📝</span>
+                                            <span>Pemeriksa Esai</span>
+                                          </button>
+                                        </Show>
                                         <button
                                           type="button"
                                           onClick={() => handleOpenFollowUpModal(item, 'SUSULAN')}
@@ -8843,6 +8933,88 @@ export default function CbtManagement() {
         </Modal>
 
         {/* Modal Kelola Pengawas Ruang & Passcode */}
+        {/* Modal Kelola Dosen Pemeriksa Esai */}
+        <Modal
+          show={Boolean(essayGraderSchedule())}
+          onClose={() => setEssayGraderSchedule(null)}
+          title="📝 Kelola Pemeriksa Esai CBT"
+        >
+          <div class="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+            <div class="p-3.5 bg-teal-50 dark:bg-teal-950/30 rounded-2xl border border-teal-200 dark:border-teal-900 text-caption text-teal-900 dark:text-teal-200 space-y-1">
+              <p class="font-bold">Sesi: {essayGraderSchedule()?.namaSesi}</p>
+              <p class="text-xs">
+                Dosen yang ditugaskan hanya dapat melihat rekap, review jawaban, dan memberi skor esai. Tidak dapat
+                mengubah sesi, mengawasi ruang, atau menyinkronkan nilai.
+              </p>
+            </div>
+
+            <input
+              type="text"
+              value={essayGraderSearch()}
+              onInput={(e) => setEssayGraderSearch(e.currentTarget.value)}
+              placeholder="Cari nama atau email dosen..."
+              class="w-full px-3.5 py-2 rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-caption"
+            />
+
+            <div class="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+              <For each={filteredEssayGraderCandidates()}>
+                {(candidate) => {
+                  const checked = () => selectedEssayGraderIds().includes(candidate.userId);
+                  return (
+                    <label class="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 hover:bg-secondary-50 dark:hover:bg-secondary-700/40 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked()}
+                        onChange={(e) => {
+                          setSelectedEssayGraderIds((prev) =>
+                            e.currentTarget.checked
+                              ? [...new Set([...prev, candidate.userId])]
+                              : prev.filter((id) => id !== candidate.userId),
+                          );
+                        }}
+                        class="w-4 h-4 accent-[#0066cc]"
+                      />
+                      <span class="min-w-0">
+                        <span class="block text-caption font-semibold text-secondary-800 dark:text-secondary-200 truncate">
+                          {candidate.nama}
+                        </span>
+                        <span class="block text-[11px] text-secondary-500 truncate">{candidate.email || '-'}</span>
+                      </span>
+                    </label>
+                  );
+                }}
+              </For>
+              <Show when={filteredEssayGraderCandidates().length === 0}>
+                <p class="text-caption text-secondary-500 italic text-center py-4">Tidak ada dosen aktif yang cocok.</p>
+              </Show>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
+              <span class="text-[11px] text-secondary-500">{selectedEssayGraderIds().length} dosen dipilih</span>
+              <div class="flex gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  class="rounded-full text-caption"
+                  onClick={() => setEssayGraderSchedule(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  class="rounded-full text-caption"
+                  disabled={isSavingEssayGraders()}
+                  onClick={handleSaveEssayGraders}
+                >
+                  {isSavingEssayGraders() ? 'Menyimpan...' : 'Simpan Pemeriksa'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+
+        {/* Modal Kelola Pengawas Ruang */}
         <Modal
           show={Boolean(proctorModalSchedule())}
           onClose={() => setProctorModalSchedule(null)}
