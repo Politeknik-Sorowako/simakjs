@@ -855,6 +855,13 @@
       "when": 1790012000000,
       "tag": "0121_cbt_schedule_closing_handshake",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1790013000000,
+      "tag": "0122_cbt_schedule_essay_graders",
+      "breakpoints": true
     }
   ]
 }
