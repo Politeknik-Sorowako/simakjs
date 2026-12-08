@@ -96,6 +96,20 @@ Menambahkan dua kemampuan pada modul CBT:
 - Sortir default **tanggal DESC + waktu mulai ASC**, dengan opsi tanggal baru/lama × jam awal/akhir. Semua filter/sort berjalan client-side; endpoint `/cbt/schedules` tidak berubah.
 - Detail dipindah ke halaman sesi: passing grade, rilis nilai, pengacakan soal/opsi, dosen pemilik, tipe sesi, dan jumlah peserta tampil pada panel **Informasi Sesi** di Live Proctor; daftar tidak lagi memuat nama pengawas/dosen atau chip operasional.
 
+## Aksi Massal Peserta
+
+- Endpoint `POST /cbt/schedules/:scheduleId/proctor/bulk-action` menangani aksi `UNLOCK`, `RESUME`, `PAUSE`, `FORCE_SUBMIT`, `EXTRA_TIME`, `RESET_DEVICE`, `RESET_ATTEMPT`, `RESUME_SUBMITTED`, dan `REMOVE_PARTICIPANT`.
+- Maksimal 50 ID per request; frontend mengirim per chunk 25 dengan progress. Setiap peserta diproses terpisah sehingga kegagalan satu peserta tidak membatalkan lainnya.
+- Eligibility divalidasi di server: `UNLOCK`/`RESUME` hanya `LOCKED`, `PAUSE` hanya `IN_PROGRESS`, `FORCE_SUBMIT`/`EXTRA_TIME`/`RESET_DEVICE` hanya `IN_PROGRESS` atau `LOCKED`, `RESUME_SUBMITTED` hanya `SUBMITTED` dengan sisa waktu.
+- Respons `{ requested, succeeded, failed[] }`; ID lintas sesi ditolak. `RESET_ATTEMPT` membutuhkan alasan minimal 3 karakter.
+- UI Live Proctor: checkbox per baris/kartu, select-all terhadap peserta terfilter, bulk action bar dengan jumlah eligible, konfirmasi berisi daftar nama, dan peserta gagal tetap terpilih.
+
+## Default Proctor Sesi Baru
+
+- `DEFAULT_CBT_PROCTOR_SETTINGS`: `maxCheatViolations: 3`, `forceLightMode: true`, `autoFreezeIdleTimer: true`, `idleThresholdSeconds: 120`.
+- Sesi baru dari form maupun API tanpa `proctorSettings` otomatis memakai nilai tersebut. `resolveCbtProctorSettings()` menggabungkan default dengan setting tersimpan; nilai eksplisit lama tidak ditimpa.
+- Ambang idle di Live Proctor, kompensasi heartbeat, dan aksi Jeda Idle memakai 120 detik. Payload Jeda Idle diperbaiki menjadi `idleThresholdSeconds` (sebelumnya `thresholdSeconds` sehingga server memakai default 45 detik).
+
 ## Verifikasi
 
 - `bunx tsc --noEmit` backend & frontend lulus.

@@ -259,7 +259,7 @@ export class CbtProctorGradingController {
 
       const scheduleId = Number(params?.scheduleId);
       await CbtProctorService.verifyScheduleAccess(scheduleId, user);
-      const thresholdSeconds = body?.idleThresholdSeconds !== undefined ? Number(body.idleThresholdSeconds) : 45;
+      const thresholdSeconds = body?.idleThresholdSeconds !== undefined ? Number(body.idleThresholdSeconds) : 120;
       const reason = body?.reason;
 
       const result = await CbtProctorService.pauseIdleParticipants(
@@ -451,6 +451,47 @@ export class CbtProctorGradingController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal mengeluarkan peserta.' };
+    }
+  }
+
+  /**
+   * Aksi massal pengawas untuk peserta terpilih di Live Proctor.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async bulkParticipantAction({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+        set.status = 400;
+        return { error: 'ID jadwal sesi tidak valid.' };
+      }
+
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+
+      const result = await CbtProctorService.bulkParticipantAction(
+        scheduleId,
+        {
+          action: body?.action,
+          attemptIds: body?.attemptIds,
+          participantIds: body?.participantIds,
+          extraMinutes: body?.extraMinutes !== undefined ? Number(body.extraMinutes) : undefined,
+          freezeTimer: body?.freezeTimer,
+          reason: body?.reason,
+        },
+        user.id,
+        user.nama || user.email || 'Pengawas',
+      );
+
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memproses aksi massal peserta.' };
     }
   }
 

@@ -311,6 +311,7 @@ describe('CBT Exam Portal & Security Guard', () => {
         waktuMulai: now,
         waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
         statusSesi: 'BERLANGSUNG',
+        proctorSettings: { maxCheatViolations: 2 },
       })
       .returning();
 
@@ -941,6 +942,7 @@ describe('CBT Exam Portal & Security Guard', () => {
         proctorSettings: {
           autoFreezeIdleTimer: true,
           idleThresholdSeconds: 10,
+          maxCheatViolations: 2,
         },
       })
       .returning();
@@ -1369,7 +1371,7 @@ describe('CBT Exam Portal & Security Guard', () => {
       proctorSettings: { blockMobile?: boolean; maxCheatViolations?: number };
     };
     expect(allowData.proctorSettings.blockMobile).toBe(false);
-    expect(allowData.proctorSettings.maxCheatViolations).toBe(5);
+    expect(allowData.proctorSettings.maxCheatViolations).toBe(3);
 
     const rejectRes = await app.handle(
       new Request('http://localhost/cbt/portal/auth/login', {

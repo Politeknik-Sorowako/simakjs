@@ -6,6 +6,7 @@ import {
   cbtAddParticipantSchema,
   cbtBulkAddParticipantsSchema,
   cbtBulkDeleteQuestionsSchema,
+  cbtBulkParticipantActionSchema,
   cbtBulkReorderQuestionsSchema,
   cbtBulkUpdateQuestionOrderPinnedSchema,
   cbtBulkUpdateQuestionShuffleOptionsSchema,
@@ -170,6 +171,9 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   })
   .post('/schedules/:scheduleId/proctor/reset-device', CbtProctorGradingController.resetDevice, {
     body: cbtResetDeviceSchema,
+  })
+  .post('/schedules/:scheduleId/proctor/bulk-action', CbtProctorGradingController.bulkParticipantAction, {
+    body: cbtBulkParticipantActionSchema,
   })
   .get('/schedules/:scheduleId/proctor/attempts/:attemptId/cheat-logs', CbtProctorGradingController.getCheatLogs)
   .post('/schedules/:scheduleId/proctor/regenerate-token', CbtProctorGradingController.regenerateRoomToken, {
