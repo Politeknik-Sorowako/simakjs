@@ -140,6 +140,7 @@ function TabParameter() {
   const krsBlockEnabled = () => boolValue('BLOCK_KRS_JIKA_TANGGUNGAN', 'false');
   const registrationEnabled = () => boolValue('REGISTRATION_ENABLED', 'true');
   const loginTurnstileEnabled = () => boolValue('LOGIN_TURNSTILE_ENABLED', 'false');
+  const cbtLoginTurnstileEnabled = () => boolValue('CBT_LOGIN_TURNSTILE_ENABLED', 'false');
   const spNotifAdminEnabled = () => boolValue('SP_NOTIF_ADMIN_ENABLED', 'true');
 
   const saveBoolParam = async (key: string, label: string, enabled: () => boolean) => {
@@ -290,6 +291,23 @@ function TabParameter() {
           onToggle={(val) => setField('LOGIN_TURNSTILE_ENABLED', val)}
           onSave={() =>
             saveBoolParam('LOGIN_TURNSTILE_ENABLED', 'Verifikasi Turnstile pada Login', loginTurnstileEnabled)
+          }
+          trueLabel="Ya — Wajibkan"
+          falseLabel="Tidak — Nonaktifkan"
+        />
+        <ToggleCard
+          title="Verifikasi Turnstile pada Login CBT"
+          parameterKey="CBT_LOGIN_TURNSTILE_ENABLED"
+          description="Jika aktif, portal login CBT (/cbt) mewajibkan captcha Cloudflare Turnstile sebelum peserta masuk ruang ujian. Pastikan TURNSTILE_SECRET_KEY (backend) dan VITE_TURNSTILE_SITE_KEY (build frontend) sudah terisi — tanpa secret, login CBT di production ditolak. Efek berlaku ±10 detik setelah disimpan."
+          enabled={cbtLoginTurnstileEnabled()}
+          saving={savingKey() === 'CBT_LOGIN_TURNSTILE_ENABLED'}
+          onToggle={(val) => setField('CBT_LOGIN_TURNSTILE_ENABLED', val)}
+          onSave={() =>
+            saveBoolParam(
+              'CBT_LOGIN_TURNSTILE_ENABLED',
+              'Verifikasi Turnstile pada Login CBT',
+              cbtLoginTurnstileEnabled,
+            )
           }
           trueLabel="Ya — Wajibkan"
           falseLabel="Tidak — Nonaktifkan"
@@ -514,6 +532,7 @@ function TabParameter() {
               p.key !== 'SP_LV4_AKUMULASI_T_LIST' &&
               // Parameter boolean/string ber-UI khusus (toggle khusus / tab Kop Surat).
               p.key !== 'LOGIN_TURNSTILE_ENABLED' &&
+              p.key !== 'CBT_LOGIN_TURNSTILE_ENABLED' &&
               p.key !== 'surat_kop_global' &&
               // Parameter Feeder ber-UI khusus (tab Feeder PDDIKTI).
               p.key !== 'FEEDER_URL' &&

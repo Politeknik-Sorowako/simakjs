@@ -39,6 +39,9 @@ export const cbtPortalLoginSchema = {
     tokenRuang: t.String({ minLength: 4, maxLength: 10, error: 'Token ruang ujian wajib diisi (4-10 karakter)' }),
     simakUserId: t.Optional(t.Number()),
     deviceFingerprint: t.Optional(t.String()),
+    // Token Cloudflare Turnstile (wajib hanya bila admin mengaktifkan
+    // CBT_LOGIN_TURNSTILE_ENABLED).
+    turnstileToken: t.Optional(t.String({ maxLength: 4096 })),
     clientInfo: cbtClientInfoSchema,
   }),
 };

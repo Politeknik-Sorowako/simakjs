@@ -1,6 +1,7 @@
 import { useNavigate } from '@solidjs/router';
-import { createSignal, onMount, Show } from 'solid-js';
+import { createResource, createSignal, onMount, Show } from 'solid-js';
 import { Button } from '../../components/ui/Button';
+import { TurnstileWidget } from '../../components/ui/TurnstileWidget';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../utils/api';
 import { collectCbtClientInfo } from '../../utils/cbt-client-info';
@@ -8,6 +9,8 @@ import { nudgeCbtClientUpdate } from '../../utils/cbt-client-update';
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 import { isStandaloneDisplayMode } from '../../utils/cbt-fullscreen';
 import { DEFAULT_EMAIL_DOMAIN } from '../../utils/email';
+
+const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
 
 export default function CbtPortalLogin() {
   const navigate = useNavigate();
@@ -26,6 +29,26 @@ export default function CbtPortalLogin() {
   const [isLoading, setIsLoading] = createSignal(false);
   const [isGoogleLoading, setIsGoogleLoading] = createSignal(false);
   const [errorMessage, setErrorMessage] = createSignal('');
+
+  // Turnstile portal CBT (opsional, diaktifkan admin lewat Pengaturan Global).
+  const [turnstileStatus] = createResource(async () => {
+    try {
+      const res = await fetch(`${API_URL}/cbt/portal/turnstile-status`);
+      if (!res.ok) return { enabled: false, configured: false };
+      return (await res.json()) as { enabled: boolean; configured: boolean };
+    } catch {
+      return { enabled: false, configured: false };
+    }
+  });
+  const [turnstileToken, setTurnstileToken] = createSignal('');
+  const [turnstileReset, setTurnstileReset] = createSignal(0);
+  const turnstileRequired = () => turnstileStatus()?.enabled === true;
+  const turnstileMisconfigured = () =>
+    turnstileRequired() && (!TURNSTILE_SITE_KEY || turnstileStatus()?.configured === false);
+  const resetTurnstile = () => {
+    setTurnstileToken('');
+    setTurnstileReset((c) => c + 1);
+  };
 
   onMount(() => {
     nudgeCbtClientUpdate();
@@ -72,6 +95,15 @@ export default function CbtPortalLogin() {
       return;
     }
 
+    if (turnstileMisconfigured()) {
+      setErrorMessage('Verifikasi keamanan belum dikonfigurasi oleh admin. Hubungi pengawas ruang.');
+      return;
+    }
+    if (turnstileRequired() && !turnstileToken()) {
+      setErrorMessage('Selesaikan verifikasi keamanan terlebih dahulu.');
+      return;
+    }
+
     setIsLoading(true);
 
     try {
@@ -81,6 +113,9 @@ export default function CbtPortalLogin() {
         deviceFingerprint: deviceId,
         clientInfo: collectCbtClientInfo(),
       };
+      if (turnstileRequired()) {
+        payload.turnstileToken = turnstileToken();
+      }
 
       const currentUser = auth.user();
       if (currentUser) {
@@ -137,6 +172,8 @@ export default function CbtPortalLogin() {
       navigate('/cbt/exam');
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      // Token Turnstile sekali pakai: minta verifikasi ulang setelah gagal login.
+      resetTurnstile();
     } finally {
       setIsLoading(false);
     }
@@ -383,11 +420,36 @@ export default function CbtPortalLogin() {
             />
           </div>
 
+          <Show when={turnstileRequired()}>
+            <div class="mt-4">
+              <Show
+                when={!turnstileMisconfigured()}
+                fallback={
+                  <p class="text-caption text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    Turnstile aktif, tetapi kunci situs/rahasia belum dikonfigurasi. Hubungi admin sebelum mencoba
+                    masuk.
+                  </p>
+                }
+              >
+                <div class="flex justify-center">
+                  <TurnstileWidget
+                    siteKey={TURNSTILE_SITE_KEY}
+                    theme="auto"
+                    onVerify={setTurnstileToken}
+                    onExpire={() => setTurnstileToken('')}
+                    onError={() => setTurnstileToken('')}
+                    resetCounter={turnstileReset()}
+                  />
+                </div>
+              </Show>
+            </div>
+          </Show>
+
           <div class="mt-4">
             <Button
               type="submit"
               variant="primary"
-              disabled={isLoading()}
+              disabled={isLoading() || turnstileMisconfigured()}
               class="w-full py-3.5 rounded-full font-semibold text-body"
             >
               {isLoading() ? 'Memvalidasi Peserta...' : 'Masuk ke Ruang Ujian'}
