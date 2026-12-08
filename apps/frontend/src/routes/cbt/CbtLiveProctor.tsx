@@ -38,6 +38,14 @@ interface ProctorData {
     examKode: string;
     durasiMenit: number;
     maxCheatViolations: number;
+    examOwnerNamaSnapshot?: string | null;
+    passingGrade?: string | number | null;
+    resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN' | string | null;
+    shuffleQuestions?: boolean | null;
+    shuffleOptions?: boolean | null;
+    sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN' | string | null;
+    parentScheduleName?: string | null;
+    isAssignmentMode?: boolean;
     accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR';
     proctorPasscode?: string | null;
     kelasKuliahId?: number | null;
@@ -1772,6 +1780,66 @@ export default function CbtLiveProctor() {
                 </span>
               </Show>
             </div>
+
+            {/* Informasi Sesi (detail dipindah dari daftar sesi) */}
+            <details class="mt-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/40 px-3.5 py-2 text-xs">
+              <summary class="cursor-pointer select-none font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <span aria-hidden="true">ℹ️</span>
+                <span>Informasi Sesi</span>
+              </summary>
+              <dl class="mt-2.5 grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2">
+                <div>
+                  <dt class="text-slate-500">Tipe Sesi</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.schedule.isAssignmentMode
+                      ? 'Penugasan'
+                      : data()?.schedule.sessionType === 'REMEDIAL'
+                        ? 'Remedial'
+                        : data()?.schedule.sessionType === 'SUSULAN'
+                          ? 'Susulan'
+                          : 'Reguler'}
+                    <Show when={data()?.schedule.parentScheduleName}>
+                      <span class="block text-[10px] font-normal text-slate-500">
+                        Induk: {data()?.schedule.parentScheduleName}
+                      </span>
+                    </Show>
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Jumlah Peserta</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.statistics.totalParticipants ?? 0} peserta
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Rilis Nilai</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.schedule.resultVisibility === 'IMMEDIATE'
+                      ? 'Langsung'
+                      : data()?.schedule.resultVisibility === 'HIDDEN'
+                        ? 'Disembunyikan'
+                        : 'Selesai Sesi'}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Passing Grade</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">{data()?.schedule.passingGrade ?? 60}</dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Pengacakan</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.schedule.shuffleQuestions !== false ? 'Soal acak' : 'Soal tetap'} ·{' '}
+                    {data()?.schedule.shuffleOptions !== false ? 'Opsi acak' : 'Opsi tetap'}
+                  </dd>
+                </div>
+                <div class="col-span-2">
+                  <dt class="text-slate-500">Dosen Pemilik</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200 truncate">
+                    {data()?.schedule.examOwnerNamaSnapshot || '-'}
+                  </dd>
+                </div>
+              </dl>
+            </details>
           </div>
 
           <div class="flex items-center gap-2.5 flex-wrap">

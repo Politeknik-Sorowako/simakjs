@@ -423,6 +423,11 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - `buildGroupedQuestionOrder(..., pinnedQuestionIds)` mempertahankan posisi soal yang dikunci pada slot mandiri/bucket grup asalnya. Berlaku untuk attempt baru; attempt berjalan tetap memakai urutan yang tersimpan.
 - **Geser Urutan Soal Massal**:
   - `PUT /cbt/exams/:examId/questions/bulk-reorder` (`{ questionIds, targetPosition }`) memindahkan blok butir terpilih sekaligus dengan urutan relatif dipertahankan, lalu menormalkan `urutan` 1..N dalam satu transaksi. Berlaku untuk attempt baru.
+- **Daftar Sesi Ujian Ringkas (Manajemen CBT)**:
+  - Kartu sesi di `/cbt` diringkas menjadi blok waktu + nama + satu badge status + baris meta (`[kode paket] · ruangan · jumlah peserta`), dikelompokkan per tanggal dengan header `<h4>` (“Hari Ini · …”, “Besok”, “Kemarin”).
+  - Filter baru **Hari Ini** memakai zona waktu `Asia/Makassar` (`Intl.DateTimeFormat('en-CA')`), default nonaktif, dengan badge jumlah sesi hari ini dan empty state adaptif.
+  - Sortir baru: default **tanggal DESC + jam mulai ASC**, dapat diubah ke 4 kombinasi (tanggal baru/lama × jam awal/akhir) lewat select ber-`optgroup`. Filter/sort/group dihitung client-side dari endpoint daftar yang sudah ada.
+  - Detail yang dipindah ke halaman sesi: passing grade, rilis nilai, pengacakan soal/opsi, dosen pemilik, tipe sesi (reguler/remedial/susulan/penugasan), dan jumlah peserta ditampilkan pada panel **Informasi Sesi** di Live Proctor (`getProctorRoomOverview` kini mengirim field tersebut). Daftar tidak lagi menampilkan nama seluruh pengawas/dosen.
 - **Koreksi Esai Jawaban Kosong**:
   - `CbtGradingService.getPendingEssaysForGrading` memastikan setiap pasangan (attempt × soal `ESSAY`/`SHORT_ANSWER`) pada paket memiliki baris `cbt_attempt_answers` (insert idempoten `onConflictDoNothing` per batch 500). Peserta yang tidak mengisi jawaban tetap muncul di **Koreksi Esai Manual** dengan `answerText: ''`, sehingga pemeriksa dapat memberi skor 0..bobot. Tanpa relasi `cbtExamQuestions` (data legacy), perilaku lama dipertahankan.
 - **Wajib Mode Terang per Sesi (`proctor_settings.forceLightMode`)**:

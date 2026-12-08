@@ -225,6 +225,10 @@ export default function CbtManagement() {
     'ALL' | 'BERLANGSUNG' | 'AKAN_DATANG' | 'SELESAI'
   >('ALL');
   const [scheduleSearch, setScheduleSearch] = createSignal('');
+  const [scheduleTodayOnly, setScheduleTodayOnly] = createSignal(false);
+  const [scheduleSort, setScheduleSort] = createSignal<
+    'date_desc_time_asc' | 'date_desc_time_desc' | 'date_asc_time_asc' | 'date_asc_time_desc'
+  >('date_desc_time_asc');
   const [schedulePage, setSchedulePage] = createSignal(1);
   const [schedulePerPage, setSchedulePerPage] = createSignal(10);
 
@@ -602,6 +606,70 @@ export default function CbtManagement() {
     return { dateStr, timeStr, statusType, statusLabel };
   };
 
+  // Zona waktu resmi CBT (WITA). Date key dipakai untuk filter "Hari Ini" dan
+  // pengurutan tanggal tanpa terkena pergeseran UTC.
+  const MAKASSAR_TZ = 'Asia/Makassar';
+
+  const makassarDateKey = (value?: string | Date | null): string => {
+    if (!value) return '';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: MAKASSAR_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  };
+
+  const makassarMinutesOfDay = (value?: string | null): number => {
+    if (!value) return Number.POSITIVE_INFINITY;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return Number.POSITIVE_INFINITY;
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: MAKASSAR_TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+    const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0);
+    const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0);
+    return hour * 60 + minute;
+  };
+
+  const formatScheduleTime = (waktuMulaiStr?: string, waktuSelesaiStr?: string | null) => {
+    if (!waktuMulaiStr) return { start: '-', end: 'Tanpa jadwal' };
+    const start = new Date(waktuMulaiStr);
+    const end = waktuSelesaiStr ? new Date(waktuSelesaiStr) : null;
+    const startLabel = start.toLocaleTimeString('id-ID', {
+      timeZone: MAKASSAR_TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const endLabel = end
+      ? end.toLocaleTimeString('id-ID', { timeZone: MAKASSAR_TZ, hour: '2-digit', minute: '2-digit' })
+      : '';
+    return { start: startLabel, end: endLabel ? `${endLabel} WITA` : 'Tanpa batas' };
+  };
+
+  const formatScheduleGroupLabel = (dateKey: string): string => {
+    if (!dateKey) return 'Tanpa Jadwal';
+    const today = makassarDateKey(new Date());
+    const yesterday = makassarDateKey(new Date(Date.now() - 86_400_000));
+    const tomorrow = makassarDateKey(new Date(Date.now() + 86_400_000));
+    const base = new Date(`${dateKey}T12:00:00+08:00`).toLocaleDateString('id-ID', {
+      timeZone: MAKASSAR_TZ,
+      weekday: 'long',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    if (dateKey === today) return `Hari Ini · ${base}`;
+    if (dateKey === yesterday) return `Kemarin · ${base}`;
+    if (dateKey === tomorrow) return `Besok · ${base}`;
+    return base;
+  };
+
   // Resources
   const [schedulesLoadError, setSchedulesLoadError] = createSignal('');
   const [schedules, { refetch: refetchSchedules }] = createResource(async (): Promise<CbtScheduleItem[]> => {
@@ -675,11 +743,16 @@ export default function CbtManagement() {
     const search = scheduleSearch().trim().toLowerCase();
     const roleFilter = scheduleFilter();
     const statusFilter = scheduleStatusFilter();
+    const todayOnly = scheduleTodayOnly();
+    const todayKey = makassarDateKey(new Date());
 
     return list.filter((s) => {
       // Role filter
       if (roleFilter === 'MINE' && s.accessRole !== 'OWNER') return false;
       if (roleFilter === 'PROCTOR' && s.accessRole !== 'PROCTOR') return false;
+
+      // Filter hari ini (zona waktu Asia/Makassar)
+      if (todayOnly && makassarDateKey(s.waktuMulai) !== todayKey) return false;
 
       // Status filter
       if (statusFilter !== 'ALL') {
@@ -724,13 +797,49 @@ export default function CbtManagement() {
     });
   });
 
-  const totalSchedulePages = createMemo(() => Math.max(1, Math.ceil(filteredSchedules().length / schedulePerPage())));
+  const todayScheduleCount = createMemo(() => {
+    const todayKey = makassarDateKey(new Date());
+    return (schedules() || []).filter((schedule) => makassarDateKey(schedule.waktuMulai) === todayKey).length;
+  });
+
+  const sortedSchedules = createMemo(() => {
+    const mode = scheduleSort();
+    const dateDir = mode.startsWith('date_desc') ? -1 : 1;
+    const timeDir = mode.endsWith('time_desc') ? -1 : 1;
+
+    return [...filteredSchedules()].sort((a, b) => {
+      const aKey = makassarDateKey(a.waktuMulai);
+      const bKey = makassarDateKey(b.waktuMulai);
+      if (!aKey && !bKey) return 0;
+      if (!aKey) return 1;
+      if (!bKey) return -1;
+      if (aKey !== bKey) return dateDir * (aKey < bKey ? -1 : 1);
+      const minuteDiff = makassarMinutesOfDay(a.waktuMulai) - makassarMinutesOfDay(b.waktuMulai);
+      return timeDir * minuteDiff;
+    });
+  });
+
+  const totalSchedulePages = createMemo(() => Math.max(1, Math.ceil(sortedSchedules().length / schedulePerPage())));
 
   const paginatedSchedules = createMemo(() => {
     const page = Math.min(schedulePage(), totalSchedulePages());
     const limit = schedulePerPage();
     const start = (page - 1) * limit;
-    return filteredSchedules().slice(start, start + limit);
+    return sortedSchedules().slice(start, start + limit);
+  });
+
+  const groupedPaginatedSchedules = createMemo(() => {
+    const groups: Array<{ key: string; label: string; items: CbtScheduleItem[] }> = [];
+    for (const item of paginatedSchedules()) {
+      const key = makassarDateKey(item.waktuMulai);
+      const lastGroup = groups[groups.length - 1];
+      if (lastGroup && lastGroup.key === key) {
+        lastGroup.items.push(item);
+      } else {
+        groups.push({ key, label: formatScheduleGroupLabel(key), items: [item] });
+      }
+    }
+    return groups;
   });
 
   // Filtered & Paginated Paket Soal (Exams)
@@ -3470,19 +3579,6 @@ export default function CbtManagement() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'BERLANGSUNG':
-        return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800';
-      case 'TERJADWAL':
-        return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800';
-      case 'SELESAI':
-        return 'bg-secondary-100 text-secondary-700 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-300 dark:border-secondary-700';
-      default:
-        return 'bg-secondary-100 text-secondary-600 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-400';
-    }
-  };
-
   return (
     <MainLayout>
       <div class="space-y-6 pb-12">
@@ -3698,6 +3794,61 @@ export default function CbtManagement() {
                   <option value="SELESAI">🏁 Telah Selesai</option>
                 </select>
 
+                {/* Filter Hari Ini */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScheduleTodayOnly((prev) => !prev);
+                    setSchedulePage(1);
+                  }}
+                  aria-pressed={scheduleTodayOnly()}
+                  title="Tampilkan hanya sesi ujian yang dijadwalkan hari ini (WITA)"
+                  class={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition active:scale-95 ${
+                    scheduleTodayOnly()
+                      ? 'bg-action text-white border-action shadow-xs'
+                      : 'bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 border-secondary-200 dark:border-secondary-700 hover:bg-secondary-100 dark:hover:bg-secondary-700'
+                  }`}
+                >
+                  <span aria-hidden="true">📆</span>
+                  <span>Hari Ini</span>
+                  <span
+                    class={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      scheduleTodayOnly()
+                        ? 'bg-white/20 text-white'
+                        : 'bg-secondary-100 dark:bg-secondary-700 text-secondary-600 dark:text-secondary-300'
+                    }`}
+                  >
+                    {todayScheduleCount()}
+                  </span>
+                </button>
+
+                {/* Urutkan Sesi */}
+                <select
+                  value={scheduleSort()}
+                  onChange={(e) => {
+                    setScheduleSort(
+                      e.currentTarget.value as
+                        | 'date_desc_time_asc'
+                        | 'date_desc_time_desc'
+                        | 'date_asc_time_asc'
+                        | 'date_asc_time_desc',
+                    );
+                    setSchedulePage(1);
+                  }}
+                  aria-label="Urutkan sesi ujian"
+                  title="Urutkan sesi ujian berdasarkan tanggal dan waktu mulai"
+                  class="px-3 py-1 rounded-full text-xs font-medium border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-300 focus:outline-none focus:ring-2 focus:ring-action"
+                >
+                  <optgroup label="Tanggal terbaru dulu">
+                    <option value="date_desc_time_asc">Jam terawal → terakhir (default)</option>
+                    <option value="date_desc_time_desc">Jam terakhir → terawal</option>
+                  </optgroup>
+                  <optgroup label="Tanggal terlama dulu">
+                    <option value="date_asc_time_asc">Jam terawal → terakhir</option>
+                    <option value="date_asc_time_desc">Jam terakhir → terawal</option>
+                  </optgroup>
+                </select>
+
                 {/* Role Filter Pills */}
                 <div class="flex items-center gap-1 bg-white dark:bg-secondary-800 p-0.5 rounded-full border border-secondary-200 dark:border-secondary-700">
                   <button
@@ -3769,411 +3920,382 @@ export default function CbtManagement() {
                   when={filteredSchedules().length > 0}
                   fallback={
                     <div class="p-12 text-center text-secondary-400 text-caption space-y-2 rounded-b-3xl">
-                      <p>Tidak ada sesi ujian yang cocok dengan filter atau kata kunci pencarian.</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScheduleSearch('');
-                          setScheduleFilter('ALL');
-                          setScheduleStatusFilter('ALL');
-                          setSchedulePage(1);
-                        }}
-                        class="px-3 py-1 rounded-full text-xs font-semibold text-action hover:underline"
-                      >
-                        Reset Filter & Pencarian
-                      </button>
+                      <p>
+                        <Show
+                          when={scheduleTodayOnly()}
+                          fallback="Tidak ada sesi ujian yang cocok dengan filter atau kata kunci pencarian."
+                        >
+                          Tidak ada sesi ujian yang dijadwalkan hari ini.
+                        </Show>
+                      </p>
+                      <div class="flex items-center justify-center gap-2 flex-wrap">
+                        <Show when={scheduleTodayOnly()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setScheduleTodayOnly(false);
+                              setSchedulePage(1);
+                            }}
+                            class="px-3 py-1 rounded-full text-xs font-semibold bg-action text-white hover:bg-action-focus transition"
+                          >
+                            Tampilkan Semua Sesi
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScheduleSearch('');
+                            setScheduleFilter('ALL');
+                            setScheduleStatusFilter('ALL');
+                            setScheduleTodayOnly(false);
+                            setScheduleSort('date_desc_time_asc');
+                            setSchedulePage(1);
+                          }}
+                          class="px-3 py-1 rounded-full text-xs font-semibold text-action hover:underline"
+                        >
+                          Reset Filter & Pencarian
+                        </button>
+                      </div>
                     </div>
                   }
                 >
                   <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
-                    <For each={paginatedSchedules()}>
-                      {(item) => {
-                        const schedInfo = formatScheduleDateTime(item.waktuMulai, item.waktuSelesai, item.statusSesi);
-                        return (
-                          <div class="p-4 sm:p-5 hover:bg-secondary-50/50 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 xl:gap-5 last:rounded-b-3xl">
-                            {/* Area Head & Deskripsi (Clickable masuk mode pengawasan) */}
-                            <A
-                              href={`/cbt/proctor/${item.id}`}
-                              class="space-y-1.5 flex-1 min-w-0 group cursor-pointer block"
-                              title="Klik untuk membuka Ruang Pengawas Ujian CBT"
-                            >
-                              <div class="flex items-center gap-2.5 flex-wrap">
-                                <span
-                                  class={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border uppercase tracking-wider ${getStatusBadge(
-                                    item.statusSesi,
-                                  )}`}
-                                >
-                                  {item.statusSesi}
-                                </span>
-                                <span class="px-2 py-0.5 rounded-md bg-action/10 text-action text-[11px] font-semibold">
-                                  {item.contextType}
-                                </span>
-                                <Show when={item.proctorSettings?.sessionType === 'REMEDIAL'}>
-                                  <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px] font-bold border border-emerald-200">
-                                    📈 Remedial{' '}
-                                    {item.proctorSettings?.parentScheduleName
-                                      ? `(${item.proctorSettings.parentScheduleName})`
-                                      : ''}
-                                  </span>
-                                </Show>
-                                <Show when={item.proctorSettings?.sessionType === 'SUSULAN'}>
-                                  <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 text-[11px] font-bold border border-blue-200">
-                                    🔄 Susulan{' '}
-                                    {item.proctorSettings?.parentScheduleName
-                                      ? `(${item.proctorSettings.parentScheduleName})`
-                                      : ''}
-                                  </span>
-                                </Show>
-                                <Show when={item.proctorSettings?.isAssignmentMode}>
-                                  <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-[11px] font-semibold border border-amber-200">
-                                    📋 Penugasan
-                                  </span>
-                                </Show>
-                                <Show when={item.accessRole === 'PROCTOR'}>
-                                  <span class="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 text-[11px] font-bold border border-purple-200">
-                                    👮 Ditugaskan Mengawas
-                                  </span>
-                                </Show>
-                                <Show when={item.accessRole === 'GRADER'}>
-                                  <span class="px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 text-[11px] font-bold border border-teal-200">
-                                    📝 Pemeriksa Esai
-                                  </span>
-                                </Show>
-                                {/* Tanggal & Waktu Pelaksanaan */}
-                                <span class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-secondary-100 dark:bg-secondary-800 text-secondary-800 dark:text-secondary-200 text-[11px] font-semibold border border-secondary-200 dark:border-secondary-700">
-                                  <span>📅</span>
-                                  <span>{schedInfo.dateStr}</span>
-                                  <span>•</span>
-                                  <span>⏰</span>
-                                  <span>{schedInfo.timeStr}</span>
-                                </span>
-                                {/* Status Waktu Relatif */}
-                                <Show when={schedInfo.statusType === 'ongoing'}>
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                    Sedang Berlangsung
-                                  </span>
-                                </Show>
-                                <Show when={schedInfo.statusType === 'upcoming'}>
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                                    <span>⏳</span>
-                                    <span>{schedInfo.statusLabel}</span>
-                                  </span>
-                                </Show>
-                                <Show when={schedInfo.statusType === 'finished'}>
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-secondary-100 text-secondary-500 dark:bg-secondary-800 dark:text-secondary-400">
-                                    <span>🏁</span>
-                                    <span>Selesai</span>
-                                  </span>
-                                </Show>
-                                <h4 class="text-body font-bold text-secondary-900 dark:text-secondary-100 group-hover:text-action dark:group-hover:text-action-light transition-colors truncate flex items-center gap-2">
-                                  <span>{item.namaSesi}</span>
-                                  <span class="text-[11px] font-semibold text-action opacity-0 group-hover:opacity-100 transition-opacity">
-                                    📡 Masuk Pengawasan →
-                                  </span>
-                                </h4>
-                              </div>
-
-                              {/* Deskripsi & Metadata Informatif Sesi Ujian */}
-                              <div class="space-y-2 mt-1.5">
-                                {/* Baris 1: Paket Soal & Lokasi/Waktu */}
-                                <div class="flex items-center gap-2 flex-wrap text-caption">
-                                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 border border-blue-200/60 dark:border-blue-900/40 font-semibold">
-                                    <span>📚 Paket:</span>
-                                    <span class="font-mono text-xs">[{item.examKode}]</span>
-                                    <span>{item.examJudul}</span>
-                                  </span>
-
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-secondary-100/80 dark:bg-secondary-800/80 text-secondary-700 dark:text-secondary-300 font-medium">
-                                    <span>📍</span>
-                                    <span>{item.ruangan || 'Online / Lab CBT'}</span>
-                                  </span>
-
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-secondary-100/80 dark:bg-secondary-800/80 text-secondary-700 dark:text-secondary-300 font-medium">
-                                    <span>⏱️</span>
-                                    <span>{item.durasiMenit} Menit</span>
-                                  </span>
-                                </div>
-
-                                {/* Baris 2: Indikator Operasional & Peserta */}
-                                <div class="flex items-center gap-2 flex-wrap text-xs text-secondary-600 dark:text-secondary-400">
-                                  <span class="inline-flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 rounded-xl border border-emerald-200/60 dark:border-emerald-900/40 font-semibold">
-                                    <span>👥</span>
-                                    <span>{item.totalPeserta} Peserta Terdaftar</span>
-                                  </span>
-
-                                  <span class="inline-flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-xl border border-amber-200/60 dark:border-amber-900/40 font-medium">
-                                    <span>🎯</span>
-                                    <span>
-                                      Passing Grade:{' '}
-                                      <strong class="text-amber-900 dark:text-amber-200">
-                                        {item.passingGrade ?? 60}
-                                      </strong>
-                                    </span>
-                                  </span>
-
-                                  <span class="inline-flex items-center gap-1 bg-secondary-100/70 dark:bg-secondary-800/70 px-2.5 py-1 rounded-xl text-secondary-700 dark:text-secondary-300 font-medium">
-                                    <span>👁️ Rilis Nilai:</span>
-                                    <strong class="text-secondary-900 dark:text-secondary-100">
-                                      {item.resultVisibility === 'IMMEDIATE'
-                                        ? 'Langsung'
-                                        : item.resultVisibility === 'HIDDEN'
-                                          ? 'Disembunyikan'
-                                          : 'Selesai Sesi'}
-                                    </strong>
-                                  </span>
-
-                                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs bg-secondary-100/60 dark:bg-secondary-800/60 text-secondary-600 dark:text-secondary-400 font-medium">
-                                    <span>{item.shuffleQuestions !== false ? '🔀 Soal Acak' : '⏹️ Soal Tetap'}</span>
-                                    <span>•</span>
-                                    <span>{item.shuffleOptions !== false ? '🔀 Opsi Acak' : '⏹️ Opsi Tetap'}</span>
-                                  </span>
-
-                                  <Show when={(item.proctors || []).length > 0}>
-                                    <span class="inline-flex items-center gap-1 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 px-2.5 py-1 rounded-xl border border-purple-200/60 dark:border-purple-900/40 font-medium">
-                                      <span>👮</span>
-                                      <span>Pengawas: {item.proctors?.map((p) => p.namaPengawas).join(', ')}</span>
-                                    </span>
-                                  </Show>
-
-                                  <Show when={item.examOwnerNamaSnapshot}>
-                                    <span class="inline-flex items-center gap-1 text-secondary-500 px-2 py-0.5">
-                                      <span>👤 Dosen: {item.examOwnerNamaSnapshot}</span>
-                                    </span>
-                                  </Show>
-                                </div>
-                              </div>
-                            </A>
-
-                            {/* Token Ruang & Action Buttons */}
-                            <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0 pt-2 xl:pt-0 border-t border-secondary-100 dark:border-secondary-800/60 xl:border-t-0">
-                              <div class="flex items-center gap-2 bg-secondary-100 dark:bg-secondary-800 px-3 py-1.5 rounded-2xl border border-secondary-200 dark:border-secondary-700">
-                                <span class="hidden xl:inline text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
-                                  Token:
-                                </span>
-                                <span class="font-mono font-bold text-secondary-900 dark:text-secondary-100 tracking-wider">
-                                  {item.tokenRuang}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyToken(item.tokenRuang)}
-                                  class="text-secondary-400 hover:text-action p-1 transition"
-                                  title="Salin Token Ruang"
-                                >
-                                  <Show when={copiedToken() === item.tokenRuang} fallback="📋">
-                                    <span class="text-emerald-600 font-bold text-xs">✓</span>
-                                  </Show>
-                                </button>
-                              </div>
-
-                              {/* Tombol Utama (Quick Action — icon-only below xl, full label on xl+) */}
-                              <Show when={item.accessRole !== 'GRADER'}>
-                                <A
-                                  href={`/cbt/proctor/${item.id}`}
-                                  aria-label="Buka Ruang Pengawas"
-                                  class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
-                                  title="Buka Ruang Pengawas & Pemantauan Real-time"
-                                >
-                                  <span aria-hidden="true">📡</span>
-                                  <span class="hidden xl:inline">Pengawas</span>
-                                </A>
-                              </Show>
-
-                              <A
-                                href={`/cbt/grading/${item.id}`}
-                                aria-label="Buka Rekapitulasi Nilai & KHS"
-                                class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
-                                title="Buka Rekapitulasi Nilai & Penilaian KHS"
-                              >
-                                <span aria-hidden="true">📝</span>
-                                <span class="hidden xl:inline">Nilai & KHS</span>
-                              </A>
-
-                              {/* Dropdown Menu Button: Opsi Sesi */}
-                              <Show when={item.accessRole !== 'PROCTOR' && item.accessRole !== 'GRADER'}>
-                                <div class="relative">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setOpenSessionDropdownId(openSessionDropdownId() === item.id ? null : item.id)
-                                    }
-                                    aria-label="Opsi Pengelolaan Sesi Ujian"
-                                    class={`inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
-                                      openSessionDropdownId() === item.id
-                                        ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
-                                        : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
-                                    }`}
-                                    title="Opsi Pengelolaan Sesi Ujian"
-                                  >
-                                    <span aria-hidden="true">⚙️</span>
-                                    <span class="hidden xl:inline">Opsi Sesi</span>
-                                    <span class="hidden xl:inline text-[10px] opacity-70">▼</span>
-                                  </button>
-
-                                  <Show when={openSessionDropdownId() === item.id}>
-                                    {/* Transparent Backdrop to close when clicking outside */}
-                                    <div class="fixed inset-0 z-40" onClick={() => setOpenSessionDropdownId(null)} />
-                                    <div
-                                      class="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 shadow-2xl py-1.5 z-50 animate-fade-in text-caption divide-y divide-secondary-100 dark:divide-secondary-800"
-                                      onClick={() => setOpenSessionDropdownId(null)}
+                    <For each={groupedPaginatedSchedules()}>
+                      {(group) => (
+                        <section>
+                          <h4 class="flex items-center justify-between gap-2 px-4 sm:px-5 pt-3.5 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-secondary-500 dark:text-secondary-400 bg-secondary-50/70 dark:bg-secondary-800/30">
+                            <span>{group.label}</span>
+                            <span class="font-medium normal-case tracking-normal text-secondary-400">
+                              {group.items.length} sesi
+                            </span>
+                          </h4>
+                          <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
+                            <For each={group.items}>
+                              {(item) => {
+                                const schedInfo = formatScheduleDateTime(
+                                  item.waktuMulai,
+                                  item.waktuSelesai,
+                                  item.statusSesi,
+                                );
+                                const clock = formatScheduleTime(item.waktuMulai, item.waktuSelesai);
+                                return (
+                                  <div class="px-4 sm:px-5 py-3 sm:py-3.5 hover:bg-secondary-50/60 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center gap-3 xl:gap-5 last:rounded-b-3xl">
+                                    <A
+                                      href={`/cbt/proctor/${item.id}`}
+                                      class="flex items-start gap-3 flex-1 min-w-0 group cursor-pointer"
+                                      title="Klik untuk membuka Ruang Pengawas Ujian CBT"
                                     >
-                                      {/* Quick Toggle Status Sesi di dalam Dropdown */}
-                                      <div class="py-1">
-                                        <Show when={item.statusSesi === 'TERJADWAL'}>
+                                      <div class="w-[70px] shrink-0 pt-0.5">
+                                        <div class="text-sm font-bold text-secondary-900 dark:text-secondary-100 tabular-nums leading-tight">
+                                          {clock.start}
+                                        </div>
+                                        <div class="text-[10px] text-secondary-500 dark:text-secondary-400 tabular-nums leading-tight">
+                                          {clock.end}
+                                        </div>
+                                      </div>
+                                      <div class="min-w-0 flex-1 space-y-1">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                          <span
+                                            class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                              schedInfo.statusType === 'ongoing'
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                                : schedInfo.statusType === 'finished'
+                                                  ? 'bg-secondary-100 text-secondary-500 border-secondary-200 dark:bg-secondary-800 dark:text-secondary-400 dark:border-secondary-700'
+                                                  : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                                            }`}
+                                          >
+                                            <Show when={schedInfo.statusType === 'ongoing'}>
+                                              <span
+                                                class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"
+                                                aria-hidden="true"
+                                              />
+                                            </Show>
+                                            {schedInfo.statusLabel}
+                                          </span>
+                                          <Show when={item.proctorSettings?.sessionType === 'REMEDIAL'}>
+                                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200">
+                                              📈 Remedial
+                                            </span>
+                                          </Show>
+                                          <Show when={item.proctorSettings?.sessionType === 'SUSULAN'}>
+                                            <span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 text-[10px] font-bold border border-blue-200">
+                                              🔄 Susulan
+                                            </span>
+                                          </Show>
+                                          <Show when={item.proctorSettings?.isAssignmentMode}>
+                                            <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-[10px] font-semibold border border-amber-200">
+                                              📋 Penugasan
+                                            </span>
+                                          </Show>
+                                          <Show when={item.accessRole === 'PROCTOR'}>
+                                            <span class="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 text-[10px] font-bold border border-purple-200">
+                                              👮 Mengawas
+                                            </span>
+                                          </Show>
+                                          <Show when={item.accessRole === 'GRADER'}>
+                                            <span class="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 text-[10px] font-bold border border-teal-200">
+                                              📝 Pemeriksa Esai
+                                            </span>
+                                          </Show>
+                                        </div>
+                                        <h3 class="text-body font-semibold text-secondary-900 dark:text-secondary-100 group-hover:text-action dark:group-hover:text-action-light transition-colors truncate">
+                                          {item.namaSesi}
+                                        </h3>
+                                        <p class="text-caption text-secondary-500 dark:text-secondary-400 truncate">
+                                          <span class="font-mono text-[11px]">[{item.examKode}]</span>
+                                          <span aria-hidden="true"> · </span>
+                                          <span>{item.ruangan || 'Online / Lab CBT'}</span>
+                                          <span aria-hidden="true"> · </span>
+                                          <span>{item.totalPeserta} peserta</span>
+                                        </p>
+                                      </div>
+                                    </A>
+                                    {/* Token Ruang & Action Buttons */}
+                                    <div class="flex items-center gap-2 flex-wrap xl:flex-nowrap shrink-0 pt-2 xl:pt-0 border-t border-secondary-100 dark:border-secondary-800/60 xl:border-t-0">
+                                      <div class="flex items-center gap-2 bg-secondary-100 dark:bg-secondary-800 px-3 py-1.5 rounded-2xl border border-secondary-200 dark:border-secondary-700">
+                                        <span class="hidden xl:inline text-[11px] font-medium text-secondary-500 uppercase tracking-wider">
+                                          Token:
+                                        </span>
+                                        <span class="font-mono font-bold text-secondary-900 dark:text-secondary-100 tracking-wider">
+                                          {item.tokenRuang}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCopyToken(item.tokenRuang)}
+                                          class="text-secondary-400 hover:text-action p-1 transition"
+                                          title="Salin Token Ruang"
+                                        >
+                                          <Show when={copiedToken() === item.tokenRuang} fallback="📋">
+                                            <span class="text-emerald-600 font-bold text-xs">✓</span>
+                                          </Show>
+                                        </button>
+                                      </div>
+
+                                      {/* Tombol Utama (Quick Action — icon-only below xl, full label on xl+) */}
+                                      <Show when={item.accessRole !== 'GRADER'}>
+                                        <A
+                                          href={`/cbt/proctor/${item.id}`}
+                                          aria-label="Buka Ruang Pengawas"
+                                          class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                          title="Buka Ruang Pengawas & Pemantauan Real-time"
+                                        >
+                                          <span aria-hidden="true">📡</span>
+                                          <span class="hidden xl:inline">Pengawas</span>
+                                        </A>
+                                      </Show>
+
+                                      <A
+                                        href={`/cbt/grading/${item.id}`}
+                                        aria-label="Buka Rekapitulasi Nilai & KHS"
+                                        class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
+                                        title="Buka Rekapitulasi Nilai & Penilaian KHS"
+                                      >
+                                        <span aria-hidden="true">📝</span>
+                                        <span class="hidden xl:inline">Nilai & KHS</span>
+                                      </A>
+
+                                      {/* Dropdown Menu Button: Opsi Sesi */}
+                                      <Show when={item.accessRole !== 'PROCTOR' && item.accessRole !== 'GRADER'}>
+                                        <div class="relative">
                                           <button
                                             type="button"
                                             onClick={() =>
-                                              handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)
+                                              setOpenSessionDropdownId(
+                                                openSessionDropdownId() === item.id ? null : item.id,
+                                              )
                                             }
-                                            class="w-full text-left px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-bold transition"
-                                            title="Buka akses ujian langsung untuk peserta sekarang juga"
+                                            aria-label="Opsi Pengelolaan Sesi Ujian"
+                                            class={`inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full text-caption font-semibold transition active:scale-95 border ${
+                                              openSessionDropdownId() === item.id
+                                                ? 'bg-secondary-200 dark:bg-secondary-700 text-secondary-900 dark:text-white border-secondary-300 dark:border-secondary-600 shadow-sm'
+                                                : 'bg-secondary-100 hover:bg-secondary-200 text-secondary-700 dark:bg-secondary-800 dark:hover:bg-secondary-700 dark:text-secondary-200 border-secondary-200/80 dark:border-secondary-700'
+                                            }`}
+                                            title="Opsi Pengelolaan Sesi Ujian"
                                           >
-                                            <span>🚀</span>
-                                            <span>Buka Sesi Ujian</span>
+                                            <span aria-hidden="true">⚙️</span>
+                                            <span class="hidden xl:inline">Opsi Sesi</span>
+                                            <span class="hidden xl:inline text-[10px] opacity-70">▼</span>
                                           </button>
-                                        </Show>
-                                        <Show when={item.statusSesi === 'BERLANGSUNG'}>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleQuickToggleSessionStatus(item.id, item.statusSesi, item.namaSesi)
-                                            }
-                                            class="w-full text-left px-3.5 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-300 flex items-center gap-2 font-bold transition"
-                                            title="Selesaikan & tutup sesi ujian ini"
-                                          >
-                                            <span>🏁</span>
-                                            <span>Selesaikan Sesi</span>
-                                          </button>
-                                        </Show>
-                                      </div>
 
-                                      <div class="py-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenProctorModal(item)}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center justify-between font-medium"
-                                        >
-                                          <span class="flex items-center gap-2">
-                                            <span>👮</span>
-                                            <span>Kelola Pengawas</span>
-                                          </span>
-                                          <span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 font-bold">
-                                            {(item.proctors || []).length}
-                                          </span>
-                                        </button>
-                                        <Show when={isAdmin()}>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenEssayGradersModal(item)}
-                                            class="w-full text-left px-3.5 py-2 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-700 dark:text-teal-300 flex items-center gap-2 font-medium"
-                                            title="Tugaskan dosen lain untuk memeriksa jawaban esai sesi ini"
-                                          >
-                                            <span>📝</span>
-                                            <span>Pemeriksa Esai</span>
-                                          </button>
-                                        </Show>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenFollowUpModal(item, 'SUSULAN')}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                        >
-                                          <span>🔄</span>
-                                          <span>Buat Sesi Susulan</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenFollowUpModal(item, 'REMEDIAL')}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                        >
-                                          <span>📈</span>
-                                          <span>Buat Sesi Remedial</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenEditScheduleModal(item, 'general')}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                        >
-                                          <span>✏️</span>
-                                          <span>Edit Pengaturan Sesi</span>
-                                        </button>
-                                      </div>
+                                          <Show when={openSessionDropdownId() === item.id}>
+                                            {/* Transparent Backdrop to close when clicking outside */}
+                                            <div
+                                              class="fixed inset-0 z-40"
+                                              onClick={() => setOpenSessionDropdownId(null)}
+                                            />
+                                            <div
+                                              class="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-pearl dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 shadow-2xl py-1.5 z-50 animate-fade-in text-caption divide-y divide-secondary-100 dark:divide-secondary-800"
+                                              onClick={() => setOpenSessionDropdownId(null)}
+                                            >
+                                              {/* Quick Toggle Status Sesi di dalam Dropdown */}
+                                              <div class="py-1">
+                                                <Show when={item.statusSesi === 'TERJADWAL'}>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleQuickToggleSessionStatus(
+                                                        item.id,
+                                                        item.statusSesi,
+                                                        item.namaSesi,
+                                                      )
+                                                    }
+                                                    class="w-full text-left px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-bold transition"
+                                                    title="Buka akses ujian langsung untuk peserta sekarang juga"
+                                                  >
+                                                    <span>🚀</span>
+                                                    <span>Buka Sesi Ujian</span>
+                                                  </button>
+                                                </Show>
+                                                <Show when={item.statusSesi === 'BERLANGSUNG'}>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleQuickToggleSessionStatus(
+                                                        item.id,
+                                                        item.statusSesi,
+                                                        item.namaSesi,
+                                                      )
+                                                    }
+                                                    class="w-full text-left px-3.5 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-300 flex items-center gap-2 font-bold transition"
+                                                    title="Selesaikan & tutup sesi ujian ini"
+                                                  >
+                                                    <span>🏁</span>
+                                                    <span>Selesaikan Sesi</span>
+                                                  </button>
+                                                </Show>
+                                              </div>
 
-                                      <div class="py-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleGeneratePinsForSchedule(item.id, item.namaSesi)}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-purple-700 dark:text-purple-300 flex items-center gap-2 font-medium"
-                                          title="Generate PIN acak otomatis untuk peserta non-SIMAK yang belum punya PIN"
-                                        >
-                                          <span>🔑</span>
-                                          <span>Generate PIN Non-SIMAK</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenCardsModal(item.id)}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                          title="Lihat & cetak kartu peserta ujian berisi nomor peserta, nama, dan PIN"
-                                        >
-                                          <span>🖨️</span>
-                                          <span>Cetak Kartu Peserta</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenPrintModal(item.examId)}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
-                                          title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
-                                        >
-                                          <span>📄</span>
-                                          <span>Cetak Naskah Soal (PBT)</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDownloadPinsCsv(item.id)}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                          title="Unduh daftar nomor peserta, nama, dan PIN akses (CSV)"
-                                        >
-                                          <span>📋</span>
-                                          <span>Unduh Daftar PIN (CSV)</span>
-                                        </button>
-                                      </div>
+                                              <div class="py-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenProctorModal(item)}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center justify-between font-medium"
+                                                >
+                                                  <span class="flex items-center gap-2">
+                                                    <span>👮</span>
+                                                    <span>Kelola Pengawas</span>
+                                                  </span>
+                                                  <span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 font-bold">
+                                                    {(item.proctors || []).length}
+                                                  </span>
+                                                </button>
+                                                <Show when={isAdmin()}>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenEssayGradersModal(item)}
+                                                    class="w-full text-left px-3.5 py-2 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-700 dark:text-teal-300 flex items-center gap-2 font-medium"
+                                                    title="Tugaskan dosen lain untuk memeriksa jawaban esai sesi ini"
+                                                  >
+                                                    <span>📝</span>
+                                                    <span>Pemeriksa Esai</span>
+                                                  </button>
+                                                </Show>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenFollowUpModal(item, 'SUSULAN')}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                >
+                                                  <span>🔄</span>
+                                                  <span>Buat Sesi Susulan</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenFollowUpModal(item, 'REMEDIAL')}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                >
+                                                  <span>📈</span>
+                                                  <span>Buat Sesi Remedial</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenEditScheduleModal(item, 'general')}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                >
+                                                  <span>✏️</span>
+                                                  <span>Edit Pengaturan Sesi</span>
+                                                </button>
+                                              </div>
 
-                                      <div class="py-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDownloadScheduleCsv(item.id, 'summary')}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                        >
-                                          <span>📥</span>
-                                          <span>Unduh Rekap Ringkas (CSV)</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDownloadScheduleCsv(item.id, 'detailed')}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
-                                        >
-                                          <span>📊</span>
-                                          <span>Unduh Matriks Soal (CSV)</span>
-                                        </button>
-                                      </div>
+                                              <div class="py-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleGeneratePinsForSchedule(item.id, item.namaSesi)}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-purple-700 dark:text-purple-300 flex items-center gap-2 font-medium"
+                                                  title="Generate PIN acak otomatis untuk peserta non-SIMAK yang belum punya PIN"
+                                                >
+                                                  <span>🔑</span>
+                                                  <span>Generate PIN Non-SIMAK</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenCardsModal(item.id)}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                  title="Lihat & cetak kartu peserta ujian berisi nomor peserta, nama, dan PIN"
+                                                >
+                                                  <span>🖨️</span>
+                                                  <span>Cetak Kartu Peserta</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenPrintModal(item.examId)}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+                                                  title="Cetak naskah soal ujian kertas (PBT Fallback / Lembar Soal / Kunci)"
+                                                >
+                                                  <span>📄</span>
+                                                  <span>Cetak Naskah Soal (PBT)</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDownloadPinsCsv(item.id)}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                  title="Unduh daftar nomor peserta, nama, dan PIN akses (CSV)"
+                                                >
+                                                  <span>📋</span>
+                                                  <span>Unduh Daftar PIN (CSV)</span>
+                                                </button>
+                                              </div>
 
-                                      <div class="py-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
-                                          class="w-full text-left px-3.5 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center gap-2 font-semibold"
-                                        >
-                                          <span>🗑️</span>
-                                          <span>Hapus Sesi Ujian</span>
-                                        </button>
-                                      </div>
+                                              <div class="py-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDownloadScheduleCsv(item.id, 'summary')}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                >
+                                                  <span>📥</span>
+                                                  <span>Unduh Rekap Ringkas (CSV)</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDownloadScheduleCsv(item.id, 'detailed')}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-secondary-100 dark:hover:bg-secondary-800 text-secondary-800 dark:text-secondary-200 flex items-center gap-2 font-medium"
+                                                >
+                                                  <span>📊</span>
+                                                  <span>Unduh Matriks Soal (CSV)</span>
+                                                </button>
+                                              </div>
+
+                                              <div class="py-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteSchedule(item.id, item.namaSesi)}
+                                                  class="w-full text-left px-3.5 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center gap-2 font-semibold"
+                                                >
+                                                  <span>🗑️</span>
+                                                  <span>Hapus Sesi Ujian</span>
+                                                </button>
+                                              </div>
+                                            </div>
+                                          </Show>
+                                        </div>
+                                      </Show>
                                     </div>
-                                  </Show>
-                                </div>
-                              </Show>
-                            </div>
+                                  </div>
+                                );
+                              }}
+                            </For>
                           </div>
-                        );
-                      }}
+                        </section>
+                      )}
                     </For>
                   </div>
                 </Show>
