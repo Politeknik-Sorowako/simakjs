@@ -20,6 +20,7 @@ import {
 } from '../models/cbt-schema';
 import { CbtCredentialError, CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
+import { SystemParameterService } from '../services/system-parameter.service';
 import { cbtDb } from '../utils/cbt-db';
 
 /**
@@ -186,6 +187,36 @@ async function seedCbtSectionFixture(params: { timestamp: number; tokenRuang: st
 }
 
 describe('CBT Exam Portal & Security Guard', () => {
+  it('mengekspos status Turnstile global dan tidak memblokir login saat verifikasi lolos', async () => {
+    await SystemParameterService.set('CBT_LOGIN_TURNSTILE_ENABLED', 'true');
+    try {
+      const statusRes = await app.handle(new Request('http://localhost/cbt/portal/turnstile-status'));
+      expect(statusRes.status).toBe(200);
+      const statusBody = (await statusRes.json()) as { enabled: boolean; configured: boolean };
+      expect(statusBody.enabled).toBe(true);
+      expect(typeof statusBody.configured).toBe('boolean');
+
+      // NODE_ENV=test membuat verifyTurnstile selalu lolos; login harus lanjut ke
+      // validasi kredensial (bukan berhenti dengan TURNSTILE_FAILED).
+      const loginRes = await app.handle(
+        new Request('http://localhost/cbt/portal/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nomorPeserta: 'TURNSTILE_FIXTURE_999',
+            accessPin: '123456',
+            tokenRuang: 'INVALID',
+          }),
+        }),
+      );
+      expect(loginRes.status).toBe(400);
+      const loginBody = (await loginRes.json()) as { code?: string };
+      expect(loginBody.code).not.toBe('TURNSTILE_FAILED');
+    } finally {
+      await SystemParameterService.set('CBT_LOGIN_TURNSTILE_ENABLED', 'false');
+    }
+  });
+
   it('harus memvalidasi login peserta dan menolak token ruang / PIN yang salah', async () => {
     // 1. Coba login dengan data yang belum ada
     const resFail = await app.handle(
@@ -280,6 +311,7 @@ describe('CBT Exam Portal & Security Guard', () => {
         waktuMulai: now,
         waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
         statusSesi: 'BERLANGSUNG',
+        proctorSettings: { maxCheatViolations: 2 },
       })
       .returning();
 
@@ -910,6 +942,7 @@ describe('CBT Exam Portal & Security Guard', () => {
         proctorSettings: {
           autoFreezeIdleTimer: true,
           idleThresholdSeconds: 10,
+          maxCheatViolations: 2,
         },
       })
       .returning();
@@ -1338,7 +1371,7 @@ describe('CBT Exam Portal & Security Guard', () => {
       proctorSettings: { blockMobile?: boolean; maxCheatViolations?: number };
     };
     expect(allowData.proctorSettings.blockMobile).toBe(false);
-    expect(allowData.proctorSettings.maxCheatViolations).toBe(5);
+    expect(allowData.proctorSettings.maxCheatViolations).toBe(3);
 
     const rejectRes = await app.handle(
       new Request('http://localhost/cbt/portal/auth/login', {

@@ -81,12 +81,14 @@ export interface CbtParticipantProctorOverride {
 export interface CbtProctorSettings {
   allowedBrowsers?: string[]; // e.g. ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI', 'SEB'] or ['ALL']
   blockMobile?: boolean; // default false
-  maxCheatViolations?: number; // default 5
+  maxCheatViolations?: number; // default 3
   requireFullscreen?: boolean; // default true
   disableRightClick?: boolean; // default true
   preventAppSwitch?: boolean; // default true
   preventScreenCapture?: boolean; // default true
   requireCamera?: boolean; // default false
+  /** Wajibkan tampilan mode terang (light) selama peserta mengerjakan ujian. */
+  forceLightMode?: boolean; // default true
   isAssignmentMode?: boolean; // mode penugasan tanpa pengawasan
   deadlineOnly?: boolean; // durasi bebas sampai waktu pengumpulan
   proctorPasscode?: string; // password akses pengawas darurat
@@ -97,8 +99,37 @@ export interface CbtProctorSettings {
   // Dispensasi Batasan Proctor per Peserta (key: participantId)
   participantOverrides?: Record<number, CbtParticipantProctorOverride>;
   // Kontrol Jeda Otomatis Peserta Idle / Putus Koneksi
-  autoFreezeIdleTimer?: boolean; // default false
-  idleThresholdSeconds?: number; // default 45 - 60 detik
+  autoFreezeIdleTimer?: boolean; // default true
+  idleThresholdSeconds?: number; // default 120 detik
+}
+
+/**
+ * Default konfigurasi proctor untuk sesi ujian baru.
+ *
+ * `maxCheatViolations` 3× (Alt-Tab/Blur), mode terang wajib, dan auto-freeze
+ * timer peserta idle aktif dengan ambang 120 detik.
+ */
+export const DEFAULT_CBT_PROCTOR_SETTINGS = {
+  allowedBrowsers: ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
+  blockMobile: false,
+  maxCheatViolations: 3,
+  requireFullscreen: true,
+  disableRightClick: true,
+  preventAppSwitch: true,
+  preventScreenCapture: true,
+  requireCamera: false,
+  forceLightMode: true,
+  autoFreezeIdleTimer: true,
+  idleThresholdSeconds: 120,
+} satisfies CbtProctorSettings;
+
+/**
+ * Gabungkan konfigurasi tersimpan dengan default terbaru. Field yang belum
+ * pernah disimpan (sesi lama) mengikuti default baru, sedangkan nilai yang
+ * tersimpan eksplisit tetap dipertahankan.
+ */
+export function resolveCbtProctorSettings(saved?: CbtProctorSettings | null): CbtProctorSettings {
+  return { ...DEFAULT_CBT_PROCTOR_SETTINGS, ...(saved || {}) };
 }
 
 // 1. Bank Soal

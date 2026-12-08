@@ -22,6 +22,8 @@ import {
   cbtScheduleEssayGraders,
   cbtScheduleProctors,
   cbtSchedules,
+  DEFAULT_CBT_PROCTOR_SETTINGS,
+  resolveCbtProctorSettings,
 } from '../models/cbt-schema';
 import {
   kelasKuliah,
@@ -49,6 +51,32 @@ import { isSuperAdminOrAdmin } from '../utils/role';
 import type { UserPayload } from '../utils/types';
 import { CbtGradingService } from './cbt-grading.service';
 import { CbtExamPortalService } from './cbt-portal.service';
+
+/** Daftar aksi massal yang didukung endpoint Live Proctor. */
+export type CbtBulkParticipantAction =
+  | 'UNLOCK'
+  | 'RESUME'
+  | 'PAUSE'
+  | 'FORCE_SUBMIT'
+  | 'EXTRA_TIME'
+  | 'RESET_DEVICE'
+  | 'RESET_ATTEMPT'
+  | 'RESUME_SUBMITTED'
+  | 'REMOVE_PARTICIPANT';
+
+export interface CbtBulkParticipantActionResult {
+  success: true;
+  action: CbtBulkParticipantAction;
+  requested: number;
+  succeeded: number;
+  failed: Array<{
+    attemptId?: number;
+    participantId?: number;
+    nama: string;
+    error: string;
+  }>;
+  message: string;
+}
 
 export interface ProctorParticipantItem {
   participantId: number;
@@ -636,7 +664,7 @@ export class CbtProctorService {
           ? att.startedAt.getTime()
           : now.getTime();
       const idleSeconds = Math.max(0, Math.floor((now.getTime() - lastHeartbeat) / 1000));
-      const idleThreshold = schedule.proctorSettings?.idleThresholdSeconds || 45;
+      const idleThreshold = schedule.proctorSettings?.idleThresholdSeconds || 120;
       const isIdle = att.status === 'IN_PROGRESS' && idleSeconds >= idleThreshold;
       if (isIdle) {
         countIdle++;
@@ -746,17 +774,16 @@ export class CbtProctorService {
         mataKuliahKode: kelasInfo?.mataKuliahKode ?? null,
         mataKuliahNama: kelasInfo?.mataKuliahNama ?? null,
         periodeId: kelasInfo?.periodeId ?? null,
-        maxCheatViolations: schedule.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 5,
-        proctorSettings: schedule.proctorSettings || {
-          allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-          blockMobile: false,
-          maxCheatViolations: exam.maxCheatViolations ?? 5,
-          requireFullscreen: exam.requireFullscreen ?? true,
-          disableRightClick: true,
-          preventAppSwitch: true,
-          preventScreenCapture: true,
-          requireCamera: false,
-        },
+        maxCheatViolations: schedule.proctorSettings?.maxCheatViolations ?? 3,
+        examOwnerNamaSnapshot: exam.ownerNamaSnapshot ?? null,
+        passingGrade: exam.passingGrade,
+        resultVisibility: exam.resultVisibility,
+        shuffleQuestions: exam.shuffleQuestions,
+        shuffleOptions: exam.shuffleOptions,
+        sessionType: schedule.proctorSettings?.sessionType ?? 'REGULAR',
+        parentScheduleName: schedule.proctorSettings?.parentScheduleName ?? null,
+        isAssignmentMode: Boolean(schedule.proctorSettings?.isAssignmentMode),
+        proctorSettings: resolveCbtProctorSettings(schedule.proctorSettings),
         accessRole,
         proctorPasscode: schedule.proctorSettings?.proctorPasscode,
       },
@@ -1049,8 +1076,12 @@ export class CbtProctorService {
     proctorName: string,
     reason?: string,
   ) {
+    const minutes = Number(extraMinutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+      throw new Error('Durasi tambahan wajib diisi (1-180 menit).');
+    }
     const now = new Date();
-    const addedMs = extraMinutes * 60 * 1000;
+    const addedMs = minutes * 60 * 1000;
 
     if (attemptId) {
       const [attempt] = await cbtDb
@@ -1395,7 +1426,7 @@ export class CbtProctorService {
     scheduleId: number,
     proctorUserId: number,
     proctorName: string,
-    thresholdSeconds = 45,
+    thresholdSeconds = 120,
     reason?: string,
   ) {
     const now = new Date();
@@ -1520,6 +1551,15 @@ export class CbtProctorService {
 
     if (!attempt) {
       throw new Error('Sesi pengerjaan peserta tidak ditemukan.');
+    }
+
+    if (attempt.status === 'GRADED') {
+      throw new Error('Sesi tidak dapat di-reset karena nilainya sudah selesai dinilai (GRADED).');
+    }
+    if (attempt.isSyncedToTarget) {
+      throw new Error(
+        'Sesi tidak dapat di-reset karena nilainya sudah disinkronkan ke KHS. Batalkan sinkronisasi terlebih dahulu.',
+      );
     }
 
     // Hapus jawaban dan attempt agar peserta dapat login/start ulang dari awal
@@ -2143,6 +2183,247 @@ export class CbtProctorService {
     return {
       success: true,
       message: `Peserta ${participant.namaLengkap} (${participant.nomorPeserta}) berhasil dikeluarkan dari sesi ujian.`,
+    };
+  }
+
+  /**
+   * Aksi massal pengawas terhadap peserta terpilih. Setiap item diproses
+   * individual agar kegagalan satu peserta tidak membatalkan peserta lain.
+   */
+  static async bulkParticipantAction(
+    scheduleId: number,
+    params: {
+      action: CbtBulkParticipantAction;
+      attemptIds?: number[];
+      participantIds?: number[];
+      extraMinutes?: number;
+      freezeTimer?: boolean;
+      reason?: string;
+    },
+    proctorUserId: number,
+    proctorName: string,
+  ): Promise<CbtBulkParticipantActionResult> {
+    const action = params.action;
+    const normalizeIds = (ids?: number[]) =>
+      Array.from(new Set((ids ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0)));
+
+    const reason = params.reason?.trim() || undefined;
+    const failed: CbtBulkParticipantActionResult['failed'] = [];
+    let succeeded = 0;
+
+    if (action === 'REMOVE_PARTICIPANT') {
+      const ids = normalizeIds(params.participantIds);
+      if (ids.length === 0) throw new Error('Pilih minimal satu peserta untuk dikeluarkan.');
+      if (ids.length > 50) throw new Error('Maksimal 50 peserta per permintaan aksi massal.');
+
+      const rows = await cbtDb
+        .select({
+          id: cbtParticipants.id,
+          namaLengkap: cbtParticipants.namaLengkap,
+        })
+        .from(cbtParticipants)
+        .where(and(eq(cbtParticipants.scheduleId, scheduleId), inArray(cbtParticipants.id, ids)));
+      const participantMap = new Map(rows.map((row) => [row.id, row]));
+
+      for (const participantId of ids) {
+        const participant = participantMap.get(participantId);
+        if (!participant) {
+          failed.push({
+            participantId,
+            nama: `Peserta #${participantId}`,
+            error: 'Peserta bukan bagian dari sesi ujian ini.',
+          });
+          continue;
+        }
+        try {
+          await CbtProctorService.removeParticipant(scheduleId, participantId);
+          succeeded++;
+        } catch (e: unknown) {
+          failed.push({
+            participantId,
+            nama: participant.namaLengkap,
+            error: e instanceof Error ? e.message : 'Gagal mengeluarkan peserta.',
+          });
+        }
+      }
+
+      return {
+        success: true,
+        action,
+        requested: ids.length,
+        succeeded,
+        failed,
+        message: `${succeeded} dari ${ids.length} peserta berhasil dikeluarkan.`,
+      };
+    }
+
+    const ids = normalizeIds(params.attemptIds);
+    if (ids.length === 0) throw new Error('Pilih minimal satu peserta untuk diproses.');
+    if (ids.length > 50) throw new Error('Maksimal 50 peserta per permintaan aksi massal.');
+    if (action === 'EXTRA_TIME') {
+      const minutes = Number(params.extraMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+        throw new Error('Durasi tambahan wajib diisi (1-180 menit).');
+      }
+    }
+    if (action === 'RESET_ATTEMPT' && (!reason || reason.length < 3)) {
+      throw new Error('Alasan reset sesi wajib diisi minimal 3 karakter.');
+    }
+
+    const rows = await cbtDb
+      .select({
+        attemptId: cbtAttempts.id,
+        participantId: cbtAttempts.participantId,
+        status: cbtAttempts.status,
+        namaLengkap: cbtParticipants.namaLengkap,
+        nomorPeserta: cbtParticipants.nomorPeserta,
+      })
+      .from(cbtAttempts)
+      .innerJoin(cbtParticipants, eq(cbtAttempts.participantId, cbtParticipants.id))
+      .where(and(eq(cbtAttempts.scheduleId, scheduleId), inArray(cbtAttempts.id, ids)));
+    const attemptMap = new Map(rows.map((row) => [row.attemptId, row]));
+
+    const isEligible = (status: string): boolean => {
+      if (action === 'UNLOCK' || action === 'RESUME') return status === 'LOCKED';
+      if (action === 'PAUSE') return status === 'IN_PROGRESS';
+      if (action === 'FORCE_SUBMIT' || action === 'EXTRA_TIME' || action === 'RESET_DEVICE') {
+        return status === 'IN_PROGRESS' || status === 'LOCKED';
+      }
+      if (action === 'RESUME_SUBMITTED') return status === 'SUBMITTED';
+      return true;
+    };
+
+    const ineligibleMessage = (status: string): string => {
+      if (action === 'UNLOCK' || action === 'RESUME') {
+        return status === 'IN_PROGRESS'
+          ? 'Peserta sedang mengerjakan (tidak terkunci).'
+          : `Peserta berstatus ${status} tidak dapat dibuka kuncinya.`;
+      }
+      if (action === 'PAUSE') return `Peserta berstatus ${status} tidak dapat dijeda.`;
+      if (action === 'FORCE_SUBMIT') return `Peserta berstatus ${status} tidak dapat dikumpulkan paksa.`;
+      if (action === 'EXTRA_TIME') return `Peserta berstatus ${status} tidak dapat ditambah waktu.`;
+      if (action === 'RESET_DEVICE') return `Peserta berstatus ${status} tidak dapat dipindah perangkat.`;
+      if (action === 'RESUME_SUBMITTED')
+        return `Peserta berstatus ${status} bukan hasil submit yang dapat dilanjutkan.`;
+      return `Aksi tidak tersedia untuk status ${status}.`;
+    };
+
+    for (const attemptId of ids) {
+      const attempt = attemptMap.get(attemptId);
+      if (!attempt) {
+        failed.push({
+          attemptId,
+          nama: `Sesi #${attemptId}`,
+          error: 'Data pengerjaan bukan bagian dari sesi ujian ini.',
+        });
+        continue;
+      }
+
+      if (!isEligible(attempt.status)) {
+        failed.push({
+          attemptId,
+          participantId: attempt.participantId,
+          nama: attempt.namaLengkap,
+          error: ineligibleMessage(attempt.status),
+        });
+        continue;
+      }
+
+      try {
+        switch (action) {
+          case 'UNLOCK':
+            await CbtProctorService.unlockParticipant(
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason || 'Verifikasi pengawas OK (aksi massal)',
+            );
+            break;
+          case 'RESUME':
+            await CbtProctorService.resumeExam(
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason || 'Dilanjutkan oleh pengawas (aksi massal)',
+            );
+            break;
+          case 'PAUSE':
+            await CbtProctorService.pauseExam(
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason || 'Ujian dijeda oleh pengawas (aksi massal)',
+              params.freezeTimer !== false,
+            );
+            break;
+          case 'FORCE_SUBMIT':
+            await CbtProctorService.forceSubmitAttempt(
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason || 'Dikumpulkan paksa oleh pengawas (aksi massal)',
+            );
+            break;
+          case 'EXTRA_TIME':
+            await CbtProctorService.addExtraTime(
+              scheduleId,
+              attemptId,
+              Number(params.extraMinutes),
+              proctorUserId,
+              proctorName,
+              reason || 'Kompensasi waktu oleh pengawas (aksi massal)',
+            );
+            break;
+          case 'RESET_DEVICE':
+            await CbtProctorService.resetParticipantDevice(
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason || 'Pindah perangkat disetujui pengawas (aksi massal)',
+            );
+            break;
+          case 'RESET_ATTEMPT':
+            await CbtProctorService.resetAttempt(
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason || 'Reset sesi oleh pengawas (aksi massal)',
+            );
+            break;
+          case 'RESUME_SUBMITTED':
+            await CbtProctorService.resumeSubmittedAttempt({
+              scheduleId,
+              attemptId,
+              proctorUserId,
+              proctorName,
+              reason: reason || 'Dilanjutkan oleh pengawas (aksi massal)',
+            });
+            break;
+        }
+        succeeded++;
+      } catch (e: unknown) {
+        failed.push({
+          attemptId,
+          participantId: attempt.participantId,
+          nama: attempt.namaLengkap,
+          error: e instanceof Error ? e.message : 'Aksi gagal diproses.',
+        });
+      }
+    }
+
+    return {
+      success: true,
+      action,
+      requested: ids.length,
+      succeeded,
+      failed,
+      message: `${succeeded} dari ${ids.length} peserta berhasil diproses${failed.length > 0 ? `, ${failed.length} gagal` : ''}.`,
     };
   }
 
@@ -4591,16 +4872,9 @@ export class CbtProctorService {
 
     const isAssignment = params.modePelaksanaan === 'PENUGASAN';
     const activeProctorSettings: CbtProctorSettings = {
-      ...(params.proctorSettings || {
-        allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-        blockMobile: false,
-        maxCheatViolations: exam.maxCheatViolations ?? 5,
-        requireFullscreen: exam.requireFullscreen ?? true,
-        disableRightClick: true,
-        preventAppSwitch: true,
-        preventScreenCapture: true,
-        requireCamera: false,
-      }),
+      ...DEFAULT_CBT_PROCTOR_SETTINGS,
+      allowedBrowsers: exam.requireSeb ? ['SEB'] : DEFAULT_CBT_PROCTOR_SETTINGS.allowedBrowsers,
+      ...(params.proctorSettings || {}),
       proctorPasscode: passcode,
     };
 

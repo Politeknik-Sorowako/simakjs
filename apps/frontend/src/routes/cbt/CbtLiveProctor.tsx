@@ -1,5 +1,5 @@
 import { A, useParams } from '@solidjs/router';
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
@@ -16,6 +16,7 @@ interface ProctorSettingsData {
   preventAppSwitch?: boolean;
   preventScreenCapture?: boolean;
   requireCamera?: boolean;
+  forceLightMode?: boolean;
   autoFreezeIdleTimer?: boolean;
   idleThresholdSeconds?: number;
 }
@@ -37,6 +38,14 @@ interface ProctorData {
     examKode: string;
     durasiMenit: number;
     maxCheatViolations: number;
+    examOwnerNamaSnapshot?: string | null;
+    passingGrade?: string | number | null;
+    resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN' | string | null;
+    shuffleQuestions?: boolean | null;
+    shuffleOptions?: boolean | null;
+    sessionType?: 'REGULAR' | 'REMEDIAL' | 'SUSULAN' | string | null;
+    parentScheduleName?: string | null;
+    isAssignmentMode?: boolean;
     accessRole?: 'ADMIN' | 'OWNER' | 'PROCTOR';
     proctorPasscode?: string | null;
     kelasKuliahId?: number | null;
@@ -138,6 +147,17 @@ interface ProctorData {
 
 type ProctorParticipant = ProctorData['participants'][number];
 
+type BulkParticipantAction =
+  | 'UNLOCK'
+  | 'RESUME'
+  | 'PAUSE'
+  | 'FORCE_SUBMIT'
+  | 'EXTRA_TIME'
+  | 'RESET_DEVICE'
+  | 'RESET_ATTEMPT'
+  | 'RESUME_SUBMITTED'
+  | 'REMOVE_PARTICIPANT';
+
 interface CheatLogItem {
   id: number;
   eventType: string;
@@ -168,9 +188,26 @@ export default function CbtLiveProctor() {
   // Modal Tambah Waktu
   const [showExtraTimeModal, setShowExtraTimeModal] = createSignal(false);
   const [extraTimeAttemptId, setExtraTimeAttemptId] = createSignal<number | null>(null);
+  const [bulkExtraTimeAttemptIds, setBulkExtraTimeAttemptIds] = createSignal<number[]>([]);
   const [extraMinutes, setExtraMinutes] = createSignal(10);
   const [extraTimeReason, setExtraTimeReason] = createSignal('');
   const [isSubmittingAction, setIsSubmittingAction] = createSignal(false);
+
+  // Aksi massal peserta (selection + konfirmasi + progres)
+  const [selectedParticipantIds, setSelectedParticipantIds] = createSignal<number[]>([]);
+  const [bulkActionLoading, setBulkActionLoading] = createSignal(false);
+  const [bulkProgress, setBulkProgress] = createSignal<{ done: number; total: number } | null>(null);
+  const [bulkReason, setBulkReason] = createSignal('');
+  const [bulkConfirm, setBulkConfirm] = createSignal<{
+    action: BulkParticipantAction;
+    attemptIds: number[];
+    participantIds: number[];
+    title: string;
+    message: string;
+    danger: boolean;
+    requireReason: boolean;
+  } | null>(null);
+  let selectAllFilteredRef: HTMLInputElement | undefined;
 
   // Modal Ganti Token (Auto / Manual)
   const [showTokenModal, setShowTokenModal] = createSignal(false);
@@ -253,13 +290,14 @@ export default function CbtLiveProctor() {
   const [showSecurityModal, setShowSecurityModal] = createSignal(false);
   const [secAllowedBrowsers, setSecAllowedBrowsers] = createSignal<string[]>(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
   const [secBlockMobile, setSecBlockMobile] = createSignal(false);
-  const [secMaxCheatViolations, setSecMaxCheatViolations] = createSignal(5);
+  const [secMaxCheatViolations, setSecMaxCheatViolations] = createSignal(3);
   const [secRequireFullscreen, setSecRequireFullscreen] = createSignal(true);
   const [secDisableRightClick, setSecDisableRightClick] = createSignal(true);
   const [secPreventAppSwitch, setSecPreventAppSwitch] = createSignal(true);
   const [secPreventScreenCapture, setSecPreventScreenCapture] = createSignal(true);
   const [secRequireCamera, setSecRequireCamera] = createSignal(false);
-  const [secAutoFreezeIdleTimer, setSecAutoFreezeIdleTimer] = createSignal(false);
+  const [secForceLightMode, setSecForceLightMode] = createSignal(true);
+  const [secAutoFreezeIdleTimer, setSecAutoFreezeIdleTimer] = createSignal(true);
   const [secIdleThresholdSeconds, setSecIdleThresholdSeconds] = createSignal(120);
   const [isSavingSecurity, setIsSavingSecurity] = createSignal(false);
 
@@ -357,24 +395,26 @@ export default function CbtLiveProctor() {
           : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
       );
       setSecBlockMobile(Boolean(cur.blockMobile));
-      setSecMaxCheatViolations(cur.maxCheatViolations ?? data()?.schedule?.maxCheatViolations ?? 5);
+      setSecMaxCheatViolations(cur.maxCheatViolations ?? data()?.schedule?.maxCheatViolations ?? 3);
       setSecRequireFullscreen(cur.requireFullscreen !== false);
       setSecDisableRightClick(cur.disableRightClick !== false);
       setSecPreventAppSwitch(cur.preventAppSwitch !== false);
       setSecPreventScreenCapture(cur.preventScreenCapture !== false);
       setSecRequireCamera(Boolean(cur.requireCamera));
-      setSecAutoFreezeIdleTimer(Boolean(cur.autoFreezeIdleTimer));
+      setSecForceLightMode(cur.forceLightMode !== false);
+      setSecAutoFreezeIdleTimer(cur.autoFreezeIdleTimer !== false);
       setSecIdleThresholdSeconds(cur.idleThresholdSeconds ?? 120);
     } else {
       setSecAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
       setSecBlockMobile(false);
-      setSecMaxCheatViolations(data()?.schedule?.maxCheatViolations ?? 5);
+      setSecMaxCheatViolations(data()?.schedule?.maxCheatViolations ?? 3);
       setSecRequireFullscreen(true);
       setSecDisableRightClick(true);
       setSecPreventAppSwitch(true);
       setSecPreventScreenCapture(true);
       setSecRequireCamera(false);
-      setSecAutoFreezeIdleTimer(false);
+      setSecForceLightMode(true);
+      setSecAutoFreezeIdleTimer(true);
       setSecIdleThresholdSeconds(120);
     }
     setShowSecurityModal(true);
@@ -416,6 +456,7 @@ export default function CbtLiveProctor() {
           preventAppSwitch: secPreventAppSwitch(),
           preventScreenCapture: secPreventScreenCapture(),
           requireCamera: secRequireCamera(),
+          forceLightMode: secForceLightMode(),
           autoFreezeIdleTimer: secAutoFreezeIdleTimer(),
           idleThresholdSeconds: Number(secIdleThresholdSeconds()) || 120,
         },
@@ -457,7 +498,7 @@ export default function CbtLiveProctor() {
     const promptMsg =
       idleCount > 0
         ? `Jeda ujian dan bekukan sisa durasi timer untuk ${idleCount} peserta yang terdeteksi idle / terputus koneksi?`
-        : 'Deteksi & jeda timer seluruh peserta yang idle / terputus koneksi lebih dari 45 detik?';
+        : 'Deteksi & jeda timer seluruh peserta yang idle / terputus koneksi lebih dari 120 detik?';
 
     cbtDialog.confirm({
       title: 'Bekukan Timer Peserta Idle',
@@ -475,7 +516,7 @@ export default function CbtLiveProctor() {
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              thresholdSeconds: 45,
+              idleThresholdSeconds: 120,
               reason: 'Ujian dijeda oleh Pengawas karena kendala koneksi/hardware (Timer Dibekukan)',
             }),
           });
@@ -559,7 +600,12 @@ export default function CbtLiveProctor() {
         throw new Error((resJson?.error as string) || `Gagal mengambil data pengawasan ujian (${res.status}).`);
       }
 
-      setData(resJson?.data as unknown as ProctorData);
+      const payload = resJson?.data as unknown as ProctorData;
+      setData(payload);
+      if (payload?.participants) {
+        const availableIds = new Set(payload.participants.map((participant) => participant.participantId));
+        setSelectedParticipantIds((prev) => prev.filter((id) => availableIds.has(id)));
+      }
       setError('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
@@ -635,6 +681,16 @@ export default function CbtLiveProctor() {
 
   // Handler Tambah Waktu
   const handleAddExtraTime = async () => {
+    const bulkIds = bulkExtraTimeAttemptIds();
+    if (bulkIds.length > 0) {
+      await runBulkAction('EXTRA_TIME', {
+        attemptIds: bulkIds,
+        extraMinutes: extraMinutes(),
+        reason: extraTimeReason() || undefined,
+      });
+      return;
+    }
+
     setIsSubmittingAction(true);
     try {
       const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/extra-time`, {
@@ -1391,6 +1447,285 @@ export default function CbtLiveProctor() {
     });
   };
 
+  // ==================== AKSI MASSAL PESERTA ====================
+  const BULK_ACTION_LABEL: Record<BulkParticipantAction, string> = {
+    UNLOCK: 'Buka Kunci',
+    RESUME: 'Lanjutkan Ujian',
+    PAUSE: 'Jeda Ujian',
+    FORCE_SUBMIT: 'Kumpulkan Paksa',
+    EXTRA_TIME: 'Tambah Waktu',
+    RESET_DEVICE: 'Pindah Perangkat',
+    RESET_ATTEMPT: 'Reset Sesi',
+    RESUME_SUBMITTED: 'Lanjutkan Pekerjaan',
+    REMOVE_PARTICIPANT: 'Keluarkan Peserta',
+  };
+
+  const selectedParticipants = createMemo(() =>
+    (data()?.participants || []).filter((p) => selectedParticipantIds().includes(p.participantId)),
+  );
+
+  const isParticipantSelected = (participantId: number) => selectedParticipantIds().includes(participantId);
+
+  const toggleParticipantSelection = (participantId: number) => {
+    setSelectedParticipantIds((prev) =>
+      prev.includes(participantId) ? prev.filter((id) => id !== participantId) : [...prev, participantId],
+    );
+  };
+
+  const clearParticipantSelection = () => setSelectedParticipantIds([]);
+
+  const allFilteredSelected = createMemo(() => {
+    const list = filteredParticipants();
+    return list.length > 0 && list.every((p) => isParticipantSelected(p.participantId));
+  });
+
+  const someFilteredSelected = createMemo(() =>
+    filteredParticipants().some((p) => isParticipantSelected(p.participantId)),
+  );
+
+  createEffect(() => {
+    if (selectAllFilteredRef) {
+      selectAllFilteredRef.indeterminate = !allFilteredSelected() && someFilteredSelected();
+    }
+  });
+
+  const toggleSelectAllFiltered = () => {
+    const list = filteredParticipants();
+    if (allFilteredSelected()) {
+      const visibleIds = new Set(list.map((p) => p.participantId));
+      setSelectedParticipantIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+      return;
+    }
+    setSelectedParticipantIds((prev) => Array.from(new Set([...prev, ...list.map((p) => p.participantId)])));
+  };
+
+  const isParticipantEligibleFor = (p: ProctorParticipant, action: BulkParticipantAction): boolean => {
+    if (action === 'REMOVE_PARTICIPANT') return true;
+    const att = p.attempt;
+    if (!att) return false;
+    switch (action) {
+      case 'UNLOCK':
+      case 'RESUME':
+        return att.status === 'LOCKED';
+      case 'PAUSE':
+        return att.status === 'IN_PROGRESS';
+      case 'FORCE_SUBMIT':
+      case 'EXTRA_TIME':
+      case 'RESET_DEVICE':
+        return att.status === 'IN_PROGRESS' || att.status === 'LOCKED';
+      case 'RESET_ATTEMPT':
+        return true;
+      case 'RESUME_SUBMITTED':
+        return (
+          att.status === 'SUBMITTED' &&
+          data()?.schedule.statusSesi === 'BERLANGSUNG' &&
+          (att.remainingAtSubmitSeconds ?? 0) > 0 &&
+          !att.isSyncedToTarget
+        );
+      default:
+        return false;
+    }
+  };
+
+  const eligibleParticipantsFor = (action: BulkParticipantAction) =>
+    selectedParticipants().filter((p) => isParticipantEligibleFor(p, action));
+
+  const eligibleSelectedCount = (action: BulkParticipantAction) => eligibleParticipantsFor(action).length;
+
+  const bulkConfirmNames = () => {
+    const current = bulkConfirm();
+    if (!current) return [];
+    return selectedParticipants()
+      .filter(
+        (p) =>
+          (p.attempt && current.attemptIds.includes(p.attempt.id)) || current.participantIds.includes(p.participantId),
+      )
+      .map((p) => p.namaLengkap);
+  };
+
+  const openBulkExtraTime = () => {
+    const eligible = eligibleParticipantsFor('EXTRA_TIME');
+    if (eligible.length === 0) {
+      cbtDialog.alert({
+        title: 'Tidak Ada Peserta yang Memenuhi Syarat',
+        message: 'Tambah waktu hanya dapat diterapkan pada peserta yang sedang mengerjakan atau terkunci.',
+        variant: 'warning',
+      });
+      return;
+    }
+    setExtraTimeAttemptId(null);
+    setBulkExtraTimeAttemptIds(eligible.map((p) => p.attempt!.id));
+    setExtraMinutes(10);
+    setExtraTimeReason('');
+    setShowExtraTimeModal(true);
+  };
+
+  const openBulkConfirm = (action: BulkParticipantAction) => {
+    if (action === 'EXTRA_TIME') {
+      openBulkExtraTime();
+      return;
+    }
+
+    const eligible = eligibleParticipantsFor(action);
+    if (eligible.length === 0) {
+      cbtDialog.alert({
+        title: 'Tidak Ada Peserta yang Memenuhi Syarat',
+        message: `Tidak ada peserta terpilih yang dapat diproses untuk aksi ${BULK_ACTION_LABEL[action]}.`,
+        variant: 'warning',
+      });
+      return;
+    }
+
+    const isRemove = action === 'REMOVE_PARTICIPANT';
+    const message =
+      action === 'FORCE_SUBMIT'
+        ? 'Jawaban peserta akan langsung dikunci dan dinilai. Tindakan ini tidak dapat dibatalkan.'
+        : action === 'RESET_ATTEMPT'
+          ? 'Seluruh jawaban dan log peserta akan dihapus. Peserta harus memulai ujian dari awal. Peserta yang nilainya sudah GRADED atau tersinkron ke KHS akan ditolak server per peserta.'
+          : isRemove
+            ? 'Peserta beserta attempt, jawaban, dan log pelanggaran akan dihapus permanen dari sesi ini.'
+            : action === 'RESET_DEVICE'
+              ? 'Ikatan perangkat lama akan dilepas sehingga peserta dapat masuk dari perangkat baru.'
+              : action === 'PAUSE'
+                ? 'Timer peserta akan dibekukan sampai pengawas melanjutkannya kembali.'
+                : action === 'RESUME_SUBMITTED'
+                  ? 'Peserta yang sudah mengumpulkan akan dapat melanjutkan dengan sisa waktu saat submit.'
+                  : 'Aksi akan diterapkan ke seluruh peserta terpilih yang memenuhi syarat.';
+
+    setBulkReason('');
+    setBulkConfirm({
+      action,
+      attemptIds: isRemove ? [] : eligible.map((p) => p.attempt!.id),
+      participantIds: isRemove ? eligible.map((p) => p.participantId) : [],
+      title: `${BULK_ACTION_LABEL[action]} ${eligible.length} Peserta?`,
+      message,
+      danger: action === 'FORCE_SUBMIT' || action === 'RESET_ATTEMPT' || isRemove,
+      requireReason: action === 'RESET_ATTEMPT',
+    });
+  };
+
+  const chunkArray = <T,>(items: T[], size: number): T[][] => {
+    const chunks: T[][] = [];
+    for (let i = 0; i < items.length; i += size) {
+      chunks.push(items.slice(i, i + size));
+    }
+    return chunks;
+  };
+
+  const runBulkAction = async (
+    action: BulkParticipantAction,
+    payload: { attemptIds?: number[]; participantIds?: number[]; extraMinutes?: number; reason?: string },
+  ) => {
+    const isRemove = action === 'REMOVE_PARTICIPANT';
+    const ids = isRemove ? (payload.participantIds ?? []) : (payload.attemptIds ?? []);
+    if (ids.length === 0) return;
+
+    setBulkActionLoading(true);
+    setBulkProgress({ done: 0, total: ids.length });
+    let succeeded = 0;
+    let processed = 0;
+    const failed: Array<{ attemptId?: number; participantId?: number; nama: string; error: string }> = [];
+
+    try {
+      // Chunk 25 ID per request agar tidak menabrak timeout reverse proxy.
+      for (const part of chunkArray(ids, 25)) {
+        const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/proctor/bulk-action`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action,
+            attemptIds: isRemove ? undefined : part,
+            participantIds: isRemove ? part : undefined,
+            extraMinutes: payload.extraMinutes,
+            reason: payload.reason,
+          }),
+        });
+
+        const resJson = (await res.json().catch(() => null)) as {
+          error?: string;
+          succeeded?: number;
+          failed?: Array<{ attemptId?: number; participantId?: number; nama: string; error: string }>;
+        } | null;
+
+        if (!res.ok) throw new Error(resJson?.error || 'Gagal memproses aksi massal.');
+        succeeded += Number(resJson?.succeeded || 0);
+        failed.push(...(resJson?.failed || []));
+        processed += part.length;
+        setBulkProgress({ done: processed, total: ids.length });
+      }
+
+      await fetchRoomData();
+
+      const failedParticipantIds = new Set(
+        failed.map((item) => item.participantId).filter((id): id is number => typeof id === 'number'),
+      );
+      const failedAttemptIds = new Set(
+        failed.map((item) => item.attemptId).filter((id): id is number => typeof id === 'number'),
+      );
+      const remaining = (data()?.participants || [])
+        .filter(
+          (p) => failedParticipantIds.has(p.participantId) || (p.attempt ? failedAttemptIds.has(p.attempt.id) : false),
+        )
+        .map((p) => p.participantId);
+      setSelectedParticipantIds(remaining);
+
+      const preview = failed
+        .slice(0, 3)
+        .map((item) => `• ${item.nama}: ${item.error}`)
+        .join('\n');
+      cbtDialog.alert({
+        title: failed.length > 0 ? 'Aksi Massal Selesai (Sebagian)' : 'Aksi Massal Berhasil',
+        message: `${succeeded} dari ${ids.length} peserta berhasil diproses.${
+          preview ? `\n\nKegagalan:\n${preview}${failed.length > 3 ? `\n+${failed.length - 3} lainnya` : ''}` : ''
+        }`,
+        variant: failed.length > 0 ? 'warning' : 'success',
+      });
+    } catch (err: unknown) {
+      // Chunk terhenti di tengah jalan: laporkan yang belum sempat diproses agar
+      // pengawas tahu pesertanya (seleksi tetap dipertahankan untuk diulang).
+      const pending = ids.length - processed;
+      cbtDialog.alert({
+        title: 'Aksi Massal Gagal',
+        message: `${succeeded} dari ${ids.length} peserta berhasil diproses.${
+          pending > 0 ? ` ${pending} peserta belum diproses karena request terhenti.` : ''
+        } ${err instanceof Error ? err.message : 'Gagal memproses aksi massal.'}`,
+        variant: 'danger',
+      });
+    } finally {
+      setBulkActionLoading(false);
+      setBulkProgress(null);
+      setBulkConfirm(null);
+      setBulkReason('');
+      setBulkExtraTimeAttemptIds([]);
+      setExtraTimeAttemptId(null);
+    }
+  };
+
+  const isBulkBusy = () => isSubmittingAction() || bulkActionLoading();
+
+  const bulkButtonClass = (tone: 'default' | 'primary' | 'danger' = 'default') => {
+    const base =
+      'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed';
+    if (tone === 'danger') {
+      return `${base} bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900`;
+    }
+    if (tone === 'primary') {
+      return `${base} bg-blue-600 text-white border-blue-600 hover:bg-blue-700`;
+    }
+    return `${base} bg-white text-slate-700 border-slate-200 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700`;
+  };
+
+  const openBulkDispensasi = () => {
+    if (selectedParticipants().length === 0) return;
+    setOverrideParticipantIds(selectedParticipants().map((p) => p.participantId));
+    setOverrideBypassCamera(true);
+    setOverrideBypassBrowser(true);
+    setOverrideBypassDevice(false);
+    setOverrideReasonInput('Dispensasi teknis pengawas (massal)');
+    setShowOverrideModal(true);
+  };
+
   const formatTimer = (seconds: number) => {
     if (seconds <= 0) return '00:00:00';
     const h = Math.floor(seconds / 3600);
@@ -1398,7 +1733,6 @@ export default function CbtLiveProctor() {
     const s = seconds % 60;
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
-
   const formatWitaDate = (iso: string) =>
     new Date(iso).toLocaleDateString('id-ID', {
       timeZone: 'Asia/Makassar',
@@ -1590,6 +1924,7 @@ export default function CbtLiveProctor() {
         label: 'Tambah Waktu',
         onClick: () => {
           setExtraTimeAttemptId(att.id);
+          setBulkExtraTimeAttemptIds([]);
           setShowExtraTimeModal(true);
         },
       });
@@ -1709,7 +2044,7 @@ export default function CbtLiveProctor() {
               <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                 <span>🛡️</span> Max Curang:{' '}
                 <strong>
-                  {data()?.schedule.proctorSettings?.maxCheatViolations ?? data()?.schedule.maxCheatViolations ?? 5}x
+                  {data()?.schedule.proctorSettings?.maxCheatViolations ?? data()?.schedule.maxCheatViolations ?? 3}x
                 </strong>
               </span>
               <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
@@ -1726,6 +2061,11 @@ export default function CbtLiveProctor() {
               <Show when={data()?.schedule.proctorSettings?.requireCamera}>
                 <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
                   <span>📷</span> Kamera Monitor
+                </span>
+              </Show>
+              <Show when={data()?.schedule.proctorSettings?.forceLightMode}>
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
+                  <span>☀️</span> Mode terang wajib
                 </span>
               </Show>
               <Show when={data()?.schedule.accessRole}>
@@ -1762,6 +2102,66 @@ export default function CbtLiveProctor() {
                 </span>
               </Show>
             </div>
+
+            {/* Informasi Sesi (detail dipindah dari daftar sesi) */}
+            <details class="mt-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/40 px-3.5 py-2 text-xs">
+              <summary class="cursor-pointer select-none font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <span aria-hidden="true">ℹ️</span>
+                <span>Informasi Sesi</span>
+              </summary>
+              <dl class="mt-2.5 grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2">
+                <div>
+                  <dt class="text-slate-500">Tipe Sesi</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.schedule.isAssignmentMode
+                      ? 'Penugasan'
+                      : data()?.schedule.sessionType === 'REMEDIAL'
+                        ? 'Remedial'
+                        : data()?.schedule.sessionType === 'SUSULAN'
+                          ? 'Susulan'
+                          : 'Reguler'}
+                    <Show when={data()?.schedule.parentScheduleName}>
+                      <span class="block text-[10px] font-normal text-slate-500">
+                        Induk: {data()?.schedule.parentScheduleName}
+                      </span>
+                    </Show>
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Jumlah Peserta</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.statistics.totalParticipants ?? 0} peserta
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Rilis Nilai</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.schedule.resultVisibility === 'IMMEDIATE'
+                      ? 'Langsung'
+                      : data()?.schedule.resultVisibility === 'HIDDEN'
+                        ? 'Disembunyikan'
+                        : 'Selesai Sesi'}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Passing Grade</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">{data()?.schedule.passingGrade ?? 60}</dd>
+                </div>
+                <div>
+                  <dt class="text-slate-500">Pengacakan</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200">
+                    {data()?.schedule.shuffleQuestions !== false ? 'Soal acak' : 'Soal tetap'} ·{' '}
+                    {data()?.schedule.shuffleOptions !== false ? 'Opsi acak' : 'Opsi tetap'}
+                  </dd>
+                </div>
+                <div class="col-span-2">
+                  <dt class="text-slate-500">Dosen Pemilik</dt>
+                  <dd class="font-medium text-slate-700 dark:text-slate-200 truncate">
+                    {data()?.schedule.examOwnerNamaSnapshot || '-'}
+                  </dd>
+                </div>
+              </dl>
+            </details>
           </div>
 
           <div class="flex items-center gap-2.5 flex-wrap">
@@ -1958,6 +2358,7 @@ export default function CbtLiveProctor() {
                   type="button"
                   onClick={() => {
                     setExtraTimeAttemptId(null);
+                    setBulkExtraTimeAttemptIds([]);
                     setExtraMinutes(10);
                     setShowExtraTimeModal(true);
                   }}
@@ -2161,6 +2562,7 @@ export default function CbtLiveProctor() {
                           onClick={() => {
                             setIsActionsDropdownOpen(false);
                             setExtraTimeAttemptId(null);
+                            setBulkExtraTimeAttemptIds([]);
                             setExtraMinutes(10);
                             setShowExtraTimeModal(true);
                           }}
@@ -2392,12 +2794,151 @@ export default function CbtLiveProctor() {
               </div>
             </div>
 
+            {/* Bulk Action Bar: Aksi Massal Peserta Terpilih */}
+            <Show when={selectedParticipantIds().length > 0}>
+              <div
+                role="region"
+                aria-label="Aksi massal peserta"
+                class="mb-3 rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-3"
+              >
+                <div class="flex flex-col xl:flex-row xl:items-center gap-2.5 xl:gap-3">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-bold"
+                    >
+                      <span aria-hidden="true">✓</span>
+                      {selectedParticipantIds().length} peserta dipilih
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearParticipantSelection}
+                      class="text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline"
+                    >
+                      Kosongkan
+                    </button>
+                    <span class="text-[11px] text-slate-500 dark:text-slate-400">
+                      dari {filteredParticipants().length} peserta terfilter
+                    </span>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 flex-wrap xl:ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => openBulkConfirm('UNLOCK')}
+                      disabled={isBulkBusy() || eligibleSelectedCount('UNLOCK') === 0}
+                      class={bulkButtonClass()}
+                      title="Buka kunci layar peserta yang terkunci"
+                    >
+                      <span aria-hidden="true">🔓</span> Buka Kunci ({eligibleSelectedCount('UNLOCK')})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openBulkConfirm('PAUSE')}
+                      disabled={isBulkBusy() || eligibleSelectedCount('PAUSE') === 0}
+                      class={bulkButtonClass()}
+                      title="Jeda timer peserta yang sedang mengerjakan"
+                    >
+                      <span aria-hidden="true">⏸️</span> Jeda ({eligibleSelectedCount('PAUSE')})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openBulkConfirm('RESUME')}
+                      disabled={isBulkBusy() || eligibleSelectedCount('RESUME') === 0}
+                      class={bulkButtonClass()}
+                      title="Lanjutkan peserta yang terkunci"
+                    >
+                      <span aria-hidden="true">▶️</span> Lanjutkan ({eligibleSelectedCount('RESUME')})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openBulkExtraTime}
+                      disabled={isBulkBusy() || eligibleSelectedCount('EXTRA_TIME') === 0}
+                      class={bulkButtonClass()}
+                      title="Tambah waktu peserta yang sedang mengerjakan / terkunci"
+                    >
+                      <span aria-hidden="true">⏱️</span> + Waktu ({eligibleSelectedCount('EXTRA_TIME')})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openBulkConfirm('FORCE_SUBMIT')}
+                      disabled={isBulkBusy() || eligibleSelectedCount('FORCE_SUBMIT') === 0}
+                      class={bulkButtonClass('danger')}
+                      title="Kumpulkan paksa jawaban peserta"
+                    >
+                      <span aria-hidden="true">🏁</span> Kumpulkan ({eligibleSelectedCount('FORCE_SUBMIT')})
+                    </button>
+
+                    <DropdownMenu
+                      trigger={
+                        <span class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                          Aksi Lainnya <span class="text-[9px] opacity-70">▼</span>
+                        </span>
+                      }
+                      triggerAriaLabel="Aksi massal lainnya"
+                      triggerClass="min-h-11 sm:min-h-0 p-0 border-0 bg-transparent"
+                      items={[
+                        {
+                          label: 'Pindah Perangkat',
+                          disabled: isBulkBusy() || eligibleSelectedCount('RESET_DEVICE') === 0,
+                          onClick: () => openBulkConfirm('RESET_DEVICE'),
+                        },
+                        {
+                          label: 'Lanjutkan yang Terkumpul',
+                          disabled: isBulkBusy() || eligibleSelectedCount('RESUME_SUBMITTED') === 0,
+                          onClick: () => openBulkConfirm('RESUME_SUBMITTED'),
+                        },
+                        {
+                          label: 'Dispensasi Massal',
+                          onClick: openBulkDispensasi,
+                        },
+                        { separator: true },
+                        {
+                          label: 'Reset Sesi Ujian',
+                          danger: true,
+                          disabled: isBulkBusy() || eligibleSelectedCount('RESET_ATTEMPT') === 0,
+                          onClick: () => openBulkConfirm('RESET_ATTEMPT'),
+                        },
+                        {
+                          label: 'Keluarkan Peserta',
+                          danger: true,
+                          disabled: isBulkBusy(),
+                          onClick: () => openBulkConfirm('REMOVE_PARTICIPANT'),
+                        },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <Show when={bulkActionLoading()}>
+                  <div class="mt-2 flex items-center gap-2 text-[11px] text-blue-800 dark:text-blue-200">
+                    <span class="inline-block h-3 w-3 rounded-full border-2 border-blue-600 border-t-transparent animate-spin" />
+                    <span>
+                      Memproses {bulkProgress()?.done ?? 0}/{bulkProgress()?.total ?? 0} peserta...
+                    </span>
+                  </div>
+                </Show>
+              </div>
+            </Show>
+
             {/* TAMPILAN 1: Tabel Monitoring Peserta */}
             <Show when={proctorViewMode() === 'table'}>
               <div class="overflow-x-auto rounded-xl border border-slate-200/70">
                 <table class="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr class="bg-slate-50/80 text-slate-500 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
+                      <th class="py-3 px-3 w-10">
+                        <input
+                          ref={selectAllFilteredRef}
+                          type="checkbox"
+                          checked={allFilteredSelected()}
+                          onChange={toggleSelectAllFiltered}
+                          aria-label="Pilih semua peserta yang sedang terfilter"
+                          title="Pilih semua peserta yang sedang terfilter"
+                          class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-2 focus:ring-blue-500/40 cursor-pointer"
+                        />
+                      </th>
                       <th class="py-3 px-4">Peserta</th>
                       <th class="py-3 px-4">Status & Waktu</th>
                       <th class="py-3 px-4">Perangkat</th>
@@ -2411,7 +2952,7 @@ export default function CbtLiveProctor() {
                       each={filteredParticipants()}
                       fallback={
                         <tr>
-                          <td colspan={6} class="py-8 text-center text-slate-400">
+                          <td colspan={7} class="py-8 text-center text-slate-400">
                             Tidak ada peserta yang cocok dengan filter.
                           </td>
                         </tr>
@@ -2423,6 +2964,15 @@ export default function CbtLiveProctor() {
                           <tr
                             class={`hover:bg-slate-50/60 transition-colors ${att?.status === 'LOCKED' ? 'bg-amber-50/40' : ''}`}
                           >
+                            <td class="py-3.5 px-3">
+                              <input
+                                type="checkbox"
+                                checked={isParticipantSelected(p.participantId)}
+                                onChange={() => toggleParticipantSelection(p.participantId)}
+                                aria-label={`Pilih ${p.namaLengkap}`}
+                                class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-2 focus:ring-blue-500/40 cursor-pointer"
+                              />
+                            </td>
                             <td class="py-3.5 px-4">
                               <div class="font-semibold text-slate-900">{p.namaLengkap}</div>
                               <div class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
@@ -2842,6 +3392,16 @@ export default function CbtLiveProctor() {
                             </div>
 
                             <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                              <label class="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={isParticipantSelected(p.participantId)}
+                                  onChange={() => toggleParticipantSelection(p.participantId)}
+                                  aria-label={`Pilih ${p.namaLengkap}`}
+                                  class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-2 focus:ring-blue-500/40"
+                                />
+                                <span>Pilih</span>
+                              </label>
                               <Show when={isLocked && att}>
                                 <button
                                   type="button"
@@ -2884,7 +3444,11 @@ export default function CbtLiveProctor() {
           <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in">
             <div class="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200/80 space-y-4">
               <h3 class="text-lg font-bold text-slate-900">
-                {extraTimeAttemptId() ? 'Tambah Waktu Peserta' : 'Tambah Waktu Serentak Seluruh Peserta'}
+                {extraTimeAttemptId()
+                  ? 'Tambah Waktu Peserta'
+                  : bulkExtraTimeAttemptIds().length > 0
+                    ? `Tambah Waktu ${bulkExtraTimeAttemptIds().length} Peserta Terpilih`
+                    : 'Tambah Waktu Serentak Seluruh Peserta'}
               </h3>
               <p class="text-xs text-slate-500">
                 Waktu pengerjaan akan diperpanjang secara otomatis di server dan layar peserta.
@@ -2932,14 +3496,110 @@ export default function CbtLiveProctor() {
                     await handleAddExtraTime();
                     setShowExtraTimeModal(false);
                   }}
-                  disabled={isSubmittingAction()}
+                  disabled={isSubmittingAction() || bulkActionLoading()}
                   class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white"
                 >
-                  {isSubmittingAction() ? 'Menyimpan...' : 'Terapkan Tambah Waktu'}
+                  {isSubmittingAction() || bulkActionLoading() ? 'Menyimpan...' : 'Terapkan Tambah Waktu'}
                 </Button>
               </div>
             </div>
           </div>
+        </Show>
+
+        {/* Modal Konfirmasi Aksi Massal Peserta */}
+        <Show when={bulkConfirm()} keyed>
+          {(confirm) => {
+            const names = () => bulkConfirmNames();
+            return (
+              <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fade-in">
+                <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-200/80 dark:border-slate-800 space-y-4">
+                  <div class="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 class="text-lg font-bold text-slate-900 dark:text-white">{confirm.title}</h3>
+                      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{confirm.message}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBulkConfirm(null)}
+                      disabled={bulkActionLoading()}
+                      class="p-1.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                      aria-label="Tutup konfirmasi aksi massal"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3 text-xs">
+                    <p class="font-semibold text-slate-700 dark:text-slate-200">
+                      Peserta yang akan diproses ({names().length}):
+                    </p>
+                    <ul class="mt-1.5 space-y-0.5 text-slate-600 dark:text-slate-300">
+                      <For each={names().slice(0, 5)}>{(nama) => <li>• {nama}</li>}</For>
+                    </ul>
+                    <Show when={names().length > 5}>
+                      <p class="mt-1 text-slate-500">+{names().length - 5} peserta lainnya</p>
+                    </Show>
+                  </div>
+
+                  <Show when={confirm.requireReason}>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                        Alasan Reset Sesi <span class="text-rose-600">*</span>
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={bulkReason()}
+                        onInput={(e) => setBulkReason(e.currentTarget.value)}
+                        placeholder="Contoh: Peserta salah memilih paket sesi ujian"
+                        class="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20"
+                      />
+                      <p class="text-[11px] text-slate-500 mt-1">
+                        Minimal 3 karakter. Tindakan ini menghapus jawaban peserta.
+                      </p>
+                    </div>
+                  </Show>
+
+                  <Show when={confirm.danger}>
+                    <p class="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+                      Tindakan ini tidak dapat dibatalkan. Pastikan pilihan peserta sudah benar.
+                    </p>
+                  </Show>
+
+                  <div class="flex items-center justify-end gap-2 pt-1">
+                    <Button
+                      variant="secondary"
+                      onClick={() => setBulkConfirm(null)}
+                      disabled={bulkActionLoading()}
+                      class="rounded-full text-xs"
+                    >
+                      Batal
+                    </Button>
+                    <Button
+                      onClick={() =>
+                        runBulkAction(confirm.action, {
+                          attemptIds: confirm.attemptIds,
+                          participantIds: confirm.participantIds,
+                          reason: confirm.requireReason ? bulkReason().trim() : undefined,
+                        })
+                      }
+                      disabled={bulkActionLoading() || (confirm.requireReason && bulkReason().trim().length < 3)}
+                      class={`rounded-full text-xs text-white ${
+                        confirm.danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'
+                      }`}
+                    >
+                      {bulkActionLoading()
+                        ? 'Memproses...'
+                        : `${BULK_ACTION_LABEL[confirm.action]} ${
+                            confirm.action === 'REMOVE_PARTICIPANT'
+                              ? confirm.participantIds.length
+                              : confirm.attemptIds.length
+                          } Peserta`}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          }}
         </Show>
 
         {/* Modal Ganti Token Ruang Ujian */}
@@ -3725,6 +4385,26 @@ export default function CbtLiveProctor() {
                       />
                     </label>
 
+                    {/* Wajib Mode Terang */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
+                          <span aria-hidden="true">☀️</span>
+                          <span>Wajibkan Mode Terang (Light Mode)</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">
+                          Peserta tidak dapat mengaktifkan mode gelap selama ujian. Preferensi tema pribadi peserta
+                          tidak diubah dan kembali seperti semula setelah keluar ujian.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secForceLightMode()}
+                        onChange={(e) => setSecForceLightMode(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-amber-600 mt-1"
+                      />
+                    </label>
+
                     {/* Auto-Freeze Idle Timer */}
                     <div class="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/30 dark:bg-blue-950/20 space-y-3">
                       <label class="flex items-start justify-between cursor-pointer">
@@ -3918,7 +4598,7 @@ export default function CbtLiveProctor() {
                       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
                         <span class="text-[10px] text-slate-500 uppercase font-semibold">Toleransi Curang</span>
                         <div class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">
-                          {att?.cheatViolationCount || 0} / {data()?.schedule.maxCheatViolations ?? 5}x
+                          {att?.cheatViolationCount || 0} / {data()?.schedule.maxCheatViolations ?? 3}x
                         </div>
                       </div>
                       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">

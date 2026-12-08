@@ -85,6 +85,30 @@ export const cbtResetDeviceSchema = t.Object({
   reason: t.Optional(t.String()),
 });
 
+/**
+ * Aksi massal peserta dari Live Proctor. Menggunakan endpoint generik agar
+ * penambahan aksi baru tidak memerlukan route baru. Maksimal 50 ID per request
+ * (frontend mengirim per chunk 25).
+ */
+export const cbtBulkParticipantActionSchema = t.Object({
+  action: t.Union([
+    t.Literal('UNLOCK'),
+    t.Literal('RESUME'),
+    t.Literal('PAUSE'),
+    t.Literal('FORCE_SUBMIT'),
+    t.Literal('EXTRA_TIME'),
+    t.Literal('RESET_DEVICE'),
+    t.Literal('RESET_ATTEMPT'),
+    t.Literal('RESUME_SUBMITTED'),
+    t.Literal('REMOVE_PARTICIPANT'),
+  ]),
+  attemptIds: t.Optional(t.Array(t.Numeric(), { maxItems: 50 })),
+  participantIds: t.Optional(t.Array(t.Numeric(), { maxItems: 50 })),
+  extraMinutes: t.Optional(t.Integer({ minimum: 1, maximum: 180 })),
+  freezeTimer: t.Optional(t.Boolean()),
+  reason: t.Optional(t.String({ maxLength: 500 })),
+});
+
 export const cbtGradeEssaySchema = t.Object({
   attemptAnswerId: t.Numeric(),
   score: t.Numeric({ minimum: 0 }),
@@ -127,6 +151,7 @@ export const cbtProctorSettingsSchema = t.Optional(
     preventAppSwitch: t.Optional(t.Boolean()),
     preventScreenCapture: t.Optional(t.Boolean()),
     requireCamera: t.Optional(t.Boolean()),
+    forceLightMode: t.Optional(t.Boolean()),
     isAssignmentMode: t.Optional(t.Boolean()),
     deadlineOnly: t.Optional(t.Boolean()),
     proctorPasscode: t.Optional(t.String()),

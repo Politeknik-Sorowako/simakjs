@@ -67,6 +67,49 @@ Menambahkan dua kemampuan pada modul CBT:
 - **Pemeriksa esai**: admin dapat menugaskan dosen lain per sesi melalui `cbt_schedule_essay_graders`. Dosen pemeriksa hanya memiliki akses rekap/review/nilai esai.
 - **Sinkronisasi nilai**: dosen/instruktur hanya dapat menyinkronkan kelas yang diampu (`dosen_pengajar_kelas`); target kelas di modal sinkronisasi juga difilter. Admin dapat menyinkronkan semua kelas.
 
+## Turnstile pada Login Portal CBT
+
+- Parameter global `CBT_LOGIN_TURNSTILE_ENABLED` (default `false`) terpisah dari `LOGIN_TURNSTILE_ENABLED` milik login SIMAK, dapat diaktifkan admin di `/konfigurasi-parameter`.
+- Saat aktif, `POST /cbt/portal/auth/login` memverifikasi `turnstileToken` via `verifyTurnstile()` untuk semua jalur login (SIMAK, PIN peserta tamu, sesi SIMAK aktif).
+- `GET /cbt/portal/turnstile-status` (publik) mengembalikan `{ enabled, configured }` agar halaman `/cbt` dapat menampilkan widget dan mendeteksi konfigurasi yang belum lengkap.
+- Kegagalan captcha mengembalikan `400` dengan `code: 'TURNSTILE_FAILED'` dan tidak menambah bucket rate limit kredensial.
+- Token bersifat sekali pakai; frontend mereset widget setelah login gagal atau captcha kedaluwarsa. Bila fitur aktif namun site key/secret belum terpasang, tombol masuk dinonaktifkan dan admin harus melengkapi env.
+## Koreksi Esai Jawaban Kosong
+
+- `getPendingEssaysForGrading` memastikan baris `cbt_attempt_answers` ada untuk setiap pasangan attempt × soal esai/isian singkat pada paket (`cbtExamQuestions`), memakai `insert ... onConflictDoNothing` per batch 500.
+- Peserta yang tidak mengisi jawaban tetap tampil di tab **Koreksi Esai Manual** dengan `answerText: ''` dan skor awal 0; pemeriksa dapat menyimpan skor beserta feedback seperti biasa.
+- Operasi idempoten: membuka tab berulang tidak menggandakan baris (unique `uq_cbt_attempt_question`). Autosave peserta tetap aman karena memakai upsert `COALESCE`.
+- Paket legacy tanpa relasi `cbtExamQuestions` tidak membuat baris baru (perilaku lama).
+
+## Wajib Mode Terang (`forceLightMode`)
+
+- Opsi baru pada `CbtProctorSettings` (`cbt_schedules.proctor_settings` jsonb, tanpa migrasi) yang dapat diaktifkan proctor dari modal keamanan Live Proctor atau form buat/edit sesi.
+- `ThemeContext` menyediakan override sementara (`forcedTheme`/`setForcedTheme`) yang tidak menulis ke `localStorage`; tema pribadi peserta otomatis kembali setelah keluar ujian.
+- `GET /cbt/portal/session/status` mengembalikan `forceLightMode` (dipoll 3 detik) sehingga perubahan proctor berlaku real-time; data login/start juga membawa `proctorSettings.forceLightMode`.
+- Saat aktif, tombol ganti tema di portal peserta diganti pill status **“Mode terang wajib”** (`role="status"`, teks + ikon) agar kebijakan jelas dan tidak dapat dibalik peserta.
+
+## Daftar Sesi Ujian Ringkas
+
+- Kartu sesi di `/cbt` memakai layout compact: blok jam mulai/selesai, nama sesi, satu badge status, flag sesi khusus, lalu baris meta `[kode paket] · ruangan · jumlah peserta`. Token ruang dan aksi (Pengawas, Nilai & KHS, Opsi Sesi) tetap di sisi kanan.
+- Sesi dikelompokkan per tanggal (header “Hari Ini”, “Besok”, “Kemarin”, atau tanggal lengkap). Paginasi dihitung dari array datar terurut, lalu grup dibentuk di dalam halaman aktif.
+- Filter **Hari Ini** memakai date key `Asia/Makassar` (bukan `toISOString().split('T')[0]`) dan default nonaktif. Empty state menawarkan “Tampilkan Semua Sesi”.
+- Sortir default **tanggal DESC + waktu mulai ASC**, dengan opsi tanggal baru/lama × jam awal/akhir. Semua filter/sort berjalan client-side; endpoint `/cbt/schedules` tidak berubah.
+- Detail dipindah ke halaman sesi: passing grade, rilis nilai, pengacakan soal/opsi, dosen pemilik, tipe sesi, dan jumlah peserta tampil pada panel **Informasi Sesi** di Live Proctor; daftar tidak lagi memuat nama pengawas/dosen atau chip operasional.
+
+## Aksi Massal Peserta
+
+- Endpoint `POST /cbt/schedules/:scheduleId/proctor/bulk-action` menangani aksi `UNLOCK`, `RESUME`, `PAUSE`, `FORCE_SUBMIT`, `EXTRA_TIME`, `RESET_DEVICE`, `RESET_ATTEMPT`, `RESUME_SUBMITTED`, dan `REMOVE_PARTICIPANT`.
+- Maksimal 50 ID per request; frontend mengirim per chunk 25 dengan progress. Setiap peserta diproses terpisah sehingga kegagalan satu peserta tidak membatalkan lainnya.
+- Eligibility divalidasi di server: `UNLOCK`/`RESUME` hanya `LOCKED`, `PAUSE` hanya `IN_PROGRESS`, `FORCE_SUBMIT`/`EXTRA_TIME`/`RESET_DEVICE` hanya `IN_PROGRESS` atau `LOCKED`, `RESUME_SUBMITTED` hanya `SUBMITTED` dengan sisa waktu.
+- Respons `{ requested, succeeded, failed[] }`; ID lintas sesi ditolak. `RESET_ATTEMPT` membutuhkan alasan minimal 3 karakter.
+- UI Live Proctor: checkbox per baris/kartu, select-all terhadap peserta terfilter, bulk action bar dengan jumlah eligible, konfirmasi berisi daftar nama, dan peserta gagal tetap terpilih.
+
+## Default Proctor Sesi Baru
+
+- `DEFAULT_CBT_PROCTOR_SETTINGS`: `maxCheatViolations: 3`, `forceLightMode: true`, `autoFreezeIdleTimer: true`, `idleThresholdSeconds: 120`.
+- Sesi baru dari form maupun API tanpa `proctorSettings` otomatis memakai nilai tersebut. `resolveCbtProctorSettings()` menggabungkan default dengan setting tersimpan; nilai eksplisit lama tidak ditimpa.
+- Ambang idle di Live Proctor, kompensasi heartbeat, dan aksi Jeda Idle memakai 120 detik. Payload Jeda Idle diperbaiki menjadi `idleThresholdSeconds` (sebelumnya `thresholdSeconds` sehingga server memakai default 45 detik).
+
 ## Verifikasi
 
 - `bunx tsc --noEmit` backend & frontend lulus.
