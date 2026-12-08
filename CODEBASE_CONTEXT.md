@@ -423,6 +423,12 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - `buildGroupedQuestionOrder(..., pinnedQuestionIds)` mempertahankan posisi soal yang dikunci pada slot mandiri/bucket grup asalnya. Berlaku untuk attempt baru; attempt berjalan tetap memakai urutan yang tersimpan.
 - **Geser Urutan Soal Massal**:
   - `PUT /cbt/exams/:examId/questions/bulk-reorder` (`{ questionIds, targetPosition }`) memindahkan blok butir terpilih sekaligus dengan urutan relatif dipertahankan, lalu menormalkan `urutan` 1..N dalam satu transaksi. Berlaku untuk attempt baru.
+- **Koreksi Esai Jawaban Kosong**:
+  - `CbtGradingService.getPendingEssaysForGrading` memastikan setiap pasangan (attempt × soal `ESSAY`/`SHORT_ANSWER`) pada paket memiliki baris `cbt_attempt_answers` (insert idempoten `onConflictDoNothing` per batch 500). Peserta yang tidak mengisi jawaban tetap muncul di **Koreksi Esai Manual** dengan `answerText: ''`, sehingga pemeriksa dapat memberi skor 0..bobot. Tanpa relasi `cbtExamQuestions` (data legacy), perilaku lama dipertahankan.
+- **Wajib Mode Terang per Sesi (`proctor_settings.forceLightMode`)**:
+  - Proctor dapat mengaktifkan **Wajib Mode Terang** dari modal keamanan Live Proctor atau form buat/edit sesi; nilai disimpan pada `cbt_schedules.proctor_settings` (jsonb, tanpa migrasi).
+  - Portal peserta memakai override sementara pada `ThemeContext` (`forcedTheme`/`setForcedTheme`) sehingga tampilan dipaksa light **tanpa mengubah preferensi tema tersimpan**; setelah keluar ujian tema kembali seperti semula. Tombol ganti tema diganti pill status “Mode terang wajib” (bukan warna/ikon saja).
+  - Kebijakan disiarkan real-time lewat `GET /cbt/portal/session/status` (`forceLightMode`, dipoll 3 detik) dan data awal login/start, sehingga perubahan proctor berlaku tanpa reload peserta.
 
 ### Y. Admisi Tahapan Dinamis, Approval Pleno Berjenjang, & Biodata Terpusat (PMB)
 - **Skema & Migrasi**:

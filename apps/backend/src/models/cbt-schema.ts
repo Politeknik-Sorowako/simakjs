@@ -87,6 +87,8 @@ export interface CbtProctorSettings {
   preventAppSwitch?: boolean; // default true
   preventScreenCapture?: boolean; // default true
   requireCamera?: boolean; // default false
+  /** Wajibkan tampilan mode terang (light) selama peserta mengerjakan ujian. */
+  forceLightMode?: boolean;
   isAssignmentMode?: boolean; // mode penugasan tanpa pengawasan
   deadlineOnly?: boolean; // durasi bebas sampai waktu pengumpulan
   proctorPasscode?: string; // password akses pengawas darurat

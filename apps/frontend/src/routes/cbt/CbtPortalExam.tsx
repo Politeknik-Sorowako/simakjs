@@ -97,6 +97,7 @@ interface CbtSessionData {
     requireCamera?: boolean;
     isAssignmentMode?: boolean;
     deadlineOnly?: boolean;
+    forceLightMode?: boolean;
   };
 }
 
@@ -116,9 +117,21 @@ interface CbtFinishResult {
   disclaimer?: string;
 }
 
+/** Baca kebijakan mode terang dari sesi tersimpan agar tidak berkedip gelap saat reload. */
+function readInitialForceLightMode(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    const raw = sessionStorage.getItem('cbt_session_data');
+    if (!raw) return false;
+    return Boolean(JSON.parse(raw)?.proctorSettings?.forceLightMode);
+  } catch {
+    return false;
+  }
+}
+
 export default function CbtPortalExam() {
   const navigate = useNavigate();
-  const { effectiveTheme, toggleTheme } = useTheme();
+  const { effectiveTheme, toggleTheme, setForcedTheme } = useTheme();
 
   // Kapabilitas fullscreen ditentukan dari HASIL PERCOBAAN nyata, bukan User-Agent:
   // - iPhone/iPod tidak memiliki `Element.requestFullscreen()` untuk elemen umum.
@@ -178,6 +191,10 @@ export default function CbtPortalExam() {
   const [isFilePickerActive, setIsFilePickerActive] = createSignal(false);
   const [isCameraModalActive, setIsCameraModalActive] = createSignal(false);
   const [proctorSettings, setProctorSettings] = createSignal<CbtSessionData['proctorSettings']>(undefined);
+  // Kebijakan pengawas: paksa mode terang tanpa mengubah preferensi tema peserta.
+  const [forceLightMode, setForceLightMode] = createSignal(readInitialForceLightMode());
+  createEffect(() => setForcedTheme(forceLightMode() ? 'light' : null));
+  onCleanup(() => setForcedTheme(null));
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
   const [isOffline, setIsOffline] = createSignal(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const [pendingViolationCount, setPendingViolationCount] = createSignal(0);
@@ -571,6 +588,7 @@ export default function CbtPortalExam() {
       setSessionData(data);
       if (data.proctorSettings) {
         setProctorSettings(data.proctorSettings);
+        setForceLightMode(Boolean(data.proctorSettings.forceLightMode));
         if (data.proctorSettings.maxCheatViolations !== undefined) {
           setMaxViolations(data.proctorSettings.maxCheatViolations);
         }
@@ -755,6 +773,10 @@ export default function CbtPortalExam() {
         await handleServerSessionClosing();
         return;
       }
+      // Proctor dapat mengubah kebijakan tampilan kapan saja selama ujian.
+      if (typeof data.forceLightMode === 'boolean') {
+        setForceLightMode(data.forceLightMode);
+      }
       if (data.finalized || data.attemptStatus === 'SUBMITTED' || data.attemptStatus === 'GRADED') {
         stopAllExamIntervals();
         stopCamera();
@@ -878,6 +900,7 @@ export default function CbtPortalExam() {
 
       if (data.proctorSettings) {
         setProctorSettings(data.proctorSettings);
+        setForceLightMode(Boolean(data.proctorSettings.forceLightMode));
         if (data.proctorSettings.maxCheatViolations !== undefined) {
           setMaxViolations(data.proctorSettings.maxCheatViolations);
         }
@@ -1926,15 +1949,30 @@ export default function CbtPortalExam() {
         <div class="flex-1 flex flex-col items-center justify-center p-6 relative">
           {/* Tombol Tema Mode Gelap/Terang */}
           <div class="absolute top-4 right-4">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              class="px-3.5 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
-              title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+            <Show
+              when={!forceLightMode()}
+              fallback={
+                <span
+                  role="status"
+                  aria-live="polite"
+                  class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-secondary-200 bg-white text-secondary-700 text-xs font-semibold shadow-2xs cursor-not-allowed"
+                  title="Pengawas mewajibkan mode terang selama ujian berlangsung."
+                >
+                  <span aria-hidden="true">☀️</span>
+                  <span>Mode terang wajib</span>
+                </span>
+              }
             >
-              <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
-              <span>{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
-            </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                class="h-9 px-3.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+              >
+                <span aria-hidden="true">{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+                <span>{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+              </button>
+            </Show>
           </div>
 
           <div class="max-w-xl w-full bg-pearl dark:bg-secondary-900 rounded-3xl p-8 border border-secondary-200/80 dark:border-secondary-800 shadow-xl">
@@ -2443,15 +2481,30 @@ export default function CbtPortalExam() {
               </div>
 
               {/* Theme Toggle Button (Terang / Gelap) */}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                class="w-11 h-11 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition"
-                title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+              <Show
+                when={!forceLightMode()}
+                fallback={
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    class="w-11 h-11 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border border-secondary-200 bg-white text-secondary-700 flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs cursor-not-allowed"
+                    title="Pengawas mewajibkan mode terang selama ujian berlangsung."
+                  >
+                    <span aria-hidden="true">☀️</span>
+                    <span class="hidden md:inline">Mode terang wajib</span>
+                  </span>
+                }
               >
-                <span>{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
-                <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  class="w-11 h-11 sm:w-auto sm:px-3 sm:py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-700 flex items-center justify-center gap-1.5 text-xs font-semibold shadow-2xs active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                  title={effectiveTheme() === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+                >
+                  <span aria-hidden="true">{effectiveTheme() === 'dark' ? '☀️' : '🌙'}</span>
+                  <span class="hidden md:inline">{effectiveTheme() === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+                </button>
+              </Show>
 
               {/* Toggle Panel Navigasi Butir Soal */}
               <button

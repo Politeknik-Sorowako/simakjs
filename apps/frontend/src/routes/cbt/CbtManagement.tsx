@@ -64,6 +64,7 @@ interface CbtScheduleItem {
     requireCamera?: boolean;
     isAssignmentMode?: boolean;
     deadlineOnly?: boolean;
+    forceLightMode?: boolean;
     proctorPasscode?: string;
     parentScheduleId?: number;
     parentScheduleName?: string;
@@ -215,6 +216,7 @@ export default function CbtManagement() {
   const [formPreventAppSwitch, setFormPreventAppSwitch] = createSignal(true);
   const [formPreventScreenCapture, setFormPreventScreenCapture] = createSignal(true);
   const [formRequireCamera, setFormRequireCamera] = createSignal(false);
+  const [formForceLightMode, setFormForceLightMode] = createSignal(false);
   const [isSavingSchedule, setIsSavingSchedule] = createSignal(false);
 
   // Akses Pengawas, Filter & Sesi Susulan State
@@ -1870,6 +1872,7 @@ export default function CbtManagement() {
     setFormPreventAppSwitch(true);
     setFormPreventScreenCapture(true);
     setFormRequireCamera(false);
+    setFormForceLightMode(false);
     setShowScheduleModal(true);
   };
 
@@ -1907,6 +1910,7 @@ export default function CbtManagement() {
       setFormPreventAppSwitch(ps.preventAppSwitch !== false);
       setFormPreventScreenCapture(ps.preventScreenCapture !== false);
       setFormRequireCamera(Boolean(ps.requireCamera));
+      setFormForceLightMode(Boolean(ps.forceLightMode));
     } else {
       setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
       setFormBlockMobile(false);
@@ -1916,6 +1920,7 @@ export default function CbtManagement() {
       setFormPreventAppSwitch(true);
       setFormPreventScreenCapture(true);
       setFormRequireCamera(false);
+      setFormForceLightMode(false);
     }
 
     setShowScheduleModal(true);
@@ -1967,6 +1972,7 @@ export default function CbtManagement() {
           preventAppSwitch: formPreventAppSwitch(),
           preventScreenCapture: formPreventScreenCapture(),
           requireCamera: formRequireCamera(),
+          forceLightMode: formForceLightMode(),
           isAssignmentMode: formModePelaksanaan() === 'PENUGASAN',
           deadlineOnly: formModePelaksanaan() === 'PENUGASAN',
           proctorPasscode: formProctorPasscode().trim() || undefined,
@@ -4638,18 +4644,22 @@ export default function CbtManagement() {
                       }
                     >
                       <div class="space-y-2">
-                        <For each={examSections()}>
+                        <Index each={examSections()}>
                           {(section, index) => (
                             <div class="flex items-center gap-2 rounded-xl bg-white dark:bg-secondary-900 border border-secondary-200 dark:border-secondary-700 px-2.5 py-2">
                               <span class="text-sm shrink-0">
-                                {section.groupType === 'PASSAGE' ? '📖' : section.groupType === 'TOPIC' ? '📂' : '📝'}
+                                {section().groupType === 'PASSAGE'
+                                  ? '📖'
+                                  : section().groupType === 'TOPIC'
+                                    ? '📂'
+                                    : '📝'}
                               </span>
                               <div class="min-w-0 flex-1">
                                 <div class="text-[11px] font-semibold text-secondary-800 dark:text-secondary-200 truncate">
-                                  {section.nama}
+                                  {section().nama}
                                 </div>
                                 <div class="text-[10px] text-secondary-500">
-                                  {section.questionCount} soal • {section.sectionKey}
+                                  {section().questionCount} soal • {section().sectionKey}
                                 </div>
                               </div>
                               <div class="flex items-center gap-1 shrink-0">
@@ -4658,19 +4668,21 @@ export default function CbtManagement() {
                                   inputmode="numeric"
                                   pattern="[0-9]*"
                                   maxlength={3}
-                                  value={section.durasiMenit ?? ''}
+                                  value={section().durasiMenit ?? ''}
                                   onFocus={(e) => e.currentTarget.select()}
-                                  onInput={(e) => updateExamSectionDuration(section.sectionKey, e.currentTarget.value)}
+                                  onInput={(e) =>
+                                    updateExamSectionDuration(section().sectionKey, e.currentTarget.value)
+                                  }
                                   placeholder="∞"
-                                  aria-label={`Durasi ${section.nama} dalam menit`}
+                                  aria-label={`Durasi ${section().nama} dalam menit`}
                                   class="w-20 px-2 py-1 rounded-lg border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-[12px] font-semibold text-center focus:ring-2 focus:ring-action"
                                   title="Ketik durasi kelompok dalam menit. Kosongkan untuk tanpa batas."
                                 />
                                 <span class="text-[10px] text-secondary-400">mnt</span>
-                                <Show when={section.durasiMenit != null}>
+                                <Show when={section().durasiMenit != null}>
                                   <button
                                     type="button"
-                                    onClick={() => clearExamSectionDuration(section.sectionKey)}
+                                    onClick={() => clearExamSectionDuration(section().sectionKey)}
                                     class="w-5 h-5 rounded-full text-secondary-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[10px] font-bold transition"
                                     title="Hapus durasi (tanpa batas)"
                                   >
@@ -4681,8 +4693,8 @@ export default function CbtManagement() {
                               <div class="flex flex-col gap-0.5 shrink-0">
                                 <button
                                   type="button"
-                                  disabled={index() === 0}
-                                  onClick={() => moveExamSection(section.sectionKey, -1)}
+                                  disabled={index === 0}
+                                  onClick={() => moveExamSection(section().sectionKey, -1)}
                                   class="text-[10px] px-1 text-secondary-500 hover:text-action disabled:opacity-30"
                                   title="Naikkan urutan"
                                 >
@@ -4690,8 +4702,8 @@ export default function CbtManagement() {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={index() === examSections().length - 1}
-                                  onClick={() => moveExamSection(section.sectionKey, 1)}
+                                  disabled={index === examSections().length - 1}
+                                  onClick={() => moveExamSection(section().sectionKey, 1)}
                                   class="text-[10px] px-1 text-secondary-500 hover:text-action disabled:opacity-30"
                                   title="Turunkan urutan"
                                 >
@@ -4700,7 +4712,7 @@ export default function CbtManagement() {
                               </div>
                             </div>
                           )}
-                        </For>
+                        </Index>
                       </div>
 
                       <div class="space-y-1.5">
@@ -8557,6 +8569,25 @@ export default function CbtManagement() {
                             type="checkbox"
                             checked={formRequireCamera()}
                             onChange={(e) => setFormRequireCamera(e.currentTarget.checked)}
+                            class="w-4 h-4 rounded text-amber-600 mt-0.5"
+                          />
+                        </label>
+
+                        {/* Wajib Mode Terang */}
+                        <label class="flex items-start justify-between p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-800 hover:bg-secondary-50 dark:hover:bg-secondary-800/40 cursor-pointer transition">
+                          <div class="space-y-0.5 pr-3">
+                            <div class="font-semibold text-secondary-900 dark:text-secondary-100 text-xs flex items-center gap-1.5">
+                              <span aria-hidden="true">☀️</span> Wajibkan Mode Terang (Light Mode)
+                            </div>
+                            <p class="text-[10px] text-secondary-500 dark:text-secondary-400">
+                              Peserta tidak dapat memakai mode gelap selama ujian. Preferensi tema pribadi peserta tidak
+                              diubah permanen.
+                            </p>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formForceLightMode()}
+                            onChange={(e) => setFormForceLightMode(e.currentTarget.checked)}
                             class="w-4 h-4 rounded text-amber-600 mt-0.5"
                           />
                         </label>

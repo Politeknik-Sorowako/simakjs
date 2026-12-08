@@ -127,6 +127,7 @@ export const cbtProctorSettingsSchema = t.Optional(
     preventAppSwitch: t.Optional(t.Boolean()),
     preventScreenCapture: t.Optional(t.Boolean()),
     requireCamera: t.Optional(t.Boolean()),
+    forceLightMode: t.Optional(t.Boolean()),
     isAssignmentMode: t.Optional(t.Boolean()),
     deadlineOnly: t.Optional(t.Boolean()),
     proctorPasscode: t.Optional(t.String()),
