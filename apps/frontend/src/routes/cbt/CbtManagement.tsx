@@ -53,6 +53,10 @@ interface CbtScheduleItem {
     namaPengawas: string;
     isKoordinator: boolean;
   }>;
+  essayGraders?: Array<{
+    userId: number;
+    nama: string;
+  }>;
   proctorSettings?: {
     allowedBrowsers?: string[];
     blockMobile?: boolean;
@@ -737,6 +741,20 @@ export default function CbtManagement() {
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
+  /** Label ringkas daftar pengawas ruang yang ditugaskan pada satu sesi. */
+  const scheduleProctorLabel = (item: CbtScheduleItem): string => {
+    const list = item.proctors || [];
+    if (list.length === 0) return 'Belum ditugaskan';
+    return list.map((p) => `${p.namaPengawas}${p.isKoordinator ? ' (Koordinator)' : ''}`).join(', ');
+  };
+
+  /** Label ringkas daftar pemeriksa esai yang ditugaskan pada satu sesi. */
+  const scheduleEssayGraderLabel = (item: CbtScheduleItem): string => {
+    const list = item.essayGraders || [];
+    if (list.length === 0) return 'Belum ditugaskan';
+    return list.map((g) => g.nama).join(', ');
+  };
+
   // Filtered & Paginated Sesi Ujian (Schedules)
   const filteredSchedules = createMemo(() => {
     const list = schedules() || [];
@@ -782,6 +800,10 @@ export default function CbtManagement() {
           .map((p) => p.namaPengawas)
           .join(' ')
           .toLowerCase();
+        const essayGraders = (s.essayGraders || [])
+          .map((g) => g.nama)
+          .join(' ')
+          .toLowerCase();
         const match =
           s.namaSesi?.toLowerCase().includes(search) ||
           s.examJudul?.toLowerCase().includes(search) ||
@@ -789,7 +811,8 @@ export default function CbtManagement() {
           s.ruangan?.toLowerCase().includes(search) ||
           s.tokenRuang?.toLowerCase().includes(search) ||
           s.examOwnerNamaSnapshot?.toLowerCase().includes(search) ||
-          proctors.includes(search);
+          proctors.includes(search) ||
+          essayGraders.includes(search);
         if (!match) return false;
       }
 
@@ -3981,9 +4004,17 @@ export default function CbtManagement() {
                                 return (
                                   <div class="px-4 sm:px-5 py-3 sm:py-3.5 hover:bg-secondary-50/60 dark:hover:bg-secondary-800/30 transition flex flex-col xl:flex-row xl:items-center gap-3 xl:gap-5 last:rounded-b-3xl">
                                     <A
-                                      href={`/cbt/proctor/${item.id}`}
+                                      href={
+                                        item.accessRole === 'GRADER'
+                                          ? `/cbt/grading/${item.id}`
+                                          : `/cbt/proctor/${item.id}`
+                                      }
                                       class="flex items-start gap-3 flex-1 min-w-0 group cursor-pointer"
-                                      title="Klik untuk membuka Ruang Pengawas Ujian CBT"
+                                      title={
+                                        item.accessRole === 'GRADER'
+                                          ? 'Klik untuk membuka Rekapitulasi Nilai & Koreksi Esai'
+                                          : 'Klik untuk membuka Ruang Pengawas Ujian CBT'
+                                      }
                                     >
                                       <div class="w-[70px] shrink-0 pt-0.5">
                                         <div class="text-sm font-bold text-secondary-900 dark:text-secondary-100 tabular-nums leading-tight">
@@ -4048,6 +4079,36 @@ export default function CbtManagement() {
                                           <span aria-hidden="true"> · </span>
                                           <span>{item.totalPeserta} peserta</span>
                                         </p>
+                                        <div class="flex flex-col gap-0.5 pt-0.5 text-[11px] text-secondary-500 dark:text-secondary-400">
+                                          <span
+                                            class="inline-flex items-center gap-1.5 min-w-0"
+                                            title={`Pengawas: ${scheduleProctorLabel(item)}`}
+                                          >
+                                            <span aria-hidden="true">👮</span>
+                                            <span class="font-semibold shrink-0">Pengawas:</span>
+                                            <span
+                                              class={`truncate ${
+                                                (item.proctors || []).length === 0 ? 'italic opacity-70' : ''
+                                              }`}
+                                            >
+                                              {scheduleProctorLabel(item)}
+                                            </span>
+                                          </span>
+                                          <span
+                                            class="inline-flex items-center gap-1.5 min-w-0"
+                                            title={`Pemeriksa Esai: ${scheduleEssayGraderLabel(item)}`}
+                                          >
+                                            <span aria-hidden="true">📝</span>
+                                            <span class="font-semibold shrink-0">Pemeriksa Esai:</span>
+                                            <span
+                                              class={`truncate ${
+                                                (item.essayGraders || []).length === 0 ? 'italic opacity-70' : ''
+                                              }`}
+                                            >
+                                              {scheduleEssayGraderLabel(item)}
+                                            </span>
+                                          </span>
+                                        </div>
                                       </div>
                                     </A>
                                     {/* Token Ruang & Action Buttons */}
@@ -4072,18 +4133,6 @@ export default function CbtManagement() {
                                       </div>
 
                                       {/* Tombol Utama (Quick Action — icon-only below xl, full label on xl+) */}
-                                      <Show when={item.accessRole !== 'GRADER'}>
-                                        <A
-                                          href={`/cbt/proctor/${item.id}`}
-                                          aria-label="Buka Ruang Pengawas"
-                                          class="inline-flex items-center justify-center gap-1.5 h-9 min-w-9 px-2.5 xl:px-3.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-caption font-semibold transition active:scale-95 shadow-2xs"
-                                          title="Buka Ruang Pengawas & Pemantauan Real-time"
-                                        >
-                                          <span aria-hidden="true">📡</span>
-                                          <span class="hidden xl:inline">Pengawas</span>
-                                        </A>
-                                      </Show>
-
                                       <A
                                         href={`/cbt/grading/${item.id}`}
                                         aria-label="Buka Rekapitulasi Nilai & KHS"
@@ -4166,6 +4215,16 @@ export default function CbtManagement() {
                                               </div>
 
                                               <div class="py-1">
+                                                <Show when={item.accessRole !== 'GRADER'}>
+                                                  <A
+                                                    href={`/cbt/proctor/${item.id}`}
+                                                    class="w-full text-left px-3.5 py-2 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-700 dark:text-blue-300 flex items-center gap-2 font-medium"
+                                                    title="Buka Ruang Pengawas & Pemantauan Real-time"
+                                                  >
+                                                    <span aria-hidden="true">📡</span>
+                                                    <span>Buka Ruang Pengawas</span>
+                                                  </A>
+                                                </Show>
                                                 <button
                                                   type="button"
                                                   onClick={() => handleOpenProctorModal(item)}
