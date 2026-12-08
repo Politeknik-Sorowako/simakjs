@@ -88,6 +88,14 @@ Menambahkan dua kemampuan pada modul CBT:
 - `GET /cbt/portal/session/status` mengembalikan `forceLightMode` (dipoll 3 detik) sehingga perubahan proctor berlaku real-time; data login/start juga membawa `proctorSettings.forceLightMode`.
 - Saat aktif, tombol ganti tema di portal peserta diganti pill status **“Mode terang wajib”** (`role="status"`, teks + ikon) agar kebijakan jelas dan tidak dapat dibalik peserta.
 
+## Daftar Sesi Ujian Ringkas
+
+- Kartu sesi di `/cbt` memakai layout compact: blok jam mulai/selesai, nama sesi, satu badge status, flag sesi khusus, lalu baris meta `[kode paket] · ruangan · jumlah peserta`. Token ruang dan aksi (Pengawas, Nilai & KHS, Opsi Sesi) tetap di sisi kanan.
+- Sesi dikelompokkan per tanggal (header “Hari Ini”, “Besok”, “Kemarin”, atau tanggal lengkap). Paginasi dihitung dari array datar terurut, lalu grup dibentuk di dalam halaman aktif.
+- Filter **Hari Ini** memakai date key `Asia/Makassar` (bukan `toISOString().split('T')[0]`) dan default nonaktif. Empty state menawarkan “Tampilkan Semua Sesi”.
+- Sortir default **tanggal DESC + waktu mulai ASC**, dengan opsi tanggal baru/lama × jam awal/akhir. Semua filter/sort berjalan client-side; endpoint `/cbt/schedules` tidak berubah.
+- Detail dipindah ke halaman sesi: passing grade, rilis nilai, pengacakan soal/opsi, dosen pemilik, tipe sesi, dan jumlah peserta tampil pada panel **Informasi Sesi** di Live Proctor; daftar tidak lagi memuat nama pengawas/dosen atau chip operasional.
+
 ## Verifikasi
 
 - `bunx tsc --noEmit` backend & frontend lulus.
