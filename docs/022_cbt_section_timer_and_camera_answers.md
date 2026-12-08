@@ -67,6 +67,14 @@ Menambahkan dua kemampuan pada modul CBT:
 - **Pemeriksa esai**: admin dapat menugaskan dosen lain per sesi melalui `cbt_schedule_essay_graders`. Dosen pemeriksa hanya memiliki akses rekap/review/nilai esai.
 - **Sinkronisasi nilai**: dosen/instruktur hanya dapat menyinkronkan kelas yang diampu (`dosen_pengajar_kelas`); target kelas di modal sinkronisasi juga difilter. Admin dapat menyinkronkan semua kelas.
 
+## Turnstile pada Login Portal CBT
+
+- Parameter global `CBT_LOGIN_TURNSTILE_ENABLED` (default `false`) terpisah dari `LOGIN_TURNSTILE_ENABLED` milik login SIMAK, dapat diaktifkan admin di `/konfigurasi-parameter`.
+- Saat aktif, `POST /cbt/portal/auth/login` memverifikasi `turnstileToken` via `verifyTurnstile()` untuk semua jalur login (SIMAK, PIN peserta tamu, sesi SIMAK aktif).
+- `GET /cbt/portal/turnstile-status` (publik) mengembalikan `{ enabled, configured }` agar halaman `/cbt` dapat menampilkan widget dan mendeteksi konfigurasi yang belum lengkap.
+- Kegagalan captcha mengembalikan `400` dengan `code: 'TURNSTILE_FAILED'` dan tidak menambah bucket rate limit kredensial.
+- Token bersifat sekali pakai; frontend mereset widget setelah login gagal atau captcha kedaluwarsa. Bila fitur aktif namun site key/secret belum terpasang, tombol masuk dinonaktifkan dan admin harus melengkapi env.
+
 ## Verifikasi
 
 - `bunx tsc --noEmit` backend & frontend lulus.

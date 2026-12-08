@@ -71,6 +71,11 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     type: 'boolean',
     description: 'Wajibkan verifikasi Cloudflare Turnstile pada halaman login (default nonaktif)',
   },
+  CBT_LOGIN_TURNSTILE_ENABLED: {
+    value: 'false',
+    type: 'boolean',
+    description: 'Wajibkan verifikasi Cloudflare Turnstile pada portal login CBT /cbt (default nonaktif)',
+  },
   BLOCK_KHS_JIKA_TANGGUNGAN: {
     value: 'true',
     type: 'boolean',
@@ -454,6 +459,13 @@ export class SystemParameterService {
   /** Turnstile pada halaman login. Fail-close ke `false` (opt-in via admin). */
   static async isLoginTurnstileEnabled(): Promise<boolean> {
     const raw = await SystemParameterService.getRaw('LOGIN_TURNSTILE_ENABLED');
+    if (raw === null || raw === '') return false;
+    return raw === 'true' || raw === '1';
+  }
+
+  /** Turnstile pada portal login CBT (/cbt). Fail-close ke `false` (opt-in via admin). */
+  static async isCbtLoginTurnstileEnabled(): Promise<boolean> {
+    const raw = await SystemParameterService.getRaw('CBT_LOGIN_TURNSTILE_ENABLED');
     if (raw === null || raw === '') return false;
     return raw === 'true' || raw === '1';
   }

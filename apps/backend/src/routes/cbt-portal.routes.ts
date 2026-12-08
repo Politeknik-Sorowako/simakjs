@@ -13,6 +13,11 @@ import {
 
 export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
   .use(authMiddleware)
+  .get('/turnstile-status', CbtExamPortalController.getTurnstileStatus, {
+    response: {
+      200: t.Object({ enabled: t.Boolean(), configured: t.Boolean() }),
+    },
+  })
   .post('/auth/login', CbtExamPortalController.login, cbtPortalLoginSchema)
   .post('/session/start', CbtExamPortalController.startAttempt, {
     body: t.Object({

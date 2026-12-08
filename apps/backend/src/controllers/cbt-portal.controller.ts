@@ -1,6 +1,8 @@
 import { CbtCredentialError, CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
+import { SystemParameterService } from '../services/system-parameter.service';
 import type { CbtClientInfoInput } from '../utils/device-info';
 import { createRateLimiter, rateLimitMessage } from '../utils/rate-limit';
+import { verifyTurnstile } from '../utils/turnstile';
 
 /** Cegah brute-force PIN peserta per nomor peserta + IP (10 percobaan / 15 menit). */
 const portalLoginRateLimit = createRateLimiter({
@@ -37,6 +39,17 @@ export class CbtExamPortalController {
   }
 
   /**
+   * Status Turnstile portal CBT. Publik (tanpa sesi) agar halaman /cbt dapat
+   * memutuskan menampilkan widget captcha sebelum submit login.
+   */
+  static async getTurnstileStatus(): Promise<{ enabled: boolean; configured: boolean }> {
+    return {
+      enabled: await SystemParameterService.isCbtLoginTurnstileEnabled(),
+      configured: Boolean(process.env.TURNSTILE_SECRET_KEY),
+    };
+  }
+
+  /**
    * Login Peserta CBT (Akun SIMAK, Google SSO, atau Nomor Peserta Tamu)
    */
   static async login({
@@ -54,6 +67,7 @@ export class CbtExamPortalController {
       simakUserId?: number;
       deviceFingerprint?: string;
       clientInfo?: CbtClientInfoInput;
+      turnstileToken?: string;
     };
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
     set: any;
@@ -74,6 +88,17 @@ export class CbtExamPortalController {
           error: rateLimitMessage('percobaan login ujian', limited.retryAfter),
           retryAfter: limited.retryAfter,
         };
+      }
+
+      // Turnstile opsional via konfigurasi global admin. Kegagalan captcha tidak
+      // dihitung sebagai kegagalan kredensial agar bucket rate limit tidak penuh
+      // hanya karena peserta belum menyelesaikan verifikasi keamanan.
+      if (await SystemParameterService.isCbtLoginTurnstileEnabled()) {
+        const turnstile = await verifyTurnstile(body.turnstileToken, ctx.ipAddress);
+        if (!turnstile.ok) {
+          set.status = 400;
+          return { error: turnstile.error, code: 'TURNSTILE_FAILED' };
+        }
       }
 
       try {
