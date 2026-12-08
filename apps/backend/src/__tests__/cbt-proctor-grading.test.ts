@@ -28,6 +28,7 @@ import {
   users,
 } from '../models/schema';
 import { CbtGradingService } from '../services/cbt-grading.service';
+import { CbtExamPortalService } from '../services/cbt-portal.service';
 import { CbtProctorService } from '../services/cbt-proctor.service';
 import { CbtSyncService } from '../services/cbt-sync.service';
 import { cbtDb } from '../utils/cbt-db';
@@ -305,6 +306,214 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     expect(gradingOverview.statistics.passCount).toBe(1);
     expect(gradingOverview.results[0].finalScore).toBe(72.0);
     expect(gradingOverview.results[0].isPassed).toBe(true);
+  });
+
+  it('menampilkan lembar jawaban esai kosong agar pemeriksa tetap dapat memberi skor', async () => {
+    const timestamp = Date.now();
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({
+        kode: `BANK_ESAI_KOSONG_${timestamp}`,
+        judul: 'Bank Soal Esai Kosong',
+        ownerUserId: 1,
+      })
+      .returning();
+
+    const [qEssay] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'ESSAY',
+        pertanyaanMarkdown: 'Jelaskan prinsip kerja sistem refrigerasi!',
+        bobotDefault: '25.00',
+        pedomanPenskoranMarkdown: 'Prinsip dasar (10), komponen (10), contoh (5)',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_ESAI_KOSONG_${timestamp}`,
+        judul: 'Ujian Esai Kosong',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '70.00',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: qEssay.id,
+      urutan: 1,
+      bobot: '25.00',
+    });
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Esai Kosong ${timestamp}`,
+        ruangan: 'D-202',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'ESK01',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `MHS_ESAI_KOSONG_${timestamp}`,
+        namaLengkap: 'Mahasiswa Tidak Menjawab Esai',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    // Attempt submitted tanpa baris cbt_attempt_answers sama sekali.
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: participant.id,
+        status: 'SUBMITTED',
+        activeSessionToken: `SESS_KOSONG_${timestamp}`,
+        objectiveScore: '50.00',
+        essayScore: '0.00',
+        finalScore: '50.00',
+        isPassed: false,
+        questionOrderJson: [qEssay.id],
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+        submittedAt: now,
+      })
+      .returning();
+
+    const pending = await CbtGradingService.getPendingEssaysForGrading(schedule.id);
+    expect(pending.length).toBe(1);
+    expect(pending[0].attemptId).toBe(attempt.id);
+    expect(pending[0].answerText).toBe('');
+    expect(pending[0].isGraded).toBe(false);
+    expect(pending[0].currentScore).toBe(0);
+    expect(pending[0].answerId).toBeGreaterThan(0);
+
+    // Idempoten: pemanggilan ulang tidak menggandakan baris jawaban.
+    const pendingAgain = await CbtGradingService.getPendingEssaysForGrading(schedule.id);
+    expect(pendingAgain.filter((r) => r.questionId === qEssay.id && r.attemptId === attempt.id).length).toBe(1);
+
+    const graded = await CbtGradingService.gradeEssayAnswer({
+      attemptAnswerId: pending[0].answerId,
+      graderUserId: 1,
+      score: 18,
+      feedback: 'Jawaban kosong; skor diberikan sesuai kebijakan pengawas.',
+    });
+    expect(graded.success).toBe(true);
+    expect(graded.essayScore).toBe(18);
+
+    const after = await CbtGradingService.getPendingEssaysForGrading(schedule.id);
+    expect(after[0].isGraded).toBe(true);
+    expect(after[0].currentScore).toBe(18);
+  });
+
+  it('menyimpan & menyiarkan kebijakan wajib mode terang ke peserta', async () => {
+    const timestamp = Date.now();
+    const adminUser = {
+      id: 9601,
+      nama: 'Admin Mode Terang',
+      email: `admin_light_${timestamp}@simak.id`,
+      role: 'admin',
+    };
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_LIGHT_${timestamp}`, judul: 'Bank Mode Terang', ownerUserId: adminUser.id })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_LIGHT_${timestamp}`,
+        judul: 'Ujian Mode Terang',
+        ownerUserId: adminUser.id,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '60.00',
+      })
+      .returning();
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Mode Terang ${timestamp}`,
+        ruangan: 'Lab Terang',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'LGT01',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `MHS_LIGHT_${timestamp}`,
+        namaLengkap: 'Peserta Mode Terang',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        scheduleId: schedule.id,
+        participantId: participant.id,
+        status: 'IN_PROGRESS',
+        activeSessionToken: `SESS_LIGHT_${timestamp}`,
+        deviceFingerprint: `DEV_LIGHT_${timestamp}`,
+        questionOrderJson: [],
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+      })
+      .returning();
+
+    await CbtProctorService.updateScheduleSettings(
+      schedule.id,
+      { proctorSettings: { forceLightMode: true } },
+      adminUser,
+    );
+
+    const [stored] = await cbtDb
+      .select({ proctorSettings: cbtSchedules.proctorSettings })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, schedule.id))
+      .limit(1);
+    expect(stored.proctorSettings?.forceLightMode).toBe(true);
+
+    // Perubahan setelan lain tidak boleh menghapus kebijakan mode terang.
+    await CbtProctorService.updateScheduleSettings(
+      schedule.id,
+      { proctorSettings: { maxCheatViolations: 3 } },
+      adminUser,
+    );
+    const [storedAfterMerge] = await cbtDb
+      .select({ proctorSettings: cbtSchedules.proctorSettings })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, schedule.id))
+      .limit(1);
+    expect(storedAfterMerge.proctorSettings?.forceLightMode).toBe(true);
+    expect(storedAfterMerge.proctorSettings?.maxCheatViolations).toBe(3);
+
+    const status = await CbtExamPortalService.getAttemptStatus({
+      attemptId: attempt.id,
+      sessionToken: `SESS_LIGHT_${timestamp}`,
+      deviceFingerprint: `DEV_LIGHT_${timestamp}`,
+    });
+    expect(status.forceLightMode).toBe(true);
   });
 
   it('harus menyinkronkan nilai ujian CBT ke tabel KHS Core SIMAK dan mengekspor CSV rekapitulasi', async () => {

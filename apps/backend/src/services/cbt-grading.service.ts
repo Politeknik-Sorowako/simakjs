@@ -380,6 +380,12 @@ export class CbtGradingService {
    * Mengambil daftar lembar jawaban esai yang perlu dikoreksi
    */
   static async getPendingEssaysForGrading(scheduleId: number, questionId?: number) {
+    const [schedule] = await cbtDb
+      .select({ examId: cbtSchedules.examId })
+      .from(cbtSchedules)
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+
     const attempts = await cbtDb
       .select({ id: cbtAttempts.id })
       .from(cbtAttempts)
@@ -387,6 +393,40 @@ export class CbtGradingService {
 
     const attemptIds = attempts.map((a) => a.id);
     if (attemptIds.length === 0) return [];
+
+    // Pastikan setiap pasangan (attempt × soal esai/isian singkat) memiliki baris
+    // jawaban, termasuk yang dikosongkan peserta. Tanpa baris ini, lembar jawaban
+    // kosong tidak pernah muncul sehingga pemeriksa tidak bisa memberi skor.
+    if (schedule?.examId) {
+      const essayQuestionConditions = [
+        eq(cbtExamQuestions.examId, schedule.examId),
+        inArray(cbtQuestions.tipeSoal, ['ESSAY', 'SHORT_ANSWER']),
+      ];
+      if (questionId) {
+        essayQuestionConditions.push(eq(cbtExamQuestions.questionId, questionId));
+      }
+
+      const essayQuestions = await cbtDb
+        .select({ id: cbtExamQuestions.questionId })
+        .from(cbtExamQuestions)
+        .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
+        .where(and(...essayQuestionConditions));
+
+      if (essayQuestions.length > 0) {
+        const pairs = attempts.flatMap((attempt) =>
+          essayQuestions.map((question) => ({ attemptId: attempt.id, questionId: question.id })),
+        );
+        // Batch insert idempoten: unique (attempt_id, question_id) mencegah duplikat.
+        for (let i = 0; i < pairs.length; i += 500) {
+          await cbtDb
+            .insert(cbtAttemptAnswers)
+            .values(pairs.slice(i, i + 500))
+            .onConflictDoNothing({
+              target: [cbtAttemptAnswers.attemptId, cbtAttemptAnswers.questionId],
+            });
+        }
+      }
+    }
 
     const conditions = [
       inArray(cbtAttemptAnswers.attemptId, attemptIds),

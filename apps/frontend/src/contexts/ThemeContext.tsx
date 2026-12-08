@@ -5,6 +5,9 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 interface ThemeContextType {
   theme: () => ThemeMode;
   effectiveTheme: () => 'light' | 'dark';
+  /** Tema paksa sementara (mis. pengawas CBT mewajibkan mode terang). */
+  forcedTheme: () => 'light' | 'dark' | null;
+  setForcedTheme: (mode: 'light' | 'dark' | null) => void;
   setTheme: (mode: ThemeMode) => void;
   toggleTheme: () => void;
 }
@@ -25,6 +28,8 @@ export function ThemeProvider(props: { children: JSX.Element }) {
   };
 
   const [theme, setThemeSignal] = createSignal<ThemeMode>(getInitialTheme());
+  // Override sementara yang tidak mengubah preferensi tersimpan pengguna.
+  const [forcedTheme, setForcedTheme] = createSignal<'light' | 'dark' | null>(null);
   const [systemIsDark, setSystemIsDark] = createSignal<boolean>(
     typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false,
   );
@@ -52,6 +57,8 @@ export function ThemeProvider(props: { children: JSX.Element }) {
   });
 
   const effectiveTheme = createMemo<'light' | 'dark'>(() => {
+    const forced = forcedTheme();
+    if (forced) return forced;
     const current = theme();
     if (current === 'system') {
       return systemIsDark() ? 'dark' : 'light';
@@ -82,7 +89,7 @@ export function ThemeProvider(props: { children: JSX.Element }) {
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, effectiveTheme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, effectiveTheme, forcedTheme, setForcedTheme, setTheme, toggleTheme }}>
       {props.children}
     </ThemeContext.Provider>
   );

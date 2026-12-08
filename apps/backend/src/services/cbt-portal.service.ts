@@ -2306,6 +2306,7 @@ export class CbtExamPortalService {
           statusSesi: cbtSchedules.statusSesi,
           closingAt: cbtSchedules.closingAt,
           finalizedAt: cbtSchedules.finalizedAt,
+          proctorSettings: cbtSchedules.proctorSettings,
         },
       })
       .from(cbtAttempts)
@@ -2354,6 +2355,9 @@ export class CbtExamPortalService {
       closingGraceEndsAt: getCbtClosingGraceEndsAt(row.schedule)?.toISOString() ?? null,
       remainingSeconds,
       lockReason: row.attempt.lockReason,
+      // Kebijakan tampilan terbaru (dipoll tiap 3 detik) agar proctor dapat
+      // memaksa mode terang tanpa peserta harus reload.
+      forceLightMode: Boolean(row.schedule.proctorSettings?.forceLightMode),
     };
   }
 

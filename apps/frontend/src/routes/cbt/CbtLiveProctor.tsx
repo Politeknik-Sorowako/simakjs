@@ -16,6 +16,7 @@ interface ProctorSettingsData {
   preventAppSwitch?: boolean;
   preventScreenCapture?: boolean;
   requireCamera?: boolean;
+  forceLightMode?: boolean;
   autoFreezeIdleTimer?: boolean;
   idleThresholdSeconds?: number;
 }
@@ -259,6 +260,7 @@ export default function CbtLiveProctor() {
   const [secPreventAppSwitch, setSecPreventAppSwitch] = createSignal(true);
   const [secPreventScreenCapture, setSecPreventScreenCapture] = createSignal(true);
   const [secRequireCamera, setSecRequireCamera] = createSignal(false);
+  const [secForceLightMode, setSecForceLightMode] = createSignal(false);
   const [secAutoFreezeIdleTimer, setSecAutoFreezeIdleTimer] = createSignal(false);
   const [secIdleThresholdSeconds, setSecIdleThresholdSeconds] = createSignal(120);
   const [isSavingSecurity, setIsSavingSecurity] = createSignal(false);
@@ -363,6 +365,7 @@ export default function CbtLiveProctor() {
       setSecPreventAppSwitch(cur.preventAppSwitch !== false);
       setSecPreventScreenCapture(cur.preventScreenCapture !== false);
       setSecRequireCamera(Boolean(cur.requireCamera));
+      setSecForceLightMode(Boolean(cur.forceLightMode));
       setSecAutoFreezeIdleTimer(Boolean(cur.autoFreezeIdleTimer));
       setSecIdleThresholdSeconds(cur.idleThresholdSeconds ?? 120);
     } else {
@@ -374,6 +377,7 @@ export default function CbtLiveProctor() {
       setSecPreventAppSwitch(true);
       setSecPreventScreenCapture(true);
       setSecRequireCamera(false);
+      setSecForceLightMode(false);
       setSecAutoFreezeIdleTimer(false);
       setSecIdleThresholdSeconds(120);
     }
@@ -416,6 +420,7 @@ export default function CbtLiveProctor() {
           preventAppSwitch: secPreventAppSwitch(),
           preventScreenCapture: secPreventScreenCapture(),
           requireCamera: secRequireCamera(),
+          forceLightMode: secForceLightMode(),
           autoFreezeIdleTimer: secAutoFreezeIdleTimer(),
           idleThresholdSeconds: Number(secIdleThresholdSeconds()) || 120,
         },
@@ -1726,6 +1731,11 @@ export default function CbtLiveProctor() {
               <Show when={data()?.schedule.proctorSettings?.requireCamera}>
                 <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
                   <span>📷</span> Kamera Monitor
+                </span>
+              </Show>
+              <Show when={data()?.schedule.proctorSettings?.forceLightMode}>
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80">
+                  <span>☀️</span> Mode terang wajib
                 </span>
               </Show>
               <Show when={data()?.schedule.accessRole}>
@@ -3721,6 +3731,26 @@ export default function CbtLiveProctor() {
                         type="checkbox"
                         checked={secRequireCamera()}
                         onChange={(e) => setSecRequireCamera(e.currentTarget.checked)}
+                        class="w-4 h-4 rounded text-amber-600 mt-1"
+                      />
+                    </label>
+
+                    {/* Wajib Mode Terang */}
+                    <label class="flex items-start justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition">
+                      <div class="space-y-0.5 pr-4">
+                        <div class="font-semibold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
+                          <span aria-hidden="true">☀️</span>
+                          <span>Wajibkan Mode Terang (Light Mode)</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">
+                          Peserta tidak dapat mengaktifkan mode gelap selama ujian. Preferensi tema pribadi peserta
+                          tidak diubah dan kembali seperti semula setelah keluar ujian.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={secForceLightMode()}
+                        onChange={(e) => setSecForceLightMode(e.currentTarget.checked)}
                         class="w-4 h-4 rounded text-amber-600 mt-1"
                       />
                     </label>

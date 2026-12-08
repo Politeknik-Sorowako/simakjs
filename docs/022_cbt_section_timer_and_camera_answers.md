@@ -74,6 +74,19 @@ Menambahkan dua kemampuan pada modul CBT:
 - `GET /cbt/portal/turnstile-status` (publik) mengembalikan `{ enabled, configured }` agar halaman `/cbt` dapat menampilkan widget dan mendeteksi konfigurasi yang belum lengkap.
 - Kegagalan captcha mengembalikan `400` dengan `code: 'TURNSTILE_FAILED'` dan tidak menambah bucket rate limit kredensial.
 - Token bersifat sekali pakai; frontend mereset widget setelah login gagal atau captcha kedaluwarsa. Bila fitur aktif namun site key/secret belum terpasang, tombol masuk dinonaktifkan dan admin harus melengkapi env.
+## Koreksi Esai Jawaban Kosong
+
+- `getPendingEssaysForGrading` memastikan baris `cbt_attempt_answers` ada untuk setiap pasangan attempt × soal esai/isian singkat pada paket (`cbtExamQuestions`), memakai `insert ... onConflictDoNothing` per batch 500.
+- Peserta yang tidak mengisi jawaban tetap tampil di tab **Koreksi Esai Manual** dengan `answerText: ''` dan skor awal 0; pemeriksa dapat menyimpan skor beserta feedback seperti biasa.
+- Operasi idempoten: membuka tab berulang tidak menggandakan baris (unique `uq_cbt_attempt_question`). Autosave peserta tetap aman karena memakai upsert `COALESCE`.
+- Paket legacy tanpa relasi `cbtExamQuestions` tidak membuat baris baru (perilaku lama).
+
+## Wajib Mode Terang (`forceLightMode`)
+
+- Opsi baru pada `CbtProctorSettings` (`cbt_schedules.proctor_settings` jsonb, tanpa migrasi) yang dapat diaktifkan proctor dari modal keamanan Live Proctor atau form buat/edit sesi.
+- `ThemeContext` menyediakan override sementara (`forcedTheme`/`setForcedTheme`) yang tidak menulis ke `localStorage`; tema pribadi peserta otomatis kembali setelah keluar ujian.
+- `GET /cbt/portal/session/status` mengembalikan `forceLightMode` (dipoll 3 detik) sehingga perubahan proctor berlaku real-time; data login/start juga membawa `proctorSettings.forceLightMode`.
+- Saat aktif, tombol ganti tema di portal peserta diganti pill status **“Mode terang wajib”** (`role="status"`, teks + ikon) agar kebijakan jelas dan tidak dapat dibalik peserta.
 
 ## Verifikasi
 
