@@ -53,14 +53,15 @@ interface ProctorData {
     mataKuliahKode?: string | null;
     mataKuliahNama?: string | null;
     periodeId?: string | null;
-    proctors?: Array<{
-      id: number;
-      userId: number;
-      namaPengawasSnapshot: string | null;
-      isKoordinator: boolean;
-    }>;
     proctorSettings?: ProctorSettingsData;
   };
+  /** Daftar pengawas ruang dikirim di root respons (bukan di dalam schedule). */
+  proctors?: Array<{
+    id: number;
+    userId: number;
+    namaPengawasSnapshot: string | null;
+    isKoordinator: boolean;
+  }>;
   statistics: {
     totalParticipants: number;
     notStarted: number;
@@ -1764,7 +1765,7 @@ export default function CbtLiveProctor() {
   };
 
   const proctorNamesLabel = () => {
-    const proctors = data()?.schedule.proctors || [];
+    const proctors = data()?.proctors || [];
     if (proctors.length === 0) return 'Belum ada pengawas ditugaskan';
     return proctors
       .map(

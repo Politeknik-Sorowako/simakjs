@@ -2719,6 +2719,29 @@ export class CbtProctorService {
       proctorsBySchedule.set(pr.scheduleId, list);
     }
 
+    // Pemeriksa esai per sesi (ditampilkan di daftar sesi agar staf tahu siapa yang bertugas).
+    const allEssayGraders = await cbtDb
+      .select({
+        scheduleId: cbtScheduleEssayGraders.scheduleId,
+        userId: cbtScheduleEssayGraders.userId,
+        namaDosenSnapshot: cbtScheduleEssayGraders.namaDosenSnapshot,
+        namaUser: users.nama,
+      })
+      .from(cbtScheduleEssayGraders)
+      .leftJoin(users, eq(cbtScheduleEssayGraders.userId, users.id))
+      .where(inArray(cbtScheduleEssayGraders.scheduleId, scheduleIds))
+      .orderBy(cbtScheduleEssayGraders.id);
+
+    const essayGradersBySchedule = new Map<number, Array<{ userId: number; nama: string }>>();
+    for (const gr of allEssayGraders) {
+      const list = essayGradersBySchedule.get(gr.scheduleId) || [];
+      list.push({
+        userId: gr.userId,
+        nama: gr.namaUser || gr.namaDosenSnapshot || `Pengguna #${gr.userId}`,
+      });
+      essayGradersBySchedule.set(gr.scheduleId, list);
+    }
+
     return schedules.map((s) => {
       let accessRole: 'ADMIN' | 'OWNER' | 'PROCTOR' | 'GRADER' = 'PROCTOR';
       const isProctorAssigned = assignedScheduleIds.includes(s.id);
@@ -2738,6 +2761,7 @@ export class CbtProctorService {
         ...s,
         accessRole,
         proctors: assignedProctors,
+        essayGraders: essayGradersBySchedule.get(s.id) || [],
         proctorPasscode: s.proctorSettings?.proctorPasscode,
       };
     });

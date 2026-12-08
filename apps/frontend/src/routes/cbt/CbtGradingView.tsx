@@ -493,6 +493,43 @@ export default function CbtGradingView() {
   // View Mode Koreksi Esai (Preview KaTeX vs Teks Mentah)
   const [essayViewModes, setEssayViewModes] = createSignal<Record<number, 'preview' | 'raw'>>({});
 
+  // Visibilitas teks soal pada tab Koreksi Esai. Default global disimpan agar
+  // pemeriksa esai yang ingin fokus pada jawaban tidak perlu mengulang tiap sesi.
+  const ESSAY_HIDE_QUESTIONS_KEY = 'cbt_grading_hide_questions';
+  const readHideQuestionsPreference = (): boolean => {
+    try {
+      return localStorage.getItem(ESSAY_HIDE_QUESTIONS_KEY) === '1';
+    } catch {
+      return false;
+    }
+  };
+  const [essayQuestionsHiddenByDefault, setEssayQuestionsHiddenByDefault] = createSignal<boolean>(
+    readHideQuestionsPreference(),
+  );
+  // Override per butir; tidak diisi berarti mengikuti preferensi global.
+  const [essayQuestionOverrides, setEssayQuestionOverrides] = createSignal<Record<number, boolean>>({});
+
+  const isEssayQuestionHidden = (answerId: number): boolean => {
+    const override = essayQuestionOverrides()[answerId];
+    return override === undefined ? essayQuestionsHiddenByDefault() : override;
+  };
+
+  const toggleEssayQuestionVisibility = (answerId: number) => {
+    const nextHidden = !isEssayQuestionHidden(answerId);
+    setEssayQuestionOverrides({ ...essayQuestionOverrides(), [answerId]: nextHidden });
+  };
+
+  const toggleAllEssayQuestions = () => {
+    const nextHidden = !essayQuestionsHiddenByDefault();
+    setEssayQuestionsHiddenByDefault(nextHidden);
+    setEssayQuestionOverrides({});
+    try {
+      localStorage.setItem(ESSAY_HIDE_QUESTIONS_KEY, nextHidden ? '1' : '0');
+    } catch {
+      // Preferensi gagal disimpan (mode privat) — abaikan, state tetap berlaku.
+    }
+  };
+
   const hasEquation = (text?: string | null): boolean => {
     if (!text) return false;
     return /(\$\$[\s\S]+?\$\$|(?<!\\)\$[^\$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\))/.test(text);
@@ -1630,6 +1667,25 @@ export default function CbtGradingView() {
                     <option value="SHORT_ANSWER">Hanya Isian Singkat</option>
                   </select>
 
+                  {/* Toggle Visibilitas Teks Soal (fokus ke jawaban & penilaian) */}
+                  <button
+                    type="button"
+                    onClick={toggleAllEssayQuestions}
+                    aria-pressed={essayQuestionsHiddenByDefault()}
+                    class={`px-3 py-1 rounded-full border font-semibold transition active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 ${
+                      essayQuestionsHiddenByDefault()
+                        ? 'border-blue-300 bg-blue-100 text-blue-800 hover:bg-blue-200'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                    title={
+                      essayQuestionsHiddenByDefault()
+                        ? 'Tampilkan teks soal pada seluruh butir'
+                        : 'Sembunyikan teks soal pada seluruh butir agar fokus pada jawaban & penilaian'
+                    }
+                  >
+                    {essayQuestionsHiddenByDefault() ? '👁️ Tampilkan Semua Soal' : '🙈 Sembunyikan Semua Soal'}
+                  </button>
+
                   {/* Pengaturan Ukuran Notasi KaTeX */}
                   <div class="flex items-center gap-1.5 bg-blue-50/90 border border-blue-200 px-3 py-1 rounded-full text-xs shadow-2xs">
                     <span class="font-bold font-mono text-blue-700 text-[11px]">∑ Notasi:</span>
@@ -1746,31 +1802,64 @@ export default function CbtGradingView() {
 
                               {/* Teks Pertanyaan & Pedoman Penskoran */}
                               <div class="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/60 space-y-2">
-                                <div class="flex items-center justify-between">
+                                <div class="flex items-center justify-between gap-2 flex-wrap">
                                   <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                                     Pertanyaan Ujian:
                                   </div>
-                                  <Show
-                                    when={hasEquation(item.pertanyaanMarkdown) || hasEquation(item.rubrikPenskoran)}
-                                  >
+                                  <div class="flex items-center gap-1.5">
+                                    <Show
+                                      when={
+                                        !isEssayQuestionHidden(item.answerId) &&
+                                        (hasEquation(item.pertanyaanMarkdown) || hasEquation(item.rubrikPenskoran))
+                                      }
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={cycleMathScale}
+                                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 hover:bg-blue-200 active:scale-95 flex items-center gap-1 transition cursor-pointer"
+                                        title="Klik untuk memperbesar / mengubah ukuran rumus KaTeX"
+                                      >
+                                        <span>∑</span>
+                                        <span>Perbesar Rumus ({Math.round(mathScale() * 100)}%) 🔍</span>
+                                      </button>
+                                    </Show>
                                     <button
                                       type="button"
-                                      onClick={cycleMathScale}
-                                      class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 hover:bg-blue-200 active:scale-95 flex items-center gap-1 transition cursor-pointer"
-                                      title="Klik untuk memperbesar / mengubah ukuran rumus KaTeX"
+                                      onClick={() => toggleEssayQuestionVisibility(item.answerId)}
+                                      aria-expanded={!isEssayQuestionHidden(item.answerId)}
+                                      aria-controls={`essay-question-${item.answerId}`}
+                                      class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 active:scale-95 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                                      title={
+                                        isEssayQuestionHidden(item.answerId)
+                                          ? 'Tampilkan kembali teks soal'
+                                          : 'Sembunyikan teks soal agar fokus pada jawaban & penilaian'
+                                      }
                                     >
-                                      <span>∑</span>
-                                      <span>Perbesar Rumus ({Math.round(mathScale() * 100)}%) 🔍</span>
+                                      {isEssayQuestionHidden(item.answerId)
+                                        ? '👁️ Tampilkan Soal'
+                                        : '🙈 Sembunyikan Soal'}
                                     </button>
-                                  </Show>
+                                  </div>
                                 </div>
-                                <div class="text-sm text-slate-900 leading-relaxed">
-                                  <MarkdownViewer
-                                    content={item.pertanyaanMarkdown}
-                                    class="text-sm leading-relaxed"
-                                    imagePreset="question"
-                                  />
-                                </div>
+                                <Show
+                                  when={!isEssayQuestionHidden(item.answerId)}
+                                  fallback={
+                                    <p class="text-[11px] italic text-slate-400">
+                                      Teks soal disembunyikan — fokus pada jawaban peserta & penilaian.
+                                    </p>
+                                  }
+                                >
+                                  <div
+                                    id={`essay-question-${item.answerId}`}
+                                    class="text-sm text-slate-900 leading-relaxed"
+                                  >
+                                    <MarkdownViewer
+                                      content={item.pertanyaanMarkdown}
+                                      class="text-sm leading-relaxed"
+                                      imagePreset="question"
+                                    />
+                                  </div>
+                                </Show>
                                 <Show when={item.rubrikPenskoran}>
                                   <div class="pt-2 mt-2 border-t border-slate-200/60 text-xs text-slate-600 flex items-start gap-1.5 flex-wrap">
                                     <span class="font-bold">Pedoman Penskoran:</span>

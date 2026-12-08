@@ -2543,6 +2543,11 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
       roles: ['dosen'],
     });
     expect(schedules.find((row) => row.id === schedule.id)?.accessRole).toBe('GRADER');
+    // Nama pemeriksa esai ikut terkirim pada daftar sesi (label pengawas/pemeriksa di UI).
+    const graderSchedRow = schedules.find((row) => row.id === schedule.id);
+    expect(graderSchedRow?.essayGraders.map((g) => g.userId)).toContain(graderUser.id);
+    expect(graderSchedRow?.essayGraders.some((g) => g.nama.includes('Dosen Pemeriksa Esai'))).toBe(true);
+    expect(graderSchedRow?.proctors ?? []).toHaveLength(0);
 
     await expect(CbtProctorService.setEssayGraderAssignments(schedule.id, [], ownerUser)).rejects.toThrow(
       /hanya admin/i,
