@@ -413,8 +413,8 @@ export default function CbtLiveProctor() {
       setSecPreventAppSwitch(true);
       setSecPreventScreenCapture(true);
       setSecRequireCamera(false);
-      setSecForceLightMode(false);
-      setSecAutoFreezeIdleTimer(false);
+      setSecForceLightMode(true);
+      setSecAutoFreezeIdleTimer(true);
       setSecIdleThresholdSeconds(120);
     }
     setShowSecurityModal(true);
@@ -1581,7 +1581,7 @@ export default function CbtLiveProctor() {
       action === 'FORCE_SUBMIT'
         ? 'Jawaban peserta akan langsung dikunci dan dinilai. Tindakan ini tidak dapat dibatalkan.'
         : action === 'RESET_ATTEMPT'
-          ? 'Seluruh jawaban dan log peserta akan dihapus. Peserta harus memulai ujian dari awal.'
+          ? 'Seluruh jawaban dan log peserta akan dihapus. Peserta harus memulai ujian dari awal. Peserta yang nilainya sudah GRADED atau tersinkron ke KHS akan ditolak server per peserta.'
           : isRemove
             ? 'Peserta beserta attempt, jawaban, dan log pelanggaran akan dihapus permanen dari sesi ini.'
             : action === 'RESET_DEVICE'
@@ -1682,9 +1682,14 @@ export default function CbtLiveProctor() {
         variant: failed.length > 0 ? 'warning' : 'success',
       });
     } catch (err: unknown) {
+      // Chunk terhenti di tengah jalan: laporkan yang belum sempat diproses agar
+      // pengawas tahu pesertanya (seleksi tetap dipertahankan untuk diulang).
+      const pending = ids.length - processed;
       cbtDialog.alert({
         title: 'Aksi Massal Gagal',
-        message: err instanceof Error ? err.message : 'Gagal memproses aksi massal.',
+        message: `${succeeded} dari ${ids.length} peserta berhasil diproses.${
+          pending > 0 ? ` ${pending} peserta belum diproses karena request terhenti.` : ''
+        } ${err instanceof Error ? err.message : 'Gagal memproses aksi massal.'}`,
         variant: 'danger',
       });
     } finally {
