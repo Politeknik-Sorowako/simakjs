@@ -1269,7 +1269,7 @@ export default function CbtLiveProctor() {
   const handleRemoveParticipant = (participantId: number, nama: string) => {
     cbtDialog.confirm({
       title: 'Keluarkan Peserta',
-      message: `Keluarkan peserta ${nama} dari jadwal sesi ujian ini? Seluruh data pengerjaan peserta ini akan dihapus.`,
+      message: `Keluarkan peserta ${nama} dari jadwal sesi ujian ini? Seluruh data pengerjaan peserta ini akan dihapus. Peserta tidak akan melihat sesi ini di portal CBT dan tidak bisa masuk memakai token ruang ini sampai ditambahkan kembali.`,
       variant: 'danger',
       confirmText: 'Ya, Keluarkan',
       onConfirm: async () => {
@@ -1584,7 +1584,7 @@ export default function CbtLiveProctor() {
         : action === 'RESET_ATTEMPT'
           ? 'Seluruh jawaban dan log peserta akan dihapus. Peserta harus memulai ujian dari awal. Peserta yang nilainya sudah GRADED atau tersinkron ke KHS akan ditolak server per peserta.'
           : isRemove
-            ? 'Peserta beserta attempt, jawaban, dan log pelanggaran akan dihapus permanen dari sesi ini.'
+            ? 'Peserta beserta attempt, jawaban, dan log pelanggaran akan dihapus permanen dari sesi ini. Peserta tidak akan melihat sesi ini di portal CBT dan tidak bisa masuk dengan token ruang ini sampai ditambahkan kembali.'
             : action === 'RESET_DEVICE'
               ? 'Ikatan perangkat lama akan dilepas sehingga peserta dapat masuk dari perangkat baru.'
               : action === 'PAUSE'

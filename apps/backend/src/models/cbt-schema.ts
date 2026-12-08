@@ -505,6 +505,38 @@ export const cbtParticipants = pgTable(
   }),
 );
 
+/**
+ * Pengecualian peserta per sesi CBT.
+ *
+ * Mencatat mahasiswa yang sengaja dikeluarkan pengawas dari satu sesi. Tanpa
+ * catatan ini, jadwal berbasis kelas kuliah akan muncul kembali di portal
+ * mahasiswa karena fallback KRS (dan bisa ter-auto-enroll saat login).
+ * Baris dihapus lagi ketika peserta ditambahkan ulang ke sesi tersebut.
+ */
+export const cbtScheduleExclusions = pgTable(
+  'cbt_schedule_exclusions',
+  {
+    id: serial('id').primaryKey(),
+    scheduleId: integer('schedule_id')
+      .notNull()
+      .references(() => cbtSchedules.id, { onDelete: 'cascade' }),
+    nomorPeserta: varchar('nomor_peserta', { length: 64 }).notNull(),
+    userId: integer('user_id'),
+    mahasiswaId: integer('mahasiswa_id'),
+    email: varchar('email', { length: 255 }),
+    namaSnapshot: varchar('nama_snapshot', { length: 255 }),
+    alasan: text('alasan'),
+    createdBy: integer('created_by'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    uqSchedNomor: unique('uq_cbt_sched_exclusion_nomor').on(t.scheduleId, t.nomorPeserta),
+    schedIdx: index('idx_cbt_sched_exclusion_sched').on(t.scheduleId),
+    mhsIdx: index('idx_cbt_sched_exclusion_mhs').on(t.mahasiswaId),
+    userIdx: index('idx_cbt_sched_exclusion_user').on(t.userId),
+  }),
+);
+
 // 11. Sesi Percobaan Ujian Peserta
 export const cbtAttempts = pgTable(
   'cbt_attempts',

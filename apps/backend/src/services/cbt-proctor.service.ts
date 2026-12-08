@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import {
   type CbtParticipantProctorOverride,
   type CbtProctorSettings,
@@ -20,6 +20,7 @@ import {
   cbtQuestions,
   cbtQuestionTopics,
   cbtScheduleEssayGraders,
+  cbtScheduleExclusions,
   cbtScheduleProctors,
   cbtSchedules,
   DEFAULT_CBT_PROCTOR_SETTINGS,
@@ -76,6 +77,17 @@ export interface CbtBulkParticipantActionResult {
     error: string;
   }>;
   message: string;
+}
+
+/**
+ * Identitas peserta CBT untuk pencocokan lintas tabel (peserta, attempt,
+ * pengecualian, KRS).
+ */
+export interface CbtParticipantIdentity {
+  nomorPeserta?: string | null;
+  mahasiswaId?: number | null;
+  userId?: number | null;
+  email?: string | null;
 }
 
 export interface ProctorParticipantItem {
@@ -1843,6 +1855,14 @@ export class CbtProctorService {
       })
       .returning();
 
+    // Tambah ulang peserta = batalkan pengecualian sesi ini.
+    await CbtProctorService.clearScheduleExclusions(scheduleId, {
+      nomorPeserta: resolvedNomor,
+      mahasiswaId: resolvedMahasiswaId,
+      userId: resolvedUserId,
+      email: resolvedEmail,
+    });
+
     return {
       success: true,
       message: `Peserta ${resolvedNama} (${resolvedNomor}) berhasil didaftarkan ke ruang ujian.`,
@@ -2133,6 +2153,14 @@ export class CbtProctorService {
         createdAt: now,
       });
 
+      // Peserta yang ditambahkan ulang tidak lagi dikecualikan dari sesi ini.
+      await CbtProctorService.clearScheduleExclusions(scheduleId, {
+        nomorPeserta: c.nomorPeserta,
+        mahasiswaId: c.mahasiswaId,
+        userId: c.userId,
+        email: c.email,
+      });
+
       existingNomorSet.add(upperNomor);
       if (c.mahasiswaId) existingMahasiswaIdSet.add(c.mahasiswaId);
       if (c.userId) existingUserIdSet.add(c.userId);
@@ -2151,7 +2179,104 @@ export class CbtProctorService {
   }
 
   /**
-   * Mengeluarkan / Menghapus Peserta dari Sesi Ujian CBT
+   * Identitas minimum untuk mencocokkan peserta CBT lintas tabel.
+   */
+  static buildExclusionIdentityConditions(identity: CbtParticipantIdentity): SQL<unknown>[] {
+    const conditions: SQL<unknown>[] = [];
+    const nomor = identity.nomorPeserta?.trim().toUpperCase();
+    if (nomor) {
+      conditions.push(sql`UPPER(TRIM(${cbtScheduleExclusions.nomorPeserta})) = ${nomor}`);
+    }
+    if (identity.mahasiswaId) {
+      conditions.push(eq(cbtScheduleExclusions.mahasiswaId, identity.mahasiswaId));
+    }
+    if (identity.userId) {
+      conditions.push(eq(cbtScheduleExclusions.userId, identity.userId));
+    }
+    if (identity.email) {
+      conditions.push(sql`LOWER(TRIM(${cbtScheduleExclusions.email})) = LOWER(TRIM(${identity.email}))`);
+    }
+    return conditions;
+  }
+
+  /**
+   * Mencatat bahwa peserta sengaja dikeluarkan dari sesi. Baris ini membuat
+   * jadwal tidak lagi muncul di portal mahasiswa (fallback KRS) dan memblokir
+   * auto-enroll saat login.
+   */
+  static async recordScheduleExclusion(
+    scheduleId: number,
+    identity: CbtParticipantIdentity,
+    opts?: { alasan?: string; namaSnapshot?: string; createdBy?: number },
+  ): Promise<void> {
+    const nomor = identity.nomorPeserta?.trim().toUpperCase();
+    if (!nomor) return;
+
+    // Hindari duplikat identitas (mis. nomor lama vs NIM kanonik).
+    await CbtProctorService.clearScheduleExclusions(scheduleId, identity);
+
+    await cbtDb
+      .insert(cbtScheduleExclusions)
+      .values({
+        scheduleId,
+        nomorPeserta: nomor,
+        userId: identity.userId || null,
+        mahasiswaId: identity.mahasiswaId || null,
+        email: identity.email?.trim() || null,
+        namaSnapshot: opts?.namaSnapshot?.trim() || null,
+        alasan: opts?.alasan?.trim() || null,
+        createdBy: opts?.createdBy || null,
+      })
+      .onConflictDoNothing();
+  }
+
+  /**
+   * Menghapus pengecualian saat peserta ditambahkan kembali ke sesi.
+   */
+  static async clearScheduleExclusions(scheduleId: number, identity: CbtParticipantIdentity): Promise<void> {
+    const conditions = CbtProctorService.buildExclusionIdentityConditions(identity);
+    if (conditions.length === 0) return;
+
+    await cbtDb
+      .delete(cbtScheduleExclusions)
+      .where(and(eq(cbtScheduleExclusions.scheduleId, scheduleId), or(...conditions)));
+  }
+
+  /**
+   * Apakah identitas ini sedang dikecualikan dari sesi tertentu.
+   */
+  static async isScheduleExcludedForIdentity(scheduleId: number, identity: CbtParticipantIdentity): Promise<boolean> {
+    const conditions = CbtProctorService.buildExclusionIdentityConditions(identity);
+    if (conditions.length === 0) return false;
+
+    const [row] = await cbtDb
+      .select({ id: cbtScheduleExclusions.id })
+      .from(cbtScheduleExclusions)
+      .where(and(eq(cbtScheduleExclusions.scheduleId, scheduleId), or(...conditions)))
+      .limit(1);
+    return Boolean(row);
+  }
+
+  /**
+   * Seluruh sesi yang dikecualikan untuk identitas ini (filter portal mahasiswa).
+   */
+  static async getExcludedScheduleIdsForIdentity(identity: CbtParticipantIdentity): Promise<Set<number>> {
+    const conditions = CbtProctorService.buildExclusionIdentityConditions(identity);
+    if (conditions.length === 0) return new Set<number>();
+
+    const rows = await cbtDb
+      .select({ scheduleId: cbtScheduleExclusions.scheduleId })
+      .from(cbtScheduleExclusions)
+      .where(or(...conditions));
+    return new Set(rows.map((row) => row.scheduleId));
+  }
+
+  /**
+   * Mengeluarkan / Menghapus Peserta dari Sesi Ujian CBT.
+   *
+   * Selain menghapus baris peserta & attempt, identitas dicatat ke
+   * `cbt_schedule_exclusions` agar sesi tidak muncul lagi di portal mahasiswa
+   * (fallback KRS) dan login dengan token ruang ini ditolak.
    */
   static async removeParticipant(scheduleId: number, participantId: number) {
     const [participant] = await cbtDb
@@ -2163,6 +2288,22 @@ export class CbtProctorService {
     if (!participant) {
       throw new Error('Data peserta tidak ditemukan pada sesi ujian ini.');
     }
+
+    // Catat pengecualian agar jadwal tidak muncul lagi di portal mahasiswa
+    // (fallback KRS) dan login dengan token ruang ini ditolak.
+    await CbtProctorService.recordScheduleExclusion(
+      scheduleId,
+      {
+        nomorPeserta: participant.nomorPeserta,
+        mahasiswaId: participant.mahasiswaId,
+        userId: participant.userId,
+        email: participant.email,
+      },
+      {
+        alasan: 'Dikeluarkan dari sesi oleh pengawas',
+        namaSnapshot: participant.namaLengkap,
+      },
+    );
 
     // Periksa apakah peserta sudah memiliki attempt pengerjaan
     const [att] = await cbtDb
@@ -5284,8 +5425,18 @@ export class CbtProctorService {
       participantBySchedule.set(p.participant.scheduleId, p);
     }
 
+    // Sesi tempat mahasiswa sengaja dikeluarkan pengawas tidak boleh muncul lagi
+    // (termasuk lewat fallback kelas KRS di bawah).
+    const excludedScheduleIds = await CbtProctorService.getExcludedScheduleIdsForIdentity({
+      nomorPeserta: mhs?.nim,
+      mahasiswaId: mhs?.id,
+      userId: user.id,
+      email: user.email,
+    });
+
     // Filter jadwal yang relevan untuk mahasiswa
     const relevantSchedules = allSchedules.filter((s) => {
+      if (excludedScheduleIds.has(s.scheduleId)) return false;
       if (participantBySchedule.has(s.scheduleId)) return true;
       if (s.kelasKuliahId && enrolledClassIds.includes(s.kelasKuliahId)) return true;
       return false;
