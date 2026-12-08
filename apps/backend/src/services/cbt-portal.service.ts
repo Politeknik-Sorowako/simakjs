@@ -19,6 +19,7 @@ import {
   cbtQuestionPassages,
   cbtQuestions,
   cbtQuestionTopics,
+  cbtScheduleExclusions,
   cbtSchedules,
   DEFAULT_CBT_PROCTOR_SETTINGS,
   resolveCbtProctorSettings,
@@ -703,6 +704,28 @@ export class CbtExamPortalService {
 
     if (!schedWithExam?.schedule.kelasKuliahId) {
       return null;
+    }
+
+    // Mahasiswa yang sengaja dikeluarkan pengawas tidak boleh ter-auto-enroll
+    // kembali hanya karena namanya masih ada di KRS kelas ini.
+    const exclusionConditions = [
+      sql`UPPER(TRIM(${cbtScheduleExclusions.nomorPeserta})) = UPPER(TRIM(${mhs.nim}))`,
+      eq(cbtScheduleExclusions.mahasiswaId, mhs.id),
+      eq(cbtScheduleExclusions.userId, userId),
+    ];
+    if (mhs.email) {
+      exclusionConditions.push(sql`LOWER(TRIM(${cbtScheduleExclusions.email})) = LOWER(TRIM(${mhs.email}))`);
+    }
+    const [exclusion] = await cbtDb
+      .select({ id: cbtScheduleExclusions.id })
+      .from(cbtScheduleExclusions)
+      .where(and(eq(cbtScheduleExclusions.scheduleId, schedWithExam.schedule.id), or(...exclusionConditions)))
+      .limit(1);
+
+    if (exclusion) {
+      throw new Error(
+        `Anda telah dikeluarkan dari sesi ujian "${schedWithExam.schedule.namaSesi}" oleh pengawas. Hubungi pengawas/dosen jika ini sebuah kekeliruan.`,
+      );
     }
 
     const [krsRow] = await db

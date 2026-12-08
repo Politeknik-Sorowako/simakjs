@@ -473,4 +473,116 @@ NIM9999999, Peserta Eksternal`;
     expect(createdParticipant).toBeDefined();
     expect(createdParticipant?.userId).toBe(mhsUser.id);
   });
+
+  it('mahasiswa yang dikeluarkan dari satu sesi tidak muncul lagi di portal dan tidak bisa auto-enroll', async () => {
+    const timestamp = Date.now() + 4;
+    const periodId = `E${String(timestamp).slice(-4)}`;
+
+    const [periode] = await db
+      .insert(periodeAkademik)
+      .values({ id: periodId, nama: `Periode Excl ${periodId}`, aktif: false })
+      .returning();
+
+    const [prodi] = await db
+      .insert(programStudi)
+      .values({ kode: `PRD_EX${timestamp}`, nama: `Teknik Excl ${timestamp}`, jenjang: 'D3' })
+      .returning();
+
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({ kode: `MK_EX${timestamp}`, nama: `MK Excl ${timestamp}`, sksTotal: 3, programStudiId: prodi.id })
+      .returning();
+
+    const [kelas] = await db
+      .insert(kelasKuliah)
+      .values({ namaKelas: `Kelas Excl ${timestamp}`, mataKuliahId: mk.id, periodeId: periode.id })
+      .returning();
+
+    const [mhsUser] = await db
+      .insert(users)
+      .values({
+        email: `excl_${timestamp}@politekniksorowako.ac.id`,
+        password: await Bun.password.hash('Rahasia123!'),
+        nama: `Mhs Excl ${timestamp}`,
+        role: 'mahasiswa',
+      })
+      .returning();
+
+    const nimExcl = `NIMEX${String(timestamp).slice(-5)}`;
+    const [mhsRow] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: nimExcl,
+        nama: `Mhs Excl ${timestamp}`,
+        email: mhsUser.email,
+        programStudiId: prodi.id,
+        angkatan: '2025',
+        status: 'AKTIF',
+        jenisKelamin: 'L',
+        tanggalLahir: '2005-04-04',
+      })
+      .returning();
+
+    await db.insert(krs).values({ mahasiswaId: mhsRow.id, kelasKuliahId: kelas.id, status: 'DISETUJUI' });
+
+    const makeSchedule = async (kode: string, token: string) => {
+      const [exam] = await cbtDb
+        .insert(cbtExams)
+        .values({ kodeUjian: `${kode}_${timestamp}`, judul: `Paket ${kode} ${timestamp}`, ownerUserId: mhsUser.id })
+        .returning();
+      const now = new Date();
+      const [schedule] = await cbtDb
+        .insert(cbtSchedules)
+        .values({
+          examId: exam.id,
+          namaSesi: `Sesi ${kode} ${timestamp}`,
+          tokenRuang: token,
+          kelasKuliahId: kelas.id,
+          waktuMulai: now,
+          waktuSelesai: new Date(now.getTime() + 2 * 3600 * 1000),
+          statusSesi: 'BERLANGSUNG',
+        })
+        .returning();
+      await CbtProctorService.addParticipantsBulk(schedule.id, {
+        sourceType: 'KELAS_KULIAH',
+        kelasKuliahId: kelas.id,
+      });
+      return schedule;
+    };
+
+    const schedA = await makeSchedule('A', `EXA${String(timestamp).slice(-3)}`);
+    const schedB = await makeSchedule('B', `EXB${String(timestamp).slice(-3)}`);
+
+    const before = await CbtProctorService.getStudentSessions({ id: mhsUser.id, email: mhsUser.email });
+    expect(before.upcoming.some((s) => s.scheduleId === schedA.id)).toBe(true);
+    expect(before.upcoming.some((s) => s.scheduleId === schedB.id)).toBe(true);
+
+    // Pengawas mengeluarkan mahasiswa dari sesi B.
+    const [partB] = await cbtDb
+      .select()
+      .from(cbtParticipants)
+      .where(and(eq(cbtParticipants.scheduleId, schedB.id), eq(cbtParticipants.mahasiswaId, mhsRow.id)))
+      .limit(1);
+    expect(partB).toBeDefined();
+    await CbtProctorService.removeParticipant(schedB.id, partB.id);
+
+    // Portal tetap menampilkan sesi A, tetapi bukan sesi B (walau kelasnya ada di KRS).
+    const after = await CbtProctorService.getStudentSessions({ id: mhsUser.id, email: mhsUser.email });
+    expect(after.upcoming.some((s) => s.scheduleId === schedA.id)).toBe(true);
+    expect(after.upcoming.some((s) => s.scheduleId === schedB.id)).toBe(false);
+
+    // Login dengan token sesi B ditolak, bukan auto-enroll ulang.
+    await expect(
+      CbtExamPortalService.loginParticipant({ simakUserId: mhsUser.id, tokenRuang: schedB.tokenRuang }),
+    ).rejects.toThrow(/dikeluarkan dari sesi ujian/i);
+
+    // Tambah peserta kembali -> sesi B muncul lagi di portal.
+    await CbtProctorService.addParticipant(schedB.id, {
+      nomorPeserta: nimExcl,
+      namaLengkap: `Mhs Excl ${timestamp}`,
+      participantType: 'MAHASISWA',
+    });
+    const reAdded = await CbtProctorService.getStudentSessions({ id: mhsUser.id, email: mhsUser.email });
+    expect(reAdded.upcoming.some((s) => s.scheduleId === schedB.id)).toBe(true);
+  });
 });

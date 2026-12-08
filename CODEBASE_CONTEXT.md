@@ -423,6 +423,11 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - `buildGroupedQuestionOrder(..., pinnedQuestionIds)` mempertahankan posisi soal yang dikunci pada slot mandiri/bucket grup asalnya. Berlaku untuk attempt baru; attempt berjalan tetap memakai urutan yang tersimpan.
 - **Geser Urutan Soal Massal**:
   - `PUT /cbt/exams/:examId/questions/bulk-reorder` (`{ questionIds, targetPosition }`) memindahkan blok butir terpilih sekaligus dengan urutan relatif dipertahankan, lalu menormalkan `urutan` 1..N dalam satu transaksi. Berlaku untuk attempt baru.
+- **Pengecualian Peserta per Sesi (`cbt_schedule_exclusions`)**:
+  - Mengeluarkan peserta dari Live Proctor (single maupun bulk `REMOVE_PARTICIPANT`) mencatat baris di `cbt_schedule_exclusions` (migrasi `0123_cbt_schedule_exclusions.sql`) berisi `nomor_peserta`, `user_id`, `mahasiswa_id`, `email`, dan `nama_snapshot`.
+  - `getStudentSessions` menyaring sesi yang dikecualikan, termasuk yang muncul lewat fallback kelas KRS — sehingga mahasiswa yang dikeluarkan dari paket B tidak lagi melihat sesi B di portal walau masih terdaftar di kelas yang sama.
+  - Login portal (`autoEnrollKrsStudentIfEligible`) menolak auto-enroll untuk identitas yang dikecualikan dengan pesan eksplisit, alih-alih mendaftarkan ulang diam-diam.
+  - Pengecualian dihapus otomatis ketika peserta ditambahkan kembali lewat `addParticipant` atau `addParticipantsBulk` (termasuk impor kelas KRS). Pengeluaran bersifat permanen sampai ditambahkan ulang; pengeluaran sebelum rilis ini tidak tercatat, jadi perlu dikeluarkan sekali lagi.
 - **Daftar Sesi Ujian Ringkas (Manajemen CBT)**:
   - Kartu sesi di `/cbt` diringkas menjadi blok waktu + nama + satu badge status + baris meta (`[kode paket] · ruangan · jumlah peserta`), dikelompokkan per tanggal dengan header `<h4>` (“Hari Ini · …”, “Besok”, “Kemarin”).
   - Filter baru **Hari Ini** memakai zona waktu `Asia/Makassar` (`Intl.DateTimeFormat('en-CA')`), default nonaktif, dengan badge jumlah sesi hari ini dan empty state adaptif.
