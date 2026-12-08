@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import {
   cbtAttemptAnswers,
   cbtAttemptSections,
@@ -514,6 +514,232 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
       deviceFingerprint: `DEV_LIGHT_${timestamp}`,
     });
     expect(status.forceLightMode).toBe(true);
+  });
+
+  it('memproses aksi massal peserta dengan partial success dan validasi input', async () => {
+    const timestamp = Date.now();
+    const adminUser = {
+      id: 9701,
+      nama: 'Admin Aksi Massal',
+      email: `admin_bulk_${timestamp}@simak.id`,
+      role: 'admin',
+    };
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_BULK_${timestamp}`, judul: 'Bank Aksi Massal', ownerUserId: adminUser.id })
+      .returning();
+
+    const [question] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal aksi massal',
+        bobotDefault: '10.00',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_BULK_${timestamp}`,
+        judul: 'Ujian Aksi Massal',
+        ownerUserId: adminUser.id,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '60.00',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: question.id,
+      urutan: 1,
+      bobot: '10.00',
+    });
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Aksi Massal ${timestamp}`,
+        ruangan: 'Lab Massal',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'BULK1',
+        statusSesi: 'BERLANGSUNG',
+        createdBy: adminUser.id,
+      })
+      .returning();
+
+    const [otherSchedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Lain ${timestamp}`,
+        ruangan: 'Lab Lain',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 7200000),
+        tokenRuang: 'BULK2',
+        statusSesi: 'BERLANGSUNG',
+        createdBy: adminUser.id,
+      })
+      .returning();
+
+    const makeParticipant = async (scheduleId: number, suffix: string) => {
+      const [row] = await cbtDb
+        .insert(cbtParticipants)
+        .values({
+          scheduleId,
+          nomorPeserta: `MHS_BULK_${suffix}_${timestamp}`,
+          namaLengkap: `Peserta ${suffix}`,
+          participantType: 'MAHASISWA',
+        })
+        .returning();
+      return row;
+    };
+
+    const p1 = await makeParticipant(schedule.id, 'A');
+    const p2 = await makeParticipant(schedule.id, 'B');
+    const p3 = await makeParticipant(schedule.id, 'C');
+    const pOther = await makeParticipant(otherSchedule.id, 'X');
+
+    const makeAttempt = async (scheduleId: number, participantId: number, tag: string) => {
+      const [row] = await cbtDb
+        .insert(cbtAttempts)
+        .values({
+          scheduleId,
+          participantId,
+          status: 'IN_PROGRESS',
+          activeSessionToken: `SESS_BULK_${tag}_${timestamp}`,
+          deviceFingerprint: `DEV_BULK_${tag}_${timestamp}`,
+          questionOrderJson: [question.id],
+          startedAt: now,
+          expiresAt: new Date(now.getTime() + 3600000),
+        })
+        .returning();
+      return row;
+    };
+
+    const a1 = await makeAttempt(schedule.id, p1.id, 'A');
+    const a2 = await makeAttempt(schedule.id, p2.id, 'B');
+    const a3 = await makeAttempt(schedule.id, p3.id, 'C');
+    const aOther = await makeAttempt(otherSchedule.id, pOther.id, 'X');
+
+    // PAUSE: dua attempt sesi ini + satu attempt sesi lain (partial success).
+    const pauseResult = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'PAUSE', attemptIds: [a1.id, a2.id, aOther.id] },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(pauseResult.succeeded).toBe(2);
+    expect(pauseResult.failed.length).toBe(1);
+    expect(pauseResult.failed[0].attemptId).toBe(aOther.id);
+
+    const pausedStatuses = await cbtDb
+      .select({ id: cbtAttempts.id, status: cbtAttempts.status })
+      .from(cbtAttempts)
+      .where(inArray(cbtAttempts.id, [a1.id, a2.id]));
+    expect(pausedStatuses.every((row) => row.status === 'LOCKED')).toBe(true);
+
+    // UNLOCK massal.
+    const unlockResult = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'UNLOCK', attemptIds: [a1.id, a2.id] },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(unlockResult.succeeded).toBe(2);
+
+    // EXTRA TIME massal: expiresAt bertambah 15 menit.
+    const [beforeExtra] = await cbtDb
+      .select({ expiresAt: cbtAttempts.expiresAt })
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.id, a1.id))
+      .limit(1);
+    const extraResult = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'EXTRA_TIME', attemptIds: [a1.id, a2.id], extraMinutes: 15 },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(extraResult.succeeded).toBe(2);
+    const [afterExtra] = await cbtDb
+      .select({ expiresAt: cbtAttempts.expiresAt })
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.id, a1.id))
+      .limit(1);
+    expect(afterExtra.expiresAt.getTime() - beforeExtra.expiresAt.getTime()).toBe(15 * 60 * 1000);
+
+    // FORCE SUBMIT massal.
+    const forceResult = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'FORCE_SUBMIT', attemptIds: [a1.id, a2.id], reason: 'Waktu ruang habis' },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(forceResult.succeeded).toBe(2);
+    const submitted = await cbtDb
+      .select({ id: cbtAttempts.id, status: cbtAttempts.status })
+      .from(cbtAttempts)
+      .where(inArray(cbtAttempts.id, [a1.id, a2.id]));
+    expect(submitted.every((row) => row.status === 'SUBMITTED' || row.status === 'GRADED')).toBe(true);
+
+    // RESET ATTEMPT massal (wajib alasan).
+    const resetResult = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'RESET_ATTEMPT', attemptIds: [a3.id], reason: 'Salah memilih sesi' },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(resetResult.succeeded).toBe(1);
+
+    // REMOVE PARTICIPANT massal.
+    const removeResult = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'REMOVE_PARTICIPANT', participantIds: [p3.id] },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(removeResult.succeeded).toBe(1);
+    const remainingParticipant = await cbtDb
+      .select({ id: cbtParticipants.id })
+      .from(cbtParticipants)
+      .where(eq(cbtParticipants.id, p3.id))
+      .limit(1);
+    expect(remainingParticipant.length).toBe(0);
+
+    // Validasi input.
+    await expect(
+      CbtProctorService.bulkParticipantAction(
+        schedule.id,
+        { action: 'EXTRA_TIME', attemptIds: [a1.id] },
+        adminUser.id,
+        adminUser.nama,
+      ),
+    ).rejects.toThrow(/Durasi tambahan/);
+
+    await expect(
+      CbtProctorService.bulkParticipantAction(
+        schedule.id,
+        { action: 'RESET_ATTEMPT', attemptIds: [a1.id], reason: 'x' },
+        adminUser.id,
+        adminUser.nama,
+      ),
+    ).rejects.toThrow(/Alasan reset/);
+
+    // Attempt milik sesi lain tidak boleh diproses melalui sesi ini.
+    const crossSession = await CbtProctorService.bulkParticipantAction(
+      schedule.id,
+      { action: 'PAUSE', attemptIds: [aOther.id] },
+      adminUser.id,
+      adminUser.nama,
+    );
+    expect(crossSession.succeeded).toBe(0);
+    expect(crossSession.failed.length).toBe(1);
   });
 
   it('harus menyinkronkan nilai ujian CBT ke tabel KHS Core SIMAK dan mengekspor CSV rekapitulasi', async () => {
@@ -1793,7 +2019,7 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     expect(logs.some((l) => l.eventType === 'PROCTOR_UNLOCK')).toBe(true);
   });
 
-  it('menggunakan default blockMobile=false dan maxCheatViolations=5 saat membuat paket ujian dan jadwal baru', async () => {
+  it('menggunakan default proctor baru: blockMobile=false, maxCheatViolations=3, mode terang wajib, dan auto-freeze 120 detik', async () => {
     const timestamp = Date.now();
     const adminUser = { id: 9201, nama: 'Admin Default Proctor', email: `adm_${timestamp}@simak.id`, role: 'admin' };
 
@@ -1830,7 +2056,10 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
       adminUser,
     );
     expect(schedRes.data.proctorSettings?.blockMobile).toBe(false);
-    expect(schedRes.data.proctorSettings?.maxCheatViolations).toBe(5);
+    expect(schedRes.data.proctorSettings?.maxCheatViolations).toBe(3);
+    expect(schedRes.data.proctorSettings?.forceLightMode).toBe(true);
+    expect(schedRes.data.proctorSettings?.autoFreezeIdleTimer).toBe(true);
+    expect(schedRes.data.proctorSettings?.idleThresholdSeconds).toBe(120);
   });
 
   it('mengizinkan sesi tanpa waktu selesai, menghapus batas akhir, dan mengumpulkan peserta saat sesi ditutup', async () => {

@@ -20,6 +20,8 @@ import {
   cbtQuestions,
   cbtQuestionTopics,
   cbtSchedules,
+  DEFAULT_CBT_PROCTOR_SETTINGS,
+  resolveCbtProctorSettings,
 } from '../models/cbt-schema';
 import { krs, mahasiswa, users } from '../models/schema';
 import { getCbtClosingGraceEndsAt, getCbtClosingGraceMs, isCbtClosingGraceActive } from '../utils/cbt-closing';
@@ -1105,15 +1107,10 @@ export class CbtExamPortalService {
     const bypassCamera = Boolean(pOverride?.bypassCamera ?? p.isEligibleOverride);
     const bypassDevice = Boolean(pOverride?.bypassDevice ?? p.isEligibleOverride);
 
-    const baseProctorSettings: CbtProctorSettings = s.proctorSettings || {
-      allowedBrowsers: e.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-      blockMobile: false,
-      maxCheatViolations: e.maxCheatViolations ?? 5,
-      requireFullscreen: e.requireFullscreen ?? true,
-      disableRightClick: true,
-      preventAppSwitch: true,
-      preventScreenCapture: true,
-      requireCamera: false,
+    const baseProctorSettings: CbtProctorSettings = {
+      ...resolveCbtProctorSettings(s.proctorSettings),
+      allowedBrowsers:
+        s.proctorSettings?.allowedBrowsers || (e.requireSeb ? ['SEB'] : DEFAULT_CBT_PROCTOR_SETTINGS.allowedBrowsers),
     };
 
     const activeProctorSettings: CbtProctorSettings = {
@@ -1581,15 +1578,11 @@ export class CbtExamPortalService {
     const bypassCamera = Boolean(pOverride?.bypassCamera ?? participant.isEligibleOverride);
     const bypassDevice = Boolean(pOverride?.bypassDevice ?? participant.isEligibleOverride);
 
-    const baseProctorSettings = scheduleRow.schedule.proctorSettings || {
-      allowedBrowsers: exam.requireSeb ? ['SEB'] : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
-      blockMobile: false,
-      maxCheatViolations: exam.maxCheatViolations ?? 5,
-      requireFullscreen: exam.requireFullscreen ?? true,
-      disableRightClick: true,
-      preventAppSwitch: true,
-      preventScreenCapture: true,
-      requireCamera: false,
+    const baseProctorSettings = {
+      ...resolveCbtProctorSettings(scheduleRow.schedule.proctorSettings),
+      allowedBrowsers:
+        scheduleRow.schedule.proctorSettings?.allowedBrowsers ||
+        (exam.requireSeb ? ['SEB'] : DEFAULT_CBT_PROCTOR_SETTINGS.allowedBrowsers),
     };
 
     const effectiveProctorSettings: CbtProctorSettings = {
@@ -2458,9 +2451,7 @@ export class CbtExamPortalService {
     const isAssignment = Boolean(
       schedule?.proctorSettings?.isAssignmentMode || schedule?.proctorSettings?.deadlineOnly,
     );
-    const maxViolations = isAssignment
-      ? 0
-      : (schedule?.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 5);
+    const maxViolations = isAssignment ? 0 : (schedule?.proctorSettings?.maxCheatViolations ?? 3);
 
     const incomingEvents: Array<{
       clientEventId?: string;
@@ -2600,7 +2591,7 @@ export class CbtExamPortalService {
       attempt.lastHeartbeatAt
     ) {
       const gapSeconds = Math.floor((now.getTime() - attempt.lastHeartbeatAt.getTime()) / 1000);
-      const idleThresh = schedule.proctorSettings.idleThresholdSeconds || 45;
+      const idleThresh = schedule.proctorSettings.idleThresholdSeconds || 120;
       if (gapSeconds > idleThresh) {
         const compMs = (gapSeconds - 10) * 1000;
         if (compMs > 0) {
@@ -2655,7 +2646,7 @@ export class CbtExamPortalService {
       status: newStatus,
       remainingSeconds,
       violationCount,
-      maxCheatViolations: schedule?.proctorSettings?.maxCheatViolations ?? exam.maxCheatViolations ?? 5,
+      maxCheatViolations: schedule?.proctorSettings?.maxCheatViolations ?? 3,
       isLocked: newStatus === 'LOCKED',
       lockReason,
       syncedEventIds,

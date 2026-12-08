@@ -210,13 +210,13 @@ export default function CbtManagement() {
   );
   const [formAllowedBrowsers, setFormAllowedBrowsers] = createSignal<string[]>(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
   const [formBlockMobile, setFormBlockMobile] = createSignal(false);
-  const [formMaxCheatViolations, setFormMaxCheatViolations] = createSignal(5);
+  const [formMaxCheatViolations, setFormMaxCheatViolations] = createSignal(3);
   const [formRequireFullscreen, setFormRequireFullscreen] = createSignal(true);
   const [formDisableRightClick, setFormDisableRightClick] = createSignal(true);
   const [formPreventAppSwitch, setFormPreventAppSwitch] = createSignal(true);
   const [formPreventScreenCapture, setFormPreventScreenCapture] = createSignal(true);
   const [formRequireCamera, setFormRequireCamera] = createSignal(false);
-  const [formForceLightMode, setFormForceLightMode] = createSignal(false);
+  const [formForceLightMode, setFormForceLightMode] = createSignal(true);
   const [isSavingSchedule, setIsSavingSchedule] = createSignal(false);
 
   // Akses Pengawas, Filter & Sesi Susulan State
@@ -1975,7 +1975,7 @@ export default function CbtManagement() {
     setFormStatusSesi('TERJADWAL');
     setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
     setFormBlockMobile(false);
-    setFormMaxCheatViolations(5);
+    setFormMaxCheatViolations(3);
     setFormRequireFullscreen(true);
     setFormDisableRightClick(true);
     setFormPreventAppSwitch(true);
@@ -2013,23 +2013,23 @@ export default function CbtManagement() {
           : ['CHROME', 'EDGE', 'FIREFOX', 'SAFARI'],
       );
       setFormBlockMobile(Boolean(ps.blockMobile));
-      setFormMaxCheatViolations(ps.maxCheatViolations ?? 5);
+      setFormMaxCheatViolations(ps.maxCheatViolations ?? 3);
       setFormRequireFullscreen(ps.requireFullscreen !== false);
       setFormDisableRightClick(ps.disableRightClick !== false);
       setFormPreventAppSwitch(ps.preventAppSwitch !== false);
       setFormPreventScreenCapture(ps.preventScreenCapture !== false);
       setFormRequireCamera(Boolean(ps.requireCamera));
-      setFormForceLightMode(Boolean(ps.forceLightMode));
+      setFormForceLightMode(ps.forceLightMode !== false);
     } else {
       setFormAllowedBrowsers(['CHROME', 'EDGE', 'FIREFOX', 'SAFARI']);
       setFormBlockMobile(false);
-      setFormMaxCheatViolations(5);
+      setFormMaxCheatViolations(3);
       setFormRequireFullscreen(true);
       setFormDisableRightClick(true);
       setFormPreventAppSwitch(true);
       setFormPreventScreenCapture(true);
       setFormRequireCamera(false);
-      setFormForceLightMode(false);
+      setFormForceLightMode(true);
     }
 
     setShowScheduleModal(true);

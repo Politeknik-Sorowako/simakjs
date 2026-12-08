@@ -174,7 +174,7 @@ export default function CbtPortalExam() {
   const [isAdvancingSection, setIsAdvancingSection] = createSignal(false);
   const [sectionNotice, setSectionNotice] = createSignal<string | null>(null);
   const [violationCount, setViolationCount] = createSignal(0);
-  const [maxViolations, setMaxViolations] = createSignal(5);
+  const [maxViolations, setMaxViolations] = createSignal(3);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
   const [showTimeoutModal, setShowTimeoutModal] = createSignal(false);
   const [isTimeoutSubmitted, setIsTimeoutSubmitted] = createSignal(false);
