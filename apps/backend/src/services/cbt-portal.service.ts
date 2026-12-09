@@ -142,6 +142,8 @@ export interface CbtAttemptSectionContext {
   sectionRemainingSeconds: number | null;
   sections: CbtSectionState[];
   mustSubmit: boolean;
+  /** `true` = peserta boleh berpindah antar kelompok yang masih aktif. */
+  allowSectionNavigation: boolean;
 }
 
 export interface CbtAttemptDetail {
@@ -165,6 +167,7 @@ export interface CbtAttemptDetail {
   currentSectionKey: string | null;
   sectionRemainingSeconds: number | null;
   sections: CbtSectionState[];
+  allowSectionNavigation: boolean;
   cheatViolationCount: number;
   lockReason: string | null;
   proctorSettings?: CbtProctorSettings;
@@ -524,6 +527,7 @@ export class CbtExamPortalService {
           startedAt: cbtAttempts.startedAt,
           expiresAt: cbtAttempts.expiresAt,
           currentSectionKey: cbtAttempts.currentSectionKey,
+          allowSectionNavigation: cbtAttempts.allowSectionNavigation,
         })
         .from(cbtAttempts)
         .where(eq(cbtAttempts.id, attemptId))
@@ -560,6 +564,47 @@ export class CbtExamPortalService {
           await tx.update(cbtAttempts).set({ currentSectionKey: currentKey }).where(eq(cbtAttempts.id, attemptId));
         }
         return { currentSectionKey: currentKey, mustSubmit: true, autoAdvanced: false };
+      }
+
+      // Mode bebas pindah kelompok: timer dihitung per kelompok dan berjalan
+      // sejak kelompok pertama kali dibuka. Tidak ada auto-advance; kelompok
+      // yang waktunya habis dikunci, peserta tetap di kelompok yang dipilih.
+      if (attempt.allowSectionNavigation) {
+        const activeSections = sections.filter((section) => section.status === 'ACTIVE');
+        for (const section of activeSections) {
+          const deadline = section.expiresAt || attempt.expiresAt;
+          if (deadline.getTime() > now.getTime()) continue;
+          await tx
+            .update(cbtAttemptSections)
+            .set({ status: 'EXPIRED', completedAt: deadline })
+            .where(eq(cbtAttemptSections.id, section.id));
+        }
+
+        // Kelompok pertama yang belum pernah dibuka tetap harus aktif agar
+        // peserta punya titik mulai (timer mulai saat attempt dimulai).
+        let currentSection = sections.find((section) => section.sectionKey === currentKey) || null;
+        if (!currentSection) {
+          currentSection = sections[0];
+          currentKey = currentSection.sectionKey;
+        }
+        if (currentSection.status === 'PENDING') {
+          const window = computeSectionWindow(attempt.startedAt, currentSection.durasiMenit, attempt.expiresAt);
+          await tx
+            .update(cbtAttemptSections)
+            .set({ status: 'ACTIVE', startedAt: window.startedAt, expiresAt: window.expiresAt })
+            .where(eq(cbtAttemptSections.id, currentSection.id));
+        }
+
+        const refreshed = await tx
+          .select({ status: cbtAttemptSections.status })
+          .from(cbtAttemptSections)
+          .where(eq(cbtAttemptSections.attemptId, attemptId));
+        mustSubmit = !refreshed.some((row) => row.status === 'ACTIVE' || row.status === 'PENDING');
+
+        if (attempt.currentSectionKey !== currentKey) {
+          await tx.update(cbtAttempts).set({ currentSectionKey: currentKey }).where(eq(cbtAttempts.id, attemptId));
+        }
+        return { currentSectionKey: currentKey, mustSubmit, autoAdvanced: false };
       }
 
       // Maksimal 50 transisi untuk mencegah loop tak terbatas pada data rusak.
@@ -629,6 +674,7 @@ export class CbtExamPortalService {
         status: cbtAttempts.status,
         expiresAt: cbtAttempts.expiresAt,
         currentSectionKey: cbtAttempts.currentSectionKey,
+        allowSectionNavigation: cbtAttempts.allowSectionNavigation,
       })
       .from(cbtAttempts)
       .where(eq(cbtAttempts.id, attemptId))
@@ -641,6 +687,7 @@ export class CbtExamPortalService {
         sectionRemainingSeconds: null,
         sections: [],
         mustSubmit: false,
+        allowSectionNavigation: false,
       };
     }
 
@@ -657,10 +704,12 @@ export class CbtExamPortalService {
         sectionRemainingSeconds: null,
         sections: [],
         mustSubmit: false,
+        allowSectionNavigation: false,
       };
     }
 
     const now = new Date();
+    const allowSectionNavigation = attempt.allowSectionNavigation;
     const currentKey = attempt.currentSectionKey || rows[0].sectionKey;
     const sections: CbtSectionState[] = rows.map((row) => {
       const remainingSeconds =
@@ -686,9 +735,12 @@ export class CbtExamPortalService {
       (section) => section.urutan > (current?.urutan ?? 0) && section.status === 'PENDING',
     );
     const globalExpired = attempt.expiresAt.getTime() <= now.getTime();
+    // Mode bebas: ujian selesai hanya bila waktu total habis atau tidak ada lagi
+    // kelompok yang bisa dikerjakan (semua EXPIRED/COMPLETED).
+    const hasOpenSection = sections.some((section) => section.status === 'ACTIVE' || section.status === 'PENDING');
     const mustSubmit =
       (attempt.status === 'IN_PROGRESS' || attempt.status === 'LOCKED') &&
-      (globalExpired || (current?.status === 'EXPIRED' && !hasPendingNext));
+      (globalExpired || (allowSectionNavigation ? !hasOpenSection : current?.status === 'EXPIRED' && !hasPendingNext));
 
     return {
       sectionsEnabled: true,
@@ -696,6 +748,7 @@ export class CbtExamPortalService {
       sectionRemainingSeconds: current?.remainingSeconds ?? null,
       sections,
       mustSubmit,
+      allowSectionNavigation,
     };
   }
 
@@ -708,6 +761,7 @@ export class CbtExamPortalService {
       id: number;
       currentSectionKey: string | null;
       questionSnapshotJson: unknown;
+      allowSectionNavigation?: boolean;
     },
     answers: Array<{ questionId: number }>,
     graceMs = 5_000,
@@ -733,6 +787,28 @@ export class CbtExamPortalService {
     }
 
     const now = new Date();
+
+    // Mode bebas pindah kelompok: jawaban boleh masuk ke kelompok mana pun
+    // yang masih ACTIVE dan belum melewati batas waktunya (plus grace jaringan).
+    if (attempt.allowSectionNavigation) {
+      for (const answer of answers) {
+        const expectedKey = sectionByQuestion.get(answer.questionId);
+        if (!expectedKey) continue;
+        const target = sections.find((section) => section.sectionKey === expectedKey);
+        if (!target) {
+          throw new Error(`Kelompok soal "${expectedKey}" tidak ditemukan. Jawaban tidak dapat diubah.`);
+        }
+        if (allowClosingGrace) continue;
+        if (target.status !== 'ACTIVE') {
+          throw new Error(`Waktu kelompok soal "${target.nama}" sudah berakhir. Jawaban tidak dapat diubah.`);
+        }
+        if (target.expiresAt && now.getTime() > target.expiresAt.getTime() + graceMs) {
+          throw new Error(`Waktu kelompok soal "${target.nama}" telah berakhir. Jawaban tidak dapat diubah.`);
+        }
+      }
+      return;
+    }
+
     for (const answer of answers) {
       const expectedKey = sectionByQuestion.get(answer.questionId);
       if (!expectedKey) continue;
@@ -1606,6 +1682,7 @@ export class CbtExamPortalService {
           userAgent,
           deviceInfo: buildCbtDeviceInfo(userAgent, clientInfo),
           questionOrderJson: questionOrder,
+          allowSectionNavigation: exam.sectionsEnabled && exam.allowSectionNavigation,
           cheatViolationCount: 0,
         })
         .returning();
@@ -1662,6 +1739,7 @@ export class CbtExamPortalService {
       sectionRemainingSeconds: null,
       sections: [],
       mustSubmit: false,
+      allowSectionNavigation: false,
     };
     if (attemptSections.length > 0) {
       await CbtExamPortalService.reconcileAttemptSections(attempt.id);
@@ -1762,6 +1840,7 @@ export class CbtExamPortalService {
       currentSectionKey: sectionContext.currentSectionKey,
       sectionRemainingSeconds: sectionContext.sectionRemainingSeconds,
       sections: sectionContext.sections,
+      allowSectionNavigation: sectionContext.allowSectionNavigation,
       cheatViolationCount: attempt.cheatViolationCount,
       lockReason: attempt.lockReason,
       proctorSettings: effectiveProctorSettings,
@@ -1809,6 +1888,7 @@ export class CbtExamPortalService {
         activeSessionToken: cbtAttempts.activeSessionToken,
         deviceFingerprint: cbtAttempts.deviceFingerprint,
         currentSectionKey: cbtAttempts.currentSectionKey,
+        allowSectionNavigation: cbtAttempts.allowSectionNavigation,
         questionSnapshotJson: cbtAttempts.questionSnapshotJson,
       })
       .from(cbtAttempts)
@@ -2051,6 +2131,8 @@ export class CbtExamPortalService {
   static async advanceAttemptSection(params: {
     attemptId: number;
     currentSectionKey?: string;
+    /** Tujuan pindah kelompok pada mode bebas pindah kelompok. */
+    targetSectionKey?: string;
     reason?: 'MANUAL' | 'TIMEOUT';
     sessionToken?: string;
     deviceFingerprint?: string;
@@ -2084,6 +2166,80 @@ export class CbtExamPortalService {
     }
     if (attempt.status !== 'IN_PROGRESS') {
       throw new Error(`Ujian tidak dapat dilanjutkan karena berstatus ${attempt.status}.`);
+    }
+
+    // Mode bebas pindah kelompok: hanya memindahkan penanda kelompok aktif.
+    // Kelompok lama TIDAK ditutup; timer-nya tetap berjalan sampai habis.
+    if (attempt.allowSectionNavigation) {
+      await CbtExamPortalService.reconcileAttemptSections(attemptId);
+      const targetKey = params.targetSectionKey?.trim();
+      if (targetKey) {
+        const outcome = await cbtDb.transaction(async (tx) => {
+          const [lockedAttempt] = await tx
+            .select({
+              id: cbtAttempts.id,
+              status: cbtAttempts.status,
+              expiresAt: cbtAttempts.expiresAt,
+            })
+            .from(cbtAttempts)
+            .where(eq(cbtAttempts.id, attemptId))
+            .for('update');
+          if (!lockedAttempt || lockedAttempt.status !== 'IN_PROGRESS') {
+            return { changed: false, error: 'Sesi ujian tidak dapat dipindahkan.' };
+          }
+
+          const [section] = await tx
+            .select()
+            .from(cbtAttemptSections)
+            .where(and(eq(cbtAttemptSections.attemptId, attemptId), eq(cbtAttemptSections.sectionKey, targetKey)))
+            .limit(1);
+          if (!section) {
+            return { changed: false, error: 'Kelompok soal tujuan tidak ditemukan pada sesi ini.' };
+          }
+          if (section.status === 'EXPIRED' || section.status === 'COMPLETED') {
+            return { changed: false, error: `Waktu kelompok soal "${section.nama}" sudah berakhir.` };
+          }
+
+          const now = new Date();
+          if (section.status === 'PENDING') {
+            // Timer kelompok tujuan baru dimulai saat pertama kali dibuka.
+            const window = computeSectionWindow(now, section.durasiMenit, lockedAttempt.expiresAt);
+            await tx
+              .update(cbtAttemptSections)
+              .set({ status: 'ACTIVE', startedAt: window.startedAt, expiresAt: window.expiresAt, completedAt: null })
+              .where(eq(cbtAttemptSections.id, section.id));
+          }
+
+          await tx
+            .update(cbtAttempts)
+            .set({ currentSectionKey: section.sectionKey })
+            .where(eq(cbtAttempts.id, attemptId));
+          return { changed: true, error: null };
+        });
+        if (outcome.error) throw new Error(outcome.error);
+      }
+
+      const context = await CbtExamPortalService.getAttemptSectionContext(attemptId);
+      if (context.mustSubmit) {
+        const result = await CbtExamPortalService.finishExamAttempt(attemptId, undefined, {
+          sessionToken: params.sessionToken,
+          deviceFingerprint: params.deviceFingerprint,
+          ipAddress: params.ipAddress,
+          userAgent: params.userAgent,
+        });
+        return {
+          success: true,
+          done: true,
+          mustSubmit: false,
+          sectionsEnabled: true,
+          currentSectionKey: context.currentSectionKey,
+          sectionRemainingSeconds: 0,
+          sections: context.sections,
+          allowSectionNavigation: true,
+          finish: result,
+        };
+      }
+      return { success: true, done: false, ...context };
     }
 
     // Rekonsiliasi dulu: jika section sudah habis, server sudah berpindah otomatis.
@@ -2240,22 +2396,30 @@ export class CbtExamPortalService {
         passageId: snapshotQuestion.passage?.id ?? null,
         topicId: snapshotQuestion.topicId ?? null,
       }).key;
-    if (attempt.currentSectionKey && expectedSectionKey !== attempt.currentSectionKey) {
+    // Mode bebas pindah kelompok: lampiran boleh diunggah untuk kelompok mana pun
+    // yang masih aktif dan belum lewat waktunya.
+    const sectionKeyToValidate = attempt.allowSectionNavigation ? expectedSectionKey : attempt.currentSectionKey;
+    if (
+      !attempt.allowSectionNavigation &&
+      attempt.currentSectionKey &&
+      expectedSectionKey !== attempt.currentSectionKey
+    ) {
       throw new Error('Lampiran hanya dapat diunggah untuk butir soal pada kelompok yang sedang aktif.');
     }
-    if (attempt.currentSectionKey) {
+    if (sectionKeyToValidate) {
       const [activeSection] = await cbtDb
         .select()
         .from(cbtAttemptSections)
         .where(
-          and(
-            eq(cbtAttemptSections.attemptId, attempt.id),
-            eq(cbtAttemptSections.sectionKey, attempt.currentSectionKey),
-          ),
+          and(eq(cbtAttemptSections.attemptId, attempt.id), eq(cbtAttemptSections.sectionKey, sectionKeyToValidate)),
         )
         .limit(1);
       if (!activeSection || activeSection.status !== 'ACTIVE') {
-        throw new Error('Kelompok soal saat ini sudah tidak aktif. Lampiran tidak dapat diunggah.');
+        throw new Error(
+          attempt.allowSectionNavigation
+            ? 'Waktu kelompok soal untuk butir ini sudah berakhir. Lampiran tidak dapat diunggah.'
+            : 'Kelompok soal saat ini sudah tidak aktif. Lampiran tidak dapat diunggah.',
+        );
       }
       if (activeSection.expiresAt && activeSection.expiresAt.getTime() <= Date.now()) {
         throw new Error('Waktu kelompok soal telah berakhir. Lampiran tidak dapat diunggah.');
@@ -2385,7 +2549,7 @@ export class CbtExamPortalService {
       .limit(1);
     if (!attachment) throw new Error('Lampiran tidak ditemukan pada sesi ujian ini.');
 
-    if (attempt.currentSectionKey) {
+    if (!attempt.allowSectionNavigation && attempt.currentSectionKey) {
       const snapshot = attempt.questionSnapshotJson as CbtAttemptQuestionSnapshot | null;
       const snapshotQuestion = snapshot?.questions?.find((question) => question.id === attachment.questionId);
       const expectedSectionKey =
@@ -2864,6 +3028,7 @@ export class CbtExamPortalService {
       currentSectionKey: sectionContext.currentSectionKey,
       sectionRemainingSeconds: sectionContext.sectionRemainingSeconds,
       sections: sectionContext.sections,
+      allowSectionNavigation: sectionContext.allowSectionNavigation,
       autoAdvanced,
       mustSubmit: sectionContext.mustSubmit,
       heartbeatGapSuspected,

@@ -337,6 +337,7 @@ export class CbtExamPortalController {
     body: {
       attemptId: number;
       currentSectionKey?: string;
+      targetSectionKey?: string;
       reason?: 'MANUAL' | 'TIMEOUT';
       sessionToken?: string;
       deviceFingerprint?: string;
@@ -352,6 +353,7 @@ export class CbtExamPortalController {
       const result = await CbtExamPortalService.advanceAttemptSection({
         attemptId: Number(body.attemptId),
         currentSectionKey: body.currentSectionKey,
+        targetSectionKey: body.targetSectionKey,
         reason: body.reason,
         sessionToken: ctx.sessionToken,
         deviceFingerprint: ctx.deviceFingerprint,

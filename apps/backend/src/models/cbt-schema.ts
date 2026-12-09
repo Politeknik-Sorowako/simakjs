@@ -295,6 +295,8 @@ export const cbtExams = pgTable(
     showExplanation: boolean('show_explanation').default(false).notNull(),
     /** Aktifkan kelompok soal berurutan + timer per kelompok. */
     sectionsEnabled: boolean('sections_enabled').default(false).notNull(),
+    /** Izinkan peserta berpindah bebas antar kelompok (maju/kembali) selama kelompok masih aktif. */
+    allowSectionNavigation: boolean('allow_section_navigation').default(false).notNull(),
     /** Attempt yang dimulai sebelum timestamp ini tidak terkena aturan section. */
     sectionsEnabledAt: timestamp('sections_enabled_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -626,6 +628,11 @@ export const cbtAttempts = pgTable(
     questionSnapshotJson: jsonb('question_snapshot_json'),
     /** Section yang sedang dikerjakan (NULL untuk paket tanpa timer kelompok). */
     currentSectionKey: varchar('current_section_key', { length: 80 }),
+    /**
+     * Snapshot kebijakan kelompok soal saat attempt dibuat. `true` = peserta
+     * boleh berpindah kelompok bebas (timer tetap berjalan sampai habis).
+     */
+    allowSectionNavigation: boolean('allow_section_navigation').default(false).notNull(),
     /** Saat attempt pertama kali terkunci; dipakai untuk durasi terblokir di log. */
     lockedAt: timestamp('locked_at'),
     cheatViolationCount: integer('cheat_violation_count').default(0).notNull(),

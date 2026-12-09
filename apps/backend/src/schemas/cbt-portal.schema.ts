@@ -84,6 +84,7 @@ export const cbtPortalAdvanceSectionSchema = {
   body: t.Object({
     attemptId: t.Number({ error: 'Attempt ID wajib diisi' }),
     currentSectionKey: t.Optional(t.String({ maxLength: 80 })),
+    targetSectionKey: t.Optional(t.String({ maxLength: 80 })),
     reason: t.Optional(t.Union([t.Literal('MANUAL'), t.Literal('TIMEOUT')])),
     sessionToken: t.Optional(t.String()),
     deviceFingerprint: t.Optional(t.String()),

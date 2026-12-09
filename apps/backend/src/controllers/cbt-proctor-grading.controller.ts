@@ -1571,6 +1571,7 @@ export class CbtProctorGradingController {
         examId,
         {
           enabled: Boolean(body.enabled),
+          allowNavigation: Boolean(body.allowNavigation),
           sections: (body.sections || []).map(
             (section: { sectionKey: string; durasiMenit?: number | null; urutan: number }) => ({
               sectionKey: String(section.sectionKey),
