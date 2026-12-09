@@ -7,6 +7,7 @@ import {
   cbtParticipants,
   cbtQuestionOptions,
   cbtQuestions,
+  cbtScheduleExams,
   cbtSchedules,
 } from '../models/cbt-schema';
 import {
@@ -355,20 +356,49 @@ export class CbtSyncService {
     let syncedCount = 0;
     let skippedCount = 0;
 
-    // Hitung bobot total butir soal ujian
+    // Hitung bobot total butir soal per paket. Sesi multi-paket: attempt dinilai
+    // memakai bobot paketnya sendiri (snapshot `exam_id`).
+    const attemptExamIds = Array.from(
+      new Set<number>(participantsWithAttempts.map((row) => row.attempt.examId ?? exam.id)),
+    );
     const examQuestions = await cbtDb
-      .select({ questionId: cbtExamQuestions.questionId, bobot: cbtExamQuestions.bobot })
+      .select({
+        examId: cbtExamQuestions.examId,
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+      })
       .from(cbtExamQuestions)
-      .where(eq(cbtExamQuestions.examId, exam.id));
+      .where(inArray(cbtExamQuestions.examId, attemptExamIds));
 
-    const questionWeightMap = new Map<number, number>();
-    let totalExamWeight = 0;
+    const questionWeightMapByExam = new Map<number, Map<number, number>>();
     for (const eqRow of examQuestions) {
-      const w = Number.parseFloat(eqRow.bobot) || 1.0;
-      questionWeightMap.set(eqRow.questionId, w);
-      totalExamWeight += w;
+      const map = questionWeightMapByExam.get(eqRow.examId) || new Map<number, number>();
+      map.set(eqRow.questionId, Number.parseFloat(eqRow.bobot) || 1.0);
+      questionWeightMapByExam.set(eqRow.examId, map);
     }
-    const defaultMaxScore = totalExamWeight > 0 ? totalExamWeight : 100.0;
+
+    const defaultMaxScoreByExam = new Map<number, number>();
+    for (const [examId, map] of questionWeightMapByExam) {
+      let total = 0;
+      for (const w of map.values()) total += w;
+      defaultMaxScoreByExam.set(examId, total > 0 ? total : 100.0);
+    }
+
+    const defaultMaxScore = defaultMaxScoreByExam.get(exam.id) ?? 100.0;
+
+    const resolveAttemptMaxScore = (attempt: { examId: number | null; questionOrderJson: unknown }): number => {
+      const attemptExamId = attempt.examId ?? exam.id;
+      const weightMap = questionWeightMapByExam.get(attemptExamId) ?? new Map<number, number>();
+      const fallback = defaultMaxScoreByExam.get(attemptExamId) ?? 100.0;
+      const qOrders = (attempt.questionOrderJson as number[]) || [];
+      if (qOrders.length === 0 || weightMap.size === 0) return fallback;
+
+      let sumQ = 0;
+      for (const qId of qOrders) {
+        sumQ += weightMap.get(qId) ?? 1.0;
+      }
+      return sumQ > 0 ? sumQ : fallback;
+    };
 
     // Tentukan target skala konversi (0-10 vs 0-100)
     let targetScaleMax = 100;
@@ -530,15 +560,7 @@ export class CbtSyncService {
           continue;
         }
 
-        const qOrders = (attempt.questionOrderJson as number[]) || [];
-        let attemptMaxScore = defaultMaxScore;
-        if (qOrders.length > 0 && questionWeightMap.size > 0) {
-          let sumQ = 0;
-          for (const qId of qOrders) {
-            sumQ += questionWeightMap.get(qId) || 1.0;
-          }
-          if (sumQ > 0) attemptMaxScore = sumQ;
-        }
+        const attemptMaxScore = resolveAttemptMaxScore(attempt);
 
         const scaledScore100 = attemptMaxScore > 0 ? Math.min(100, (rawFinalScore / attemptMaxScore) * 100) : 0;
         const finalScoreForSimak =
@@ -704,15 +726,7 @@ export class CbtSyncService {
           continue;
         }
 
-        const qOrders = (attempt.questionOrderJson as number[]) || [];
-        let attemptMaxScore = defaultMaxScore;
-        if (qOrders.length > 0 && questionWeightMap.size > 0) {
-          let sumQ = 0;
-          for (const qId of qOrders) {
-            sumQ += questionWeightMap.get(qId) || 1.0;
-          }
-          if (sumQ > 0) attemptMaxScore = sumQ;
-        }
+        const attemptMaxScore = resolveAttemptMaxScore(attempt);
 
         const scaledScore100 = attemptMaxScore > 0 ? Math.min(100, (rawFinalScore / attemptMaxScore) * 100) : 0;
         const finalScoreForPmb =
@@ -809,29 +823,68 @@ export class CbtSyncService {
         attemptFinalScore: cbtAttempts.finalScore,
         attemptIsPassed: cbtAttempts.isPassed,
         attemptCheatViolationCount: cbtAttempts.cheatViolationCount,
+        attemptExamId: cbtAttempts.examId,
+        attemptExamLabelSnapshot: cbtAttempts.examLabelSnapshot,
       })
       .from(cbtParticipants)
       .leftJoin(cbtAttempts, eq(cbtParticipants.id, cbtAttempts.participantId))
       .where(eq(cbtParticipants.scheduleId, scheduleId))
       .orderBy(cbtParticipants.nomorPeserta);
 
+    // Sesi multi-paket: bobot & passing grade mengikuti paket tiap peserta.
+    const exportPackages = await cbtDb
+      .select({
+        examId: cbtScheduleExams.examId,
+        label: cbtScheduleExams.label,
+        passingGrade: cbtScheduleExams.passingGrade,
+      })
+      .from(cbtScheduleExams)
+      .where(eq(cbtScheduleExams.scheduleId, scheduleId))
+      .orderBy(cbtScheduleExams.urutan, cbtScheduleExams.id);
+
+    const exportExamIds = Array.from(
+      new Set<number>([
+        exam.id,
+        ...exportPackages.map((pkg) => pkg.examId),
+        ...participants.map((row) => row.attemptExamId ?? exam.id),
+      ]),
+    );
+
     // Ambil bobot soal dari cbtExamQuestions untuk menghitung maxScore & scaledScore
     const examQuestionsWeightRows = await cbtDb
       .select({
+        examId: cbtExamQuestions.examId,
         questionId: cbtExamQuestions.questionId,
         bobot: cbtExamQuestions.bobot,
       })
       .from(cbtExamQuestions)
-      .where(eq(cbtExamQuestions.examId, exam.id));
+      .where(inArray(cbtExamQuestions.examId, exportExamIds));
 
-    const questionWeightMap = new Map<number, number>();
-    let defaultMaxScore = 0;
+    const questionWeightMapByExam = new Map<number, Map<number, number>>();
     for (const eqRow of examQuestionsWeightRows) {
+      const map = questionWeightMapByExam.get(eqRow.examId) || new Map<number, number>();
       const b = Number.parseFloat(eqRow.bobot || '0') || 0;
-      questionWeightMap.set(eqRow.questionId, b);
-      defaultMaxScore += b;
+      map.set(eqRow.questionId, b);
+      questionWeightMapByExam.set(eqRow.examId, map);
     }
-    if (defaultMaxScore <= 0) defaultMaxScore = 100;
+
+    const defaultMaxScoreByExam = new Map<number, number>();
+    for (const [examId, map] of questionWeightMapByExam) {
+      let total = 0;
+      for (const b of map.values()) total += b;
+      defaultMaxScoreByExam.set(examId, total > 0 ? total : 100);
+    }
+    const defaultMaxScore = defaultMaxScoreByExam.get(exam.id) ?? 100;
+    const packageLabelByExamId = new Map(exportPackages.map((pkg) => [pkg.examId, pkg.label] as const));
+    const packagePassingByExamId = new Map(exportPackages.map((pkg) => [pkg.examId, pkg.passingGrade] as const));
+    const examRowsForPassing =
+      exportExamIds.length > 0
+        ? await cbtDb
+            .select({ id: cbtExams.id, passingGrade: cbtExams.passingGrade })
+            .from(cbtExams)
+            .where(inArray(cbtExams.id, exportExamIds))
+        : [];
+    const examPassingById = new Map(examRowsForPassing.map((row) => [row.id, row.passingGrade] as const));
 
     // Ambil data nilai sesi induk jika sesi ini merupakan Remedial / Susulan
     const parentScheduleId = schedule.proctorSettings?.parentScheduleId;
@@ -939,6 +992,7 @@ export class CbtSyncService {
       'Nomor Peserta / NIM',
       'Nama Lengkap',
       'Tipe Peserta',
+      'Paket Soal',
       'Email',
       'Instansi / Prodi',
       'Status Pengerjaan',
@@ -1010,14 +1064,25 @@ export class CbtSyncService {
         durasiMenitStr = (Math.max(0, diffMs) / (60 * 1000)).toFixed(1);
       }
 
-      let participantMaxScore = defaultMaxScore;
+      const rowExamId = row.attemptExamId ?? p.examId ?? exam.id;
+      const rowWeightMap = questionWeightMapByExam.get(rowExamId) ?? new Map<number, number>();
+      const rowDefaultMaxScore = defaultMaxScoreByExam.get(rowExamId) ?? 100;
+      const rowExamLabel =
+        row.attemptExamLabelSnapshot ??
+        packageLabelByExamId.get(rowExamId) ??
+        (exportPackages.length === 0 ? 'Utama' : '-');
+      const rowPassingGrade = packagePassingByExamId.get(rowExamId)
+        ? Number.parseFloat(String(packagePassingByExamId.get(rowExamId)))
+        : Number.parseFloat(String(examPassingById.get(rowExamId) ?? exam.passingGrade));
+
+      let participantMaxScore = rowDefaultMaxScore;
       let scaledScoreStr = '-';
       if (a) {
         const qOrders = (a.questionOrderJson as number[]) || [];
-        if (qOrders.length > 0 && questionWeightMap.size > 0) {
+        if (qOrders.length > 0 && rowWeightMap.size > 0) {
           let sumQ = 0;
           for (const qId of qOrders) {
-            sumQ += questionWeightMap.get(qId) || 1.0;
+            sumQ += rowWeightMap.get(qId) || 1.0;
           }
           if (sumQ > 0) participantMaxScore = sumQ;
         }
@@ -1033,6 +1098,7 @@ export class CbtSyncService {
         p.nomorPeserta,
         p.namaLengkap,
         p.participantType,
+        rowExamLabel,
         p.email,
         p.instansiAtauProdi || '-',
         a ? a.status : 'BELUM_MULAI',
@@ -1042,7 +1108,7 @@ export class CbtSyncService {
         a?.finalScore ?? '-',
         participantMaxScore.toFixed(2),
         scaledScoreStr,
-        exam.passingGrade,
+        Number.isFinite(rowPassingGrade) ? rowPassingGrade : exam.passingGrade,
         a ? (a.isPassed ? 'LULUS' : 'TIDAK LULUS') : '-',
         formatDateWita(a?.startedAt),
         formatDateWita(a?.submittedAt),

@@ -429,6 +429,49 @@ export const cbtSchedules = pgTable(
   }),
 );
 
+/**
+ * Paket soal yang tersedia dalam satu sesi ujian (sesi multi-paket).
+ *
+ * Satu sesi CBT dapat memuat beberapa paket soal (mis. varian A/B untuk
+ * mencegah kecurangan) sementara peserta, waktu, token ruang, dan pengawas
+ * tetap satu. `cbt_schedules.examId` dipertahankan sebagai paket utama/default
+ * agar sesi lama tetap berjalan tanpa perubahan data.
+ *
+ * Nilai override di baris ini boleh NULL, artinya mewarisi konfigurasi paket
+ * soal (`cbt_exams`).
+ */
+export const cbtScheduleExams = pgTable(
+  'cbt_schedule_exams',
+  {
+    id: serial('id').primaryKey(),
+    scheduleId: integer('schedule_id')
+      .notNull()
+      .references(() => cbtSchedules.id, { onDelete: 'cascade' }),
+    examId: integer('exam_id')
+      .notNull()
+      .references(() => cbtExams.id, { onDelete: 'restrict' }),
+    /** Label tampil pada pengawas/peserta, mis. 'A', 'B', 'Kelompok 1'. */
+    label: varchar('label', { length: 32 }).notNull(),
+    urutan: integer('urutan').default(0).notNull(),
+    /** Override per paket; NULL = ikut paket soal. */
+    durasiMenit: integer('durasi_menit'),
+    passingGrade: numeric('passing_grade', { precision: 5, scale: 2 }),
+    resultVisibility: varchar('result_visibility', { length: 24 }),
+    shuffleQuestions: boolean('shuffle_questions'),
+    shuffleOptions: boolean('shuffle_options'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    uqSchedExam: unique('uq_cbt_sched_exam').on(t.scheduleId, t.examId),
+    uqSchedLabel: unique('uq_cbt_sched_exam_label').on(t.scheduleId, t.label),
+    examIdx: index('idx_cbt_sched_exam_exam').on(t.examId),
+  }),
+);
+
 // 9. Pengawas Jadwal Ujian
 export const cbtScheduleProctors = pgTable(
   'cbt_schedule_proctors',
@@ -483,6 +526,11 @@ export const cbtParticipants = pgTable(
     userId: integer('user_id'),
     mahasiswaId: integer('mahasiswa_id'),
     applicationId: integer('application_id'),
+    /**
+     * Paket soal yang dikerjakan peserta ini bila sesi memakai multi-paket.
+     * NULL = paket utama sesi (`cbt_schedules.examId`).
+     */
+    examId: integer('exam_id').references(() => cbtExams.id, { onDelete: 'restrict' }),
     namaLengkap: varchar('nama_lengkap', { length: 255 }).notNull(),
     email: varchar('email', { length: 255 }),
     nik: varchar('nik', { length: 32 }),
@@ -548,6 +596,13 @@ export const cbtAttempts = pgTable(
     participantId: integer('participant_id')
       .notNull()
       .references(() => cbtParticipants.id, { onDelete: 'cascade' }),
+    /**
+     * Snapshot paket soal yang dikerjakan saat attempt dibuat. Wajib dipakai
+     * untuk memuat soal, bobot, durasi, dan passing grade agar perubahan paket
+     * sesi tidak mengubah pengerjaan yang sudah berjalan.
+     */
+    examId: integer('exam_id').references(() => cbtExams.id, { onDelete: 'restrict' }),
+    examLabelSnapshot: varchar('exam_label_snapshot', { length: 32 }),
     status: cbtAttemptStatusEnum('status').default('IN_PROGRESS').notNull(),
     startedAt: timestamp('started_at').defaultNow().notNull(),
     expiresAt: timestamp('expires_at').notNull(),
@@ -785,6 +840,17 @@ export const cbtExamsRelations = relations(cbtExams, ({ one, many }) => ({
   schedules: many(cbtSchedules),
 }));
 
+export const cbtScheduleExamsRelations = relations(cbtScheduleExams, ({ one }) => ({
+  schedule: one(cbtSchedules, {
+    fields: [cbtScheduleExams.scheduleId],
+    references: [cbtSchedules.id],
+  }),
+  exam: one(cbtExams, {
+    fields: [cbtScheduleExams.examId],
+    references: [cbtExams.id],
+  }),
+}));
+
 export const cbtSchedulesRelations = relations(cbtSchedules, ({ one, many }) => ({
   exam: one(cbtExams, {
     fields: [cbtSchedules.examId],
@@ -793,12 +859,17 @@ export const cbtSchedulesRelations = relations(cbtSchedules, ({ one, many }) => 
   proctors: many(cbtScheduleProctors),
   participants: many(cbtParticipants),
   attempts: many(cbtAttempts),
+  packages: many(cbtScheduleExams),
 }));
 
 export const cbtParticipantsRelations = relations(cbtParticipants, ({ one, many }) => ({
   schedule: one(cbtSchedules, {
     fields: [cbtParticipants.scheduleId],
     references: [cbtSchedules.id],
+  }),
+  exam: one(cbtExams, {
+    fields: [cbtParticipants.examId],
+    references: [cbtExams.id],
   }),
   attempts: many(cbtAttempts),
 }));
@@ -811,6 +882,10 @@ export const cbtAttemptsRelations = relations(cbtAttempts, ({ one, many }) => ({
   participant: one(cbtParticipants, {
     fields: [cbtAttempts.participantId],
     references: [cbtParticipants.id],
+  }),
+  exam: one(cbtExams, {
+    fields: [cbtAttempts.examId],
+    references: [cbtExams.id],
   }),
   answers: many(cbtAttemptAnswers),
   cheatLogs: many(cbtCheatLogs),

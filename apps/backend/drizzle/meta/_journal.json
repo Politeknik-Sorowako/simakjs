@@ -869,6 +869,13 @@
       "when": 1790014000000,
       "tag": "0123_cbt_schedule_exclusions",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1790015000000,
+      "tag": "0124_cbt_schedule_multi_exam",
+      "breakpoints": true
     }
   ]
 }

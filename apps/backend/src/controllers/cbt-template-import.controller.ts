@@ -6,6 +6,7 @@ import {
   cbtQuestionOptions,
   cbtQuestions,
   cbtQuestionTopics,
+  cbtScheduleExams,
   cbtSchedules,
 } from '../models/cbt-schema';
 import { CbtTemplateImportService, type ParsedQuestionItem } from '../services/cbt-template-import.service';
@@ -126,10 +127,21 @@ export class CbtTemplateImportController {
         .where(eq(cbtExams.bankId, bankId))
         .limit(1);
 
-      if (usedSchedule) {
+      // Paket yang dipakai sebagai paket tambahan pada sesi multi-paket juga terkunci.
+      const [usedPackage] = await cbtDb
+        .select({ id: cbtScheduleExams.id, namaSesi: cbtSchedules.namaSesi })
+        .from(cbtScheduleExams)
+        .innerJoin(cbtExams, eq(cbtScheduleExams.examId, cbtExams.id))
+        .innerJoin(cbtSchedules, eq(cbtScheduleExams.scheduleId, cbtSchedules.id))
+        .where(eq(cbtExams.bankId, bankId))
+        .limit(1);
+
+      const conflictingSchedule = usedSchedule ?? usedPackage;
+
+      if (conflictingSchedule) {
         set.status = 400;
         return {
-          error: `Paket soal terkait bank ini sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Penambahan butir soal baru via impor dikunci untuk menjaga integritas ujian. Silakan gunakan fitur 'Duplikat Paket Soal' jika ingin membuat versi baru.`,
+          error: `Paket soal terkait bank ini sudah digunakan pada sesi ujian '${conflictingSchedule.namaSesi}'. Penambahan butir soal baru via impor dikunci untuk menjaga integritas ujian. Silakan gunakan fitur 'Duplikat Paket Soal' jika ingin membuat versi baru.`,
         };
       }
 
@@ -304,10 +316,19 @@ export class CbtTemplateImportController {
         .where(eq(cbtSchedules.examId, examId))
         .limit(1);
 
-      if (usedSchedule) {
+      const [usedPackage] = await cbtDb
+        .select({ id: cbtScheduleExams.id, namaSesi: cbtSchedules.namaSesi })
+        .from(cbtScheduleExams)
+        .innerJoin(cbtSchedules, eq(cbtScheduleExams.scheduleId, cbtSchedules.id))
+        .where(eq(cbtScheduleExams.examId, examId))
+        .limit(1);
+
+      const conflictingSchedule = usedSchedule ?? usedPackage;
+
+      if (conflictingSchedule) {
         set.status = 400;
         return {
-          error: `Paket soal sudah digunakan pada sesi ujian '${usedSchedule.namaSesi}'. Perubahan kunci jawaban massal dikunci untuk menjaga integritas ujian.`,
+          error: `Paket soal sudah digunakan pada sesi ujian '${conflictingSchedule.namaSesi}'. Perubahan kunci jawaban massal dikunci untuk menjaga integritas ujian.`,
         };
       }
 

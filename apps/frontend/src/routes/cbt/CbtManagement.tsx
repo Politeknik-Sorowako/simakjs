@@ -57,6 +57,18 @@ interface CbtScheduleItem {
     userId: number;
     nama: string;
   }>;
+  packages?: Array<{
+    examId: number;
+    label: string;
+    examJudul?: string;
+    examKode?: string;
+    jumlahPeserta: number;
+    durasiMenit?: number | null;
+    passingGrade?: string | number | null;
+    resultVisibility?: string | null;
+    shuffleQuestions?: boolean | null;
+    shuffleOptions?: boolean | null;
+  }>;
   proctorSettings?: {
     allowedBrowsers?: string[];
     blockMobile?: boolean;
@@ -195,6 +207,10 @@ export default function CbtManagement() {
   const [isEditingSchedule, setIsEditingSchedule] = createSignal(false);
   const [editingScheduleId, setEditingScheduleId] = createSignal<number | null>(null);
   const [formExamId, setFormExamId] = createSignal<number | null>(null);
+  /** Draf paket soal sesi (multi-paket). */
+  const [formPackages, setFormPackages] = createSignal<
+    Array<{ examId: number | null; label: string; durasiMenit: string; passingGrade: string }>
+  >([]);
   const [formNamaSesi, setFormNamaSesi] = createSignal('');
   const [formRuangan, setFormRuangan] = createSignal('Online / Lab CBT');
   const [formWaktuMulai, setFormWaktuMulai] = createSignal('');
@@ -1963,6 +1979,31 @@ export default function CbtManagement() {
   });
 
   // ==================== CRUD SESI UJIAN ====================
+  const packageLabelForIndex = (index: number): string => String.fromCharCode(65 + index);
+
+  const updateFormPackage = (
+    index: number,
+    patch: Partial<{ examId: number | null; label: string; durasiMenit: string; passingGrade: string }>,
+  ) => {
+    setFormPackages((prev) => prev.map((pkg, i) => (i === index ? { ...pkg, ...patch } : pkg)));
+  };
+
+  const addFormPackage = () => {
+    setFormPackages((prev) => [
+      ...prev,
+      {
+        examId: null,
+        label: packageLabelForIndex(prev.length),
+        durasiMenit: '',
+        passingGrade: '',
+      },
+    ]);
+  };
+
+  const removeFormPackage = (index: number) => {
+    setFormPackages((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
+  };
+
   const syncScheduleFormFromExam = (examId: number | null) => {
     const selectedExam = (exams() || []).find((ex) => ex.id === examId);
     if (!selectedExam) return;
@@ -1980,6 +2021,14 @@ export default function CbtManagement() {
     setFormModePelaksanaan('SERENTAK');
     const initialExamId = exams() && exams()!.length > 0 ? exams()![0].id : null;
     setFormExamId(initialExamId);
+    setFormPackages([
+      {
+        examId: initialExamId,
+        label: 'Utama',
+        durasiMenit: '',
+        passingGrade: '',
+      },
+    ]);
     setFormNamaSesi('Sesi Ujian Semester');
     setFormRuangan('Lab Komputer / Online');
 
@@ -2013,6 +2062,16 @@ export default function CbtManagement() {
     setEditingScheduleId(item.id);
     setScheduleModalTab(initialTab);
     setFormExamId(item.examId);
+    setFormPackages(
+      item.packages && item.packages.length > 0
+        ? item.packages.map((pkg) => ({
+            examId: pkg.examId,
+            label: pkg.label,
+            durasiMenit: pkg.durasiMenit != null ? String(pkg.durasiMenit) : '',
+            passingGrade: pkg.passingGrade != null ? String(pkg.passingGrade) : '',
+          }))
+        : [{ examId: item.examId, label: 'Utama', durasiMenit: '', passingGrade: '' }],
+    );
     setFormNamaSesi(item.namaSesi);
     setFormRuangan(item.ruangan || 'Online / Lab CBT');
     setFormWaktuMulai(toLocalDatetime(item.waktuMulai));
@@ -2114,21 +2173,47 @@ export default function CbtManagement() {
       let url = `${API_URL}/cbt/schedules`;
       let method = 'POST';
 
+      const validPackages = formPackages().filter((pkg) => pkg.examId !== null);
+      const duplicateExam = new Set<number>();
+      const seenExam = new Set<number>();
+      for (const pkg of validPackages) {
+        if (seenExam.has(pkg.examId as number)) duplicateExam.add(pkg.examId as number);
+        seenExam.add(pkg.examId as number);
+      }
+
+      if (validPackages.length === 0) {
+        cbtDialog.alert({
+          title: 'Pilih Paket Soal',
+          message: 'Pilih minimal satu paket soal sebelum menyimpan sesi.',
+          variant: 'warning',
+        });
+        setIsSavingSchedule(false);
+        return;
+      }
+
+      if (duplicateExam.size > 0) {
+        cbtDialog.alert({
+          title: 'Paket Soal Duplikat',
+          message: 'Paket soal yang sama tidak boleh dipilih dua kali dalam satu sesi.',
+          variant: 'warning',
+        });
+        setIsSavingSchedule(false);
+        return;
+      }
+
+      payload.packages = validPackages.map((pkg, index) => ({
+        examId: pkg.examId,
+        label: pkg.label.trim() || packageLabelForIndex(index),
+        durasiMenit: pkg.durasiMenit.trim() ? Number(pkg.durasiMenit) : null,
+        passingGrade: pkg.passingGrade.trim() ? Number(pkg.passingGrade) : null,
+      }));
+      payload.examId = validPackages[0].examId;
+
       if (isEditingSchedule()) {
         url = `${API_URL}/cbt/schedules/${editingScheduleId()}`;
         method = 'PUT';
         payload.statusSesi = formStatusSesi();
       } else {
-        if (!formExamId()) {
-          cbtDialog.alert({
-            title: 'Pilih Paket Soal',
-            message: 'Pilih paket soal terlebih dahulu sebelum menyimpan sesi.',
-            variant: 'warning',
-          });
-          setIsSavingSchedule(false);
-          return;
-        }
-        payload.examId = formExamId();
         payload.autoEnrollClass = formAutoEnrollClass();
       }
 
@@ -4079,6 +4164,23 @@ export default function CbtManagement() {
                                           <span aria-hidden="true"> · </span>
                                           <span>{item.totalPeserta} peserta</span>
                                         </p>
+                                        <Show when={(item.packages || []).length > 0}>
+                                          <div class="flex flex-wrap gap-1 pt-0.5">
+                                            <For each={item.packages || []}>
+                                              {(pkg) => (
+                                                <span
+                                                  class="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full bg-action/10 text-action dark:bg-action/20 dark:text-action-light text-[10px] font-semibold border border-action/20"
+                                                  title={`${pkg.examKode ? `[${pkg.examKode}] ` : ''}${pkg.examJudul || ''} · ${pkg.jumlahPeserta} peserta`}
+                                                >
+                                                  <span class="whitespace-nowrap">Paket {pkg.label}</span>
+                                                  <span class="text-secondary-500 dark:text-secondary-400 font-normal">
+                                                    · {pkg.jumlahPeserta}
+                                                  </span>
+                                                </span>
+                                              )}
+                                            </For>
+                                          </div>
+                                        </Show>
                                         <div class="flex flex-col gap-0.5 pt-0.5 text-[11px] text-secondary-500 dark:text-secondary-400">
                                           <span
                                             class="inline-flex items-center gap-1.5 min-w-0"
@@ -8028,30 +8130,93 @@ export default function CbtManagement() {
                     </div>
                   </Show>
 
-                  {/* 1. Searchable Textbox: Paket Soal */}
-                  <Show when={!isEditingSchedule()}>
-                    <div>
-                      <SearchableSelect
-                        label="Pilih Paket Soal Ujian (Ketik Kode atau Judul)"
-                        options={(exams() || []).map((ex) => ({
-                          value: ex.id,
-                          label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul}${
-                            isAdmin() && ex.ownerNamaSnapshot ? ` (Oleh: ${ex.ownerNamaSnapshot})` : ''
-                          } (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
-                        }))}
-                        value={formExamId() ?? ''}
-                        onChange={(val) => {
-                          const nextId = val ? Number(val) : null;
-                          setFormExamId(nextId);
-                          if (!isEditingSchedule()) {
-                            syncScheduleFormFromExam(nextId);
-                          }
-                        }}
-                        placeholder="Cari kode atau judul paket soal..."
-                        required
-                      />
+                  {/* 1. Paket Soal Sesi (multi-paket) */}
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300">
+                        Paket Soal Sesi <span class="font-normal text-secondary-500">(boleh lebih dari satu)</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={addFormPackage}
+                        class="px-2.5 py-1 rounded-full bg-action/10 text-action text-[11px] font-semibold hover:bg-action/20 active:scale-95 transition"
+                      >
+                        + Tambah Paket
+                      </button>
                     </div>
-                  </Show>
+
+                    <For each={formPackages()}>
+                      {(pkg, index) => (
+                        <div class="p-2.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-2">
+                          <div class="flex items-start gap-2">
+                            <input
+                              type="text"
+                              value={pkg.label}
+                              onInput={(e) => updateFormPackage(index(), { label: e.currentTarget.value })}
+                              placeholder="Label"
+                              title="Label paket yang tampil di Live Proctor dan portal peserta (mis. A, B, Kelompok 1)"
+                              class="w-20 shrink-0 px-2 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold text-center"
+                            />
+                            <div class="flex-1 min-w-0">
+                              <SearchableSelect
+                                label=""
+                                options={(exams() || []).map((ex) => ({
+                                  value: ex.id,
+                                  label: `[${ex.kode || ex.kodeUjian || 'EXAM'}] ${ex.judul}${
+                                    isAdmin() && ex.ownerNamaSnapshot ? ` (Oleh: ${ex.ownerNamaSnapshot})` : ''
+                                  } (${ex.totalQuestions ?? ex.totalSoal ?? 0} Soal • ${ex.durasiMenit}m)`,
+                                }))}
+                                value={pkg.examId ?? ''}
+                                onChange={(val) => {
+                                  const nextId = val ? Number(val) : null;
+                                  updateFormPackage(index(), { examId: nextId });
+                                  if (index() === 0 && nextId) {
+                                    syncScheduleFormFromExam(nextId);
+                                  }
+                                }}
+                                placeholder="Cari kode atau judul paket soal..."
+                              />
+                            </div>
+                            <Show when={formPackages().length > 1}>
+                              <button
+                                type="button"
+                                onClick={() => removeFormPackage(index())}
+                                title="Hapus paket ini dari sesi"
+                                class="w-8 h-8 shrink-0 rounded-full text-secondary-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 transition"
+                              >
+                                ✕
+                              </button>
+                            </Show>
+                          </div>
+                          <div class="grid grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              min="1"
+                              value={pkg.durasiMenit}
+                              onInput={(e) => updateFormPackage(index(), { durasiMenit: e.currentTarget.value })}
+                              placeholder="Durasi (ikut paket)"
+                              class="px-2.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-[11px]"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.01"
+                              value={pkg.passingGrade}
+                              onInput={(e) => updateFormPackage(index(), { passingGrade: e.currentTarget.value })}
+                              placeholder="Passing grade (ikut paket)"
+                              class="px-2.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-[11px]"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </For>
+
+                    <p class="text-[11px] text-secondary-500">
+                      Peserta dipetakan ke paketnya masing-masing di halaman <strong>Live Proctor</strong>. Paket yang
+                      sudah dipakai peserta tidak dapat dihapus dari sesi.
+                    </p>
+                  </div>
 
                   <div>
                     <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">

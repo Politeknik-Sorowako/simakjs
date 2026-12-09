@@ -80,6 +80,7 @@ interface CbtSessionData {
     id: number;
     judul: string;
     deskripsi: string | null;
+    label?: string | null;
     durasiMenit: number;
     totalWaktuMenit: number;
     requireFullscreen: boolean;
@@ -1995,6 +1996,12 @@ export default function CbtPortalExam() {
                 <span class="text-secondary-500">Nomor Peserta:</span>
                 <span class="font-mono font-semibold">{sessionData()?.participant.nomorPeserta}</span>
               </div>
+              <Show when={sessionData()?.exam.label}>
+                <div class="flex justify-between">
+                  <span class="text-secondary-500">Paket Soal:</span>
+                  <span class="font-semibold">Paket {sessionData()?.exam.label}</span>
+                </div>
+              </Show>
               <div class="flex justify-between">
                 <span class="text-secondary-500">Durasi Ujian:</span>
                 <span class="font-semibold text-action">{sessionData()?.exam.totalWaktuMenit} Menit</span>
