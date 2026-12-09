@@ -5,6 +5,7 @@ import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   type CbtAnswerAttachment,
   type CbtAttemptSectionStatus,
+  type CbtCheatEventType,
   type CbtProctorSettings,
   cbtAttemptAnswers,
   cbtAttemptAttachments,
@@ -2511,13 +2512,13 @@ export class CbtExamPortalService {
     ipAddress?: string;
     userAgent?: string;
     cheatEvent?: {
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      eventType: CbtCheatEventType;
       keterangan: string;
       metadata?: Record<string, unknown>;
     };
     pendingCheatEvents?: Array<{
       clientEventId: string;
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      eventType: CbtCheatEventType;
       keterangan: string;
       occurredAt?: string;
       wasOffline?: boolean;
@@ -2545,6 +2546,7 @@ export class CbtExamPortalService {
           cheatViolationCount: cbtAttempts.cheatViolationCount,
           lockReason: cbtAttempts.lockReason,
           expiresAt: cbtAttempts.expiresAt,
+          startedAt: cbtAttempts.startedAt,
           lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
           activeSessionToken: cbtAttempts.activeSessionToken,
           deviceFingerprint: cbtAttempts.deviceFingerprint,
@@ -2602,7 +2604,7 @@ export class CbtExamPortalService {
 
     const incomingEvents: Array<{
       clientEventId?: string;
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      eventType: CbtCheatEventType;
       keterangan: string;
       occurredAt?: string;
       wasOffline?: boolean;
@@ -2702,6 +2704,33 @@ export class CbtExamPortalService {
           ...(ev.wasOffline !== undefined ? { wasOffline: ev.wasOffline } : {}),
         };
 
+        // Event "kembali mengerjakan" hanya untuk mereview durasi; jangan
+        // dipercaya mentah. Hitung ulang dari awayStartedAt server + clamp ke
+        // durasi ujian, lalu tandai bila berbeda jauh dari nilai klien.
+        const isReturnEvent = ev.eventType === 'RETURN_TO_EXAM';
+        if (isReturnEvent) {
+          const examWindowMs = Math.max(0, attempt.expiresAt.getTime() - attempt.startedAt.getTime());
+          const awayStartedAtRaw = mergedMetadata.awayStartedAt;
+          const awayStartedAt = typeof awayStartedAtRaw === 'string' ? Date.parse(awayStartedAtRaw) : Number.NaN;
+          const eventTime = ev.occurredAt ? Date.parse(ev.occurredAt) : now.getTime();
+          const rawDuration = mergedMetadata.durationMs;
+
+          let serverDuration: number | null = null;
+          if (Number.isFinite(awayStartedAt) && Number.isFinite(eventTime)) {
+            serverDuration = Math.min(Math.max(0, eventTime - awayStartedAt), examWindowMs);
+          }
+          if (typeof rawDuration === 'number' && Number.isFinite(rawDuration)) {
+            const clampedClientDuration = Math.min(Math.max(0, rawDuration), examWindowMs);
+            if (serverDuration === null) {
+              serverDuration = clampedClientDuration;
+            } else if (Math.abs(clampedClientDuration - serverDuration) > 30_000) {
+              mergedMetadata.durationMismatch = true;
+            }
+          }
+          if (serverDuration !== null) mergedMetadata.durationMs = serverDuration;
+          mergedMetadata.isViolation = false;
+        }
+
         await cbtDb.insert(cbtCheatLogs).values({
           attemptId,
           eventType: ev.eventType,
@@ -2715,7 +2744,7 @@ export class CbtExamPortalService {
           syncedEventIds.push(ev.clientEventId);
         }
 
-        if (maxViolations > 0) {
+        if (!isReturnEvent && maxViolations > 0) {
           violationCount += 1;
 
           if (newStatus === 'IN_PROGRESS' && violationCount >= maxViolations) {

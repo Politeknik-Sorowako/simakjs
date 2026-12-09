@@ -97,6 +97,7 @@ const cbtCheatEventTypeSchema = t.Union([
   t.Literal('COPY_PASTE'),
   t.Literal('DEVTOOLS'),
   t.Literal('MULTI_DEVICE_ATTEMPT'),
+  t.Literal('RETURN_TO_EXAM'),
 ]);
 
 export const cbtPortalHeartbeatSchema = {
