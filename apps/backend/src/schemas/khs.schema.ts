@@ -590,7 +590,7 @@ export const getLaporanNilaiSemesterSchema = {
   },
   query: t.Object({
     periodeId: t.String({ minLength: 4, maxLength: 10 }),
-    programStudiId: t.Optional(t.String()),
+    programStudiId: t.String({ minLength: 1 }),
     angkatan: t.Optional(t.String()),
     search: t.Optional(t.String()),
     includeTanpaKrs: t.Optional(t.String()),

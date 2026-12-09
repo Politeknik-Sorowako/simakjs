@@ -286,6 +286,16 @@ export default function LaporanNilaiSemester() {
     }
   });
 
+  // Program studi wajib dipilih: default ke prodi pertama yang tersedia.
+  createEffect(() => {
+    const list = prodis()?.data;
+    if (!list || list.length === 0) return;
+    const current = selectedProdi();
+    if (!current || !list.some((p) => String(p.id) === current)) {
+      setSelectedProdi(String(list[0].id));
+    }
+  });
+
   const [laporan] = createResource(
     () => ({
       periodeId: selectedPeriode(),
@@ -295,11 +305,11 @@ export default function LaporanNilaiSemester() {
       includeTanpaKrs: includeTanpaKrs(),
     }),
     async (params) => {
-      if (!params.periodeId) return null;
+      if (!params.periodeId || !params.programStudiId) return null;
       try {
         return await khsController.getLaporanNilaiSemester({
           periodeId: params.periodeId,
-          programStudiId: params.programStudiId || undefined,
+          programStudiId: params.programStudiId,
           angkatan: params.angkatan || undefined,
           search: params.search || undefined,
           includeTanpaKrs: params.includeTanpaKrs,
@@ -313,7 +323,7 @@ export default function LaporanNilaiSemester() {
 
   const prodiLabel = createMemo(() => {
     const prodi = prodis()?.data?.find((p) => String(p.id) === selectedProdi());
-    return prodi ? prodi.nama : 'Semua Program Studi';
+    return prodi ? prodi.nama : '—';
   });
 
   const allStudents = createMemo<LaporanNilaiSemesterMahasiswa[]>(() => {
@@ -426,10 +436,11 @@ export default function LaporanNilaiSemester() {
               <select
                 id="filter-prodi"
                 value={selectedProdi()}
+                disabled={!prodis()?.data?.length}
                 onChange={(e) => setSelectedProdi(e.currentTarget.value)}
-                class="w-full text-xs rounded-xl border border-secondary-200/80 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/60 px-3 py-2 text-secondary-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-action"
+                class="w-full text-xs rounded-xl border border-secondary-200/80 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/60 px-3 py-2 text-secondary-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-action disabled:opacity-60"
+                required
               >
-                <option value="">Semua Program Studi</option>
                 <For each={prodis()?.data}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
               </select>
             </div>
@@ -490,7 +501,7 @@ export default function LaporanNilaiSemester() {
             when={laporan()}
             fallback={
               <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-10 text-center text-sm text-secondary-500">
-                Pilih periode semester untuk menampilkan laporan.
+                Pilih periode semester dan program studi untuk menampilkan laporan.
               </div>
             }
           >

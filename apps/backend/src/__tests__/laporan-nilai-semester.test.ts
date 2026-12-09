@@ -139,6 +139,19 @@ describe('LaporanNilaiSemesterService', () => {
     expect(res.status).toBeGreaterThanOrEqual(400);
   });
 
+  it('menolak permintaan tanpa program studi (wajib dipilih)', async () => {
+    const res = await app.handle(
+      new Request('http://localhost/khs/laporan-nilai-semester?periodeId=20261', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect([400, 422]).toContain(res.status);
+    const body = (await res.json()) as { error?: string; message?: string };
+    const pesan = `${body.error ?? ''} ${body.message ?? ''}`.toLowerCase();
+    expect(pesan).toContain('programstudi');
+  });
+
   it('menghitung IPS, IPK, sebaran huruf, dan status LULUS', async () => {
     const mhs = await seedMahasiswa('22602001', 'Achmad Nur Aksan', '2026');
     const mk1 = await seedMkKelas('101PF1T', 'BHI 1', 3);

@@ -211,6 +211,26 @@ export class LaporanNilaiSemesterService {
 
     const info = parsePeriodeInfo(periodeId);
 
+    // Program studi wajib dipilih (divalidasi controller). Dipakai untuk header
+    // laporan dan nama berkas ekspor, termasuk saat belum ada mahasiswa.
+    const prodiLookupIds = programStudiId !== undefined ? [programStudiId] : (programStudiIds ?? []);
+    const prodiRows =
+      prodiLookupIds.length > 0
+        ? await db
+            .select({
+              id: programStudi.id,
+              kode: programStudi.kode,
+              nama: programStudi.nama,
+              jenjang: programStudi.jenjang,
+            })
+            .from(programStudi)
+            .where(inArray(programStudi.id, prodiLookupIds))
+        : [];
+    const prodiInfo = prodiRows.find((p) => p.id === programStudiId) ?? prodiRows[0] ?? null;
+    if (programStudiId !== undefined && !prodiInfo) {
+      throw new Error('Program studi tidak ditemukan.');
+    }
+
     // ---------- 1. Referensi nilai & predikat ----------
     const predikats = await db.select().from(skalaPredikatKelulusan);
 
@@ -314,17 +334,7 @@ export class LaporanNilaiSemesterService {
         periodeNama: periode.nama,
         semesterNama: info.semesterNama,
         tahunAkademik: info.tahunAkademik,
-        programStudi:
-          programStudiId !== undefined
-            ? [
-                {
-                  id: programStudiId,
-                  kode: '',
-                  nama: '',
-                  jenjang: '',
-                },
-              ]
-            : null,
+        programStudi: prodiInfo ? [prodiInfo] : null,
         daftarHuruf,
         generatedAt: new Date().toISOString(),
       },
@@ -722,17 +732,7 @@ export class LaporanNilaiSemesterService {
         periodeNama: periode.nama,
         semesterNama: info.semesterNama,
         tahunAkademik: info.tahunAkademik,
-        programStudi:
-          programStudiId !== undefined
-            ? [
-                {
-                  id: programStudiId,
-                  kode: baseStudents[0]?.programStudiKode ?? '',
-                  nama: baseStudents[0]?.programStudiNama ?? '',
-                  jenjang: baseStudents[0]?.programStudiJenjang ?? '',
-                },
-              ]
-            : null,
+        programStudi: prodiInfo ? [prodiInfo] : null,
         daftarHuruf,
         generatedAt: new Date().toISOString(),
       },
