@@ -176,6 +176,8 @@ export default function CbtPortalExam() {
   const [sectionNotice, setSectionNotice] = createSignal<string | null>(null);
   const [violationCount, setViolationCount] = createSignal(0);
   const [maxViolations, setMaxViolations] = createSignal(3);
+  const [overlayGraceSeconds, setOverlayGraceSeconds] = createSignal(1);
+  const [overlayViolationSeconds, setOverlayViolationSeconds] = createSignal(2);
   const [showFinishModal, setShowFinishModal] = createSignal(false);
   const [showTimeoutModal, setShowTimeoutModal] = createSignal(false);
   const [isTimeoutSubmitted, setIsTimeoutSubmitted] = createSignal(false);
@@ -349,6 +351,12 @@ export default function CbtPortalExam() {
   let lastFullscreenViolationAt = 0;
   let fullscreenEnteredAt = 0;
   let lastHiddenViolationAt = 0;
+  /** Waktu mulai peserta keluar dari halaman ujian (blur/tab/fullscreen). */
+  let awayStartedAtMs: number | null = null;
+  let lastAwayEventType: string | null = null;
+  /** Deteksi overlay OS (Control Center/AssistiveTouch): fokus hilang tapi halaman tetap visible. */
+  let overlayLostAtMs: number | null = null;
+  let overlayViolationRecorded = false;
   const dirtyQuestionIds = new Set<number>();
   let syncTimer: number | undefined;
   let syncRetryTimer: number | undefined;
@@ -381,6 +389,7 @@ export default function CbtPortalExam() {
     keterangan: string;
     occurredAt: string;
     wasOffline: boolean;
+    metadata?: Record<string, unknown>;
   }
 
   const getDraftStorageKey = (attId: number) => `cbt_answers_draft_${attId}`;
@@ -485,7 +494,11 @@ export default function CbtPortalExam() {
     return false;
   };
 
-  const recordViolationLocally = async (eventType: string, keterangan: string) => {
+  const recordViolationLocally = async (
+    eventType: string,
+    keterangan: string,
+    options?: { metadata?: Record<string, unknown>; countsAsViolation?: boolean },
+  ) => {
     const attId = attemptId();
     if (!attId || !isExamStarted() || isFinished() || isLocked() || deviceConflictError()) return;
 
@@ -501,11 +514,21 @@ export default function CbtPortalExam() {
       keterangan,
       occurredAt: new Date().toISOString(),
       wasOffline: offlineNow,
+      ...(options?.metadata ? { metadata: options.metadata } : {}),
     };
 
     const existingQueue = readPendingViolations(attId);
     const updatedQueue = [...existingQueue, newEv];
     writePendingViolations(attId, updatedQueue);
+
+    // Event non-pelanggaran (mis. peserta kembali mengerjakan) tetap dicatat
+    // untuk kebutuhan review pengawas, tetapi tidak menambah hitungan lock.
+    if (options?.countsAsViolation === false) {
+      if (!offlineNow) {
+        await sendHeartbeat();
+      }
+      return;
+    }
 
     const maxV = maxViolations();
     const projectedCount = Math.max(violationCount(), 0) + updatedQueue.length;
@@ -534,6 +557,47 @@ export default function CbtPortalExam() {
     if (!offlineNow) {
       await sendHeartbeat();
     }
+  };
+
+  /** Tandai awal peserta keluar dari halaman ujian (sekali per kejadian). */
+  const markAwayFromExam = (eventType: string) => {
+    if (awayStartedAtMs === null) {
+      awayStartedAtMs = Date.now();
+      lastAwayEventType = eventType;
+    }
+  };
+
+  /**
+   * Catat peserta kembali mengerjakan. Durasi dihitung lokal untuk tampilan
+   * cepat; server menghitung ulang dari awayStartedAt dan meng-clamp-nya.
+   */
+  const recordReturnToExam = (options?: { osOverlayLikely?: boolean }) => {
+    if (awayStartedAtMs === null) return;
+    const endedAt = Date.now();
+    const durationMs = endedAt - awayStartedAtMs;
+    const relatedEventType = lastAwayEventType || 'TAB_SWITCH';
+    const startedAtIso = new Date(endedAt - durationMs).toISOString();
+    awayStartedAtMs = null;
+    lastAwayEventType = null;
+
+    // Abaikan kedip fokus yang terlalu singkat (di bawah grace pengawas).
+    const graceMs = Math.max(500, overlayGraceSeconds() * 1000);
+    if (durationMs < graceMs) return;
+
+    const seconds = Math.max(1, Math.round(durationMs / 1000));
+    void recordViolationLocally(
+      'RETURN_TO_EXAM',
+      `Peserta kembali mengerjakan ujian setelah ${seconds} detik di luar ujian.`,
+      {
+        countsAsViolation: false,
+        metadata: {
+          durationMs,
+          awayStartedAt: startedAtIso,
+          relatedEventType,
+          ...(options?.osOverlayLikely && !overlayViolationRecorded ? { osOverlayLikely: true } : {}),
+        },
+      },
+    );
   };
 
   const saveDraftToStorage = (attId: number, dirtyIds: Set<number>, map: Record<number, StudentAnswerState>) => {
@@ -777,6 +841,13 @@ export default function CbtPortalExam() {
       // Proctor dapat mengubah kebijakan tampilan kapan saja selama ujian.
       if (typeof data.forceLightMode === 'boolean') {
         setForceLightMode(data.forceLightMode);
+      }
+      const overlayGuard = data.overlayGuard as { graceSeconds?: unknown; violationSeconds?: unknown } | undefined;
+      if (typeof overlayGuard?.graceSeconds === 'number' && overlayGuard.graceSeconds > 0) {
+        setOverlayGraceSeconds(overlayGuard.graceSeconds);
+      }
+      if (typeof overlayGuard?.violationSeconds === 'number' && overlayGuard.violationSeconds > 0) {
+        setOverlayViolationSeconds(overlayGuard.violationSeconds);
       }
       if (data.finalized || data.attemptStatus === 'SUBMITTED' || data.attemptStatus === 'GRADED') {
         stopAllExamIntervals();
@@ -1026,7 +1097,8 @@ export default function CbtPortalExam() {
         void checkSessionStatus();
       }, 1200);
 
-      // Proctor Watchdog (Tetap berjalan saat perangkat idle / offline)
+      // Proctor Watchdog (Tetap berjalan saat perangkat idle / offline).
+      // 1 detik agar overlay OS (Control Center/AssistiveTouch) cepat terdeteksi.
       watchdogInterval = window.setInterval(() => {
         const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false;
         setIsOffline(offlineNow);
@@ -1039,6 +1111,34 @@ export default function CbtPortalExam() {
         }
 
         const ps = proctorSettings();
+
+        // Overlay OS (Control Center / AssistiveTouch / pusat notifikasi) bisa
+        // membuat halaman kehilangan fokus meski tetap `visible`. Blur langsung
+        // dipasang agar konten tidak ikut terpotret; pelanggaran baru dicatat
+        // setelah melewati ambang agar ketukan singkat tidak dihukum.
+        const overlayLikely = !document.hidden && !document.hasFocus() && ps?.preventAppSwitch !== false;
+        if (overlayLikely) {
+          if (overlayLostAtMs === null) {
+            overlayLostAtMs = Date.now();
+            overlayViolationRecorded = false;
+            markAwayFromExam('WINDOW_BLUR');
+          }
+          const overlayElapsed = Date.now() - overlayLostAtMs;
+          if (!overlayViolationRecorded && overlayElapsed >= overlayViolationSeconds() * 1000) {
+            overlayViolationRecorded = true;
+            lastHiddenViolationAt = Date.now();
+            void recordViolationLocally(
+              'WINDOW_BLUR',
+              'Peserta kehilangan fokus karena overlay sistem (Control Center / notifikasi) melewati batas toleransi.',
+              { metadata: { osOverlayLikely: true, overlaySeconds: Math.round(overlayElapsed / 1000) } },
+            );
+          }
+        } else if (overlayLostAtMs !== null) {
+          const wasViolation = overlayViolationRecorded;
+          overlayLostAtMs = null;
+          overlayViolationRecorded = false;
+          recordReturnToExam({ osOverlayLikely: !wasViolation });
+        }
         if (
           ps?.requireFullscreen !== false &&
           shouldEnforceFullscreen() &&
@@ -1058,13 +1158,14 @@ export default function CbtPortalExam() {
           if (nowMs - lastFullscreenViolationAt >= 60000) {
             lastFullscreenViolationAt = nowMs;
             setShowFullscreenPrompt(true);
+            markAwayFromExam('EXIT_FULLSCREEN');
             void recordViolationLocally(
               'EXIT_FULLSCREEN',
               'Peserta tidak berada pada mode layar penuh (terdeteksi oleh pengawasan berkala).',
             );
           }
         }
-      }, 3000);
+      }, 1000);
 
       // Pasang Event Proctoring (Pindah Tab / Keluar Fullscreen)
       setupProctoringListeners();
@@ -1145,6 +1246,12 @@ export default function CbtPortalExam() {
         handleFilePickerEnd();
       }
       if (isExamStarted() && !isFinished()) {
+        const wasOverlay = overlayLostAtMs !== null;
+        if (wasOverlay) {
+          overlayLostAtMs = null;
+          overlayViolationRecorded = false;
+        }
+        recordReturnToExam({ osOverlayLikely: wasOverlay });
         clearClipboardAndBlock();
         if (isFullscreenActive()) setShowFullscreenPrompt(false);
         window.setTimeout(() => {
@@ -1165,6 +1272,7 @@ export default function CbtPortalExam() {
           // Satu aksi pindah aplikasi menghasilkan visibilitychange + blur;
           // hitung sekali saja agar perangkat seluler tidak terkunci 2x lebih cepat.
           if (Date.now() - lastHiddenViolationAt < 1500) return;
+          markAwayFromExam('WINDOW_BLUR');
           void recordViolationLocally(
             'WINDOW_BLUR',
             'Peserta memindahkan fokus ke jendela atau aplikasi lain (Window Blur).',
@@ -1185,8 +1293,15 @@ export default function CbtPortalExam() {
           }
           clearClipboardAndBlock();
           document.body.classList.add('cbt-screen-blur');
+          markAwayFromExam('TAB_SWITCH');
           void recordViolationLocally('TAB_SWITCH', 'Peserta beralih tab atau meminimumkan jendela ujian.');
         } else {
+          const wasOverlay = overlayLostAtMs !== null;
+          if (wasOverlay) {
+            overlayLostAtMs = null;
+            overlayViolationRecorded = false;
+          }
+          recordReturnToExam({ osOverlayLikely: wasOverlay });
           clearClipboardAndBlock();
           void acquireWakeLock();
           if (isFullscreenActive()) {
@@ -1214,6 +1329,7 @@ export default function CbtPortalExam() {
         fullscreenEnteredAt = Date.now();
         setFullscreenCapability((prev) => (prev === 'standalone' ? prev : 'entered'));
         setShowFullscreenPrompt(false);
+        recordReturnToExam();
         return;
       }
 
@@ -1234,6 +1350,7 @@ export default function CbtPortalExam() {
 
       lastFullscreenViolationAt = Date.now();
       setShowFullscreenPrompt(true);
+      markAwayFromExam('EXIT_FULLSCREEN');
       void recordViolationLocally('EXIT_FULLSCREEN', 'Peserta keluar dari mode layar penuh (fullscreen).');
     };
 
@@ -2342,12 +2459,20 @@ export default function CbtPortalExam() {
       {/* 4. Layar Pengerjaan Soal (Header + Main + Sidebar Grid) */}
       <Show when={isExamStarted() && !isFinished()}>
         {/* Dynamic Security Anti-Screenshot Watermark */}
-        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.05] dark:opacity-[0.08] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
-          <For each={Array(24).fill(0)}>
+        <div class="pointer-events-none fixed inset-0 z-20 flex flex-wrap items-center justify-around overflow-hidden opacity-[0.08] dark:opacity-[0.1] select-none text-slate-900 dark:text-white font-mono font-bold text-xs rotate-[-15deg] gap-24 p-8">
+          <For each={Array(32).fill(0)}>
             {() => (
-              <div class="whitespace-nowrap tracking-wider">
-                <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
-                <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+              <div class="whitespace-nowrap tracking-wider text-center">
+                <div>
+                  <span>{sessionData()?.participant.nomorPeserta}</span> •{' '}
+                  <span>{sessionData()?.participant.namaLengkap}</span> • CBT SIMAK
+                </div>
+                <div class="text-[9px] font-semibold opacity-80">
+                  {new Date().toLocaleString('id-ID', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}
+                </div>
               </div>
             )}
           </For>
@@ -2771,6 +2896,10 @@ export default function CbtPortalExam() {
                         onInput={(e) => handleInputText(e.currentTarget.value)}
                         placeholder="Ketik jawaban singkat di sini..."
                         disabled={isFinished() || isLocked()}
+                        spellcheck={false}
+                        autocorrect="off"
+                        autocapitalize="off"
+                        autocomplete="off"
                         class="w-full p-4 rounded-2xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-body focus:outline-none focus:ring-2 focus:ring-action/30 focus:border-action"
                       />
                     </div>

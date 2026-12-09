@@ -269,6 +269,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         rows={fullscreen() ? undefined : props.rows || 4}
         disabled={props.disabled}
         value={props.value}
+        spellcheck={false}
+        autocorrect="off"
+        autocapitalize="off"
+        autocomplete="off"
         onInput={(e) => props.onInput(e.currentTarget.value)}
         placeholder={
           props.placeholder ||

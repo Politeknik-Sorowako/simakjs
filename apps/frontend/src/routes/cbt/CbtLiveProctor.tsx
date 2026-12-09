@@ -144,6 +144,9 @@ interface ProctorData {
       lastWebcamSnapshot?: string | null;
       lastWebcamCapturedAt?: string | null;
       lastHeartbeatAt?: string | null;
+      heartbeatGapCount?: number;
+      lastHeartbeatGapSeconds?: number | null;
+      needsReview?: boolean;
       idleSeconds?: number;
       isIdle?: boolean;
       isPaused?: boolean;
@@ -183,6 +186,37 @@ interface CheatLogItem {
   createdAt: string;
 }
 
+const CBT_VIOLATION_EVENT_TYPES = new Set([
+  'TAB_SWITCH',
+  'WINDOW_BLUR',
+  'EXIT_FULLSCREEN',
+  'COPY_PASTE',
+  'DEVTOOLS',
+  'MULTI_DEVICE_ATTEMPT',
+]);
+
+const cheatLogDurationMs = (log: CheatLogItem): number | null => {
+  const raw = log.metadata?.durationMs;
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
+};
+
+const formatCheatDuration = (ms: number): string => {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} dtk`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds > 0 ? `${minutes} mnt ${seconds} dtk` : `${minutes} mnt`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes > 0 ? `${hours} jam ${remMinutes} mnt` : `${hours} jam`;
+};
+
+const cheatLogLabel = (log: CheatLogItem): string => {
+  if (log.eventType === 'RETURN_TO_EXAM') return 'KEMBALI MENGERJAKAN';
+  if (log.metadata?.autoRebind === true) return 'PERPINDAHAN MODE APLIKASI';
+  return log.eventType;
+};
+
 export default function CbtLiveProctor() {
   const params = useParams();
   const scheduleId = params.scheduleId;
@@ -202,6 +236,26 @@ export default function CbtLiveProctor() {
   const [activeCheatAttemptId, setActiveCheatAttemptId] = createSignal<number | null>(null);
   const [cheatLogs, setCheatLogs] = createSignal<CheatLogItem[]>([]);
   const [loadingLogs, setLoadingLogs] = createSignal(false);
+
+  const cheatSummary = createMemo(() => {
+    let totalAwayMs = 0;
+    let longestAwayMs = 0;
+    let violationCount = 0;
+    let returnCount = 0;
+    for (const log of cheatLogs()) {
+      if (log.eventType === 'RETURN_TO_EXAM') {
+        const duration = cheatLogDurationMs(log);
+        if (duration !== null) {
+          totalAwayMs += duration;
+          longestAwayMs = Math.max(longestAwayMs, duration);
+          returnCount += 1;
+        }
+      } else if (CBT_VIOLATION_EVENT_TYPES.has(log.eventType)) {
+        violationCount += 1;
+      }
+    }
+    return { totalAwayMs, longestAwayMs, violationCount, returnCount };
+  });
 
   // Modal Tambah Waktu
   const [showExtraTimeModal, setShowExtraTimeModal] = createSignal(false);
@@ -3326,6 +3380,16 @@ export default function CbtLiveProctor() {
                                       Log
                                     </button>
                                   </Show>
+                                  <Show when={att?.needsReview === true}>
+                                    <span
+                                      class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+                                      title={`Heartbeat bolong ${att?.heartbeatGapCount || 0}× (gap terbesar ${
+                                        att?.lastHeartbeatGapSeconds ?? 0
+                                      } dtk). Perlu ditinjau.`}
+                                    >
+                                      Perlu ditinjau
+                                    </span>
+                                  </Show>
                                 </div>
                               </Show>
                             </td>
@@ -3707,6 +3771,10 @@ export default function CbtLiveProctor() {
                         value={bulkReason()}
                         onInput={(e) => setBulkReason(e.currentTarget.value)}
                         placeholder="Contoh: Peserta salah memilih paket sesi ujian"
+                        spellcheck={false}
+                        autocorrect="off"
+                        autocapitalize="off"
+                        autocomplete="off"
                         class="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20"
                       />
                       <p class="text-[11px] text-slate-500 mt-1">
@@ -3917,6 +3985,10 @@ export default function CbtLiveProctor() {
                         placeholder={`NIM202400306\nNIM202400307\n\natau format CSV (NIM, Nama, Email):\nNIM202400306, Mahasiswa 306, mhs306@politekniksorowako.ac.id\nNIM202400307, Mahasiswa 307, mhs307@politekniksorowako.ac.id`}
                         value={bulkRawText()}
                         onInput={(e) => setBulkRawText(e.currentTarget.value)}
+                        spellcheck={false}
+                        autocorrect="off"
+                        autocapitalize="off"
+                        autocomplete="off"
                         class="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-2xl font-mono focus:ring-2 focus:ring-blue-500/20 focus:outline-none leading-relaxed"
                       />
                       <span class="text-[11px] text-slate-400 mt-1 block">
@@ -4150,6 +4222,27 @@ export default function CbtLiveProctor() {
                 </button>
               </div>
 
+              <Show when={!loadingLogs() && cheatLogs().length > 0}>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="rounded-xl bg-slate-50 border border-slate-200/60 p-2.5">
+                    <div class="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Total di luar</div>
+                    <div class="text-sm font-bold font-mono text-slate-800">
+                      {formatCheatDuration(cheatSummary().totalAwayMs)}
+                    </div>
+                  </div>
+                  <div class="rounded-xl bg-slate-50 border border-slate-200/60 p-2.5">
+                    <div class="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Pelanggaran</div>
+                    <div class="text-sm font-bold font-mono text-slate-800">{cheatSummary().violationCount}×</div>
+                  </div>
+                  <div class="rounded-xl bg-slate-50 border border-slate-200/60 p-2.5">
+                    <div class="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Terlama</div>
+                    <div class="text-sm font-bold font-mono text-slate-800">
+                      {formatCheatDuration(cheatSummary().longestAwayMs)}
+                    </div>
+                  </div>
+                </div>
+              </Show>
+
               <Show
                 when={loadingLogs()}
                 fallback={
@@ -4162,19 +4255,33 @@ export default function CbtLiveProctor() {
                     >
                       {(log) => (
                         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/60 text-xs space-y-1">
-                          <div class="flex items-center justify-between">
+                          <div class="flex items-center justify-between gap-2">
                             <span
                               class={`font-bold font-mono ${
-                                log.metadata?.autoRebind === true ? 'text-sky-700' : 'text-slate-800'
+                                log.eventType === 'RETURN_TO_EXAM'
+                                  ? 'text-emerald-700'
+                                  : log.metadata?.autoRebind === true
+                                    ? 'text-sky-700'
+                                    : 'text-slate-800'
                               }`}
                             >
-                              {log.metadata?.autoRebind === true ? 'PERPINDAHAN MODE APLIKASI' : log.eventType}
+                              {cheatLogLabel(log)}
                             </span>
-                            <span class="text-slate-400 text-[11px]">
+                            <span class="text-slate-400 text-[11px] whitespace-nowrap">
                               {new Date(log.createdAt).toLocaleTimeString('id-ID')}
                             </span>
                           </div>
                           <p class="text-slate-600">{log.keterangan}</p>
+                          <Show when={cheatLogDurationMs(log) !== null}>
+                            <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              ⏱ {formatCheatDuration(cheatLogDurationMs(log) as number)} di luar ujian
+                            </span>
+                          </Show>
+                          <Show when={log.metadata?.durationMismatch === true}>
+                            <span class="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                              Perkiraan (data klien tidak konsisten)
+                            </span>
+                          </Show>
                         </div>
                       )}
                     </For>

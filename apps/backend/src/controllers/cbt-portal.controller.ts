@@ -11,7 +11,23 @@ const portalLoginRateLimit = createRateLimiter({
   enabled: process.env.NODE_ENV !== 'test',
 });
 
+/** Batasi ledakan autosave per attempt + IP (bukan pembatas sesi peserta normal). */
+const portalWriteRateLimit = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxAttempts: 240,
+  enabled: process.env.NODE_ENV !== 'test',
+});
+
 export class CbtExamPortalController {
+  private static logCrossOriginRequest(request?: Request) {
+    const site = request?.headers.get('sec-fetch-site');
+    if (site && site !== 'same-origin' && site !== 'same-site' && site !== 'none') {
+      // Log-only dulu: akses API langsung dari klien non-browser biasanya
+      // mengirim sec-fetch-site: cross-site atau tidak sama sekali.
+      console.warn('[CBT] Permintaan portal dari origin berbeda (log-only):', site, request?.headers.get('origin'));
+    }
+  }
+
   private static extractPortalSession(
     body?: { sessionToken?: string; deviceFingerprint?: string; clientInfo?: CbtClientInfoInput },
     headers?: Record<string, string | undefined>,
@@ -214,6 +230,14 @@ export class CbtExamPortalController {
   }): Promise<any> {
     try {
       const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
+      const writeLimit = portalWriteRateLimit.consume(`answer:${ctx.ipAddress}:${Number(body.attemptId)}`);
+      if (writeLimit.limited) {
+        set.status = 429;
+        return {
+          error: rateLimitMessage('permintaan simpan jawaban', writeLimit.retryAfter),
+          code: 'RATE_LIMITED',
+        };
+      }
       const result = await CbtExamPortalService.saveAnswer({
         attemptId: Number(body.attemptId),
         questionId: Number(body.questionId),
@@ -267,6 +291,14 @@ export class CbtExamPortalController {
   }): Promise<any> {
     try {
       const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
+      const writeLimit = portalWriteRateLimit.consume(`answer:${ctx.ipAddress}:${Number(body.attemptId)}`);
+      if (writeLimit.limited) {
+        set.status = 429;
+        return {
+          error: rateLimitMessage('permintaan simpan jawaban', writeLimit.retryAfter),
+          code: 'RATE_LIMITED',
+        };
+      }
       const result = await CbtExamPortalService.saveAnswersBatch({
         attemptId: Number(body.attemptId),
         answers: body.answers.map((item) => ({
@@ -380,7 +412,8 @@ export class CbtExamPortalController {
           | 'EXIT_FULLSCREEN'
           | 'COPY_PASTE'
           | 'DEVTOOLS'
-          | 'MULTI_DEVICE_ATTEMPT';
+          | 'MULTI_DEVICE_ATTEMPT'
+          | 'RETURN_TO_EXAM';
         keterangan: string;
         metadata?: Record<string, unknown>;
       };
@@ -392,7 +425,8 @@ export class CbtExamPortalController {
           | 'EXIT_FULLSCREEN'
           | 'COPY_PASTE'
           | 'DEVTOOLS'
-          | 'MULTI_DEVICE_ATTEMPT';
+          | 'MULTI_DEVICE_ATTEMPT'
+          | 'RETURN_TO_EXAM';
         keterangan: string;
         occurredAt?: string;
         wasOffline?: boolean;
@@ -408,6 +442,7 @@ export class CbtExamPortalController {
   }): Promise<any> {
     try {
       const ctx = CbtExamPortalController.extractPortalSession(body, headers, request);
+      CbtExamPortalController.logCrossOriginRequest(request);
       const result = await CbtExamPortalService.heartbeat({
         attemptId: Number(body.attemptId),
         sessionToken: ctx.sessionToken,

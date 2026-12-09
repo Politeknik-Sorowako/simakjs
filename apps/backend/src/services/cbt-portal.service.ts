@@ -5,6 +5,7 @@ import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   type CbtAnswerAttachment,
   type CbtAttemptSectionStatus,
+  type CbtCheatEventType,
   type CbtProctorSettings,
   cbtAttemptAnswers,
   cbtAttemptAttachments,
@@ -51,6 +52,7 @@ import {
   parseUserAgent,
 } from '../utils/device-info';
 import { normalizeEmailInput } from '../utils/email-normalize';
+import { SystemParameterService } from './system-parameter.service';
 
 export interface CbtClientQuestion {
   id: number;
@@ -2484,6 +2486,8 @@ export class CbtExamPortalService {
         : 0;
     const sessionClosing = Boolean(row.schedule.closingAt && !row.schedule.finalizedAt);
     const finalized = Boolean(row.schedule.finalizedAt);
+    const overlayGraceSeconds = await SystemParameterService.getNumber('CBT_OVERLAY_GRACE_SECONDS');
+    const overlayViolationSeconds = await SystemParameterService.getNumber('CBT_OVERLAY_VIOLATION_SECONDS');
 
     return {
       attemptId: row.attempt.id,
@@ -2497,6 +2501,10 @@ export class CbtExamPortalService {
       // Kebijakan tampilan terbaru (dipoll tiap 3 detik) agar proctor dapat
       // memaksa mode terang tanpa peserta harus reload.
       forceLightMode: Boolean(row.schedule.proctorSettings?.forceLightMode),
+      overlayGuard: {
+        graceSeconds: overlayGraceSeconds > 0 ? overlayGraceSeconds : 1,
+        violationSeconds: overlayViolationSeconds > 0 ? overlayViolationSeconds : 2,
+      },
     };
   }
 
@@ -2511,13 +2519,13 @@ export class CbtExamPortalService {
     ipAddress?: string;
     userAgent?: string;
     cheatEvent?: {
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      eventType: CbtCheatEventType;
       keterangan: string;
       metadata?: Record<string, unknown>;
     };
     pendingCheatEvents?: Array<{
       clientEventId: string;
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      eventType: CbtCheatEventType;
       keterangan: string;
       occurredAt?: string;
       wasOffline?: boolean;
@@ -2545,7 +2553,10 @@ export class CbtExamPortalService {
           cheatViolationCount: cbtAttempts.cheatViolationCount,
           lockReason: cbtAttempts.lockReason,
           expiresAt: cbtAttempts.expiresAt,
+          startedAt: cbtAttempts.startedAt,
           lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
+          heartbeatGapCount: cbtAttempts.heartbeatGapCount,
+          lastHeartbeatGapSeconds: cbtAttempts.lastHeartbeatGapSeconds,
           activeSessionToken: cbtAttempts.activeSessionToken,
           deviceFingerprint: cbtAttempts.deviceFingerprint,
           ipAddress: cbtAttempts.ipAddress,
@@ -2602,7 +2613,7 @@ export class CbtExamPortalService {
 
     const incomingEvents: Array<{
       clientEventId?: string;
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'EXIT_FULLSCREEN' | 'COPY_PASTE' | 'DEVTOOLS' | 'MULTI_DEVICE_ATTEMPT';
+      eventType: CbtCheatEventType;
       keterangan: string;
       occurredAt?: string;
       wasOffline?: boolean;
@@ -2702,6 +2713,33 @@ export class CbtExamPortalService {
           ...(ev.wasOffline !== undefined ? { wasOffline: ev.wasOffline } : {}),
         };
 
+        // Event "kembali mengerjakan" hanya untuk mereview durasi; jangan
+        // dipercaya mentah. Hitung ulang dari awayStartedAt server + clamp ke
+        // durasi ujian, lalu tandai bila berbeda jauh dari nilai klien.
+        const isReturnEvent = ev.eventType === 'RETURN_TO_EXAM';
+        if (isReturnEvent) {
+          const examWindowMs = Math.max(0, attempt.expiresAt.getTime() - attempt.startedAt.getTime());
+          const awayStartedAtRaw = mergedMetadata.awayStartedAt;
+          const awayStartedAt = typeof awayStartedAtRaw === 'string' ? Date.parse(awayStartedAtRaw) : Number.NaN;
+          const eventTime = ev.occurredAt ? Date.parse(ev.occurredAt) : now.getTime();
+          const rawDuration = mergedMetadata.durationMs;
+
+          let serverDuration: number | null = null;
+          if (Number.isFinite(awayStartedAt) && Number.isFinite(eventTime)) {
+            serverDuration = Math.min(Math.max(0, eventTime - awayStartedAt), examWindowMs);
+          }
+          if (typeof rawDuration === 'number' && Number.isFinite(rawDuration)) {
+            const clampedClientDuration = Math.min(Math.max(0, rawDuration), examWindowMs);
+            if (serverDuration === null) {
+              serverDuration = clampedClientDuration;
+            } else if (Math.abs(clampedClientDuration - serverDuration) > 30_000) {
+              mergedMetadata.durationMismatch = true;
+            }
+          }
+          if (serverDuration !== null) mergedMetadata.durationMs = serverDuration;
+          mergedMetadata.isViolation = false;
+        }
+
         await cbtDb.insert(cbtCheatLogs).values({
           attemptId,
           eventType: ev.eventType,
@@ -2715,7 +2753,7 @@ export class CbtExamPortalService {
           syncedEventIds.push(ev.clientEventId);
         }
 
-        if (maxViolations > 0) {
+        if (!isReturnEvent && maxViolations > 0) {
           violationCount += 1;
 
           if (newStatus === 'IN_PROGRESS' && violationCount >= maxViolations) {
@@ -2758,6 +2796,8 @@ export class CbtExamPortalService {
       ipAddress?: string;
       userAgent?: string;
       deviceInfo?: CbtClientDeviceInfo;
+      heartbeatGapCount?: number;
+      lastHeartbeatGapSeconds?: number;
     } = {
       lastHeartbeatAt: now,
       cheatViolationCount: violationCount,
@@ -2772,6 +2812,25 @@ export class CbtExamPortalService {
     if (webcamSnapshot && typeof webcamSnapshot === 'string' && webcamSnapshot.startsWith('data:image/')) {
       updatePayload.lastWebcamSnapshot = webcamSnapshot;
       updatePayload.lastWebcamCapturedAt = now;
+    }
+
+    // Guard server (default nonaktif): tandai attempt yang heartbeat-nya
+    // bolong. Jawaban tetap disimpan — tujuannya agar bypass API tanpa UI
+    // terlihat oleh pengawas, bukan memblokir peserta dengan jaringan buruk.
+    let heartbeatGapSuspected = false;
+    let heartbeatGapSeconds = 0;
+    if (attempt.status === 'IN_PROGRESS') {
+      const guardEnabled = await SystemParameterService.getBoolean('CBT_HEARTBEAT_GUARD_ENABLED');
+      if (guardEnabled) {
+        const configuredMaxGap = await SystemParameterService.getNumber('CBT_HEARTBEAT_MAX_GAP_SECONDS');
+        const maxGapSeconds = Number.isFinite(configuredMaxGap) && configuredMaxGap > 0 ? configuredMaxGap : 120;
+        heartbeatGapSeconds = Math.max(0, Math.floor((now.getTime() - attempt.lastHeartbeatAt.getTime()) / 1000));
+        if (heartbeatGapSeconds > maxGapSeconds) {
+          heartbeatGapSuspected = true;
+          updatePayload.heartbeatGapCount = attempt.heartbeatGapCount + 1;
+          updatePayload.lastHeartbeatGapSeconds = Math.max(attempt.lastHeartbeatGapSeconds ?? 0, heartbeatGapSeconds);
+        }
+      }
     }
 
     await cbtDb.update(cbtAttempts).set(updatePayload).where(eq(cbtAttempts.id, attemptId));
@@ -2803,6 +2862,8 @@ export class CbtExamPortalService {
       sections: sectionContext.sections,
       autoAdvanced,
       mustSubmit: sectionContext.mustSubmit,
+      heartbeatGapSuspected,
+      heartbeatGapSeconds,
     };
   }
 

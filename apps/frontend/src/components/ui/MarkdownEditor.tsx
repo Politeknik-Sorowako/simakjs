@@ -209,6 +209,10 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
             ref={textareaRef}
             rows={props.rows || 10}
             value={props.value}
+            spellcheck={false}
+            autocorrect="off"
+            autocapitalize="off"
+            autocomplete="off"
             onInput={(e) => props.onChange(e.currentTarget.value)}
             placeholder={
               props.placeholder ||
