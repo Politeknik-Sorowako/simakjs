@@ -384,6 +384,14 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(hbLockRes.isLocked).toBe(true);
     expect(hbLockRes.status).toBe('LOCKED');
 
+    // Waktu terkunci dicatat agar durasi terblokir dapat dilaporkan di log pengawas.
+    const [lockedAttempt] = await cbtDb
+      .select()
+      .from(cbtAttempts)
+      .where(eq(cbtAttempts.id, attemptDetail.attemptId))
+      .limit(1);
+    expect(lockedAttempt.lockedAt).toBeInstanceOf(Date);
+
     // 7. Test Selesaikan Ujian & Auto-grading
     const finishRes = await CbtExamPortalService.finishExamAttempt(attemptDetail.attemptId);
     expect(finishRes.success).toBe(true);
