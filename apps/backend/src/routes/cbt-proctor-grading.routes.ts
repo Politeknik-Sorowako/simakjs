@@ -29,6 +29,7 @@ import {
   cbtResetDeviceSchema,
   cbtResumeExamSchema,
   cbtResumeSubmittedSchema,
+  cbtSchedulePackageSchema,
   cbtSyncScheduleProctorsSchema,
   cbtSyncScoreSchema,
   cbtUnlockParticipantSchema,
@@ -190,17 +191,7 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
   .get('/schedules/:scheduleId/packages', CbtProctorGradingController.getSchedulePackages)
   .put('/schedules/:scheduleId/packages', CbtProctorGradingController.updateSchedulePackages, {
     body: t.Object({
-      packages: t.Array(
-        t.Object({
-          examId: t.Number(),
-          label: t.Optional(t.Union([t.String(), t.Null()])),
-          durasiMenit: t.Optional(t.Union([t.Number(), t.Null()])),
-          passingGrade: t.Optional(t.Union([t.Number(), t.String(), t.Null()])),
-          resultVisibility: t.Optional(t.Union([t.String(), t.Null()])),
-          shuffleQuestions: t.Optional(t.Union([t.Boolean(), t.Null()])),
-          shuffleOptions: t.Optional(t.Union([t.Boolean(), t.Null()])),
-        }),
-      ),
+      packages: t.Array(cbtSchedulePackageSchema),
     }),
   })
   .post('/schedules/:scheduleId/participants/assign-exam', CbtProctorGradingController.assignParticipantsExam, {

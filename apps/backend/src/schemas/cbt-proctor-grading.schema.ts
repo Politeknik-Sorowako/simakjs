@@ -267,8 +267,23 @@ export const cbtCreatePassageSchema = t.Object({
   audioUrl: t.Optional(t.Union([t.String(), t.Null()])),
 });
 
+export const cbtSchedulePackageSchema = t.Object({
+  examId: t.Numeric(),
+  label: t.Optional(t.Union([t.String(), t.Null()])),
+  durasiMenit: t.Optional(t.Union([t.Numeric(), t.Null()])),
+  passingGrade: t.Optional(t.Union([t.Numeric(), t.Null()])),
+  resultVisibility: t.Optional(t.Union([t.String(), t.Null()])),
+  shuffleQuestions: t.Optional(t.Union([t.Boolean(), t.Null()])),
+  shuffleOptions: t.Optional(t.Union([t.Boolean(), t.Null()])),
+});
+
 export const cbtCreateScheduleSchema = t.Object({
   examId: t.Numeric(),
+  /**
+   * Paket soal sesi multi-paket. WAJIB didaftarkan di schema: Elysia membuang
+   * properti yang tidak dikenal sehingga paket tidak pernah sampai ke service.
+   */
+  packages: t.Optional(t.Array(cbtSchedulePackageSchema)),
   namaSesi: t.String({ minLength: 3, maxLength: 255 }),
   ruangan: t.Optional(t.String()),
   waktuMulai: t.String(),
@@ -294,6 +309,8 @@ export const cbtCreateScheduleSchema = t.Object({
 
 export const cbtUpdateScheduleSchema = t.Object({
   examId: t.Optional(t.Numeric()),
+  /** Daftar paket sesi; lihat catatan pada `cbtCreateScheduleSchema.packages`. */
+  packages: t.Optional(t.Array(cbtSchedulePackageSchema)),
   namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
   ruangan: t.Optional(t.String()),
   waktuMulai: t.Optional(t.String()),

@@ -1989,15 +1989,35 @@ export default function CbtManagement() {
   };
 
   const addFormPackage = () => {
-    setFormPackages((prev) => [
-      ...prev,
-      {
-        examId: null,
-        label: packageLabelForIndex(prev.length),
-        durasiMenit: '',
-        passingGrade: '',
-      },
-    ]);
+    setFormPackages((prev) => {
+      const used = new Set(prev.map((pkg) => pkg.label.trim().toUpperCase()).filter(Boolean));
+      let nextLabel = '';
+      for (let i = 0; i < 26; i++) {
+        const candidate = String.fromCharCode(65 + i);
+        if (!used.has(candidate)) {
+          nextLabel = candidate;
+          break;
+        }
+      }
+      if (!nextLabel) {
+        for (let i = 26; i < 200; i++) {
+          const candidate = `P${i + 1}`;
+          if (!used.has(candidate)) {
+            nextLabel = candidate;
+            break;
+          }
+        }
+      }
+      return [
+        ...prev,
+        {
+          examId: null,
+          label: nextLabel || `P${prev.length + 1}`,
+          durasiMenit: '',
+          passingGrade: '',
+        },
+      ];
+    });
   };
 
   const removeFormPackage = (index: number) => {
@@ -2181,6 +2201,14 @@ export default function CbtManagement() {
         seenExam.add(pkg.examId as number);
       }
 
+      const duplicateLabel = new Set<string>();
+      const seenLabel = new Set<string>();
+      for (const [index, pkg] of validPackages.entries()) {
+        const label = (pkg.label.trim() || packageLabelForIndex(index)).toUpperCase();
+        if (seenLabel.has(label)) duplicateLabel.add(label);
+        seenLabel.add(label);
+      }
+
       if (validPackages.length === 0) {
         cbtDialog.alert({
           title: 'Pilih Paket Soal',
@@ -2195,6 +2223,18 @@ export default function CbtManagement() {
         cbtDialog.alert({
           title: 'Paket Soal Duplikat',
           message: 'Paket soal yang sama tidak boleh dipilih dua kali dalam satu sesi.',
+          variant: 'warning',
+        });
+        setIsSavingSchedule(false);
+        return;
+      }
+
+      if (duplicateLabel.size > 0) {
+        cbtDialog.alert({
+          title: 'Label Paket Duplikat',
+          message: `Label paket ${Array.from(duplicateLabel)
+            .map((label) => `"${label}"`)
+            .join(', ')} dipakai lebih dari satu kali. Gunakan label yang berbeda untuk tiap paket.`,
           variant: 'warning',
         });
         setIsSavingSchedule(false);
@@ -2226,13 +2266,22 @@ export default function CbtManagement() {
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      const json = (await res.json()) as {
+        error?: string;
+        message?: string;
+        packages?: unknown[];
+      };
       if (!res.ok) throw new Error(json.error || 'Gagal menyimpan sesi ujian.');
 
+      const savedPackageCount = Array.isArray(json.packages) ? json.packages.length : null;
+      const packagesMismatch = savedPackageCount !== null && savedPackageCount !== validPackages.length;
+
       cbtDialog.alert({
-        title: 'Sesi Ujian Disimpan',
-        message: json.message || 'Sesi ujian berhasil disimpan.',
-        variant: 'success',
+        title: packagesMismatch ? 'Paket Belum Tersimpan Lengkap' : 'Sesi Ujian Disimpan',
+        message: packagesMismatch
+          ? `Sesi tersimpan, tetapi hanya ${savedPackageCount} dari ${validPackages.length} paket soal yang tercatat. Buka kembali sesi ini dan periksa daftar paket sebelum ujian dimulai.`
+          : json.message || 'Sesi ujian berhasil disimpan.',
+        variant: packagesMismatch ? 'warning' : 'success',
       });
       setShowScheduleModal(false);
       refetchSchedules();

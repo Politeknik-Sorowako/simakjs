@@ -282,6 +282,10 @@ export class CbtProctorService {
   /**
    * Menyinkronkan daftar paket sesi. Paket yang sudah dipakai attempt tidak
    * boleh dihapus atau diganti paket soalnya; label boleh diubah.
+   *
+   * `options.inheritedExamIds` dipakai saat menyalin paket dari sesi induk
+   * (susulan/remedial): paket tersebut diwarisi tanpa cek kepemilikan ulang
+   * karena akses ke sesi induk sudah diverifikasi.
    */
   static async syncSchedulePackages(
     scheduleId: number,
@@ -295,10 +299,15 @@ export class CbtProctorService {
       shuffleOptions?: boolean | null;
     }>,
     user?: UserPayload,
+    options?: { inheritedExamIds?: number[] },
   ): Promise<CbtSchedulePackageRow[]> {
     if (packages.length === 0) {
       throw new Error('Sesi ujian minimal memiliki satu paket soal.');
     }
+
+    const inheritedExamIds = new Set((options?.inheritedExamIds ?? []).map(Number));
+    const existing = await CbtProctorService.getSchedulePackages(scheduleId);
+    const existingByExam = new Map(existing.map((pkg) => [pkg.examId, pkg]));
 
     const uniqueExamIds = new Set<number>();
     for (const pkg of packages) {
@@ -310,11 +319,27 @@ export class CbtProctorService {
         throw new Error('Paket soal yang sama tidak boleh dipilih dua kali dalam satu sesi.');
       }
       uniqueExamIds.add(examId);
-      await CbtProctorService.verifyExamAccess(examId, user);
+
+      // Hanya paket baru yang dicek kepemilikannya. Paket yang sudah terpasang
+      // tetap boleh dipertahankan walau dibuat oleh dosen lain (mis. admin).
+      const isExisting = existingByExam.has(examId);
+      if (!isExisting && !inheritedExamIds.has(examId)) {
+        await CbtProctorService.verifyExamAccess(examId, user);
+      }
     }
 
-    const existing = await CbtProctorService.getSchedulePackages(scheduleId);
-    const existingByExam = new Map(existing.map((pkg) => [pkg.examId, pkg]));
+    // Label final harus unik; beri pesan jelas sebelum menyentuh unique index DB.
+    const plannedLabels = packages.map((pkg, index) => {
+      const existingRow = existingByExam.get(Number(pkg.examId));
+      return (pkg.label?.trim() || existingRow?.label || defaultPackageLabel(index)).toUpperCase();
+    });
+    const seenLabels = new Set<string>();
+    for (const label of plannedLabels) {
+      if (seenLabels.has(label)) {
+        throw new Error(`Label paket "${label}" dipakai lebih dari satu kali pada sesi ini.`);
+      }
+      seenLabels.add(label);
+    }
 
     // Paket yang dibuang tidak boleh masih punya peserta/attempt.
     for (const pkg of existing) {
@@ -349,14 +374,11 @@ export class CbtProctorService {
     // pakai label sementara dulu, lalu tulis nilai final.
     for (const [i, pkg] of packages.entries()) {
       const existingRow = existingByExam.get(Number(pkg.examId));
-      if (existingRow && existingRow.id > 0) {
-        const nextLabel = (pkg.label?.trim() || existingRow.label || defaultPackageLabel(i)).toUpperCase();
-        if (nextLabel !== existingRow.label) {
-          await cbtDb
-            .update(cbtScheduleExams)
-            .set({ label: `__tmp_${existingRow.id}` })
-            .where(eq(cbtScheduleExams.id, existingRow.id));
-        }
+      if (existingRow && existingRow.id > 0 && plannedLabels[i] !== existingRow.label) {
+        await cbtDb
+          .update(cbtScheduleExams)
+          .set({ label: `__tmp_${existingRow.id}` })
+          .where(eq(cbtScheduleExams.id, existingRow.id));
       }
     }
 
@@ -364,7 +386,7 @@ export class CbtProctorService {
       const pkg = packages[i];
       const examId = Number(pkg.examId);
       const existingRow = existingByExam.get(examId);
-      const label = (pkg.label?.trim() || existingRow?.label || defaultPackageLabel(i)).toUpperCase();
+      const label = plannedLabels[i];
 
       // Field override yang tidak dikirim (undefined) mempertahankan nilai lama;
       // null eksplisit berarti kembali mewarisi paket soal.
@@ -5395,7 +5417,8 @@ export class CbtProctorService {
       .returning();
 
     // Salin daftar paket sesi induk agar peserta susulan tetap mengerjakan
-    // paket yang sama (termasuk override durasi/passing grade).
+    // paket yang sama (termasuk override durasi/passing grade). Paket induk
+    // diwarisi tanpa cek kepemilikan ulang — akses sesi induk sudah diverifikasi.
     await CbtProctorService.syncSchedulePackages(
       newSchedule.id,
       parentPackages.map((pkg, index) => ({
@@ -5408,6 +5431,7 @@ export class CbtProctorService {
         shuffleOptions: pkg.shuffleOptions,
       })),
       user,
+      { inheritedExamIds: parentPackages.map((pkg) => pkg.examId) },
     );
 
     let enrolledCount = 0;
@@ -5945,6 +5969,7 @@ export class CbtProctorService {
             finalized: false,
           }
         : {}),
+      packages: await CbtProctorService.getSchedulePackages(scheduleId),
     };
   }
 
