@@ -925,6 +925,7 @@ export class CbtProctorService {
         lastHeartbeatAt: cbtAttempts.lastHeartbeatAt,
         heartbeatGapCount: cbtAttempts.heartbeatGapCount,
         lastHeartbeatGapSeconds: cbtAttempts.lastHeartbeatGapSeconds,
+        lockedAt: cbtAttempts.lockedAt,
         questionOrderJson: cbtAttempts.questionOrderJson,
         cheatViolationCount: cbtAttempts.cheatViolationCount,
         lockReason: cbtAttempts.lockReason,
@@ -1141,6 +1142,7 @@ export class CbtProctorService {
           lastHeartbeatAt: att.lastHeartbeatAt?.toISOString() || null,
           heartbeatGapCount: att.heartbeatGapCount,
           lastHeartbeatGapSeconds: att.lastHeartbeatGapSeconds,
+          lockedAt: att.lockedAt?.toISOString() || null,
           needsReview: att.heartbeatGapCount > 0,
           lastWebcamSnapshot: att.lastWebcamSnapshot,
           lastWebcamCapturedAt: att.lastWebcamCapturedAt?.toISOString() || null,
@@ -1370,6 +1372,7 @@ export class CbtProctorService {
         expiresAt: newExpiresAt,
         lastHeartbeatAt: now,
         lockReason: null,
+        lockedAt: null,
         objectiveScore: '0.00',
         essayScore: '0.00',
         finalScore: '0.00',
@@ -1439,15 +1442,40 @@ export class CbtProctorService {
     }
 
     // Catat log pembukaan kunci oleh pengawas
+    // Durasi terblokir dihitung dari saat attempt terkunci sampai dibuka kembali,
+    // termasuk ketika peserta hanya menunggu pengawas (tanpa event kembali).
+    let lockedStartedAt: Date | null = attempt.status === 'LOCKED' ? attempt.lockedAt : null;
+    if (attempt.status === 'LOCKED' && !lockedStartedAt) {
+      const [lastViolationLog] = await cbtDb
+        .select({ createdAt: cbtCheatLogs.createdAt })
+        .from(cbtCheatLogs)
+        .where(
+          and(
+            eq(cbtCheatLogs.attemptId, attemptId),
+            notInArray(cbtCheatLogs.eventType, ['RETURN_TO_EXAM', 'PROCTOR_UNLOCK']),
+          ),
+        )
+        .orderBy(desc(cbtCheatLogs.id))
+        .limit(1);
+      lockedStartedAt = lastViolationLog?.createdAt ?? null;
+    }
+    const lockedDurationMs = lockedStartedAt ? Math.max(0, now.getTime() - lockedStartedAt.getTime()) : null;
+    const lockedDurationText =
+      lockedDurationMs !== null
+        ? `${Math.floor(lockedDurationMs / 60_000)} menit ${Math.floor((lockedDurationMs % 60_000) / 1000)} detik`
+        : null;
+
     await cbtDb.insert(cbtCheatLogs).values({
       attemptId,
       eventType: 'PROCTOR_UNLOCK',
-      keterangan: `Kunci layar dibuka / ujian dilanjutkan oleh Pengawas: ${proctorName}.${timeCompensatedSeconds > 0 ? ` Timer dibekukan selama ${timeCompensatedSeconds} detik dan dikompensasikan penuh.` : ''} Alasan: ${reason || 'Verifikasi pengawas OK'}.`,
+      keterangan: `Kunci layar dibuka / ujian dilanjutkan oleh Pengawas: ${proctorName}.${timeCompensatedSeconds > 0 ? ` Timer dibekukan selama ${timeCompensatedSeconds} detik dan dikompensasikan penuh.` : ''}${lockedDurationText ? ` Terkunci selama ${lockedDurationText} menunggu pengawas.` : ''} Alasan: ${reason || 'Verifikasi pengawas OK'}.`,
       metadataJson: {
         proctorUserId,
         proctorName,
         reason: reason || null,
         unlockedAt: now.toISOString(),
+        lockedAt: lockedStartedAt?.toISOString() ?? null,
+        lockedDurationMs,
         timeCompensatedSeconds,
         newExpiresAt: newExpiresAt.toISOString(),
       },
@@ -1460,6 +1488,7 @@ export class CbtProctorService {
       .set({
         status: 'IN_PROGRESS',
         lockReason: null,
+        lockedAt: null,
         expiresAt: newExpiresAt,
         updatedAt: now,
       })
@@ -1795,6 +1824,7 @@ export class CbtProctorService {
         .set({
           status: 'LOCKED',
           lockReason: pauseReason,
+          lockedAt: sql`COALESCE(${cbtAttempts.lockedAt}, ${now})`,
           updatedAt: now,
         })
         .where(eq(cbtAttempts.id, attemptId));
@@ -1828,6 +1858,7 @@ export class CbtProctorService {
         .set({
           status: 'LOCKED',
           lockReason: pauseReason,
+          lockedAt: sql`COALESCE(${cbtAttempts.lockedAt}, ${now})`,
           updatedAt: now,
         })
         .where(eq(cbtAttempts.id, att.id));
@@ -1892,6 +1923,7 @@ export class CbtProctorService {
         .set({
           status: 'LOCKED',
           lockReason: pauseReason,
+          lockedAt: sql`COALESCE(${cbtAttempts.lockedAt}, ${now})`,
           updatedAt: now,
         })
         .where(eq(cbtAttempts.id, att.id));
@@ -5873,7 +5905,12 @@ export class CbtProctorService {
       if (activeAttempts.length > 0) {
         await cbtDb
           .update(cbtAttempts)
-          .set({ status: 'LOCKED', lockReason, updatedAt: now })
+          .set({
+            status: 'LOCKED',
+            lockReason,
+            lockedAt: sql`COALESCE(${cbtAttempts.lockedAt}, ${now})`,
+            updatedAt: now,
+          })
           .where(
             inArray(
               cbtAttempts.id,
