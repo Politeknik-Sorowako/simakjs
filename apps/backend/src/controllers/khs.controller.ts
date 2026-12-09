@@ -1,4 +1,5 @@
 import { KhsService } from '../services/khs.service';
+import { LaporanNilaiSemesterService } from '../services/laporan-nilai-semester.service';
 import { MahasiswaService } from '../services/mahasiswa.service';
 import { PelanggaranService } from '../services/pelanggaran.service';
 import { ProdiScopeService } from '../services/prodi-scope.service';
@@ -704,6 +705,83 @@ export class KhsController {
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal memuat laporan IP semester dan IPK.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getLaporanNilaiSemester({ query, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu.' };
+    }
+    if (
+      !hasRole(user, [
+        'admin',
+        'super_admin',
+        'prodi',
+        'kaprodi',
+        'dosen',
+        'kemahasiswaan',
+        'wadir1',
+        'wadir2',
+        'wadir3',
+        'direktur',
+      ])
+    ) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const q = (query || {}) as Record<string, string | undefined>;
+    const periodeId = q.periodeId;
+    if (!periodeId) {
+      set.status = 400;
+      return { error: 'Periode akademik wajib diisi.' };
+    }
+
+    const requestedProdiId = q.programStudiId ? parseInt(q.programStudiId, 10) : undefined;
+    if (requestedProdiId !== undefined && Number.isNaN(requestedProdiId)) {
+      set.status = 400;
+      return { error: 'Program studi tidak valid.' };
+    }
+
+    let allowedProdiIds: number[] | undefined;
+    if (!canAccessAllProdi(user)) {
+      const userProdis = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (userProdis !== null) {
+        if (requestedProdiId) {
+          if (!userProdis.includes(requestedProdiId)) {
+            set.status = 403;
+            return { error: 'Akses ditolak ke program studi tersebut.' };
+          }
+          allowedProdiIds = [requestedProdiId];
+        } else {
+          allowedProdiIds = userProdis;
+          if (allowedProdiIds.length === 0) {
+            set.status = 403;
+            return { error: 'Anda belum memiliki akses ke program studi mana pun.' };
+          }
+        }
+      } else if (requestedProdiId) {
+        allowedProdiIds = [requestedProdiId];
+      }
+    } else if (requestedProdiId) {
+      allowedProdiIds = [requestedProdiId];
+    }
+
+    try {
+      return await LaporanNilaiSemesterService.getLaporan({
+        periodeId,
+        programStudiId: requestedProdiId,
+        programStudiIds: allowedProdiIds,
+        angkatan: q.angkatan,
+        search: q.search,
+        includeTanpaKrs: q.includeTanpaKrs === 'true',
+      });
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal memuat laporan perolehan nilai semester.' };
     }
   }
 }

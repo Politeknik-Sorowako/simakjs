@@ -116,6 +116,7 @@ const LaporanPeringatan = lazy(() => import('./routes/reports/LaporanPeringatan'
 const LaporanPresensiKelas = lazy(() => import('./routes/reports/LaporanPresensiKelas'));
 const LaporanRekapNilai = lazy(() => import('./routes/reports/LaporanRekapNilai'));
 const LaporanIpSemesterIpk = lazy(() => import('./routes/reports/LaporanIpSemesterIpk'));
+const LaporanNilaiSemester = lazy(() => import('./routes/reports/LaporanNilaiSemester'));
 const LaporanYudisium = lazy(() => import('./routes/reports/LaporanYudisium'));
 const VisiMisiProdi = lazy(() => import('./routes/VisiMisiProdi'));
 const Yudisium = lazy(() => import('./routes/Yudisium'));
@@ -924,6 +925,27 @@ function AppContent() {
                 ]}
               >
                 <LaporanIpSemesterIpk />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/laporan/nilai-semester"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir2',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
+                <LaporanNilaiSemester />
               </ProtectedRoute>
             }
           />
