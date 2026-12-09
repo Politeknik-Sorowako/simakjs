@@ -1,4 +1,15 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { BarChart, LineChart, PieChart, StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
 import { useToast } from '../../contexts/ToastContext';
@@ -71,6 +82,41 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
 
   const nilaiMap = (mhs: LaporanNilaiSemesterMahasiswa) => new Map(mhs.nilai.map((n) => [n.mkKey, n]));
 
+  // Tooltip nama MK: posisi `fixed` + Portal agar tidak terpotong container
+  // `overflow-x-auto` dan tidak menambah layout shift pada tabel.
+  const [tip, setTip] = createSignal<{
+    x: number;
+    y: number;
+    placement: 'top' | 'bottom';
+    kode: string;
+    nama: string;
+    sks: number;
+    jenis: string;
+  } | null>(null);
+
+  const showTip = (element: HTMLElement, mk: LaporanNilaiSemesterTingkat['mataKuliah'][number]) => {
+    const rect = element.getBoundingClientRect();
+    const margin = 96;
+    const x = Math.min(Math.max(rect.left + rect.width / 2, margin), window.innerWidth - margin);
+    const placement: 'top' | 'bottom' = rect.top < 72 ? 'bottom' : 'top';
+    setTip({
+      x,
+      y: placement === 'top' ? rect.top - 8 : rect.bottom + 8,
+      placement,
+      kode: mk.kode,
+      nama: mk.nama,
+      sks: mk.sks,
+      jenis: mk.jenis,
+    });
+  };
+
+  // Sembunyikan tooltip saat halaman/tabel digulir agar posisi `fixed` tidak basi.
+  onMount(() => {
+    const hide = () => setTip(null);
+    window.addEventListener('scroll', hide, true);
+    onCleanup(() => window.removeEventListener('scroll', hide, true));
+  });
+
   return (
     <div class="overflow-x-auto">
       <table class="min-w-full border-collapse text-xs tabular-nums">
@@ -112,8 +158,13 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
                 <th
                   scope="colgroup"
                   colspan={3}
-                  title={`${mk.nama} (${mk.sks} SKS)`}
-                  class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold whitespace-nowrap"
+                  tabindex="0"
+                  aria-label={`${mk.kode} — ${mk.nama}, ${mk.sks} SKS, ${mk.jenis}`}
+                  onMouseEnter={(e) => showTip(e.currentTarget, mk)}
+                  onMouseLeave={() => setTip(null)}
+                  onFocus={(e) => showTip(e.currentTarget, mk)}
+                  onBlur={() => setTip(null)}
+                  class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold whitespace-nowrap cursor-help hover:bg-brand-50 dark:hover:bg-brand-950/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-action"
                 >
                   {mk.kode}
                   <span class="block text-[10px] font-normal text-secondary-500 dark:text-secondary-400">
@@ -249,6 +300,26 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
           </tr>
         </tfoot>
       </table>
+
+      <Show when={tip()}>
+        {(t) => (
+          <Portal>
+            <div
+              role="tooltip"
+              class={`pointer-events-none fixed z-[120] max-w-xs -translate-x-1/2 rounded-xl border border-secondary-700/60 bg-secondary-900/95 px-3 py-2 text-[11px] text-white shadow-xl backdrop-blur-sm dark:bg-secondary-800/95 ${
+                t().placement === 'top' ? '-translate-y-full' : ''
+              }`}
+              style={{ left: `${t().x}px`, top: `${t().y}px` }}
+            >
+              <span class="block font-mono text-[10px] text-secondary-300">{t().kode}</span>
+              <span class="block font-semibold leading-snug">{t().nama}</span>
+              <span class="mt-0.5 block text-[10px] text-secondary-300">
+                {t().sks} SKS · {t().jenis}
+              </span>
+            </div>
+          </Portal>
+        )}
+      </Show>
     </div>
   );
 }
