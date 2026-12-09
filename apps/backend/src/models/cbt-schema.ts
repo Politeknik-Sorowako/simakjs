@@ -64,9 +64,13 @@ export const cbtCheatEventTypeEnum = pgEnum('cbt_cheat_event_type', [
   'COPY_PASTE',
   'DEVTOOLS',
   'MULTI_DEVICE_ATTEMPT',
+  /** Peserta kembali mengerjakan setelah pelanggaran; metadata memuat durasi. */
+  'RETURN_TO_EXAM',
   'PROCTOR_UNLOCK',
   'PROCTOR_FORCE_SUBMIT',
 ]);
+
+export type CbtCheatEventType = (typeof cbtCheatEventTypeEnum.enumValues)[number];
 
 export interface CbtParticipantProctorOverride {
   bypassCamera?: boolean;

@@ -36,6 +36,7 @@ const ENUM_FIXES: EnumFix[] = [
   { name: 'ketidakhadiran_status', value: 'TERLAMBAT' },
   { name: 'ketidakhadiran_status', value: 'RUSAK' },
   { name: 'ketidakhadiran_status', value: 'CUTI' },
+  { name: 'cbt_cheat_event_type', value: 'RETURN_TO_EXAM', before: 'PROCTOR_UNLOCK' },
 ];
 
 async function ensureEnums() {

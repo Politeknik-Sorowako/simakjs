@@ -380,7 +380,8 @@ export class CbtExamPortalController {
           | 'EXIT_FULLSCREEN'
           | 'COPY_PASTE'
           | 'DEVTOOLS'
-          | 'MULTI_DEVICE_ATTEMPT';
+          | 'MULTI_DEVICE_ATTEMPT'
+          | 'RETURN_TO_EXAM';
         keterangan: string;
         metadata?: Record<string, unknown>;
       };
@@ -392,7 +393,8 @@ export class CbtExamPortalController {
           | 'EXIT_FULLSCREEN'
           | 'COPY_PASTE'
           | 'DEVTOOLS'
-          | 'MULTI_DEVICE_ATTEMPT';
+          | 'MULTI_DEVICE_ATTEMPT'
+          | 'RETURN_TO_EXAM';
         keterangan: string;
         occurredAt?: string;
         wasOffline?: boolean;

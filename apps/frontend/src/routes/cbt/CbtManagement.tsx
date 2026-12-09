@@ -6630,6 +6630,10 @@ export default function CbtManagement() {
                                 <textarea
                                   rows={4}
                                   placeholder="Tuliskan lembar jawaban esai di sini..."
+                                  spellcheck={false}
+                                  autocorrect="off"
+                                  autocapitalize="off"
+                                  autocomplete="off"
                                   value={previewAnswers()[currentQ()!.id] || ''}
                                   onInput={(e) => {
                                     setPreviewAnswers({
@@ -7204,6 +7208,10 @@ export default function CbtManagement() {
                               ref={passageTextareaRef}
                               rows={passageEditorTab() === 'split' ? 6 : 5}
                               placeholder="Tuliskan narasi, artikel, data tabel, atau studi kasus teknis stimulus di sini..."
+                              spellcheck={false}
+                              autocorrect="off"
+                              autocapitalize="off"
+                              autocomplete="off"
                               value={newPassageKonten()}
                               onInput={(e) => setNewPassageKonten(e.currentTarget.value)}
                               class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono"
@@ -7422,6 +7430,10 @@ export default function CbtManagement() {
                         rows={qEditorTab() === 'split' ? 6 : 5}
                         value={qPertanyaan()}
                         onInput={(e) => setQPertanyaan(e.currentTarget.value)}
+                        spellcheck={false}
+                        autocorrect="off"
+                        autocapitalize="off"
+                        autocomplete="off"
                         placeholder="Tuliskan butir soal di sini menggunakan format teks bebas, Markdown, atau rumus KaTeX ($...$)..."
                         class="w-full px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono leading-relaxed"
                         required
@@ -7683,6 +7695,10 @@ export default function CbtManagement() {
                               <textarea
                                 rows={op().text.includes('\n') || op().text.includes('![') ? 3 : 2}
                                 placeholder={`Teks pilihan ${op().label} (bisa format markdown, rumus $...$, atau gambar)...`}
+                                spellcheck={false}
+                                autocorrect="off"
+                                autocapitalize="off"
+                                autocomplete="off"
                                 value={op().text}
                                 onInput={(e) => {
                                   const val = e.currentTarget.value;
@@ -8022,6 +8038,10 @@ export default function CbtManagement() {
                           rows={qRubrikEditorTab() === 'split' ? 6 : 4}
                           value={qRubrik()}
                           onInput={(e) => setQRubrik(e.currentTarget.value)}
+                          spellcheck={false}
+                          autocorrect="off"
+                          autocapitalize="off"
+                          autocomplete="off"
                           placeholder="Tuliskan kata kunci, formula KaTeX, tabel rubrik, atau kriteria penskoran esai..."
                           class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono leading-relaxed"
                         />
@@ -8068,6 +8088,10 @@ export default function CbtManagement() {
                       rows={3}
                       value={qKunciIsianSingkat()}
                       onInput={(e) => setQKunciIsianSingkat(e.currentTarget.value)}
+                      spellcheck={false}
+                      autocorrect="off"
+                      autocapitalize="off"
+                      autocomplete="off"
                       placeholder="Contoh:&#10;100&#10;seratus&#10;100 persen"
                       class="w-full px-3 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action font-mono"
                       required
@@ -9087,6 +9111,10 @@ export default function CbtManagement() {
                     rows={3}
                     value={formExamDeskripsi()}
                     onInput={(e) => setFormExamDeskripsi(e.currentTarget.value)}
+                    spellcheck={false}
+                    autocorrect="off"
+                    autocapitalize="off"
+                    autocomplete="off"
                     placeholder="Petunjuk pengerjaan soal bagi peserta..."
                     class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs focus:ring-2 focus:ring-action"
                   />

@@ -515,6 +515,10 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
                 onBlur={() => flushSaveToServer(content())}
                 onPaste={handlePaste}
                 disabled={props.disabled}
+                spellcheck={false}
+                autocorrect="off"
+                autocapitalize="off"
+                autocomplete="off"
                 placeholder={
                   props.placeholder ||
                   'Tulis uraian jawaban Anda di sini. Anda dapat memformat teks (tebal, miring, list), menyisipkan rumus ($E=mc^2$), serta menempelkan screenshot gambar (Ctrl+V)...'
