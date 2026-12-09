@@ -199,6 +199,20 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
   const isCalonMhs = () => auth.hasRole(['calon_mahasiswa']);
   const isSuperAdmin = () => auth.hasRole(['super_admin']);
   const isAdminMgmt = () => auth.hasRole(['admin', 'super_admin']);
+  // Audiens laporan nilai semester: admin, managerial akademik (kaprodi/prodi/
+  // kemahasiswaan), dan jajaran direksi (wadir 1-3, direktur).
+  const isPimpinanAkademik = () =>
+    auth.hasRole([
+      'admin',
+      'super_admin',
+      'kaprodi',
+      'prodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
   /**
    * Penetapan Pembimbing hanya untuk pengelola akademik:
    * - Role dosen murni tidak dibuka — verifikasi pembimbing PKL/TA dilakukan
@@ -1368,7 +1382,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Laporan IP & IPK
                   </A>
                 </Show>
-                <Show when={isAdmin() || isProdi() || isDosen() || isKemahasiswaan() || isWadir3() || isWadir1()}>
+                <Show when={isPimpinanAkademik()}>
                   <A
                     href="/laporan/nilai-semester"
                     onClick={() => props.onClose()}
