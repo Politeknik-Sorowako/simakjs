@@ -4483,6 +4483,7 @@ export class CbtProctorService {
 
     return {
       enabled: exam.sectionsEnabled,
+      allowNavigation: Boolean(exam.allowSectionNavigation),
       examDurationMinutes: exam.durasiMenit,
       sections: discovered.groups.map((group) => {
         const meta = metaByKey.get(group.sectionKey);
@@ -4506,6 +4507,7 @@ export class CbtProctorService {
     examId: number,
     params: {
       enabled: boolean;
+      allowNavigation?: boolean;
       sections: Array<{ sectionKey: string; durasiMenit?: number | null; urutan: number }>;
     },
     user?: UserPayload,
@@ -4587,6 +4589,8 @@ export class CbtProctorService {
         .update(cbtExams)
         .set({
           sectionsEnabled: params.enabled,
+          // Opsi bebas pindah kelompok hanya bermakna bila timer kelompok aktif.
+          allowSectionNavigation: params.enabled && Boolean(params.allowNavigation),
           sectionsEnabledAt: params.enabled
             ? exam.sectionsEnabledAt || (exam.sectionsEnabled ? exam.sectionsEnabledAt : new Date())
             : null,

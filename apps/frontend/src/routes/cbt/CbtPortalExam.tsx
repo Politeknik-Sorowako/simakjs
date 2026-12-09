@@ -171,6 +171,10 @@ export default function CbtPortalExam() {
   const [sections, setSections] = createSignal<CbtSectionState[]>([]);
   const [currentSectionKey, setCurrentSectionKey] = createSignal<string | null>(null);
   const [sectionRemainingSeconds, setSectionRemainingSeconds] = createSignal<number | null>(null);
+  const [allowSectionNavigation, setAllowSectionNavigation] = createSignal(false);
+  const [pendingSectionKey, setPendingSectionKey] = createSignal<string | null>(null);
+  const [showSectionSwitchModal, setShowSectionSwitchModal] = createSignal(false);
+  const [clockNow, setClockNow] = createSignal(Date.now());
   const [showSectionAdvanceModal, setShowSectionAdvanceModal] = createSignal(false);
   const [isAdvancingSection, setIsAdvancingSection] = createSignal(false);
   const [sectionNotice, setSectionNotice] = createSignal<string | null>(null);
@@ -909,6 +913,7 @@ export default function CbtPortalExam() {
       setRemainingSeconds(data.remainingSeconds);
       setSections(Array.isArray(data.sections) ? data.sections : []);
       setCurrentSectionKey(data.currentSectionKey ?? null);
+      setAllowSectionNavigation(Boolean(data.allowSectionNavigation));
       setSectionRemainingSeconds(
         typeof data.sectionRemainingSeconds === 'number' ? data.sectionRemainingSeconds : null,
       );
@@ -1067,12 +1072,19 @@ export default function CbtPortalExam() {
           return prev - 1;
         });
 
+        setClockNow(Date.now());
+
         // Timer kelompok berjalan terpisah dari timer total ujian.
         if (sections().length > 0 && currentSection()?.status === 'ACTIVE' && currentSection()?.durasiMenit != null) {
           setSectionRemainingSeconds((prev) => {
             if (prev == null) return prev;
             if (prev <= 1) {
-              void advanceSection('TIMEOUT');
+              if (allowSectionNavigation()) {
+                // Mode bebas: kelompok habis dikunci, peserta memilih kelompok lain.
+                void handleFreeSectionTimeout();
+              } else {
+                void advanceSection('TIMEOUT');
+              }
               return 0;
             }
             return prev - 1;
@@ -1722,9 +1734,25 @@ export default function CbtPortalExam() {
     }
   };
 
+  /**
+   * Mode bebas pindah kelompok: kelompok yang sedang dibuka habis waktunya.
+   * Server mengunci kelompok itu; peserta diberi pilihan kelompok lain.
+   */
+  const handleFreeSectionTimeout = async () => {
+    const expiredName = currentSection()?.nama;
+    setSectionNotice(
+      `Waktu kelompok "${expiredName || 'saat ini'}" habis dan jawabannya terkunci. Pilih kelompok lain yang masih tersedia.`,
+    );
+    await sendHeartbeat();
+    if (openSections().length === 0 && !isFinished()) {
+      setShowTimeoutModal(true);
+      void handleFinishExam();
+    }
+  };
+
   const handleSelectOption = (optionId: number) => {
     const q = currentQuestion();
-    if (!q || isFinished() || isLocked()) return;
+    if (!q || isFinished() || isLocked() || isQuestionLocked(q)) return;
 
     setAnswersMap((prev) => {
       const current = prev[q.id] || {
@@ -1759,7 +1787,7 @@ export default function CbtPortalExam() {
 
   const handleToggleDoubtful = () => {
     const q = currentQuestion();
-    if (!q || isFinished() || isLocked()) return;
+    if (!q || isFinished() || isLocked() || isQuestionLocked(q)) return;
 
     setAnswersMap((prev) => {
       const current = prev[q.id] || {
@@ -1784,7 +1812,7 @@ export default function CbtPortalExam() {
 
   const handleInputText = (text: string) => {
     const q = currentQuestion();
-    if (!q || isFinished() || isLocked()) return;
+    if (!q || isFinished() || isLocked() || isQuestionLocked(q)) return;
 
     setAnswersMap((prev) => {
       const current = prev[q.id] || {
@@ -1809,6 +1837,8 @@ export default function CbtPortalExam() {
 
   const handleEssayDraftChange = (qId: number, text: string) => {
     if (isFinished() || isLocked()) return;
+    const essayQuestion = questions().find((item) => item.id === qId);
+    if (essayQuestion && isQuestionLocked(essayQuestion)) return;
     const current = answersMap()[qId] || {
       selectedOptionIds: [],
       answerText: '',
@@ -1943,12 +1973,32 @@ export default function CbtPortalExam() {
     }
     return { start, end };
   };
-  const isQuestionLocked = (question: CbtQuestion) =>
-    sectionsEnabled() && Boolean(question.sectionKey) && question.sectionKey !== currentSectionKey();
+  const isQuestionLocked = (question: CbtQuestion) => {
+    if (!sectionsEnabled() || !question.sectionKey) return false;
+    if (allowSectionNavigation()) {
+      const section = sections().find((item) => item.key === question.sectionKey);
+      return !section || section.status === 'EXPIRED' || section.status === 'COMPLETED';
+    }
+    return question.sectionKey !== currentSectionKey();
+  };
+
+  const isSectionClosed = (section: CbtSectionState) => section.status === 'EXPIRED' || section.status === 'COMPLETED';
+  const isSectionOpen = (section: CbtSectionState) => section.status === 'ACTIVE' || section.status === 'PENDING';
+  const openSections = () => sections().filter((section) => isSectionOpen(section));
+  const sectionRemainingFor = (section: CbtSectionState): number | null => {
+    if (section.status !== 'ACTIVE') return null;
+    if (!section.expiresAt) return null;
+    const deadline = Date.parse(section.expiresAt);
+    if (!Number.isFinite(deadline)) return null;
+    return Math.max(0, Math.floor((deadline - clockNow()) / 1000));
+  };
 
   const applySectionSync = (data: Record<string, unknown>) => {
     const incomingSections = Array.isArray(data.sections) ? (data.sections as CbtSectionState[]) : null;
     if (incomingSections) setSections(incomingSections);
+    if (typeof data.allowSectionNavigation === 'boolean') {
+      setAllowSectionNavigation(data.allowSectionNavigation);
+    }
 
     const hasIncomingKey = Object.prototype.hasOwnProperty.call(data, 'currentSectionKey');
     if (hasIncomingKey) {
@@ -1974,13 +2024,107 @@ export default function CbtPortalExam() {
     }
   };
 
+  /** Pindah kelompok pada mode bebas (server tidak mengunci kelompok lama). */
+  const switchSection = async (targetKey: string, options?: { goToFirstQuestion?: boolean }): Promise<boolean> => {
+    const attId = attemptId();
+    if (!attId || isAdvancingSection() || isFinished() || isLocked()) return false;
+    if (targetKey === currentSectionKey()) return true;
+    setIsAdvancingSection(true);
+    try {
+      await flushDirtyAnswers();
+      const sess = sessionData();
+      const deviceId = getOrCreateCbtDeviceId();
+      const res = await fetch(`${API_URL}/cbt/portal/session/advance`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cbt-session-token': sess?.sessionToken || '',
+          'x-cbt-device-id': deviceId,
+        },
+        body: JSON.stringify({
+          attemptId: attId,
+          currentSectionKey: currentSectionKey(),
+          targetSectionKey: targetKey,
+          reason: 'MANUAL',
+          sessionToken: sess?.sessionToken,
+          deviceFingerprint: deviceId,
+        }),
+      });
+      const data = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) throw new Error((data.error as string) || 'Gagal berpindah kelompok soal.');
+
+      if (data.finish) {
+        stopAllExamIntervals();
+        setFinishResult(data.finish as CbtFinishResult);
+        setIsFinished(true);
+        setSectionNotice(null);
+        return false;
+      }
+
+      const incomingSections = Array.isArray(data.sections) ? (data.sections as CbtSectionState[]) : null;
+      if (incomingSections) setSections(incomingSections);
+      if (typeof data.allowSectionNavigation === 'boolean') setAllowSectionNavigation(data.allowSectionNavigation);
+      const incomingKey = typeof data.currentSectionKey === 'string' ? data.currentSectionKey : targetKey;
+      setCurrentSectionKey(incomingKey);
+      if (typeof data.sectionRemainingSeconds === 'number') {
+        setSectionRemainingSeconds(data.sectionRemainingSeconds);
+      } else if (data.sectionRemainingSeconds === null) {
+        setSectionRemainingSeconds(null);
+      }
+      const nextName = incomingSections?.find((section) => section.key === incomingKey)?.nama;
+      setSectionNotice(`Anda sekarang mengerjakan kelompok "${nextName || 'tujuan'}".`);
+      if (options?.goToFirstQuestion !== false) {
+        const nextIndex = questions().findIndex((question) => question.sectionKey === incomingKey);
+        if (nextIndex >= 0) setCurrentIndex(nextIndex);
+      }
+      return true;
+    } catch (err: unknown) {
+      setSectionNotice(err instanceof Error ? err.message : 'Gagal berpindah kelompok soal.');
+      return false;
+    } finally {
+      setIsAdvancingSection(false);
+    }
+  };
+
+  const openSectionSwitch = (targetKey: string) => {
+    setPendingSectionKey(targetKey);
+    setShowSectionSwitchModal(true);
+  };
+
   const goToQuestion = (index: number) => {
     const question = questions()[index];
     if (!question || isQuestionLocked(question)) return;
+    if (allowSectionNavigation() && question.sectionKey && question.sectionKey !== currentSectionKey()) {
+      void switchSection(question.sectionKey, { goToFirstQuestion: false }).then((ok) => {
+        if (ok) setCurrentIndex(index);
+      });
+      return;
+    }
     setCurrentIndex(index);
   };
 
   const goToNextQuestion = () => {
+    if (sectionsEnabled() && allowSectionNavigation()) {
+      if (currentIndex() >= questions().length - 1) {
+        setShowFinishModal(true);
+        return;
+      }
+      const nextIndex = currentIndex() + 1;
+      const nextQuestion = questions()[nextIndex];
+      if (nextQuestion?.sectionKey && nextQuestion.sectionKey !== currentSectionKey()) {
+        if (isQuestionLocked(nextQuestion)) {
+          setSectionNotice('Kelompok soal berikutnya sudah berakhir waktunya.');
+          return;
+        }
+        void switchSection(nextQuestion.sectionKey).then((ok) => {
+          if (ok) setCurrentIndex(nextIndex);
+        });
+        return;
+      }
+      setCurrentIndex(nextIndex);
+      return;
+    }
     if (sectionsEnabled() && currentIndex() >= currentSectionRange().end) {
       if (currentSection()?.status === 'ACTIVE') setShowSectionAdvanceModal(true);
       return;
@@ -1989,6 +2133,20 @@ export default function CbtPortalExam() {
   };
 
   const goToPreviousQuestion = () => {
+    if (sectionsEnabled() && allowSectionNavigation()) {
+      if (currentIndex() <= 0) return;
+      const prevIndex = currentIndex() - 1;
+      const prevQuestion = questions()[prevIndex];
+      if (prevQuestion?.sectionKey && prevQuestion.sectionKey !== currentSectionKey()) {
+        if (isQuestionLocked(prevQuestion)) return;
+        void switchSection(prevQuestion.sectionKey).then((ok) => {
+          if (ok) setCurrentIndex(prevIndex);
+        });
+        return;
+      }
+      setCurrentIndex(prevIndex);
+      return;
+    }
     if (sectionsEnabled() && currentIndex() <= currentSectionRange().start) return;
     setCurrentIndex((prev) => Math.max(0, prev - 1));
   };
@@ -2750,41 +2908,118 @@ export default function CbtPortalExam() {
                   {/* Bar Kelompok Soal & Timer */}
                   <Show when={sectionsEnabled() && currentSection()}>
                     {(section) => (
-                      <div class="mb-4 rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-secondary-50/80 dark:bg-secondary-800/40 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-[11px] font-bold uppercase tracking-wide text-secondary-500 dark:text-secondary-400">
-                              Kelompok
-                            </span>
-                            <span class="text-caption font-bold text-secondary-900 dark:text-secondary-100 truncate">
-                              {section().nama}
-                            </span>
-                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-secondary-200/80 dark:bg-secondary-700 text-secondary-600 dark:text-secondary-300">
-                              Soal {currentSectionRange().start + 1}–{currentSectionRange().end + 1}
+                      <div class="mb-4 rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-secondary-50/80 dark:bg-secondary-800/40 px-4 py-3 space-y-2.5">
+                        <Show
+                          when={allowSectionNavigation()}
+                          fallback={
+                            <div class="flex items-center justify-between gap-3 flex-wrap">
+                              <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                  <span class="text-[11px] font-bold uppercase tracking-wide text-secondary-500 dark:text-secondary-400">
+                                    Kelompok
+                                  </span>
+                                  <span class="text-caption font-bold text-secondary-900 dark:text-secondary-100 truncate">
+                                    {section().nama}
+                                  </span>
+                                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-secondary-200/80 dark:bg-secondary-700 text-secondary-600 dark:text-secondary-300">
+                                    Soal {currentSectionRange().start + 1}–{currentSectionRange().end + 1}
+                                  </span>
+                                </div>
+                                <p class="text-[11px] text-secondary-500 dark:text-secondary-400 mt-0.5">
+                                  {section().durasiMenit == null
+                                    ? 'Tanpa batas waktu kelompok — lanjutkan manual ke kelompok berikutnya.'
+                                    : `Batas waktu kelompok ${section().durasiMenit} menit. Sisa waktu tidak dibawa ke kelompok berikutnya.`}
+                                </p>
+                              </div>
+                              <Show when={section().durasiMenit != null}>
+                                <div
+                                  class={`px-3 py-1.5 rounded-full font-mono text-caption font-bold flex items-center gap-1.5 shrink-0 ${
+                                    (sectionRemainingSeconds() ?? 0) <= 60
+                                      ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400 border border-rose-300 dark:border-rose-800 animate-pulse'
+                                      : (sectionRemainingSeconds() ?? 0) <= 300
+                                        ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-300 dark:border-amber-800'
+                                        : 'bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 border border-secondary-200 dark:border-secondary-700'
+                                  }`}
+                                >
+                                  <span>⏱</span>
+                                  <span>{formatTimer(sectionRemainingSeconds() ?? 0)}</span>
+                                </div>
+                              </Show>
+                            </div>
+                          }
+                        >
+                          <div class="flex items-center justify-between gap-2 flex-wrap">
+                            <div class="flex items-center gap-2 flex-wrap">
+                              <span class="text-[11px] font-bold uppercase tracking-wide text-secondary-500 dark:text-secondary-400">
+                                Kelompok
+                              </span>
+                              <span class="text-caption font-bold text-secondary-900 dark:text-secondary-100 truncate">
+                                {section().nama}
+                              </span>
+                              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-action/10 text-action">
+                                Bebas pindah
+                              </span>
+                            </div>
+                            <span class="text-[10px] text-secondary-500 dark:text-secondary-400">
+                              Timer tiap kelompok berjalan sejak dibuka
                             </span>
                           </div>
-                          <p class="text-[11px] text-secondary-500 dark:text-secondary-400 mt-0.5">
-                            {section().durasiMenit == null
-                              ? 'Tanpa batas waktu kelompok — lanjutkan manual ke kelompok berikutnya.'
-                              : `Batas waktu kelompok ${section().durasiMenit} menit. Sisa waktu tidak dibawa ke kelompok berikutnya.`}
-                          </p>
-                        </div>
-                        <Show when={section().durasiMenit != null}>
-                          <div
-                            class={`px-3 py-1.5 rounded-full font-mono text-caption font-bold flex items-center gap-1.5 shrink-0 ${
-                              (sectionRemainingSeconds() ?? 0) <= 60
-                                ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400 border border-rose-300 dark:border-rose-800 animate-pulse'
-                                : (sectionRemainingSeconds() ?? 0) <= 300
-                                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-300 dark:border-amber-800'
-                                  : 'bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 border border-secondary-200 dark:border-secondary-700'
-                            }`}
-                          >
-                            <span>⏱</span>
-                            <span>{formatTimer(sectionRemainingSeconds() ?? 0)}</span>
+                          <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                            <For each={sections()}>
+                              {(item) => {
+                                const isCurrent = () => item.key === currentSectionKey();
+                                const closed = () => isSectionClosed(item);
+                                const remaining = () => sectionRemainingFor(item);
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={closed() || isCurrent() || isAdvancingSection()}
+                                    onClick={() => openSectionSwitch(item.key)}
+                                    title={
+                                      closed()
+                                        ? `Kelompok "${item.nama}" sudah berakhir waktunya`
+                                        : isCurrent()
+                                          ? `Anda sedang di kelompok "${item.nama}"`
+                                          : `Pindah ke kelompok "${item.nama}"`
+                                    }
+                                    class={`shrink-0 rounded-xl border px-3 py-2 text-left transition active:scale-95 disabled:active:scale-100 ${
+                                      isCurrent()
+                                        ? 'border-action bg-action/10 text-action-dark dark:text-action-ondark ring-1 ring-action/30'
+                                        : closed()
+                                          ? 'border-secondary-200 dark:border-secondary-700 bg-secondary-100/60 dark:bg-secondary-800/60 text-secondary-400 dark:text-secondary-500 cursor-not-allowed'
+                                          : 'border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-secondary-700 dark:text-secondary-200 hover:border-action/60'
+                                    }`}
+                                  >
+                                    <span class="block text-[11px] font-bold truncate max-w-[11rem]">{item.nama}</span>
+                                    <span class="block text-[10px] font-mono mt-0.5">
+                                      {closed()
+                                        ? 'Waktu habis'
+                                        : item.status === 'PENDING'
+                                          ? 'Belum dibuka · tap untuk mulai'
+                                          : remaining() != null
+                                            ? `Sisa ${formatTimer(remaining() as number)}`
+                                            : item.status === 'ACTIVE'
+                                              ? 'Aktif · tanpa batas'
+                                              : '—'}
+                                    </span>
+                                  </button>
+                                );
+                              }}
+                            </For>
                           </div>
                         </Show>
                       </div>
                     )}
+                  </Show>
+
+                  <Show when={currentSection() && isSectionClosed(currentSection()!)}>
+                    <div class="mb-4 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 px-4 py-2.5 text-caption font-semibold flex items-start gap-2">
+                      <span>🔒</span>
+                      <span>
+                        Waktu kelompok ini sudah habis sehingga jawabannya terkunci. Pilih kelompok lain yang masih
+                        tersedia pada bar kelompok di atas untuk melanjutkan.
+                      </span>
+                    </div>
                   </Show>
 
                   <Show when={sectionNotice()}>
@@ -2868,7 +3103,7 @@ export default function CbtPortalExam() {
                         attemptId={attemptId() || 0}
                         questionId={q().id}
                         value={currentAnswer()?.answerText || ''}
-                        disabled={isFinished() || isLocked()}
+                        disabled={isFinished() || isLocked() || isQuestionLocked(q())}
                         sessionToken={sessionData()?.sessionToken}
                         deviceFingerprint={getOrCreateCbtDeviceId()}
                         attachments={currentAnswer()?.attachments || []}
@@ -2891,7 +3126,7 @@ export default function CbtPortalExam() {
                         value={currentAnswer()?.answerText || ''}
                         onInput={(e) => handleInputText(e.currentTarget.value)}
                         placeholder="Ketik jawaban singkat di sini..."
-                        disabled={isFinished() || isLocked()}
+                        disabled={isFinished() || isLocked() || isQuestionLocked(q())}
                         spellcheck={false}
                         autocorrect="off"
                         autocapitalize="off"
@@ -2907,7 +3142,10 @@ export default function CbtPortalExam() {
                       type="button"
                       variant="secondary"
                       disabled={
-                        currentIndex() === 0 || (sectionsEnabled() && currentIndex() <= currentSectionRange().start)
+                        currentIndex() === 0 ||
+                        (sectionsEnabled() &&
+                          !allowSectionNavigation() &&
+                          currentIndex() <= currentSectionRange().start)
                       }
                       onClick={goToPreviousQuestion}
                       class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
@@ -2934,25 +3172,37 @@ export default function CbtPortalExam() {
                       type="button"
                       variant="primary"
                       disabled={
-                        !sectionsEnabled() && currentIndex() >= questions().length - 1
-                          ? true
-                          : sectionsEnabled() && currentIndex() >= currentSectionRange().end
-                            ? currentSection()?.status !== 'ACTIVE'
-                            : false
+                        allowSectionNavigation() && sectionsEnabled()
+                          ? currentIndex() >= questions().length - 1
+                          : !sectionsEnabled() && currentIndex() >= questions().length - 1
+                            ? true
+                            : sectionsEnabled() && currentIndex() >= currentSectionRange().end
+                              ? currentSection()?.status !== 'ACTIVE'
+                              : false
                       }
                       onClick={goToNextQuestion}
                       class="rounded-full px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center justify-center gap-1.5"
                       title="Soal Selanjutnya"
                     >
                       <span class="hidden sm:inline">
-                        {sectionsEnabled() && currentIndex() >= currentSectionRange().end
-                          ? nextSection()
-                            ? `Lanjut ke ${nextSection()!.nama}`
-                            : 'Selesai & Kumpulkan'
-                          : 'Selanjutnya'}
+                        {sectionsEnabled() && allowSectionNavigation()
+                          ? currentIndex() >= questions().length - 1
+                            ? 'Selesai & Kumpulkan'
+                            : 'Selanjutnya'
+                          : sectionsEnabled() && currentIndex() >= currentSectionRange().end
+                            ? nextSection()
+                              ? `Lanjut ke ${nextSection()!.nama}`
+                              : 'Selesai & Kumpulkan'
+                            : 'Selanjutnya'}
                       </span>
                       <span class="text-base leading-none">
-                        {sectionsEnabled() && currentIndex() >= currentSectionRange().end ? '➜' : '→'}
+                        {sectionsEnabled() && currentIndex() >= questions().length - 1
+                          ? '➜'
+                          : sectionsEnabled() &&
+                              !allowSectionNavigation() &&
+                              currentIndex() >= currentSectionRange().end
+                            ? '➜'
+                            : '→'}
                       </span>
                     </Button>
                   </div>
@@ -3281,6 +3531,81 @@ export default function CbtPortalExam() {
               onClick={handleFinishExam}
             >
               {isSubmitting() ? 'Mengumpulkan...' : 'Ya, Selesaikan Ujian'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Konfirmasi Pindah Kelompok (mode bebas pindah kelompok) */}
+      <Modal
+        show={showSectionSwitchModal()}
+        onClose={() => setShowSectionSwitchModal(false)}
+        title="Pindah Kelompok Soal"
+        maxWidth="sm"
+      >
+        <div class="space-y-5">
+          <div class="w-14 h-14 rounded-full bg-action/10 text-action mx-auto flex items-center justify-center text-2xl">
+            ⇄
+          </div>
+          <div class="text-center">
+            <h4 class="text-headline font-bold text-secondary-900 dark:text-secondary-100">
+              Pindah ke {sections().find((item) => item.key === pendingSectionKey())?.nama || 'kelompok lain'}
+            </h4>
+            <p class="text-caption text-secondary-600 dark:text-secondary-400 mt-1 leading-relaxed">
+              Timer kelompok ini mulai berjalan saat dibuka dan <strong>tetap berjalan</strong> meskipun Anda kembali ke
+              kelompok lain.
+            </p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200/80 dark:border-secondary-700/80 text-caption space-y-1.5">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-secondary-500 dark:text-secondary-400">Kelompok saat ini</span>
+              <span class="font-semibold text-secondary-800 dark:text-secondary-200">
+                {currentSection()?.nama || '—'}
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-secondary-500 dark:text-secondary-400">Status kelompok tujuan</span>
+              <span class="font-semibold text-secondary-800 dark:text-secondary-200">
+                {sections().find((item) => item.key === pendingSectionKey())?.status === 'PENDING'
+                  ? 'Belum dibuka (timer mulai sekarang)'
+                  : 'Aktif (timer tetap berjalan)'}
+              </span>
+            </div>
+            <Show when={currentSection()?.durasiMenit != null}>
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-secondary-500 dark:text-secondary-400">Sisa waktu kelompok ini</span>
+                <span class="font-mono font-semibold text-secondary-800 dark:text-secondary-200">
+                  {formatTimer(sectionRemainingSeconds() ?? 0)}
+                </span>
+              </div>
+            </Show>
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-2 border-t border-secondary-200 dark:border-secondary-800">
+            <Button
+              type="button"
+              variant="secondary"
+              class="rounded-full"
+              disabled={isAdvancingSection()}
+              onClick={() => setShowSectionSwitchModal(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              class="rounded-full"
+              disabled={isAdvancingSection() || !pendingSectionKey()}
+              onClick={() => {
+                const target = pendingSectionKey();
+                if (!target) return;
+                void switchSection(target).then((ok) => {
+                  if (ok) setShowSectionSwitchModal(false);
+                });
+              }}
+            >
+              {isAdvancingSection() ? 'Memproses...' : 'Ya, Pindah'}
             </Button>
           </div>
         </div>
