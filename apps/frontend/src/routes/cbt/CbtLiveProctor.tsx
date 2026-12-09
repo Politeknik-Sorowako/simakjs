@@ -144,6 +144,9 @@ interface ProctorData {
       lastWebcamSnapshot?: string | null;
       lastWebcamCapturedAt?: string | null;
       lastHeartbeatAt?: string | null;
+      heartbeatGapCount?: number;
+      lastHeartbeatGapSeconds?: number | null;
+      needsReview?: boolean;
       idleSeconds?: number;
       isIdle?: boolean;
       isPaused?: boolean;
@@ -3376,6 +3379,16 @@ export default function CbtLiveProctor() {
                                     >
                                       Log
                                     </button>
+                                  </Show>
+                                  <Show when={att?.needsReview === true}>
+                                    <span
+                                      class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+                                      title={`Heartbeat bolong ${att?.heartbeatGapCount || 0}× (gap terbesar ${
+                                        att?.lastHeartbeatGapSeconds ?? 0
+                                      } dtk). Perlu ditinjau.`}
+                                    >
+                                      Perlu ditinjau
+                                    </span>
                                   </Show>
                                 </div>
                               </Show>

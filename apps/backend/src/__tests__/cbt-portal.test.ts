@@ -1140,6 +1140,93 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(metadata.durationMs as number).toBeLessThanOrEqual(46_500);
   });
 
+  it('menandai gap heartbeat tanpa memblokir simpan jawaban (guard default mati)', async () => {
+    const timestamp = Date.now();
+    const { schedule, question } = await seedCbtPortalFixture({
+      timestamp,
+      tokenRuang: `HG${String(timestamp).slice(-4)}`,
+      namaSesi: 'Sesi Heartbeat Guard',
+    });
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `HG_${timestamp}`,
+        namaLengkap: 'Peserta Gap',
+        participantType: 'EXTERNAL',
+      })
+      .returning();
+
+    const sessionToken = `SESS_HG_${timestamp}`;
+    const deviceFingerprint = `dev_hg_${timestamp}`;
+
+    const startRes = await app.handle(
+      new Request('http://localhost/cbt/portal/session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          participantId: participant.id,
+          scheduleId: schedule.id,
+          sessionToken,
+          deviceFingerprint,
+        }),
+      }),
+    );
+    expect(startRes.status).toBe(200);
+    const startData = (await startRes.json()) as { attemptId: number };
+
+    await SystemParameterService.set('CBT_HEARTBEAT_GUARD_ENABLED', 'true');
+    await SystemParameterService.set('CBT_HEARTBEAT_MAX_GAP_SECONDS', '60');
+    try {
+      await cbtDb
+        .update(cbtAttempts)
+        .set({ lastHeartbeatAt: new Date(Date.now() - 5 * 60_000) })
+        .where(eq(cbtAttempts.id, startData.attemptId));
+
+      const hb = await app.handle(
+        new Request('http://localhost/cbt/portal/session/heartbeat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-cbt-session-token': sessionToken,
+            'x-cbt-device-id': deviceFingerprint,
+          },
+          body: JSON.stringify({ attemptId: startData.attemptId }),
+        }),
+      );
+      expect(hb.status).toBe(200);
+      const hbData = (await hb.json()) as { heartbeatGapSuspected: boolean; heartbeatGapSeconds: number };
+      expect(hbData.heartbeatGapSuspected).toBe(true);
+      expect(hbData.heartbeatGapSeconds).toBeGreaterThanOrEqual(290);
+
+      const [flagged] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, startData.attemptId));
+      expect(flagged.heartbeatGapCount).toBeGreaterThanOrEqual(1);
+      expect(flagged.lastHeartbeatGapSeconds).toBeGreaterThanOrEqual(290);
+
+      // Jawaban tetap disimpan walau attempt ditandai.
+      const answerRes = await app.handle(
+        new Request('http://localhost/cbt/portal/session/answer', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-cbt-session-token': sessionToken,
+            'x-cbt-device-id': deviceFingerprint,
+          },
+          body: JSON.stringify({
+            attemptId: startData.attemptId,
+            questionId: question.id,
+            answerText: 'jawaban tetap',
+          }),
+        }),
+      );
+      expect(answerRes.status).toBe(200);
+    } finally {
+      await SystemParameterService.set('CBT_HEARTBEAT_GUARD_ENABLED', 'false');
+      await SystemParameterService.set('CBT_HEARTBEAT_MAX_GAP_SECONDS', '120');
+    }
+  });
+
   it('membatasi peserta hanya bisa mengerjakan 1 sesi CBT dari 1 perangkat (anti-joki) & mendukung reset-device pengawas', async () => {
     const timestamp = Date.now();
     const now = new Date();

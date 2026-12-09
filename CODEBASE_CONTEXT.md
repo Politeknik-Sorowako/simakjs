@@ -434,6 +434,16 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Resolver terpusat `apps/backend/src/utils/cbt-exam-resolve.ts` (`resolveEffectiveExamId`, `resolveEffectiveExamConfig`) dipakai portal, penilaian, dan sinkronisasi nilai: urutan paket efektif = attempt → peserta → utama; override durasi/passing grade/visibilitas/acak disimpan di `cbt_schedule_exams` (NULL = ikut paket soal).
   - Pemetaan peserta: `POST /cbt/schedules/:id/participants/assign-exam` (bulk ID) dan `.../assign-exam-by-nomor` (tempel NIM). Pemetaan terkunci bila attempt peserta `IN_PROGRESS`/`LOCKED`; paket yang masih punya peserta/attempt tidak dapat dihapus dari sesi; paket soal tidak dapat dihapus bila terdaftar di sesi mana pun.
   - Live Proctor menampilkan kolom Paket + filter paket, badge paket pada kartu kamera, serta aksi massal "Tetapkan Paket <label>" pada menu Aksi Lainnya.
+- **Durasi Kecurangan & Kembali Mengerjakan**:
+  - Setiap pelanggaran (`TAB_SWITCH`/`WINDOW_BLUR`/`EXIT_FULLSCREEN`) menandai `awayStartedAt`; saat peserta kembali, portal mengirim event `RETURN_TO_EXAM` (enum migrasi `0125_cbt_cheat_return_event.sql`) berisi `durationMs`, `awayStartedAt`, dan `relatedEventType`.
+  - Event kembali **tidak** menambah `cheatViolationCount` dan tidak memicu lock; server menghitung ulang durasi dari `awayStartedAt`, meng-clamp ke durasi ujian, dan menandai `durationMismatch` bila selisih >30 detik dari nilai klien.
+  - Modal **Log Kejadian Pelanggaran** menampilkan total waktu di luar ujian, jumlah pelanggaran, durasi terlama, dan durasi per kejadian. Klik jeda di bawah 1 detik diabaikan (grace).
+- **Hardening Overlay iOS & Guard Server**:
+  - Watchdog portal berjalan tiap 1 detik; fokus hilang saat halaman tetap `visible` (Control Center / AssistiveTouch / notifikasi) langsung mem-blur konten dan dicatat dengan `metadata.osOverlayLikely`.
+  - Pelanggaran overlay baru dicatat setelah `CBT_OVERLAY_VIOLATION_SECONDS` (default 2 dtk); di bawah `CBT_OVERLAY_GRACE_SECONDS` (default 1 dtk) hanya menghasilkan `RETURN_TO_EXAM` tanpa pelanggaran. Watermark identitas dinaikkan ke 8–10% dan menyertakan timestamp.
+  - Guard server **default mati** (`CBT_HEARTBEAT_GUARD_ENABLED=false`): gap heartbeat > `CBT_HEARTBEAT_MAX_GAP_SECONDS` (default 120) menaikkan `cbt_attempts.heartbeat_gap_count` + `last_heartbeat_gap_seconds` (migrasi `0126`), ditampilkan sebagai badge **Perlu ditinjau** di Live Proctor. Jawaban tetap disimpan (penandaan, bukan pemblokiran).
+  - Rate limit autosave portal 240 req/menit per attempt+IP, terpisah dari limiter login; header `sec-fetch-site` lintas origin hanya di-log pada tahap ini.
+  - Editor Markdown/jawaban esai memakai `spellcheck=false`, `autocorrect=off`, `autocapitalize=off`, `autocomplete=off` agar tidak mengganggu penulisan soal & jawaban.
 - **Daftar Sesi Ujian Ringkas (Manajemen CBT)**:
   - Kartu sesi di `/cbt` diringkas menjadi blok waktu + nama + satu badge status + baris meta (`[kode paket] · ruangan · jumlah peserta`), dikelompokkan per tanggal dengan header `<h4>` (“Hari Ini · …”, “Besok”, “Kemarin”).
   - Filter baru **Hari Ini** memakai zona waktu `Asia/Makassar` (`Intl.DateTimeFormat('en-CA')`), default nonaktif, dengan badge jumlah sesi hari ini dan empty state adaptif.

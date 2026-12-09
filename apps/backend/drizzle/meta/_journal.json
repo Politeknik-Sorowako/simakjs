@@ -883,6 +883,13 @@
       "when": 1790016000000,
       "tag": "0125_cbt_cheat_return_event",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1790017000000,
+      "tag": "0126_cbt_attempt_heartbeat_gap",
+      "breakpoints": true
     }
   ]
 }

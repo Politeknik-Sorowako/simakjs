@@ -612,6 +612,10 @@ export const cbtAttempts = pgTable(
     expiresAt: timestamp('expires_at').notNull(),
     submittedAt: timestamp('submitted_at'),
     lastHeartbeatAt: timestamp('last_heartbeat_at').defaultNow().notNull(),
+    /** Jumlah gap heartbeat mencurigakan (guard server, ditandai bukan diblokir). */
+    heartbeatGapCount: integer('heartbeat_gap_count').default(0).notNull(),
+    /** Gap heartbeat terbesar yang tercatat (detik), untuk review pengawas. */
+    lastHeartbeatGapSeconds: integer('last_heartbeat_gap_seconds'),
     activeSessionToken: varchar('active_session_token', { length: 128 }).notNull(),
     deviceFingerprint: varchar('device_fingerprint', { length: 255 }),
     ipAddress: varchar('ip_address', { length: 64 }),

@@ -76,6 +76,27 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     type: 'boolean',
     description: 'Wajibkan verifikasi Cloudflare Turnstile pada portal login CBT /cbt (default nonaktif)',
   },
+  CBT_HEARTBEAT_GUARD_ENABLED: {
+    value: 'false',
+    type: 'boolean',
+    description:
+      'Tandai attempt CBT yang heartbeat-nya bolong (indikasi akses API tanpa UI). Tidak menolak simpan jawaban (default nonaktif)',
+  },
+  CBT_HEARTBEAT_MAX_GAP_SECONDS: {
+    value: '120',
+    type: 'number',
+    description: 'Ambang gap heartbeat (detik) sebelum attempt CBT ditandai perlu ditinjau',
+  },
+  CBT_OVERLAY_GRACE_SECONDS: {
+    value: '1',
+    type: 'number',
+    description: 'Toleransi (detik) kehilangan fokus sebelum dihitung sebagai pelanggaran overlay iOS',
+  },
+  CBT_OVERLAY_VIOLATION_SECONDS: {
+    value: '2',
+    type: 'number',
+    description: 'Durasi (detik) kehilangan fokus yang sudah dihitung sebagai pelanggaran pindah aplikasi',
+  },
   BLOCK_KHS_JIKA_TANGGUNGAN: {
     value: 'true',
     type: 'boolean',
