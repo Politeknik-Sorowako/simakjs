@@ -937,7 +937,6 @@ function AppContent() {
                   'super_admin',
                   'prodi',
                   'kaprodi',
-                  'dosen',
                   'kemahasiswaan',
                   'wadir1',
                   'wadir2',

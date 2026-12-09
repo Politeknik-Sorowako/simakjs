@@ -129,6 +129,28 @@ describe('LaporanNilaiSemesterService', () => {
     expect(body.tingkat).toHaveLength(1);
   });
 
+  it('mengizinkan direktur (audiens laporan managerial hingga direksi)', async () => {
+    const direkturToken = await getAuthToken('direktur-nilai-semester@test.com', 'direktur');
+    const res = await app.handle(
+      new Request(`http://localhost/khs/laporan-nilai-semester?periodeId=20261&programStudiId=${prodiId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${direkturToken}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it('menolak role dosen dari laporan managerial', async () => {
+    const dosenToken = await getAuthToken('dosen-nilai-semester@test.com', 'dosen');
+    const res = await app.handle(
+      new Request(`http://localhost/khs/laporan-nilai-semester?periodeId=20261&programStudiId=${prodiId}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${dosenToken}` },
+      }),
+    );
+    expect(res.status).toBe(403);
+  });
+
   it('menolak permintaan tanpa periode', async () => {
     const res = await app.handle(
       new Request('http://localhost/khs/laporan-nilai-semester', {
