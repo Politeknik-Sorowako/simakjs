@@ -9,6 +9,7 @@ import {
   cbtQuestionOptions,
   cbtQuestionPassages,
   cbtQuestions,
+  cbtScheduleExams,
   cbtSchedules,
 } from '../models/cbt-schema';
 import { konversiNilai } from '../models/schema';
@@ -105,6 +106,8 @@ export class CbtGradingService {
         essayScore: cbtAttempts.essayScore,
         finalScore: cbtAttempts.finalScore,
         isPassed: cbtAttempts.isPassed,
+        examId: cbtAttempts.examId,
+        examLabelSnapshot: cbtAttempts.examLabelSnapshot,
       })
       .from(cbtAttempts)
       .where(eq(cbtAttempts.scheduleId, scheduleId));
@@ -137,25 +140,55 @@ export class CbtGradingService {
       }
     }
 
-    // Hitung bobot maksimal seluruh soal pada paket ujian ini (kecualikan butir VOID)
+    // Hitung bobot maksimal tiap paket (kecualikan butir VOID). Sesi multi-paket
+    // memakai bobot paket masing-masing peserta.
+    const schedulePackages = await cbtDb
+      .select({
+        examId: cbtScheduleExams.examId,
+        label: cbtScheduleExams.label,
+        passingGrade: cbtScheduleExams.passingGrade,
+      })
+      .from(cbtScheduleExams)
+      .where(eq(cbtScheduleExams.scheduleId, scheduleId))
+      .orderBy(cbtScheduleExams.urutan, cbtScheduleExams.id);
+
+    const relevantExamIds = Array.from(
+      new Set<number>([
+        exam.id,
+        ...schedulePackages.map((pkg) => pkg.examId),
+        ...attempts.map((a) => a.examId ?? exam.id),
+      ]),
+    );
+
     const examQuestions = await cbtDb
       .select({
+        examId: cbtExamQuestions.examId,
         questionId: cbtExamQuestions.questionId,
         bobot: cbtExamQuestions.bobot,
         scoringMode: cbtExamQuestions.scoringMode,
       })
       .from(cbtExamQuestions)
-      .where(eq(cbtExamQuestions.examId, exam.id));
+      .where(inArray(cbtExamQuestions.examId, relevantExamIds));
 
-    const questionWeightMap = new Map<number, number>();
-    let totalExamWeight = 0;
+    const questionWeightMapByExam = new Map<number, Map<number, number>>();
+    const defaultMaxScoreByExam = new Map<number, number>();
     for (const eqRow of examQuestions) {
-      if (eqRow.scoringMode === 'VOID') continue;
-      const w = Number.parseFloat(eqRow.bobot) || 1.0;
-      questionWeightMap.set(eqRow.questionId, w);
-      totalExamWeight += w;
+      const map = questionWeightMapByExam.get(eqRow.examId) || new Map<number, number>();
+      if (eqRow.scoringMode !== 'VOID') {
+        map.set(eqRow.questionId, Number.parseFloat(eqRow.bobot) || 1.0);
+      }
+      questionWeightMapByExam.set(eqRow.examId, map);
     }
-    const defaultMaxScore = totalExamWeight > 0 ? totalExamWeight : 100.0;
+    for (const [examId, map] of questionWeightMapByExam) {
+      let total = 0;
+      for (const w of map.values()) total += w;
+      defaultMaxScoreByExam.set(examId, total > 0 ? total : 100.0);
+    }
+    const defaultMaxScore = defaultMaxScoreByExam.get(exam.id) ?? 100.0;
+
+    const packageLabelByExamId = new Map(schedulePackages.map((pkg) => [pkg.examId, pkg.label] as const));
+    const packagePassingByExamId = new Map(schedulePackages.map((pkg) => [pkg.examId, pkg.passingGrade] as const));
+    const passingGrade = Number.parseFloat(exam.passingGrade) || 60;
 
     // Dapatkan skala aktif SIMAK (0-10 vs 0-100)
     let simakScaleMax = 100;
@@ -211,10 +244,18 @@ export class CbtGradingService {
     let improvedCount = 0;
     let declinedCount = 0;
     let unchangedCount = 0;
-    const passingGrade = Number.parseFloat(exam.passingGrade) || 60;
 
     const results = participants.map((p) => {
       const att = attemptMap.get(p.id);
+      const effectiveExamId = att?.examId ?? p.examId ?? exam.id;
+      const questionWeightMap = questionWeightMapByExam.get(effectiveExamId) ?? new Map<number, number>();
+      const participantDefaultMaxScore = defaultMaxScoreByExam.get(effectiveExamId) ?? 100.0;
+      const pkgPassing = packagePassingByExamId.get(effectiveExamId);
+      const passingGrade = pkgPassing ? Number.parseFloat(pkgPassing) : Number.parseFloat(exam.passingGrade) || 60;
+      const examLabel =
+        att?.examLabelSnapshot ??
+        packageLabelByExamId.get(effectiveExamId) ??
+        (schedulePackages.length === 0 ? 'Utama' : null);
 
       let previousScaledScore: number | null = null;
       if (parentScheduleId) {
@@ -232,13 +273,15 @@ export class CbtGradingService {
           namaLengkap: p.namaLengkap,
           tipePeserta: p.participantType,
           email: p.email,
+          examId: p.examId ?? exam.id,
+          examLabel: packageLabelByExamId.get(p.examId ?? exam.id) ?? (schedulePackages.length === 0 ? 'Utama' : null),
           status: 'NOT_STARTED',
           attemptId: null,
           objectiveScore: null,
           essayScore: null,
           finalScore: null,
           rawScore: null,
-          maxScore: defaultMaxScore,
+          maxScore: participantDefaultMaxScore,
           scaledScore: null,
           previousScaledScore,
           scoreDelta: null,
@@ -255,7 +298,7 @@ export class CbtGradingService {
       const pendingEssays = pendingEssayMap.get(att.id) || 0;
 
       const qOrders = (att.questionOrderJson as number[]) || [];
-      let participantMaxScore = defaultMaxScore;
+      let participantMaxScore = participantDefaultMaxScore;
       if (qOrders.length > 0 && questionWeightMap.size > 0) {
         let sumQ = 0;
         for (const qId of qOrders) {
@@ -302,6 +345,8 @@ export class CbtGradingService {
         namaLengkap: p.namaLengkap,
         tipePeserta: p.participantType,
         email: p.email,
+        examId: effectiveExamId,
+        examLabel,
         status: att.status,
         attemptId: att.id,
         objectiveScore: obj,
@@ -339,6 +384,12 @@ export class CbtGradingService {
         parentScheduleName: schedule.proctorSettings?.parentScheduleName || null,
         sessionType,
       },
+      packages: schedulePackages.map((pkg) => ({
+        examId: pkg.examId,
+        label: pkg.label,
+        passingGrade: pkg.passingGrade ? Number.parseFloat(pkg.passingGrade) : null,
+        pesertaCount: participants.filter((p) => (p.examId ?? exam.id) === pkg.examId).length,
+      })),
       statistics: {
         totalParticipants: participants.length,
         submittedCount: attempts.filter((a) => a.status === 'SUBMITTED' || a.status === 'GRADED').length,
@@ -387,44 +438,62 @@ export class CbtGradingService {
       .limit(1);
 
     const attempts = await cbtDb
-      .select({ id: cbtAttempts.id })
+      .select({ id: cbtAttempts.id, examId: cbtAttempts.examId })
       .from(cbtAttempts)
       .where(eq(cbtAttempts.scheduleId, scheduleId));
 
     const attemptIds = attempts.map((a) => a.id);
     if (attemptIds.length === 0) return [];
 
+    // Sesi multi-paket: soal esai tiap attempt berasal dari paket attempt itu
+    // sendiri (snapshot `exam_id`), bukan dari paket utama sesi.
+    const attemptExamPairs = attempts
+      .map((attempt) => ({
+        attemptId: attempt.id,
+        examId: attempt.examId ?? schedule?.examId ?? null,
+      }))
+      .filter((pair): pair is { attemptId: number; examId: number } => Boolean(pair.examId));
+
+    const distinctExamIds = Array.from(new Set(attemptExamPairs.map((pair) => pair.examId)));
+
     // Pastikan setiap pasangan (attempt × soal esai/isian singkat) memiliki baris
     // jawaban, termasuk yang dikosongkan peserta. Tanpa baris ini, lembar jawaban
     // kosong tidak pernah muncul sehingga pemeriksa tidak bisa memberi skor.
-    if (schedule?.examId) {
-      const essayQuestionConditions = [
-        eq(cbtExamQuestions.examId, schedule.examId),
-        inArray(cbtQuestions.tipeSoal, ['ESSAY', 'SHORT_ANSWER']),
-      ];
-      if (questionId) {
-        essayQuestionConditions.push(eq(cbtExamQuestions.questionId, questionId));
-      }
-
-      const essayQuestions = await cbtDb
-        .select({ id: cbtExamQuestions.questionId })
+    if (distinctExamIds.length > 0) {
+      const essayQuestionsByExam = new Map<number, number[]>();
+      const essayQuestionRows = await cbtDb
+        .select({ examId: cbtExamQuestions.examId, questionId: cbtExamQuestions.questionId })
         .from(cbtExamQuestions)
         .innerJoin(cbtQuestions, eq(cbtExamQuestions.questionId, cbtQuestions.id))
-        .where(and(...essayQuestionConditions));
-
-      if (essayQuestions.length > 0) {
-        const pairs = attempts.flatMap((attempt) =>
-          essayQuestions.map((question) => ({ attemptId: attempt.id, questionId: question.id })),
+        .where(
+          and(
+            inArray(cbtExamQuestions.examId, distinctExamIds),
+            inArray(cbtQuestions.tipeSoal, ['ESSAY', 'SHORT_ANSWER']),
+            questionId ? eq(cbtExamQuestions.questionId, questionId) : undefined,
+          ),
         );
-        // Batch insert idempoten: unique (attempt_id, question_id) mencegah duplikat.
-        for (let i = 0; i < pairs.length; i += 500) {
-          await cbtDb
-            .insert(cbtAttemptAnswers)
-            .values(pairs.slice(i, i + 500))
-            .onConflictDoNothing({
-              target: [cbtAttemptAnswers.attemptId, cbtAttemptAnswers.questionId],
-            });
-        }
+
+      for (const row of essayQuestionRows) {
+        const list = essayQuestionsByExam.get(row.examId) || [];
+        list.push(row.questionId);
+        essayQuestionsByExam.set(row.examId, list);
+      }
+
+      const pairs = attemptExamPairs.flatMap((pair) =>
+        (essayQuestionsByExam.get(pair.examId) || []).map((question) => ({
+          attemptId: pair.attemptId,
+          questionId: question,
+        })),
+      );
+
+      // Batch insert idempoten: unique (attempt_id, question_id) mencegah duplikat.
+      for (let i = 0; i < pairs.length; i += 500) {
+        await cbtDb
+          .insert(cbtAttemptAnswers)
+          .values(pairs.slice(i, i + 500))
+          .onConflictDoNothing({
+            target: [cbtAttemptAnswers.attemptId, cbtAttemptAnswers.questionId],
+          });
       }
     }
 
@@ -457,6 +526,8 @@ export class CbtGradingService {
         participantId: cbtAttempts.participantId,
         participantName: cbtParticipants.namaLengkap,
         nomorPeserta: cbtParticipants.nomorPeserta,
+        attemptExamId: cbtAttempts.examId,
+        attemptExamLabel: cbtAttempts.examLabelSnapshot,
       })
       .from(cbtAttemptAnswers)
       .innerJoin(cbtQuestions, eq(cbtAttemptAnswers.questionId, cbtQuestions.id))
@@ -464,6 +535,13 @@ export class CbtGradingService {
       .innerJoin(cbtParticipants, eq(cbtAttempts.participantId, cbtParticipants.id))
       .where(and(...conditions))
       .orderBy(cbtParticipants.nomorPeserta, cbtQuestions.id);
+
+    const packageRows = await cbtDb
+      .select({ examId: cbtScheduleExams.examId, label: cbtScheduleExams.label })
+      .from(cbtScheduleExams)
+      .where(eq(cbtScheduleExams.scheduleId, scheduleId))
+      .orderBy(cbtScheduleExams.urutan, cbtScheduleExams.id);
+    const packageLabelByExamId = new Map(packageRows.map((pkg) => [pkg.examId, pkg.label] as const));
 
     return rows.map((r) => {
       const maxBobot = Number.parseFloat(r.bobotDefault) || 10.0;
@@ -485,6 +563,10 @@ export class CbtGradingService {
         attemptId: r.attemptId,
         participantName: r.participantName,
         nomorPeserta: r.nomorPeserta,
+        examId: r.attemptExamId ?? schedule?.examId ?? null,
+        examLabel:
+          r.attemptExamLabel ??
+          (r.attemptExamId ? (packageLabelByExamId.get(r.attemptExamId) ?? null) : (packageRows[0]?.label ?? null)),
         questionId: r.questionId,
         tipeSoal: r.tipeSoal,
         kunciIsianSingkat: r.kunciIsianSingkat,
@@ -525,7 +607,7 @@ export class CbtGradingService {
       .innerJoin(cbtQuestions, eq(cbtAttemptAnswers.questionId, cbtQuestions.id))
       .innerJoin(cbtAttempts, eq(cbtAttemptAnswers.attemptId, cbtAttempts.id))
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
-      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .innerJoin(cbtExams, sql`${cbtExams.id} = COALESCE(${cbtAttempts.examId}, ${cbtSchedules.examId})`)
       .where(eq(cbtAttemptAnswers.id, attemptAnswerId))
       .limit(1);
 
@@ -675,16 +757,38 @@ export class CbtGradingService {
 
     const attemptIds = attempts.map((a) => a.id);
 
-    // Ambil metadata relasi exam_questions untuk bobot & scoring_mode paket
+    // Sesi multi-paket: setiap attempt dinilai dengan bobot, scoring mode, dan
+    // passing grade paketnya sendiri.
+    const attemptExamIds = Array.from(new Set(attempts.map((att) => att.examId ?? exam.id)));
     const examQuestionRows = await cbtDb
       .select({
+        examId: cbtExamQuestions.examId,
         questionId: cbtExamQuestions.questionId,
         bobot: cbtExamQuestions.bobot,
         scoringMode: cbtExamQuestions.scoringMode,
       })
       .from(cbtExamQuestions)
-      .where(eq(cbtExamQuestions.examId, exam.id));
-    const examQMap = new Map(examQuestionRows.map((eqRow) => [eqRow.questionId, eqRow]));
+      .where(inArray(cbtExamQuestions.examId, attemptExamIds));
+
+    const examQMapByExam = new Map<number, Map<number, (typeof examQuestionRows)[number]>>();
+    for (const eqRow of examQuestionRows) {
+      const map = examQMapByExam.get(eqRow.examId) || new Map<number, (typeof examQuestionRows)[number]>();
+      map.set(eqRow.questionId, eqRow);
+      examQMapByExam.set(eqRow.examId, map);
+    }
+
+    const [schedulePackages, attemptExamRows] = await Promise.all([
+      cbtDb
+        .select({ examId: cbtScheduleExams.examId, passingGrade: cbtScheduleExams.passingGrade })
+        .from(cbtScheduleExams)
+        .where(eq(cbtScheduleExams.scheduleId, scheduleId)),
+      cbtDb
+        .select({ id: cbtExams.id, passingGrade: cbtExams.passingGrade })
+        .from(cbtExams)
+        .where(inArray(cbtExams.id, attemptExamIds)),
+    ]);
+    const packagePassingByExamId = new Map(schedulePackages.map((pkg) => [pkg.examId, pkg.passingGrade] as const));
+    const examPassingById = new Map(attemptExamRows.map((row) => [row.id, row.passingGrade] as const));
 
     const answers = await cbtDb
       .select()
@@ -727,9 +831,14 @@ export class CbtGradingService {
     let regradedCount = 0;
     let scoreChangedCount = 0;
     const now = new Date();
-    const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
 
     for (const att of attempts) {
+      const attExamId = att.examId ?? exam.id;
+      const examQMap = examQMapByExam.get(attExamId) ?? new Map<number, (typeof examQuestionRows)[number]>();
+      const pkgPassing = packagePassingByExamId.get(attExamId);
+      const passingGrade = pkgPassing
+        ? Number.parseFloat(pkgPassing)
+        : Number.parseFloat(examPassingById.get(attExamId) ?? exam.passingGrade) || 60.0;
       const attAnswers = answersByAttempt.get(att.id) || [];
       let objectiveScore = 0;
       let totalEssayScore = 0;
@@ -879,10 +988,21 @@ export class CbtGradingService {
     examId: number,
     options?: { grantFullPointsToAllQuestionIds?: number[]; reason?: string },
   ) {
-    const schedules = await cbtDb
+    // Sesi yang memakai paket ini, baik sebagai paket utama maupun paket tambahan.
+    const primarySchedules = await cbtDb
       .select({ id: cbtSchedules.id })
       .from(cbtSchedules)
       .where(eq(cbtSchedules.examId, examId));
+
+    const packageSchedules = await cbtDb
+      .select({ id: cbtScheduleExams.scheduleId })
+      .from(cbtScheduleExams)
+      .where(eq(cbtScheduleExams.examId, examId));
+
+    const scheduleIds = Array.from(
+      new Set([...primarySchedules.map((s) => s.id), ...packageSchedules.map((s) => s.id)]),
+    );
+    const schedules = scheduleIds.map((id) => ({ id }));
 
     let totalRegraded = 0;
     let totalScoreChanged = 0;
@@ -917,7 +1037,7 @@ export class CbtGradingService {
       .from(cbtAttempts)
       .innerJoin(cbtParticipants, eq(cbtAttempts.participantId, cbtParticipants.id))
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
-      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .innerJoin(cbtExams, sql`${cbtExams.id} = COALESCE(${cbtAttempts.examId}, ${cbtSchedules.examId})`)
       .where(and(eq(cbtAttempts.id, attemptId), eq(cbtAttempts.scheduleId, scheduleId)))
       .limit(1);
 
@@ -1149,7 +1269,7 @@ export class CbtGradingService {
    * Menghitung Analisis Kualitas Butir Soal (Classical Test Theory - CTT)
    * Menyajikan Indeks Kesukaran (P), Daya Pembeda (D), Distribusi Opsi/Pengecoh, dan Rekomendasi
    */
-  static async getScheduleItemAnalysis(scheduleId: number) {
+  static async getScheduleItemAnalysis(scheduleId: number, examId?: number) {
     const [scheduleRow] = await cbtDb
       .select({
         schedule: cbtSchedules,
@@ -1164,10 +1284,23 @@ export class CbtGradingService {
       throw new Error('Jadwal ujian tidak ditemukan.');
     }
 
-    const { schedule, exam } = scheduleRow;
+    const { schedule, exam: primaryExam } = scheduleRow;
 
-    // Ambil semua attempt yang telah berpartisipasi
-    const attempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    // Sesi multi-paket: analisis butir dihitung per paket agar statistik tidak
+    // mencampur soal antar paket. Default ke paket utama.
+    const targetExamId = examId ? Number(examId) : primaryExam.id;
+    const [exam] =
+      targetExamId === primaryExam.id
+        ? [primaryExam]
+        : await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, targetExamId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal tidak ditemukan.');
+    }
+
+    // Ambil attempt yang mengerjakan paket ini (snapshot attempt), lalu saring
+    // di memori agar data lama tanpa snapshot tetap memakai paket utama sesi.
+    const allScheduleAttempts = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.scheduleId, scheduleId));
+    const attempts = allScheduleAttempts.filter((attempt) => (attempt.examId ?? primaryExam.id) === exam.id);
 
     // Ambil seluruh butir soal paket ujian
     const examQuestionRows = await cbtDb

@@ -19,6 +19,7 @@ import {
   cbtQuestionPassages,
   cbtQuestions,
   cbtQuestionTopics,
+  cbtScheduleExams,
   cbtScheduleExclusions,
   cbtSchedules,
   DEFAULT_CBT_PROCTOR_SETTINGS,
@@ -27,6 +28,12 @@ import {
 import { krs, mahasiswa, users } from '../models/schema';
 import { getCbtClosingGraceEndsAt, getCbtClosingGraceMs, isCbtClosingGraceActive } from '../utils/cbt-closing';
 import { cbtDb } from '../utils/cbt-db';
+import {
+  type CbtEffectiveExamConfig,
+  type CbtSchedulePackageRow,
+  resolveEffectiveExamConfig,
+  resolveEffectiveExamId,
+} from '../utils/cbt-exam-resolve';
 import { evaluateShortAnswer } from '../utils/cbt-scoring';
 import {
   buildSectionedQuestionOrder,
@@ -317,6 +324,87 @@ export class CbtExamPortalService {
       },
     });
     return true;
+  }
+
+  /**
+   * Daftar paket soal yang terdaftar pada sesi. Sesi lama tanpa baris join
+   * diperlakukan sebagai sesi satu paket ('Utama') agar tetap kompatibel.
+   */
+  private static async loadSchedulePackages(
+    scheduleId: number,
+    scheduleExamId: number,
+  ): Promise<CbtSchedulePackageRow[]> {
+    const rows = await cbtDb
+      .select({
+        id: cbtScheduleExams.id,
+        scheduleId: cbtScheduleExams.scheduleId,
+        examId: cbtScheduleExams.examId,
+        label: cbtScheduleExams.label,
+        urutan: cbtScheduleExams.urutan,
+        durasiMenit: cbtScheduleExams.durasiMenit,
+        passingGrade: cbtScheduleExams.passingGrade,
+        resultVisibility: cbtScheduleExams.resultVisibility,
+        shuffleQuestions: cbtScheduleExams.shuffleQuestions,
+        shuffleOptions: cbtScheduleExams.shuffleOptions,
+      })
+      .from(cbtScheduleExams)
+      .where(eq(cbtScheduleExams.scheduleId, scheduleId))
+      .orderBy(cbtScheduleExams.urutan, cbtScheduleExams.id);
+
+    if (rows.length > 0) return rows;
+
+    return [
+      {
+        id: 0,
+        scheduleId,
+        examId: scheduleExamId,
+        label: 'Utama',
+        urutan: 0,
+        durasiMenit: null,
+        passingGrade: null,
+        resultVisibility: null,
+        shuffleQuestions: null,
+        shuffleOptions: null,
+      },
+    ];
+  }
+
+  /**
+   * Paket efektif peserta/attempt beserta konfigurasi yang sudah digabung
+   * dengan override sesi.
+   */
+  static async resolveExamContext(params: {
+    scheduleId: number;
+    scheduleExamId: number;
+    participantExamId?: number | null;
+    attemptExamId?: number | null;
+  }): Promise<{
+    exam: typeof cbtExams.$inferSelect;
+    packageRow: CbtSchedulePackageRow | null;
+    config: CbtEffectiveExamConfig;
+    label: string;
+  }> {
+    const packages = await CbtExamPortalService.loadSchedulePackages(params.scheduleId, params.scheduleExamId);
+    const examId = resolveEffectiveExamId({
+      attemptExamId: params.attemptExamId,
+      participantExamId: params.participantExamId,
+      scheduleExamId: params.scheduleExamId,
+    });
+
+    const [exam] = await cbtDb.select().from(cbtExams).where(eq(cbtExams.id, examId)).limit(1);
+    if (!exam) {
+      throw new Error('Paket soal untuk sesi ujian ini tidak ditemukan.');
+    }
+
+    const packageRow = packages.find((pkg) => pkg.examId === examId) ?? null;
+    const config = resolveEffectiveExamConfig({ exam, packageRow });
+
+    return {
+      exam,
+      packageRow,
+      config,
+      label: packageRow?.label ?? 'Utama',
+    };
   }
 
   /**
@@ -748,6 +836,9 @@ export class CbtExamPortalService {
         email: mhs.email,
         mahasiswaId: mhs.id,
         userId,
+        // Auto-enroll selalu memakai paket utama; pengawas dapat memetakan
+        // ulang ke paket lain sebelum peserta memulai attempt.
+        examId: schedWithExam.schedule.examId,
         createdAt: new Date(),
       })
       .returning();
@@ -1052,7 +1143,23 @@ export class CbtExamPortalService {
       authenticatedParticipant = guestParticipant;
     }
 
-    const { participant: p, schedule: s, exam: e } = authenticatedParticipant;
+    const { participant: p, schedule: s } = authenticatedParticipant;
+    // Paket efektif peserta (multi-paket): attempt > peserta > paket utama sesi.
+    const [activeAttemptRow] = await cbtDb
+      .select({ examId: cbtAttempts.examId })
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, s.id), eq(cbtAttempts.participantId, p.id)))
+      .limit(1);
+    const {
+      exam: e,
+      config: examConfig,
+      label: examLabel,
+    } = await CbtExamPortalService.resolveExamContext({
+      scheduleId: s.id,
+      scheduleExamId: s.examId,
+      participantExamId: p.examId,
+      attemptExamId: activeAttemptRow?.examId ?? null,
+    });
 
     // Validasi Token Ruangan Akhir
     if (s.tokenRuang.trim().toUpperCase() !== cleanTokenRuang) {
@@ -1225,6 +1332,8 @@ export class CbtExamPortalService {
         participantType: p.participantType,
         extraTimeMinutes: p.extraTimeMinutes,
         mahasiswaId: p.mahasiswaId,
+        examId: examConfig.examId,
+        examLabel,
       },
       schedule: {
         id: s.id,
@@ -1237,13 +1346,15 @@ export class CbtExamPortalService {
         id: e.id,
         judul: e.judul,
         deskripsi: e.deskripsi,
-        durasiMenit: e.durasiMenit,
-        totalWaktuMenit: e.durasiMenit + p.extraTimeMinutes,
+        label: examLabel,
+        durasiMenit: examConfig.durasiMenit,
+        totalWaktuMenit: examConfig.durasiMenit + p.extraTimeMinutes,
         requireFullscreen: e.requireFullscreen,
         navigationMode: e.navigationMode,
-        passingGrade: Number.parseFloat(e.passingGrade),
-        shuffleQuestions: Boolean(e.shuffleQuestions),
-        shuffleOptions: Boolean(e.shuffleOptions),
+        passingGrade: examConfig.passingGrade,
+        resultVisibility: examConfig.resultVisibility,
+        shuffleQuestions: examConfig.shuffleQuestions,
+        shuffleOptions: examConfig.shuffleOptions,
       },
       proctorSettings: activeProctorSettings,
     };
@@ -1387,15 +1498,13 @@ export class CbtExamPortalService {
     const { participantId, scheduleId, activeSessionToken, deviceFingerprint, clientInfo, ipAddress, userAgent } =
       params;
 
-    // Ambil info exam & jadwal
+    // Ambil info jadwal & peserta, lalu resolusi paket efektif (multi-paket).
     const [scheduleRow] = await cbtDb
       .select({
         schedule: cbtSchedules,
-        exam: cbtExams,
         participant: cbtParticipants,
       })
       .from(cbtSchedules)
-      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
       .innerJoin(cbtParticipants, eq(cbtParticipants.scheduleId, cbtSchedules.id))
       .where(and(eq(cbtSchedules.id, scheduleId), eq(cbtParticipants.id, participantId)))
       .limit(1);
@@ -1404,7 +1513,7 @@ export class CbtExamPortalService {
       throw new Error('Jadwal atau peserta ujian tidak ditemukan.');
     }
 
-    const { schedule, exam, participant } = scheduleRow;
+    const { schedule, participant } = scheduleRow;
 
     // Cek apakah sudah ada attempt sebelumnya
     const [existingAttempt] = await cbtDb
@@ -1412,6 +1521,17 @@ export class CbtExamPortalService {
       .from(cbtAttempts)
       .where(and(eq(cbtAttempts.scheduleId, scheduleId), eq(cbtAttempts.participantId, participantId)))
       .limit(1);
+
+    const {
+      exam,
+      config: examConfig,
+      label: examLabel,
+    } = await CbtExamPortalService.resolveExamContext({
+      scheduleId: schedule.id,
+      scheduleExamId: schedule.examId,
+      participantExamId: participant.examId,
+      attemptExamId: existingAttempt?.examId ?? null,
+    });
 
     let attempt = existingAttempt;
 
@@ -1441,11 +1561,12 @@ export class CbtExamPortalService {
       // Paket dengan timer kelompok memakai penyusun urutan berbasis section agar
       // tiap kelompok menjadi blok kontigu. Paket lama tetap memakai perilaku lama.
       const examSectionConfigs = exam.sectionsEnabled ? await CbtExamPortalService.loadExamSectionConfigs(exam.id) : [];
+      const shuffleQuestions = examConfig.shuffleQuestions;
       const sectionedOrder = exam.sectionsEnabled
         ? buildSectionedQuestionOrder(
             examQuestionRows,
             examSectionConfigs.map((row) => ({ sectionKey: row.sectionKey, urutan: row.urutan })),
-            Boolean(exam.shuffleQuestions),
+            shuffleQuestions,
             pinnedQuestionIds,
           )
         : null;
@@ -1454,12 +1575,12 @@ export class CbtExamPortalService {
       // Soal yang di-pin mempertahankan posisinya pada slot/bucket asalnya.
       const questionOrder =
         sectionedOrder?.questionOrder ??
-        buildGroupedQuestionOrder(examQuestionRows, Boolean(exam.shuffleQuestions), undefined, pinnedQuestionIds);
+        buildGroupedQuestionOrder(examQuestionRows, shuffleQuestions, undefined, pinnedQuestionIds);
 
       const isDeadlineOnly = Boolean(
         schedule.proctorSettings?.deadlineOnly || schedule.proctorSettings?.isAssignmentMode,
       );
-      const totalDurasi = exam.durasiMenit + (participant.extraTimeMinutes || 0);
+      const totalDurasi = examConfig.durasiMenit + (participant.extraTimeMinutes || 0);
       const startedAt = new Date();
       const expiresAt =
         isDeadlineOnly && schedule.waktuSelesai && schedule.waktuSelesai.getTime() > startedAt.getTime()
@@ -1471,6 +1592,8 @@ export class CbtExamPortalService {
         .values({
           scheduleId,
           participantId,
+          examId: exam.id,
+          examLabelSnapshot: examLabel,
           status: 'IN_PROGRESS',
           startedAt,
           expiresAt,
@@ -1561,7 +1684,7 @@ export class CbtExamPortalService {
         attempt.participantId,
         exam.id,
         (attempt.questionOrderJson as number[]) || [],
-        Boolean(exam.shuffleOptions),
+        Boolean(examConfig.shuffleOptions),
         snapshotSections,
       );
       await cbtDb.update(cbtAttempts).set({ questionSnapshotJson: snapshot }).where(eq(cbtAttempts.id, attempt.id));
@@ -2439,7 +2562,8 @@ export class CbtExamPortalService {
       })
       .from(cbtAttempts)
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
-      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      // Paket efektif attempt: snapshot attempt, fallback paket utama sesi.
+      .innerJoin(cbtExams, sql`${cbtExams.id} = COALESCE(${cbtAttempts.examId}, ${cbtSchedules.examId})`)
       .where(eq(cbtAttempts.id, attemptId))
       .limit(1);
 
@@ -2713,7 +2837,8 @@ export class CbtExamPortalService {
       })
       .from(cbtAttempts)
       .innerJoin(cbtSchedules, eq(cbtAttempts.scheduleId, cbtSchedules.id))
-      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      // Paket efektif attempt: snapshot attempt, fallback paket utama sesi.
+      .innerJoin(cbtExams, sql`${cbtExams.id} = COALESCE(${cbtAttempts.examId}, ${cbtSchedules.examId})`)
       .where(eq(cbtAttempts.id, attemptId))
       .limit(1);
 

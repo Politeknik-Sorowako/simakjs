@@ -76,6 +76,8 @@ interface GradingOverviewData {
     email: string | null;
     status: string;
     attemptId: number | null;
+    examId?: number | null;
+    examLabel?: string | null;
     objectiveScore: number | null;
     essayScore: number | null;
     finalScore: number | null;
@@ -96,6 +98,8 @@ interface PendingEssayItem {
   attemptId: number;
   participantName: string;
   nomorPeserta: string;
+  examId?: number | null;
+  examLabel?: string | null;
   questionId: number;
   pertanyaanMarkdown: string;
   rubrikPenskoran: string | null;
@@ -1047,6 +1051,7 @@ export default function CbtGradingView() {
     attemptId: number;
     nomorPeserta: string;
     participantName: string;
+    examLabel?: string | null;
     items: PendingEssayItem[];
     gradedCount: number;
     totalCount: number;
@@ -1083,6 +1088,7 @@ export default function CbtGradingView() {
           attemptId: it.attemptId,
           nomorPeserta: it.nomorPeserta,
           participantName: it.participantName,
+          examLabel: it.examLabel ?? null,
           items: [],
           gradedCount: 0,
           totalCount: 0,
@@ -1413,6 +1419,11 @@ export default function CbtGradingView() {
                           <td class="py-3.5 px-4">
                             <div class="font-semibold text-slate-900">{r.namaLengkap}</div>
                             <div class="text-xs text-slate-500 font-mono mt-0.5">{r.nomorPeserta}</div>
+                            <Show when={r.examLabel}>
+                              <span class="inline-flex items-center mt-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 text-[10px] font-bold border border-blue-200 dark:border-blue-800 whitespace-nowrap">
+                                Paket {r.examLabel}
+                              </span>
+                            </Show>
                           </td>
 
                           <td class="py-3.5 px-4">
@@ -1746,6 +1757,11 @@ export default function CbtGradingView() {
                             <div class="text-xs text-slate-500 font-mono">
                               NIM / Nomor Peserta: <span class="font-bold text-slate-700">{group.nomorPeserta}</span>
                             </div>
+                            <Show when={group.examLabel}>
+                              <span class="inline-flex items-center mt-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold border border-blue-200 whitespace-nowrap">
+                                Paket {group.examLabel}
+                              </span>
+                            </Show>
                           </div>
                         </div>
 
