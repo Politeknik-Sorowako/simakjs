@@ -386,6 +386,7 @@ export default function CbtManagement() {
     }>
   >([]);
   const [examSectionsEnabled, setExamSectionsEnabled] = createSignal(false);
+  const [examSectionsAllowNavigation, setExamSectionsAllowNavigation] = createSignal(false);
   const [showExamSectionsPanel, setShowExamSectionsPanel] = createSignal(false);
   const [isSavingExamSections, setIsSavingExamSections] = createSignal(false);
   const [qTopicId, setQTopicId] = createSignal<number | null>(null);
@@ -2652,9 +2653,11 @@ export default function CbtManagement() {
       const data = json.data || {};
       setExamSections(Array.isArray(data.sections) ? data.sections : []);
       setExamSectionsEnabled(Boolean(data.enabled));
+      setExamSectionsAllowNavigation(Boolean(data.allowNavigation));
     } catch {
       setExamSections([]);
       setExamSectionsEnabled(false);
+      setExamSectionsAllowNavigation(false);
     }
   };
 
@@ -2669,6 +2672,7 @@ export default function CbtManagement() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           enabled: examSectionsEnabled(),
+          allowNavigation: examSectionsEnabled() && examSectionsAllowNavigation(),
           sections: examSections().map((section) => ({
             sectionKey: section.sectionKey,
             durasiMenit: section.durasiMenit,
@@ -2681,6 +2685,7 @@ export default function CbtManagement() {
       const data = json.data || {};
       setExamSections(Array.isArray(data.sections) ? data.sections : []);
       setExamSectionsEnabled(Boolean(data.enabled));
+      setExamSectionsAllowNavigation(Boolean(data.allowNavigation));
       cbtDialog.alert({
         title: 'Kelompok Soal Tersimpan',
         message: 'Pengaturan kelompok dan durasi berhasil disimpan.',
@@ -4943,7 +4948,11 @@ export default function CbtManagement() {
                           : 'bg-secondary-200 text-secondary-600 dark:bg-secondary-700 dark:text-secondary-300'
                       }`}
                     >
-                      {examSectionsEnabled() ? 'Aktif' : 'Nonaktif'}
+                      {examSectionsEnabled()
+                        ? examSectionsAllowNavigation()
+                          ? 'Aktif · Bebas pindah'
+                          : 'Aktif'
+                        : 'Nonaktif'}
                     </span>
                   </span>
                   <span class="text-xs text-secondary-500">{showExamSectionsPanel() ? '▲' : '▼'}</span>
@@ -4955,7 +4964,11 @@ export default function CbtManagement() {
                       <input
                         type="checkbox"
                         checked={examSectionsEnabled()}
-                        onChange={(e) => setExamSectionsEnabled(e.currentTarget.checked)}
+                        onChange={(e) => {
+                          const checked = e.currentTarget.checked;
+                          setExamSectionsEnabled(checked);
+                          if (!checked) setExamSectionsAllowNavigation(false);
+                        }}
                         class="mt-0.5 w-4 h-4 accent-[#0066cc]"
                       />
                       <span class="text-[11px] text-secondary-600 dark:text-secondary-400 leading-relaxed">
@@ -4964,6 +4977,31 @@ export default function CbtManagement() {
                         </strong>
                         <br />
                         Peserta harus menyelesaikan kelompok aktif sebelum pindah. Durasi kosong = tanpa batas kelompok.
+                      </span>
+                    </label>
+
+                    <label
+                      class={`flex items-start gap-2.5 cursor-pointer rounded-xl border px-2.5 py-2 transition ${
+                        examSectionsEnabled()
+                          ? 'border-action/30 bg-action/5'
+                          : 'border-secondary-200 dark:border-secondary-700 opacity-60'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={examSectionsEnabled() && examSectionsAllowNavigation()}
+                        disabled={!examSectionsEnabled()}
+                        onChange={(e) => setExamSectionsAllowNavigation(e.currentTarget.checked)}
+                        class="mt-0.5 w-4 h-4 accent-[#0066cc]"
+                      />
+                      <span class="text-[11px] text-secondary-600 dark:text-secondary-400 leading-relaxed">
+                        <strong class="text-secondary-800 dark:text-secondary-200">
+                          Izinkan peserta berpindah antar kelompok
+                        </strong>
+                        <br />
+                        Peserta bebas membuka kelompok lain (maju/kembali). Timer kelompok tetap berjalan sejak kelompok
+                        pertama dibuka dan tidak berhenti saat ditinggalkan. Kelompok yang waktunya habis tetap
+                        terkunci.
                       </span>
                     </label>
 

@@ -251,6 +251,8 @@ export const cbtCreateTopicSchema = t.Object({
 
 export const cbtUpdateExamSectionsSchema = t.Object({
   enabled: t.Boolean(),
+  /** Izinkan peserta berpindah bebas antar kelompok (maju/kembali). */
+  allowNavigation: t.Optional(t.Boolean()),
   sections: t.Array(
     t.Object({
       sectionKey: t.String({ minLength: 1, maxLength: 80 }),

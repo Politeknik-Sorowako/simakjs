@@ -897,6 +897,13 @@
       "when": 1790018000000,
       "tag": "0127_cbt_attempt_locked_at",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1790019000000,
+      "tag": "0128_cbt_allow_section_navigation",
+      "breakpoints": true
     }
   ]
 }
