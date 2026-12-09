@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import { MarkdownViewer } from '../ui/MarkdownViewer';
 import { CbtDialogModal, createCbtDialog } from './CbtDialogModal';
@@ -51,6 +51,8 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
     } else {
       setContent(props.value || '');
       setSaveStatus('SAVED_SERVER');
+      // Draf sisa yang isinya sama dengan nilai server sudah tidak diperlukan.
+      if (localDraft !== null) sessionStorage.removeItem(key);
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -63,18 +65,6 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
     onCleanup(() => {
       window.removeEventListener('keydown', handleKeyDown);
     });
-  });
-
-  // Sinkronisasi jika props.value atau props.questionId berganti
-  createEffect(() => {
-    const key = storageKey();
-    const localDraft = sessionStorage.getItem(key);
-    if (localDraft !== null) {
-      setContent(localDraft);
-    } else {
-      setContent(props.value || '');
-    }
-    lastSavedServerText = props.value || '';
   });
 
   // Pembersihan timer saat unmount
@@ -96,6 +86,9 @@ export function CbtEssayEditor(props: CbtEssayEditorProps) {
       await props.onSaveToServer(text);
       lastSavedServerText = text;
       setSaveStatus('SAVED_SERVER');
+      // Draf lokal tidak diperlukan lagi setelah tersimpan di server; sisa draf
+      // basi inilah yang dulu membuat jawaban kosong terisi kembali saat remount.
+      sessionStorage.removeItem(storageKey());
       const now = new Date();
       setLastSavedTime(
         `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`,
