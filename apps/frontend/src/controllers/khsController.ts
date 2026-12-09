@@ -181,6 +181,99 @@ export interface LaporanIpkResponse {
   };
 }
 
+export interface LaporanNilaiSemesterMk {
+  key: string;
+  mataKuliahId: number;
+  kode: string;
+  nama: string;
+  sks: number;
+  jenis: 'teori' | 'praktik';
+}
+
+export interface LaporanNilaiSemesterNilai {
+  mkKey: string;
+  angka: number | null;
+  huruf: string | null;
+  indeks: number | null;
+}
+
+export interface LaporanNilaiSemesterMahasiswa {
+  mahasiswaId: number;
+  nim: string;
+  nama: string;
+  kelas: string;
+  tingkat: number;
+  semester: number;
+  angkatan: string;
+  programStudiKode: string;
+  programStudiNama: string;
+  nilai: LaporanNilaiSemesterNilai[];
+  sksSemester: number;
+  ips: number;
+  sksKumulatif: number;
+  ipk: number;
+  predikat: string;
+  sebaran: Array<{ huruf: string; jumlah: number }>;
+  statusSemester: 'LULUS' | 'TUNDA' | 'BELUM_LENGKAP' | 'TANPA_KRS' | 'CUTI';
+  statusYudisium: string | null;
+  jumlahMkGagal: number;
+  jumlahMkNilaiKosong: number;
+}
+
+export interface LaporanNilaiSemesterTingkat {
+  tingkat: number;
+  angkatan: string;
+  programStudiKode: string;
+  programStudiNama: string;
+  label: string;
+  mataKuliah: LaporanNilaiSemesterMk[];
+  mahasiswa: LaporanNilaiSemesterMahasiswa[];
+  rekapIps: {
+    jumlahMahasiswa: number;
+    rataIps: number;
+    belumAdaNilai: number;
+    buckets: Array<{ label: string; min: number; max: number; jumlah: number; persentase: number }>;
+  };
+}
+
+export interface LaporanNilaiSemesterWarning {
+  tipe: 'HURUF_TIDAK_DIKENAL' | 'NILAI_KOSONG' | 'KRS_GANDA' | 'KRS_BELUM_DISETUJUI' | 'TANPA_KRS';
+  pesan: string;
+  nim?: string;
+  nama?: string;
+  mataKuliah?: string;
+  detail?: string;
+}
+
+export interface LaporanNilaiSemesterResponse {
+  meta: {
+    periodeId: string;
+    periodeNama: string;
+    semesterNama: string;
+    tahunAkademik: string;
+    programStudi: Array<{ id: number; kode: string; nama: string; jenjang: string }> | null;
+    daftarHuruf: Array<{ huruf: string; indeks: number }>;
+    generatedAt: string;
+  };
+  tingkat: LaporanNilaiSemesterTingkat[];
+  summary: {
+    totalMahasiswa: number;
+    rataRataIps: number;
+    rataRataIpk: number;
+    jumlahLulus: number;
+    jumlahTunda: number;
+    jumlahBelumLengkap: number;
+    jumlahCuti: number;
+    jumlahTanpaKrs: number;
+    sebaranHuruf: Array<{ huruf: string; jumlah: number }>;
+  };
+  grafik: {
+    distribusiIps: Array<{ label: string; buckets: Array<{ label: string; jumlah: number }> }>;
+    trenIps: Array<{ periodeId: string; periodeNama: string; ips: number; sks: number }>;
+  };
+  warnings: LaporanNilaiSemesterWarning[];
+}
+
 export interface PengajuanYudisium {
   id?: number;
   mahasiswaId: number;
@@ -806,5 +899,22 @@ export const khsController = {
     if (params.limit) q.set('limit', String(params.limit));
     if (params.exportAll) q.set('exportAll', 'true');
     return fetchApi<LaporanIpkResponse>(`/khs/laporan-ipk?${q.toString()}`);
+  },
+
+  // --- LAPORAN PEROLEHAN NILAI SEMESTER (RAPAT KELULUSAN) ---
+  async getLaporanNilaiSemester(params: {
+    periodeId: string;
+    programStudiId?: string;
+    angkatan?: string;
+    search?: string;
+    includeTanpaKrs?: boolean;
+  }): Promise<LaporanNilaiSemesterResponse> {
+    const q = new URLSearchParams();
+    q.set('periodeId', params.periodeId);
+    if (params.programStudiId) q.set('programStudiId', params.programStudiId);
+    if (params.angkatan) q.set('angkatan', params.angkatan);
+    if (params.search) q.set('search', params.search);
+    if (params.includeTanpaKrs) q.set('includeTanpaKrs', 'true');
+    return fetchApi<LaporanNilaiSemesterResponse>(`/khs/laporan-nilai-semester?${q.toString()}`);
   },
 };

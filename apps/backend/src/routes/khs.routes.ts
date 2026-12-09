@@ -14,6 +14,7 @@ import {
   getKhsSchema,
   getKonversiRekapSchema,
   getLaporanIpkSchema,
+  getLaporanNilaiSemesterSchema,
   getMatriksNilaiSchema,
   getPeriodeListSchema,
   getRekapNilaiSchema,
@@ -40,6 +41,7 @@ export const khsRoutes = new Elysia({ prefix: '/khs' })
 
   // Rekap & Matriks Nilai & Laporan IPK
   .get('/laporan-ipk', KhsController.getLaporanIpk, getLaporanIpkSchema)
+  .get('/laporan-nilai-semester', KhsController.getLaporanNilaiSemester, getLaporanNilaiSemesterSchema)
   .get('/rekap-nilai/:mhsId', KhsController.getRekapNilai, getRekapNilaiSchema)
   .get('/rekap-per-prodi', KhsController.getRekapPerProdi, getRekapPerProdiSchema)
   .get('/matriks-nilai', KhsController.getMatriksNilaiMK, getMatriksNilaiSchema)

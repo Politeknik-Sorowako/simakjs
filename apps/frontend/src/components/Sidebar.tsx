@@ -1368,6 +1368,25 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Laporan IP & IPK
                   </A>
                 </Show>
+                <Show when={isAdmin() || isProdi() || isDosen() || isKemahasiswaan() || isWadir3() || isWadir1()}>
+                  <A
+                    href="/laporan/nilai-semester"
+                    onClick={() => props.onClose()}
+                    activeClass="text-action-ondark font-semibold"
+                    inactiveClass="hover:text-white text-secondary-200"
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M3 10h18M3 14h18M6 18h12M6 6h12"
+                      />
+                    </svg>
+                    Rekap Nilai Semester
+                  </A>
+                </Show>
                 <Show when={isAdmin() || isProdi() || isDosen()}>
                   <A
                     href="/laporan/rekap-nilai"
