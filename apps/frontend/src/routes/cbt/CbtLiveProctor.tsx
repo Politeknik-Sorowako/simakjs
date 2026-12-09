@@ -34,6 +34,7 @@ interface ProctorData {
     closingAt?: string | null;
     finalizedAt?: string | null;
     closingGraceEndsAt?: string | null;
+    examId?: number;
     examJudul: string;
     examKode: string;
     durasiMenit: number;
@@ -71,11 +72,24 @@ interface ProctorData {
     idle?: number;
     paused?: number;
   };
+  packages?: Array<{
+    examId: number;
+    label: string;
+    urutan?: number;
+    durasiMenit?: number | null;
+    passingGrade?: string | number | null;
+    resultVisibility?: string | null;
+    shuffleQuestions?: boolean | null;
+    shuffleOptions?: boolean | null;
+    jumlahPeserta: number;
+  }>;
   participants: Array<{
     participantId: number;
     nomorPeserta: string;
     namaLengkap: string;
     tipePeserta: string;
+    examId: number | null;
+    examLabel: string | null;
     email: string | null;
     instansiAtauProdi: string | null;
     accessPin?: string | null;
@@ -92,6 +106,8 @@ interface ProctorData {
     attempt: {
       id: number;
       status: string;
+      examId?: number | null;
+      examLabel?: string | null;
       startedAt: string | null;
       expiresAt: string | null;
       submittedAt: string | null;
@@ -180,6 +196,7 @@ export default function CbtLiveProctor() {
   const [statusFilter, setStatusFilter] = createSignal<
     'ALL' | 'IN_PROGRESS' | 'LOCKED' | 'SUBMITTED' | 'NOT_STARTED' | 'IDLE' | 'PAUSED'
   >('ALL');
+  const [packageFilter, setPackageFilter] = createSignal<'ALL' | number>('ALL');
 
   // Modal State untuk Audit Pelanggaran
   const [activeCheatAttemptId, setActiveCheatAttemptId] = createSignal<number | null>(null);
@@ -1421,6 +1438,12 @@ export default function CbtLiveProctor() {
     if (!d) return [];
 
     return d.participants.filter((p) => {
+      // Filter paket soal (paket efektif: snapshot attempt > pemetaan > utama)
+      if (packageFilter() !== 'ALL') {
+        const effectiveExamId = p.attempt?.examId ?? p.examId ?? d.schedule.examId;
+        if (effectiveExamId !== packageFilter()) return false;
+      }
+
       // Filter status
       const attStatus = p.attempt ? p.attempt.status : 'NOT_STARTED';
       if (statusFilter() !== 'ALL') {
@@ -1474,6 +1497,44 @@ export default function CbtLiveProctor() {
   };
 
   const clearParticipantSelection = () => setSelectedParticipantIds([]);
+
+  // ==================== PAKET SOAL SESI (MULTI-PAKET) ====================
+  const schedulePackages = () => data()?.packages || [];
+  const [assigningPackage, setAssigningPackage] = createSignal(false);
+
+  const packageLabel = (p: ProctorParticipant) => p.examLabel || 'Utama';
+  const hasAttemptStarted = (p: ProctorParticipant) => Boolean(p.attempt);
+  const isExamSelectDisabled = (p: ProctorParticipant) =>
+    assigningPackage() ||
+    Boolean(p.attempt && ['IN_PROGRESS', 'LOCKED', 'SUBMITTED', 'GRADED'].includes(p.attempt.status));
+
+  const assignPackageToParticipants = async (participantIds: number[], examId: number | null, label: string) => {
+    if (participantIds.length === 0) return;
+    setAssigningPackage(true);
+    try {
+      const res = await cbtFetch(`/cbt/schedules/${scheduleId}/participants/assign-exam`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ participantIds, examId }),
+      });
+      const json = (await res.json()) as { error?: string; updated?: number };
+      if (!res.ok) throw new Error(json.error || 'Gagal memetakan paket soal peserta.');
+      await fetchRoomData();
+      cbtDialog.alert({
+        title: 'Paket Soal Diperbarui',
+        message: `${json.updated ?? participantIds.length} peserta dipetakan ke paket "${label}".`,
+        variant: 'success',
+      });
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Memetakan Paket',
+        message: err instanceof Error ? err.message : 'Gagal memetakan paket soal peserta.',
+        variant: 'danger',
+      });
+    } finally {
+      setAssigningPackage(false);
+    }
+  };
 
   const allFilteredSelected = createMemo(() => {
     const list = filteredParticipants();
@@ -2458,6 +2519,44 @@ export default function CbtLiveProctor() {
                 </button>
               </div>
 
+              {/* Filter Paket Soal (multi-paket) */}
+              <Show when={schedulePackages().length > 1}>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    Paket
+                  </span>
+                  <div class="inline-flex flex-wrap gap-1 p-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setPackageFilter('ALL')}
+                      class={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all ${
+                        packageFilter() === 'ALL'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      Semua ({data()?.statistics.totalParticipants ?? 0})
+                    </button>
+                    <For each={schedulePackages()}>
+                      {(pkg) => (
+                        <button
+                          type="button"
+                          onClick={() => setPackageFilter(pkg.examId)}
+                          title={`${pkg.jumlahPeserta} peserta mengerjakan paket ${pkg.label}`}
+                          class={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all whitespace-nowrap ${
+                            packageFilter() === pkg.examId
+                              ? 'bg-action text-white shadow-sm'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                          }`}
+                        >
+                          Paket {pkg.label} ({pkg.jumlahPeserta})
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+
               {/* Toolbar Kanan: Switcher Tampilan, Pencarian & Dropdown Komando Pengawas */}
               <div class="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap">
                 {/* Switcher Tampilan Tabel vs Galeri Kamera */}
@@ -2895,6 +2994,17 @@ export default function CbtLiveProctor() {
                           onClick: openBulkDispensasi,
                         },
                         { separator: true },
+                        ...schedulePackages().map((pkg) => ({
+                          label: `Tetapkan Paket ${pkg.label}`,
+                          disabled: isBulkBusy() || selectedParticipantIds().length === 0,
+                          onClick: () => assignPackageToParticipants(selectedParticipantIds(), pkg.examId, pkg.label),
+                        })),
+                        {
+                          label: 'Paket Utama (kosongkan)',
+                          disabled: isBulkBusy() || selectedParticipantIds().length === 0,
+                          onClick: () => assignPackageToParticipants(selectedParticipantIds(), null, 'Utama'),
+                        },
+                        { separator: true },
                         {
                           label: 'Reset Sesi Ujian',
                           danger: true,
@@ -2941,6 +3051,7 @@ export default function CbtLiveProctor() {
                         />
                       </th>
                       <th class="py-3 px-4">Peserta</th>
+                      <th class="py-3 px-4">Paket Soal</th>
                       <th class="py-3 px-4">Status & Waktu</th>
                       <th class="py-3 px-4">Perangkat</th>
                       <th class="py-3 px-4">Progres Soal</th>
@@ -2953,7 +3064,7 @@ export default function CbtLiveProctor() {
                       each={filteredParticipants()}
                       fallback={
                         <tr>
-                          <td colspan={7} class="py-8 text-center text-slate-400">
+                          <td colspan={8} class="py-8 text-center text-slate-400">
                             Tidak ada peserta yang cocok dengan filter.
                           </td>
                         </tr>
@@ -2999,6 +3110,50 @@ export default function CbtLiveProctor() {
                                   </span>
                                 </Show>
                               </div>
+                            </td>
+
+                            <td class="py-3.5 px-4">
+                              <Show
+                                when={schedulePackages().length > 0}
+                                fallback={<span class="text-xs text-slate-400 italic">Paket tunggal</span>}
+                              >
+                                <label class="sr-only" for={`exam-${p.participantId}`}>
+                                  Paket soal {p.namaLengkap}
+                                </label>
+                                <select
+                                  id={`exam-${p.participantId}`}
+                                  value={p.examId ?? ''}
+                                  disabled={isExamSelectDisabled(p)}
+                                  title={
+                                    isExamSelectDisabled(p)
+                                      ? 'Paket terkunci karena peserta sudah memulai pengerjaan'
+                                      : 'Pilih paket soal untuk peserta ini'
+                                  }
+                                  onChange={(e) =>
+                                    assignPackageToParticipants(
+                                      [p.participantId],
+                                      e.currentTarget.value ? Number(e.currentTarget.value) : null,
+                                      schedulePackages().find((pkg) => String(pkg.examId) === e.currentTarget.value)
+                                        ?.label || 'Utama',
+                                    )
+                                  }
+                                  class="w-full max-w-[150px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                  <For each={schedulePackages()}>
+                                    {(pkg) => (
+                                      <option value={pkg.examId}>
+                                        {`Paket ${pkg.label}`}
+                                        {att?.examId === pkg.examId ? ' ✓' : ''}
+                                      </option>
+                                    )}
+                                  </For>
+                                </select>
+                                <div class="mt-1 text-[10px] text-slate-500">
+                                  {hasAttemptStarted(p)
+                                    ? `Dikerjakan: ${p.attempt?.examLabel || packageLabel(p)}`
+                                    : `Dipetakan: ${packageLabel(p)}`}
+                                </div>
+                              </Show>
                             </td>
 
                             <td class="py-3.5 px-4">
@@ -4605,6 +4760,12 @@ export default function CbtLiveProctor() {
                       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50">
                         <span class="text-[10px] text-slate-500 uppercase font-semibold">Tipe Peserta</span>
                         <div class="text-sm font-bold text-slate-800 dark:text-slate-200 mt-1">{p().tipePeserta}</div>
+                      </div>
+                      <div class="p-3 rounded-xl bg-action/5 dark:bg-action/10 border border-action/20">
+                        <span class="text-[10px] text-slate-500 uppercase font-semibold">Paket Soal</span>
+                        <div class="text-sm font-bold text-action dark:text-action-light mt-1 truncate">
+                          {packageLabel(p())}
+                        </div>
                       </div>
                       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/50 min-w-0">
                         <span class="text-[10px] text-slate-500 uppercase font-semibold">Perangkat</span>

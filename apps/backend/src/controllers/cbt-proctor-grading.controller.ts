@@ -432,6 +432,116 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Mengambil daftar paket soal pada sebuah sesi ujian (multi-paket).
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getSchedulePackages({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleAccess(scheduleId, user);
+      const packages = await CbtProctorService.getSchedulePackages(scheduleId);
+      return { packages };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat paket soal sesi.' };
+    }
+  }
+
+  /**
+   * Menyinkronkan daftar paket soal sesi (tambah/ubah/hapus).
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async updateSchedulePackages({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const packages = Array.isArray(body?.packages) ? body.packages : [];
+      if (packages.length === 0) {
+        set.status = 400;
+        return { error: 'Daftar paket soal wajib diisi minimal satu.' };
+      }
+
+      const result = await CbtProctorService.syncSchedulePackages(scheduleId, packages, user);
+      return {
+        success: true,
+        message: `Daftar paket sesi diperbarui (${result.length} paket).`,
+        packages: result,
+      };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui paket soal sesi.' };
+    }
+  }
+
+  /**
+   * Memetakan peserta terpilih ke paket soal tertentu.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async assignParticipantsExam({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const participantIds = Array.isArray(body?.participantIds) ? body.participantIds : [];
+      const examId = body?.examId === null || body?.examId === undefined ? null : Number(body.examId);
+
+      const result = await CbtProctorService.assignParticipantsExam(scheduleId, participantIds, examId, user);
+      return {
+        ...result,
+        message: `Paket soal ${result.updated} peserta berhasil diperbarui.`,
+      };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memetakan paket soal peserta.' };
+    }
+  }
+
+  /**
+   * Memetakan paket soal berdasarkan daftar nomor peserta (paste NIM).
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async assignParticipantsExamByNomor({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      const rawNomor = body?.nomorPeserta;
+      const nomorPeserta = Array.isArray(rawNomor) ? rawNomor.map(String) : [String(rawNomor ?? '')];
+      const examId = body?.examId === null || body?.examId === undefined ? null : Number(body.examId);
+
+      const result = await CbtProctorService.assignParticipantsExamByNomor(scheduleId, nomorPeserta, examId, user);
+      return {
+        ...result,
+        message:
+          `${result.updated} peserta dipetakan ke paket.` +
+          (result.notFound.length > 0 ? ` ${result.notFound.length} nomor tidak ditemukan.` : ''),
+      };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memetakan paket soal peserta.' };
+    }
+  }
+
+  /**
    * Mengeluarkan / menghapus peserta dari jadwal sesi ujian
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
@@ -739,7 +849,7 @@ export class CbtProctorGradingController {
    * Mengambil analisis psikometrik kualitas butir soal (Classical Test Theory)
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
-  static async getItemAnalysis({ params, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+  static async getItemAnalysis({ params, query, set, getCurrentUser }: AuthContext<any>): Promise<any> {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -750,7 +860,8 @@ export class CbtProctorGradingController {
       const scheduleId = Number(params?.scheduleId);
       await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
 
-      const data = await CbtGradingService.getScheduleItemAnalysis(scheduleId);
+      const examId = query?.examId ? Number(query.examId) : undefined;
+      const data = await CbtGradingService.getScheduleItemAnalysis(scheduleId, examId);
       return { success: true, data };
     } catch (e: unknown) {
       set.status = 500;

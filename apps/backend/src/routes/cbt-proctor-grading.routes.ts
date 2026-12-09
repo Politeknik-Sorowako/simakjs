@@ -186,6 +186,39 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtBulkAddParticipantsSchema,
   })
   .delete('/schedules/:scheduleId/proctor/participants/:participantId', CbtProctorGradingController.removeParticipant)
+  // Paket soal sesi (multi-paket) & pemetaan peserta
+  .get('/schedules/:scheduleId/packages', CbtProctorGradingController.getSchedulePackages)
+  .put('/schedules/:scheduleId/packages', CbtProctorGradingController.updateSchedulePackages, {
+    body: t.Object({
+      packages: t.Array(
+        t.Object({
+          examId: t.Number(),
+          label: t.Optional(t.Union([t.String(), t.Null()])),
+          durasiMenit: t.Optional(t.Union([t.Number(), t.Null()])),
+          passingGrade: t.Optional(t.Union([t.Number(), t.String(), t.Null()])),
+          resultVisibility: t.Optional(t.Union([t.String(), t.Null()])),
+          shuffleQuestions: t.Optional(t.Union([t.Boolean(), t.Null()])),
+          shuffleOptions: t.Optional(t.Union([t.Boolean(), t.Null()])),
+        }),
+      ),
+    }),
+  })
+  .post('/schedules/:scheduleId/participants/assign-exam', CbtProctorGradingController.assignParticipantsExam, {
+    body: t.Object({
+      participantIds: t.Array(t.Number()),
+      examId: t.Optional(t.Union([t.Number(), t.Null()])),
+    }),
+  })
+  .post(
+    '/schedules/:scheduleId/participants/assign-exam-by-nomor',
+    CbtProctorGradingController.assignParticipantsExamByNomor,
+    {
+      body: t.Object({
+        nomorPeserta: t.Union([t.Array(t.String()), t.String()]),
+        examId: t.Optional(t.Union([t.Number(), t.Null()])),
+      }),
+    },
+  )
   .post('/schedules/:scheduleId/participants/generate-pins', CbtProctorGradingController.generateParticipantPins, {
     body: cbtGeneratePinsSchema,
   })
@@ -210,7 +243,13 @@ export const cbtProctorGradingRoutes = new Elysia({ prefix: '/cbt' })
     body: cbtGradeEssaySchema,
   })
   .get('/schedules/:scheduleId/attempts/:attemptId/review', CbtProctorGradingController.getAttemptReview)
-  .get('/schedules/:scheduleId/item-analysis', CbtProctorGradingController.getItemAnalysis)
+  .get('/schedules/:scheduleId/item-analysis', CbtProctorGradingController.getItemAnalysis, {
+    query: t.Optional(
+      t.Object({
+        examId: t.Optional(t.Union([t.String(), t.Number()])),
+      }),
+    ),
+  })
 
   // 5. Score Synchronization & Export
   .post('/schedules/:scheduleId/sync-scores', CbtProctorGradingController.syncScores, {

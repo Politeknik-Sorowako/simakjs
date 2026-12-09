@@ -13,6 +13,8 @@ export interface ParticipantCardItem {
   instansiAtauProdi: string | null;
   email: string | null;
   accessPin: string | null;
+  examId?: number | null;
+  examLabel?: string | null;
   isSimak: boolean;
 }
 
@@ -443,6 +445,11 @@ export default function CbtParticipantCardsCetak() {
                         <Show when={p.instansiAtauProdi}>
                           <div class="text-[10px] text-secondary-500 print:text-slate-600 truncate mt-0.5">
                             {p.instansiAtauProdi}
+                          </div>
+                        </Show>
+                        <Show when={p.examLabel}>
+                          <div class="text-[10px] font-bold text-action print:text-slate-800 mt-0.5">
+                            Paket Soal: {p.examLabel}
                           </div>
                         </Show>
                       </div>
