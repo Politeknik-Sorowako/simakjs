@@ -741,32 +741,24 @@ export class KhsController {
     }
 
     const requestedProdiId = q.programStudiId ? parseInt(q.programStudiId, 10) : undefined;
-    if (requestedProdiId !== undefined && Number.isNaN(requestedProdiId)) {
+    if (requestedProdiId === undefined || Number.isNaN(requestedProdiId)) {
       set.status = 400;
-      return { error: 'Program studi tidak valid.' };
+      return { error: 'Program studi wajib dipilih.' };
     }
 
     let allowedProdiIds: number[] | undefined;
     if (!canAccessAllProdi(user)) {
       const userProdis = await ProdiScopeService.getUserAccessibleProdiIds(user);
       if (userProdis !== null) {
-        if (requestedProdiId) {
-          if (!userProdis.includes(requestedProdiId)) {
-            set.status = 403;
-            return { error: 'Akses ditolak ke program studi tersebut.' };
-          }
-          allowedProdiIds = [requestedProdiId];
-        } else {
-          allowedProdiIds = userProdis;
-          if (allowedProdiIds.length === 0) {
-            set.status = 403;
-            return { error: 'Anda belum memiliki akses ke program studi mana pun.' };
-          }
+        if (!userProdis.includes(requestedProdiId)) {
+          set.status = 403;
+          return { error: 'Akses ditolak ke program studi tersebut.' };
         }
-      } else if (requestedProdiId) {
+        allowedProdiIds = [requestedProdiId];
+      } else {
         allowedProdiIds = [requestedProdiId];
       }
-    } else if (requestedProdiId) {
+    } else {
       allowedProdiIds = [requestedProdiId];
     }
 
