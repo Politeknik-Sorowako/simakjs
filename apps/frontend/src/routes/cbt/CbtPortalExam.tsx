@@ -1809,26 +1809,22 @@ export default function CbtPortalExam() {
 
   const handleEssayDraftChange = (qId: number, text: string) => {
     if (isFinished() || isLocked()) return;
-    setAnswersMap((prev) => {
-      const current = prev[qId] || {
-        selectedOptionIds: [],
-        answerText: '',
-        isDoubtful: false,
-        isSaved: false,
-        attachments: [],
-      };
-      return {
-        ...prev,
-        [qId]: {
-          ...current,
-          answerText: text,
-          isSaved: false,
-        },
-      };
-    });
+    const current = answersMap()[qId] || {
+      selectedOptionIds: [],
+      answerText: '',
+      isDoubtful: false,
+      isSaved: false,
+      attachments: [],
+    };
+    const nextMap = {
+      ...answersMap(),
+      [qId]: { ...current, answerText: text, isSaved: false },
+    };
+    setAnswersMap(nextMap);
     dirtyQuestionIds.add(qId);
     const attId = attemptId();
-    if (attId) saveDraftToStorage(attId, dirtyQuestionIds, answersMap());
+    // Pakai map yang sudah diperbarui, bukan answersMap() yang masih basi.
+    if (attId) saveDraftToStorage(attId, dirtyQuestionIds, nextMap);
   };
 
   const handleAutoSubmitOnTimeout = () => {
@@ -2866,7 +2862,7 @@ export default function CbtPortalExam() {
                   </Show>
 
                   {/* Input Isian Singkat / Esai */}
-                  <Show when={q().tipeSoal === 'ESSAY'} keyed>
+                  <Show when={q().tipeSoal === 'ESSAY' ? q().id : false} keyed>
                     <div class="mb-8">
                       <CbtEssayEditor
                         attemptId={attemptId() || 0}
