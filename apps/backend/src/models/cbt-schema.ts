@@ -626,6 +626,8 @@ export const cbtAttempts = pgTable(
     questionSnapshotJson: jsonb('question_snapshot_json'),
     /** Section yang sedang dikerjakan (NULL untuk paket tanpa timer kelompok). */
     currentSectionKey: varchar('current_section_key', { length: 80 }),
+    /** Saat attempt pertama kali terkunci; dipakai untuk durasi terblokir di log. */
+    lockedAt: timestamp('locked_at'),
     cheatViolationCount: integer('cheat_violation_count').default(0).notNull(),
     lockReason: text('lock_reason'),
     lastWebcamSnapshot: text('last_webcam_snapshot'),

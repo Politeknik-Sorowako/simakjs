@@ -890,6 +890,13 @@
       "when": 1790017000000,
       "tag": "0126_cbt_attempt_heartbeat_gap",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1790018000000,
+      "tag": "0127_cbt_attempt_locked_at",
+      "breakpoints": true
     }
   ]
 }

@@ -125,6 +125,7 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
 
     // Buat attempt untuk p1 dengan status LOCKED
     const expiresAt = new Date(now.getTime() + 3600000);
+    const lockedAt = new Date(now.getTime() - 90_000);
     const [att1] = await cbtDb
       .insert(cbtAttempts)
       .values({
@@ -134,6 +135,7 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
         activeSessionToken: `SESS_1_${timestamp}`,
         cheatViolationCount: 3,
         lockReason: 'Keluar mode fullscreen melebihi batas 2 kali.',
+        lockedAt,
         questionOrderJson: [q1.id],
         startedAt: now,
         expiresAt,
@@ -161,11 +163,15 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const [updatedAtt] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, att1.id));
     expect(updatedAtt.status).toBe('IN_PROGRESS');
     expect(updatedAtt.lockReason).toBeNull();
+    expect(updatedAtt.lockedAt).toBeNull();
 
-    // Verifikasi log tercatat
+    // Verifikasi log tercatat beserta durasi terblokir sampai dibuka pengawas.
     const cheatLogs = await CbtProctorService.getCheatLogs(schedule.id, att1.id);
     expect(cheatLogs.length).toBeGreaterThan(0);
     expect(cheatLogs[0].eventType).toBe('PROCTOR_UNLOCK');
+    const unlockMeta = cheatLogs[0].metadata as Record<string, unknown> | null;
+    expect(unlockMeta?.lockedAt).toBe(lockedAt.toISOString());
+    expect(unlockMeta?.lockedDurationMs).toBeGreaterThanOrEqual(89_000);
 
     // 5. Uji Add Extra Time (+15 menit)
     const extraRes = await CbtProctorService.addExtraTime(

@@ -2563,6 +2563,7 @@ export class CbtExamPortalService {
           userAgent: cbtAttempts.userAgent,
           deviceInfo: cbtAttempts.deviceInfo,
           currentSectionKey: cbtAttempts.currentSectionKey,
+          lockedAt: cbtAttempts.lockedAt,
         },
         exam: {
           maxCheatViolations: cbtExams.maxCheatViolations,
@@ -2798,6 +2799,7 @@ export class CbtExamPortalService {
       deviceInfo?: CbtClientDeviceInfo;
       heartbeatGapCount?: number;
       lastHeartbeatGapSeconds?: number;
+      lockedAt?: Date | null;
     } = {
       lastHeartbeatAt: now,
       cheatViolationCount: violationCount,
@@ -2807,6 +2809,8 @@ export class CbtExamPortalService {
       ...(ipAddress ? { ipAddress } : {}),
       ...(userAgent ? { userAgent } : {}),
       ...(expiresAt.getTime() !== attempt.expiresAt.getTime() ? { expiresAt } : {}),
+      // Catat awal periode terblokir sekali saja; unlock oleh pengawas yang membersihkannya.
+      ...(newStatus === 'LOCKED' && attempt.status !== 'LOCKED' ? { lockedAt: now } : {}),
     };
 
     if (webcamSnapshot && typeof webcamSnapshot === 'string' && webcamSnapshot.startsWith('data:image/')) {

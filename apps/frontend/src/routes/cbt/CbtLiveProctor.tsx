@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { DropdownMenu, type DropdownMenuItem } from '../../components/ui/DropdownMenu';
 import { API_URL } from '../../utils/api';
 import { cbtFetch } from '../../utils/cbt-api';
+import { cheatLogDurationMs, cheatLogLockedDurationMs, summarizeCheatLogs } from '../../utils/cbt-cheat-summary';
 
 interface ProctorSettingsData {
   allowedBrowsers?: string[];
@@ -147,6 +148,7 @@ interface ProctorData {
       heartbeatGapCount?: number;
       lastHeartbeatGapSeconds?: number | null;
       needsReview?: boolean;
+      lockedAt?: string | null;
       idleSeconds?: number;
       isIdle?: boolean;
       isPaused?: boolean;
@@ -186,20 +188,6 @@ interface CheatLogItem {
   createdAt: string;
 }
 
-const CBT_VIOLATION_EVENT_TYPES = new Set([
-  'TAB_SWITCH',
-  'WINDOW_BLUR',
-  'EXIT_FULLSCREEN',
-  'COPY_PASTE',
-  'DEVTOOLS',
-  'MULTI_DEVICE_ATTEMPT',
-]);
-
-const cheatLogDurationMs = (log: CheatLogItem): number | null => {
-  const raw = log.metadata?.durationMs;
-  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
-};
-
 const formatCheatDuration = (ms: number): string => {
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
   if (totalSeconds < 60) return `${totalSeconds} dtk`;
@@ -213,6 +201,11 @@ const formatCheatDuration = (ms: number): string => {
 
 const cheatLogLabel = (log: CheatLogItem): string => {
   if (log.eventType === 'RETURN_TO_EXAM') return 'KEMBALI MENGERJAKAN';
+  if (log.eventType === 'PROCTOR_UNLOCK') {
+    if (log.metadata?.isDeviceReset === true) return 'IZIN PINDAH PERANGKAT';
+    if (log.metadata?.resumeAfterSubmit === true) return 'DILANJUTKAN SETELAH SUBMIT';
+    return 'DIBUKA PENGAWAS';
+  }
   if (log.metadata?.autoRebind === true) return 'PERPINDAHAN MODE APLIKASI';
   return log.eventType;
 };
@@ -237,25 +230,24 @@ export default function CbtLiveProctor() {
   const [cheatLogs, setCheatLogs] = createSignal<CheatLogItem[]>([]);
   const [loadingLogs, setLoadingLogs] = createSignal(false);
 
-  const cheatSummary = createMemo(() => {
-    let totalAwayMs = 0;
-    let longestAwayMs = 0;
-    let violationCount = 0;
-    let returnCount = 0;
-    for (const log of cheatLogs()) {
-      if (log.eventType === 'RETURN_TO_EXAM') {
-        const duration = cheatLogDurationMs(log);
-        if (duration !== null) {
-          totalAwayMs += duration;
-          longestAwayMs = Math.max(longestAwayMs, duration);
-          returnCount += 1;
-        }
-      } else if (CBT_VIOLATION_EVENT_TYPES.has(log.eventType)) {
-        violationCount += 1;
-      }
+  const activeCheatAttempt = createMemo(() => {
+    const id = activeCheatAttemptId();
+    if (id === null) return null;
+    for (const participant of data()?.participants || []) {
+      if (participant.attempt?.id === id) return participant.attempt;
     }
-    return { totalAwayMs, longestAwayMs, violationCount, returnCount };
+    return null;
   });
+
+  // Jika peserta masih terkunci, periode berjalan tetap dihitung di ringkasan.
+  const ongoingLockStartedAtMs = createMemo(() => {
+    const attempt = activeCheatAttempt();
+    if (!attempt || attempt.status !== 'LOCKED' || !attempt.lockedAt) return null;
+    const parsed = Date.parse(attempt.lockedAt);
+    return Number.isFinite(parsed) ? parsed : null;
+  });
+
+  const cheatSummary = createMemo(() => summarizeCheatLogs(cheatLogs(), ongoingLockStartedAtMs()));
 
   // Modal Tambah Waktu
   const [showExtraTimeModal, setShowExtraTimeModal] = createSignal(false);
@@ -4275,6 +4267,12 @@ export default function CbtLiveProctor() {
                           <Show when={cheatLogDurationMs(log) !== null}>
                             <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                               ⏱ {formatCheatDuration(cheatLogDurationMs(log) as number)} di luar ujian
+                            </span>
+                          </Show>
+                          <Show when={cheatLogLockedDurationMs(log) !== null}>
+                            <span class="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                              ⏳ {formatCheatDuration(cheatLogLockedDurationMs(log) as number)} terkunci menunggu
+                              pengawas
                             </span>
                           </Show>
                           <Show when={log.metadata?.durationMismatch === true}>
