@@ -1,11 +1,12 @@
 import { Index, Show } from 'solid-js';
-import type { SubKomponenNilai } from '../../controllers/khsController';
+import type { MetodeAgregasiKomponen, SubKomponenNilai } from '../../controllers/khsController';
 import SubKomponenEditor from '../SubKomponenEditor';
 
 interface EditableComponent {
   id?: number;
   name: string;
   bobot: number;
+  metodeAgregasi: MetodeAgregasiKomponen;
 }
 
 interface KomposisiBobotPanelProps {
@@ -18,6 +19,7 @@ interface KomposisiBobotPanelProps {
   totalBobot: number;
   onToggleExpand: (id: number) => void;
   onUpdateField: (index: number, field: 'name' | 'bobot', value: string | number) => void;
+  onUpdateAggregation: (index: number, mode: MetodeAgregasiKomponen) => void;
   onRemove: (index: number) => void;
   onAdd: () => void;
   onSave: () => void;
@@ -69,10 +71,51 @@ export default function KomposisiBobotPanel(props: KomposisiBobotPanelProps) {
                   </button>
                 </Show>
               </div>
+              <Show when={komponenId() !== undefined}>
+                <div class="flex flex-wrap items-center gap-2 pl-0.5">
+                  <span class="text-[10px] font-bold uppercase tracking-wider text-secondary-400">Agregasi Sub</span>
+                  <div class="flex items-center gap-0.5 bg-secondary-100 dark:bg-secondary-700/60 p-0.5 rounded-full">
+                    <button
+                      type="button"
+                      disabled={props.isLocked}
+                      aria-pressed={comp().metodeAgregasi === 'BOBOT'}
+                      onClick={() => props.onUpdateAggregation(idx, 'BOBOT')}
+                      class={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all active:scale-95 disabled:opacity-50 ${
+                        comp().metodeAgregasi === 'BOBOT'
+                          ? 'bg-white text-action shadow-sm dark:bg-secondary-900 dark:text-action-ondark'
+                          : 'text-secondary-500 hover:text-secondary-800 dark:text-secondary-300'
+                      }`}
+                      title="Nilai komponen = rata-rata berbobot seluruh sub-komponen"
+                    >
+                      Bobot
+                    </button>
+                    <button
+                      type="button"
+                      disabled={props.isLocked}
+                      aria-pressed={comp().metodeAgregasi === 'TERTINGGI'}
+                      onClick={() => props.onUpdateAggregation(idx, 'TERTINGGI')}
+                      class={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all active:scale-95 disabled:opacity-50 ${
+                        comp().metodeAgregasi === 'TERTINGGI'
+                          ? 'bg-white text-action shadow-sm dark:bg-secondary-900 dark:text-action-ondark'
+                          : 'text-secondary-500 hover:text-secondary-800 dark:text-secondary-300'
+                      }`}
+                      title="Nilai komponen = nilai sub-komponen tertinggi (cocok untuk remedial)"
+                    >
+                      Nilai Tertinggi
+                    </button>
+                  </div>
+                  <Show when={comp().metodeAgregasi === 'TERTINGGI'}>
+                    <span class="text-[10px] font-medium text-secondary-500 dark:text-secondary-400">
+                      Nilai diambil dari sub tertinggi, bobot sub diabaikan.
+                    </span>
+                  </Show>
+                </div>
+              </Show>
               <Show when={isExpanded()}>
                 <SubKomponenEditor
                   komponenId={komponenId() as number}
                   disabled={props.isLocked}
+                  metodeAgregasi={comp().metodeAgregasi}
                   subs={props.expandedSubs}
                   onSave={props.onSaveSub}
                 />

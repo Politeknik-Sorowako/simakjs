@@ -21,7 +21,12 @@ import {
   tagihan,
 } from '../models/schema';
 import { db } from '../utils/db';
-import { computeKomponenScore, type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
+import {
+  computeKomponenScore,
+  type KonversiRule,
+  resolveAggregationMode,
+  resolveNilaiEnvelope,
+} from '../utils/grade-calc';
 import { PelanggaranService } from './pelanggaran.service';
 import { PresensiService } from './presensi.service';
 import { SystemParameterService } from './system-parameter.service';
@@ -100,7 +105,12 @@ export class KhsService {
     const isReleased = krsRecord.isLocked;
 
     const components = await db
-      .select({ id: komponenNilai.id, nama: komponenNilai.nama, bobot: komponenNilai.bobot })
+      .select({
+        id: komponenNilai.id,
+        nama: komponenNilai.nama,
+        bobot: komponenNilai.bobot,
+        metodeAgregasi: komponenNilai.metodeAgregasi,
+      })
       .from(komponenNilai)
       .where(eq(komponenNilai.kelasKuliahId, kelasKuliahId))
       .orderBy(asc(komponenNilai.id));
@@ -140,7 +150,7 @@ export class KhsService {
     const komponen = components.map((c) => {
       // Jika diakses mahasiswa dan nilai belum dirilis (draft), sembunyikan nilai komponen
       if (isMahasiswaRole && !isReleased) {
-        return { nama: c.nama, bobot: c.bobot, nilai: null };
+        return { nama: c.nama, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi, nilai: null };
       }
 
       const subs = subDefsByKomponen.get(c.id) ?? [];
@@ -151,13 +161,13 @@ export class KhsService {
           // Selaras buildFinalScore: override langsung menang atas agregasi sub.
           nilai = direct;
         } else {
-          const result = computeKomponenScore(subGrades, subs);
+          const result = computeKomponenScore(subGrades, subs, resolveAggregationMode(c.metodeAgregasi));
           nilai = result.complete && result.score !== null ? result.score : null;
         }
       } else {
         nilai = directGrades.get(c.id) ?? null;
       }
-      return { nama: c.nama, bobot: c.bobot, nilai };
+      return { nama: c.nama, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi, nilai };
     });
 
     return {

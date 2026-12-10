@@ -20,6 +20,7 @@ export const saveKomponenBody = t.Object({
       id: t.Optional(t.Integer()),
       nama: t.String({ minLength: 1, maxLength: 100 }),
       bobot: t.Integer({ minimum: 1, maximum: 100 }),
+      metodeAgregasi: t.Optional(t.Union([t.Literal('BOBOT'), t.Literal('TERTINGGI')])),
     }),
   ),
 });
@@ -225,6 +226,7 @@ export const getKomponenYudisiumSchema = {
         kelasKuliahId: t.Integer({ default: 1 }),
         nama: t.String({ default: 'UTS' }),
         bobot: t.Integer({ default: 30 }),
+        metodeAgregasi: t.Optional(t.String({ default: 'BOBOT' })),
       }),
     ),
   },
@@ -244,6 +246,7 @@ export const saveKomponenYudisiumSchema = {
         kelasKuliahId: t.Optional(t.Integer({ default: 1 })),
         nama: t.Optional(t.String({ default: 'UTS' })),
         bobot: t.Optional(t.Integer({ default: 30 })),
+        metodeAgregasi: t.Optional(t.String({ default: 'BOBOT' })),
       }),
     ),
   },

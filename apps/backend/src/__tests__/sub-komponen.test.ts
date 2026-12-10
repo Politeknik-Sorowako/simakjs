@@ -138,6 +138,50 @@ describe('Sub-Komponen Nilai — pure grade calculation', () => {
     expect(result.isComplete).toBe(false);
   });
 
+  it('computeKomponenScore mode TERTINGGI mengambil nilai sub tertinggi dan lengkap walau sebagian terisi', () => {
+    const subDefs = [
+      { id: 1, bobot: 10 },
+      { id: 2, bobot: 10 },
+    ];
+    const grades = new Map([
+      [1, 62.5],
+      [2, 91],
+    ]);
+    const result = computeKomponenScore(grades, subDefs, 'TERTINGGI');
+    expect(result.score).toBe(91);
+    expect(result.complete).toBe(true);
+
+    const partial = computeKomponenScore(new Map([[1, 70]]), subDefs, 'TERTINGGI');
+    expect(partial.score).toBe(70);
+    expect(partial.complete).toBe(true);
+
+    const empty = computeKomponenScore(new Map(), subDefs, 'TERTINGGI');
+    expect(empty.score).toBeNull();
+    expect(empty.complete).toBe(false);
+  });
+
+  it('buildFinalScore menghormati komponen bermode TERTINGGI (nilai remedial tidak menurunkan nilai)', () => {
+    const components = [{ id: 1, bobot: 100, metodeAgregasi: 'TERTINGGI' }];
+    const subDefsByKomponen = new Map([
+      [
+        1,
+        [
+          { id: 10, bobot: 50 },
+          { id: 11, bobot: 50 },
+        ],
+      ],
+    ]);
+    // Nilai lama 88, nilai remedial 74 -> komponen tetap 88.
+    const subGrades = new Map([
+      [10, 88],
+      [11, 74],
+    ]);
+    const result = buildFinalScore(components, subDefsByKomponen, new Map(), subGrades);
+    expect(result.finalScore).toBe(88);
+    expect(result.registeredWeight).toBe(100);
+    expect(result.isComplete).toBe(true);
+  });
+
   it('resolveGradeFromRules memakai aturan lalu fallback statis', () => {
     const rules = [{ nilaiMin: 85, nilaiMax: 100, nilaiHuruf: 'A', bobotIndeks: 4.0 }];
     expect(resolveGradeFromRules(rules, 90)).toEqual({ huruf: 'A', indeks: 4.0 });
@@ -217,7 +261,7 @@ describe('Sub-Komponen Nilai — API', () => {
     krsId = krsRecord.id;
   });
 
-  async function saveComponents(list: Array<{ nama: string; bobot: number }>) {
+  async function saveComponents(list: Array<{ nama: string; bobot: number; metodeAgregasi?: string }>) {
     const res = await app.handle(
       new Request('http://localhost/yudisium/kelas/komponen', {
         method: 'POST',
@@ -225,7 +269,7 @@ describe('Sub-Komponen Nilai — API', () => {
         body: JSON.stringify({ kelasKuliahId: kelasId, komponenList: list }),
       }),
     );
-    return (await res.json()) as Array<{ id: number; nama: string; bobot: number }>;
+    return (await res.json()) as Array<{ id: number; nama: string; bobot: number; metodeAgregasi: string }>;
   }
 
   it('menyimpan sub-komponen dengan total bobot 100%', async () => {
@@ -378,6 +422,61 @@ describe('Sub-Komponen Nilai — API', () => {
 
     [current] = await db.select().from(krs).where(eq(krs.id, krsId));
     expect(parseFloat(current.nilaiAngka!)).toBe(80);
+  });
+
+  it('mode TERTINGGI: sub remedial tidak menurunkan nilai, dan total bobot sub tidak wajib 100%', async () => {
+    await db.insert(konversiNilai).values({
+      programStudiId: null,
+      nilaiHuruf: 'A',
+      bobotIndeks: '4.00',
+      nilaiMin: '80',
+      nilaiMax: '100',
+      predikat: 'Sangat Baik',
+    });
+
+    const comps = await saveComponents([{ nama: 'Ujian Remedial', bobot: 100, metodeAgregasi: 'TERTINGGI' }]);
+    const compId = comps[0].id;
+    expect(comps[0].metodeAgregasi).toBe('TERTINGGI');
+
+    // Bobot sub tidak wajib 100% pada mode TERTINGGI.
+    const subRes = await app.handle(
+      new Request('http://localhost/yudisium/kelas/sub-komponen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+        body: JSON.stringify({
+          kelasKuliahId: kelasId,
+          komponenNilaiId: compId,
+          subKomponenList: [
+            { nama: 'Nilai Sebelumnya', bobot: 50 },
+            { nama: 'Nilai Remedial', bobot: 50 },
+          ],
+        }),
+      }),
+    );
+    expect(subRes.status).toBe(200);
+    const subs = (await subRes.json()) as Array<{ id: number }>;
+
+    await app.handle(
+      new Request('http://localhost/yudisium/kelas/nilai-sub', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+        body: JSON.stringify({
+          kelasKuliahId: kelasId,
+          nilaiSubList: [
+            {
+              krsId,
+              subNilaiList: [
+                { subKomponenNilaiId: subs[0].id, nilai: 88 },
+                { subKomponenNilaiId: subs[1].id, nilai: 74 },
+              ],
+            },
+          ],
+        }),
+      }),
+    );
+
+    const [afterRemedial] = await db.select().from(krs).where(eq(krs.id, krsId));
+    expect(parseFloat(afterRemedial.nilaiAngka!)).toBe(88);
   });
 
   it('GET nilai menyertakan nilaiSub dan GET sub-komponen mengembalikan definisi', async () => {
