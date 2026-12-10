@@ -578,7 +578,7 @@ export default function InputNilai() {
         if (i === index) {
           return {
             ...item,
-            [field]: field === 'bobot' ? Number(value) : value,
+            [field]: field === 'bobot' ? Math.min(100, Math.max(0, Number(value) || 0)) : value,
           };
         }
         return item;

@@ -48,6 +48,9 @@ export default function KomposisiBobotPanel(props: KomposisiBobotPanelProps) {
                 />
                 <input
                   type="number"
+                  min="0"
+                  max="100"
+                  step="1"
                   placeholder="Bobot"
                   value={comp().bobot}
                   disabled={props.isLocked}

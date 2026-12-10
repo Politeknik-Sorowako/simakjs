@@ -108,7 +108,8 @@ export function computeKomponenScore(
   for (const def of subDefs) {
     const value = subGrades.get(def.id);
     if (value === undefined) {
-      missing += 1;
+      // Sub ber-bobot 0 tidak wajib diisi dan tidak membuat komponen "belum lengkap".
+      if (def.bobot > 0) missing += 1;
       continue;
     }
     total += value * (def.bobot / 100);

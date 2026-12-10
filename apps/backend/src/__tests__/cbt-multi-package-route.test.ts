@@ -200,6 +200,83 @@ describe('CBT Multi-Package Route Contract', () => {
     expect(rows.map((row) => row.examId).sort()).toEqual([examA.id, examB.id].sort());
   });
 
+  it('sesi remedial/susulan dapat memilih paket soal sendiri (bukan hanya mewarisi induk)', async () => {
+    const examA = await makeExam('P');
+    const examB = await makeExam('Q');
+    const now = new Date();
+
+    const dosenUserId = 987655;
+    const [parent] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: examA.id,
+        namaSesi: 'Sesi Induk Pilih Paket',
+        tokenRuang: `PKT${String(Date.now()).slice(-4)}`,
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600 * 1000),
+        statusSesi: 'SELESAI',
+        nilaiMax: '70.00',
+        createdBy: dosenUserId,
+      })
+      .returning();
+
+    await cbtDb.insert(cbtScheduleExams).values([
+      { scheduleId: parent.id, examId: examA.id, label: 'A', urutan: 0 },
+      { scheduleId: parent.id, examId: examB.id, label: 'B', urutan: 1 },
+    ]);
+
+    // Peserta sesi induk memakai paket A.
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: parent.id,
+        nomorPeserta: 'MHS-PAKET-1',
+        namaLengkap: 'Peserta Paket',
+        participantType: 'MAHASISWA',
+        examId: examA.id,
+      })
+      .returning();
+    expect(participant.examId).toBe(examA.id);
+
+    const fakeUser: UserPayload = {
+      id: dosenUserId,
+      email: 'dosen-paket@test.com',
+      nama: 'Dosen Paket',
+      role: 'dosen',
+      roles: ['dosen'],
+    };
+
+    const result = await CbtProctorService.createFollowUpSchedule(
+      parent.id,
+      {
+        namaSesi: 'Remedial Paket B',
+        sessionType: 'REMEDIAL',
+        waktuMulai: new Date(now.getTime() + 86400000).toISOString(),
+        participantFilter: 'ALL_PARTICIPANTS',
+        packages: [{ examId: examB.id, label: 'B' }],
+      },
+      fakeUser,
+    );
+
+    const newScheduleId = (result.data as { id: number }).id;
+    const [newSchedule] = await cbtDb.select().from(cbtSchedules).where(eq(cbtSchedules.id, newScheduleId));
+    expect(newSchedule.examId).toBe(examB.id);
+    // nilai_max sesi induk ikut diwarisi.
+    expect(Number.parseFloat(newSchedule.nilaiMax || '0')).toBe(70);
+
+    const packageRows = await cbtDb
+      .select()
+      .from(cbtScheduleExams)
+      .where(eq(cbtScheduleExams.scheduleId, newScheduleId));
+    expect(packageRows.length).toBe(1);
+    expect(packageRows[0].examId).toBe(examB.id);
+
+    // Peserta yang semula di paket A tidak membawa paket yang tak ada di sesi baru.
+    const copied = await cbtDb.select().from(cbtParticipants).where(eq(cbtParticipants.scheduleId, newScheduleId));
+    expect(copied.length).toBe(1);
+    expect(copied[0].examId).toBeNull();
+  });
+
   it('menolak label paket duplikat dengan pesan yang jelas', async () => {
     const examA = await makeExam('H');
     const examB = await makeExam('I');

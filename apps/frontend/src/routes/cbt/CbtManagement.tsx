@@ -333,6 +333,7 @@ export default function CbtManagement() {
   const [followUpNamaSesi, setFollowUpNamaSesi] = createSignal('');
   const [followUpWaktuMulai, setFollowUpWaktuMulai] = createSignal('');
   const [followUpWaktuSelesai, setFollowUpWaktuSelesai] = createSignal('');
+  const [followUpPackageExamIds, setFollowUpPackageExamIds] = createSignal<number[]>([]);
   const [followUpTargetFilter, setFollowUpTargetFilter] = createSignal<
     'UNATTEMPTED_ONLY' | 'FAILED_ONLY' | 'ALL_PARTICIPANTS'
   >('UNATTEMPTED_ONLY');
@@ -1911,6 +1912,9 @@ export default function CbtManagement() {
     const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
     setFollowUpWaktuSelesai(toLocalDatetime(tomorrow.toISOString()));
     setFollowUpTargetFilter(initialType === 'REMEDIAL' ? 'FAILED_ONLY' : 'UNATTEMPTED_ONLY');
+    setFollowUpPackageExamIds(
+      item.packages && item.packages.length > 0 ? item.packages.map((pkg) => pkg.examId) : [item.examId],
+    );
   };
 
   // 5. Buat Sesi Remedial / Susulan
@@ -1922,6 +1926,14 @@ export default function CbtManagement() {
       cbtDialog.alert({
         title: 'Data Belum Lengkap',
         message: 'Nama sesi dan waktu mulai wajib diisi.',
+        variant: 'warning',
+      });
+      return;
+    }
+    if (followUpPackageExamIds().length === 0) {
+      cbtDialog.alert({
+        title: 'Paket Soal Belum Dipilih',
+        message: 'Pilih minimal satu paket soal untuk sesi remedial/susulan.',
         variant: 'warning',
       });
       return;
@@ -1940,6 +1952,7 @@ export default function CbtManagement() {
           waktuMulai: new Date(followUpWaktuMulai()).toISOString(),
           waktuSelesai: followUpWaktuSelesai() ? new Date(followUpWaktuSelesai()).toISOString() : undefined,
           targetFilter: followUpTargetFilter(),
+          packages: followUpPackageExamIds().map((examId) => ({ examId })),
         }),
       });
       const resJson = await res.json();
@@ -9889,6 +9902,66 @@ export default function CbtManagement() {
                   class="w-full px-3.5 py-2 text-caption rounded-xl border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-800"
                 />
               </div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label class="block text-caption font-semibold">Paket Soal untuk Sesi Ini:</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parent = followUpSchedule();
+                    if (!parent) return;
+                    setFollowUpPackageExamIds(
+                      parent.packages && parent.packages.length > 0
+                        ? parent.packages.map((pkg) => pkg.examId)
+                        : [parent.examId],
+                    );
+                  }}
+                  class="text-[11px] font-semibold text-action hover:underline"
+                >
+                  Pakai Paket Sesi Induk
+                </button>
+              </div>
+              <div class="max-h-52 overflow-y-auto rounded-xl border border-secondary-200 dark:border-secondary-700 p-2 space-y-1.5">
+                <For
+                  each={(exams() || []).filter(
+                    (exam) =>
+                      !followUpSchedule()?.contextType ||
+                      !exam.contextType ||
+                      exam.contextType === followUpSchedule()?.contextType,
+                  )}
+                >
+                  {(exam) => (
+                    <label class="flex items-start gap-2.5 p-2 rounded-lg hover:bg-secondary-50 dark:hover:bg-secondary-800/60 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={followUpPackageExamIds().includes(exam.id)}
+                        onChange={(e) => {
+                          const current = followUpPackageExamIds();
+                          setFollowUpPackageExamIds(
+                            e.currentTarget.checked ? [...current, exam.id] : current.filter((id) => id !== exam.id),
+                          );
+                        }}
+                        class="mt-0.5 rounded text-action focus:ring-action"
+                      />
+                      <span class="text-[11px] leading-snug">
+                        <span class="font-semibold text-secondary-800 dark:text-secondary-100">
+                          [{exam.kodeUjian || exam.kode || `#${exam.id}`}] {exam.judul}
+                        </span>
+                        <Show when={followUpSchedule()?.packages?.some((pkg) => pkg.examId === exam.id)}>
+                          <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
+                            Paket induk
+                          </span>
+                        </Show>
+                      </span>
+                    </label>
+                  )}
+                </For>
+              </div>
+              <p class="text-[11px] text-secondary-500 dark:text-secondary-400">
+                Bawaan mengikuti paket sesi induk. Pilih paket lain untuk mengganti; minimal satu paket wajib dipilih.
+              </p>
             </div>
 
             <div>
