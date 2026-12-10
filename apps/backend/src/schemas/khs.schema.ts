@@ -586,12 +586,13 @@ export const getLaporanNilaiSemesterSchema = {
     tags: ['KHS & Transkrip'],
     summary: 'Laporan Perolehan Nilai Semester (Rapat Kelulusan)',
     description:
-      'Rekapitulasi nilai per tingkat/angkatan: matriks nilai Teori & Praktik (Angka/Huruf/Mutu), IPS, IPK, sebaran huruf, rekap IPS, dan status kelulusan. Read-only, tidak mengubah data.',
+      'Rekapitulasi nilai per semester mata kuliah: matriks nilai Teori & Praktik (Angka/Huruf/Mutu), IPS, IPK, sebaran huruf, rekap IPS, dan status kelulusan. Read-only, tidak mengubah data.',
   },
   query: t.Object({
     periodeId: t.String({ minLength: 4, maxLength: 10 }),
     programStudiId: t.String({ minLength: 1 }),
     angkatan: t.Optional(t.String()),
+    semesterMk: t.Optional(t.String()),
     search: t.Optional(t.String()),
     includeTanpaKrs: t.Optional(t.String()),
   }),

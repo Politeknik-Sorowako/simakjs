@@ -181,6 +181,21 @@ export interface LaporanIpkResponse {
   };
 }
 
+export interface MatriksNilaiMkItem {
+  mataKuliahId: number;
+  kodeMk: string;
+  namaMk: string;
+  sks: number;
+  prodiId?: number | null;
+  prodiNama: string;
+  totalPeserta: number;
+  /** Jumlah mahasiswa per huruf mutu, mis. { 'A': 3, 'B+': 1, ... } */
+  gradeCounts: Record<string, number>;
+  gradeLainnya: number;
+  gradeNull: number;
+  persenLulus: number;
+}
+
 export interface LaporanNilaiSemesterMk {
   key: string;
   mataKuliahId: number;
@@ -221,9 +236,9 @@ export interface LaporanNilaiSemesterMahasiswa {
   jumlahMkNilai: number;
 }
 
-export interface LaporanNilaiSemesterTingkat {
-  tingkat: number;
-  angkatan: string;
+export interface LaporanNilaiSemesterKelompok {
+  /** Semester mata kuliah dari kurikulum; null bila tidak terpetakan. */
+  semesterMk: number | null;
   programStudiKode: string;
   programStudiNama: string;
   label: string;
@@ -254,9 +269,10 @@ export interface LaporanNilaiSemesterResponse {
     tahunAkademik: string;
     programStudi: Array<{ id: number; kode: string; nama: string; jenjang: string }> | null;
     daftarHuruf: Array<{ huruf: string; indeks: number }>;
+    daftarSemesterMk: number[];
     generatedAt: string;
   };
-  tingkat: LaporanNilaiSemesterTingkat[];
+  kelompok: LaporanNilaiSemesterKelompok[];
   summary: {
     totalMahasiswa: number;
     rataRataIps: number;
@@ -743,39 +759,9 @@ export const khsController = {
     params.append('limit', String(limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
     return fetchApi<
-      | Array<{
-          mataKuliahId: number;
-          kodeMk: string;
-          namaMk: string;
-          sks: number;
-          prodiId?: number | null;
-          prodiNama: string;
-          totalPeserta: number;
-          gradeA: number;
-          gradeB: number;
-          gradeC: number;
-          gradeD: number;
-          gradeE: number;
-          gradeNull: number;
-          persenLulus: number;
-        }>
+      | MatriksNilaiMkItem[]
       | {
-          data: Array<{
-            mataKuliahId: number;
-            kodeMk: string;
-            namaMk: string;
-            sks: number;
-            prodiId?: number | null;
-            prodiNama: string;
-            totalPeserta: number;
-            gradeA: number;
-            gradeB: number;
-            gradeC: number;
-            gradeD: number;
-            gradeE: number;
-            gradeNull: number;
-            persenLulus: number;
-          }>;
+          data: MatriksNilaiMkItem[];
           pagination: { total: number; page: number; limit: number; totalPages: number };
         }
     >(`/khs/matriks-nilai${qs}`);
@@ -907,6 +893,7 @@ export const khsController = {
     periodeId: string;
     programStudiId?: string;
     angkatan?: string;
+    semesterMk?: number;
     search?: string;
     includeTanpaKrs?: boolean;
   }): Promise<LaporanNilaiSemesterResponse> {
@@ -914,6 +901,7 @@ export const khsController = {
     q.set('periodeId', params.periodeId);
     if (params.programStudiId) q.set('programStudiId', params.programStudiId);
     if (params.angkatan) q.set('angkatan', params.angkatan);
+    if (params.semesterMk !== undefined) q.set('semesterMk', String(params.semesterMk));
     if (params.search) q.set('search', params.search);
     if (params.includeTanpaKrs) q.set('includeTanpaKrs', 'true');
     return fetchApi<LaporanNilaiSemesterResponse>(`/khs/laporan-nilai-semester?${q.toString()}`);
