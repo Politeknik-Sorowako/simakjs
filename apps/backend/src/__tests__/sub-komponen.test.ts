@@ -182,6 +182,43 @@ describe('Sub-Komponen Nilai — pure grade calculation', () => {
     expect(result.isComplete).toBe(true);
   });
 
+  it('bobot 0% diizinkan: sub 0% kosong tidak membuat komponen belum lengkap', () => {
+    const subDefs = [
+      { id: 1, bobot: 100 },
+      { id: 2, bobot: 0 },
+    ];
+    const grades = new Map([[1, 85]]);
+    const result = computeKomponenScore(grades, subDefs);
+    expect(result.score).toBe(85);
+    expect(result.complete).toBe(true);
+
+    // Sub 0% yang terisi tidak menambah nilai komponen.
+    const filledZero = computeKomponenScore(
+      new Map([
+        [1, 85],
+        [2, 100],
+      ]),
+      subDefs,
+    );
+    expect(filledZero.score).toBe(85);
+    expect(filledZero.complete).toBe(true);
+  });
+
+  it('komponen berbobot 0% tidak mengubah nilai akhir', () => {
+    const components = [
+      { id: 1, bobot: 100 },
+      { id: 2, bobot: 0 },
+    ];
+    const directGrades = new Map([
+      [1, 80],
+      [2, 100],
+    ]);
+    const result = buildFinalScore(components, new Map(), directGrades, new Map());
+    expect(result.finalScore).toBe(80);
+    expect(result.registeredWeight).toBe(100);
+    expect(result.isComplete).toBe(true);
+  });
+
   it('resolveGradeFromRules memakai aturan lalu fallback statis', () => {
     const rules = [{ nilaiMin: 85, nilaiMax: 100, nilaiHuruf: 'A', bobotIndeks: 4.0 }];
     expect(resolveGradeFromRules(rules, 90)).toEqual({ huruf: 'A', indeks: 4.0 });
@@ -309,6 +346,33 @@ describe('Sub-Komponen Nilai — API', () => {
     );
 
     expect(res.status).toBe(400);
+  });
+
+  it('menyimpan komponen dan sub-komponen dengan bobot 0%', async () => {
+    const comps = await saveComponents([
+      { nama: 'Komponen Utama', bobot: 100 },
+      { nama: 'Komponen Tambahan', bobot: 0 },
+    ]);
+    expect(comps.length).toBe(2);
+    expect(comps[1].bobot).toBe(0);
+
+    const subRes = await app.handle(
+      new Request('http://localhost/yudisium/kelas/sub-komponen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+        body: JSON.stringify({
+          kelasKuliahId: kelasId,
+          komponenNilaiId: comps[0].id,
+          subKomponenList: [
+            { nama: 'Nilai Wajib', bobot: 100 },
+            { nama: 'Nilai Opsional', bobot: 0 },
+          ],
+        }),
+      }),
+    );
+    expect(subRes.status).toBe(200);
+    const subs = (await subRes.json()) as Array<{ id: number; bobot: number }>;
+    expect(subs.some((sub) => sub.bobot === 0)).toBe(true);
   });
 
   it('menghitung NA dari nilai sub-komponen dan komponen tanpa sub', async () => {

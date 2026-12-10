@@ -363,6 +363,8 @@ export const cbtJoinProctorSchema = t.Object({
 export const cbtCreateFollowUpScheduleSchema = t.Object({
   namaSesi: t.Optional(t.String({ minLength: 3, maxLength: 255 })),
   sessionType: t.Optional(t.Union([t.Literal('REGULAR'), t.Literal('REMEDIAL'), t.Literal('SUSULAN')])),
+  /** Paket soal pilihan; kosong = warisi seluruh paket sesi induk. */
+  packages: t.Optional(t.Array(cbtSchedulePackageSchema)),
   waktuMulai: t.String(),
   waktuSelesai: t.Optional(t.Union([t.String(), t.Null()])),
   ruangan: t.Optional(t.String()),
