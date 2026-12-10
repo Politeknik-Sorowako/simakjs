@@ -199,6 +199,20 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
   const isCalonMhs = () => auth.hasRole(['calon_mahasiswa']);
   const isSuperAdmin = () => auth.hasRole(['super_admin']);
   const isAdminMgmt = () => auth.hasRole(['admin', 'super_admin']);
+  // Audiens laporan nilai semester: admin, managerial akademik (kaprodi/prodi/
+  // kemahasiswaan), dan jajaran direksi (wadir 1-3, direktur).
+  const isPimpinanAkademik = () =>
+    auth.hasRole([
+      'admin',
+      'super_admin',
+      'kaprodi',
+      'prodi',
+      'kemahasiswaan',
+      'wadir1',
+      'wadir2',
+      'wadir3',
+      'direktur',
+    ]);
   /**
    * Penetapan Pembimbing hanya untuk pengelola akademik:
    * - Role dosen murni tidak dibuka — verifikasi pembimbing PKL/TA dilakukan
@@ -1366,6 +1380,25 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                       />
                     </svg>
                     Laporan IP & IPK
+                  </A>
+                </Show>
+                <Show when={isPimpinanAkademik()}>
+                  <A
+                    href="/laporan/nilai-semester"
+                    onClick={() => props.onClose()}
+                    activeClass="text-action-ondark font-semibold"
+                    inactiveClass="hover:text-white text-secondary-200"
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M3 10h18M3 14h18M6 18h12M6 6h12"
+                      />
+                    </svg>
+                    Rekap Nilai Semester
                   </A>
                 </Show>
                 <Show when={isAdmin() || isProdi() || isDosen()}>
