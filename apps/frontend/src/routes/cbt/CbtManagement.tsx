@@ -334,6 +334,7 @@ export default function CbtManagement() {
   const [followUpWaktuMulai, setFollowUpWaktuMulai] = createSignal('');
   const [followUpWaktuSelesai, setFollowUpWaktuSelesai] = createSignal('');
   const [followUpPackageExamIds, setFollowUpPackageExamIds] = createSignal<number[]>([]);
+  const [followUpPackageSearch, setFollowUpPackageSearch] = createSignal('');
   const [followUpTargetFilter, setFollowUpTargetFilter] = createSignal<
     'UNATTEMPTED_ONLY' | 'FAILED_ONLY' | 'ALL_PARTICIPANTS'
   >('UNATTEMPTED_ONLY');
@@ -1915,6 +1916,40 @@ export default function CbtManagement() {
     setFollowUpPackageExamIds(
       item.packages && item.packages.length > 0 ? item.packages.map((pkg) => pkg.examId) : [item.examId],
     );
+    setFollowUpPackageSearch('');
+  };
+
+  const followUpAvailableExams = () => {
+    const q = followUpPackageSearch().trim().toLowerCase();
+    return (exams() || []).filter((exam) => {
+      if (followUpSchedule()?.contextType && exam.contextType && exam.contextType !== followUpSchedule()?.contextType) {
+        return false;
+      }
+      if (!q) return true;
+      const kode = (exam.kodeUjian || exam.kode || '').toLowerCase();
+      return kode.includes(q) || exam.judul.toLowerCase().includes(q);
+    });
+  };
+
+  const toggleFollowUpPackage = (examId: number, checked: boolean) => {
+    const current = followUpPackageExamIds();
+    setFollowUpPackageExamIds(checked ? [...current, examId] : current.filter((id) => id !== examId));
+  };
+
+  const allVisibleFollowUpPackagesSelected = () => {
+    const visible = followUpAvailableExams();
+    return visible.length > 0 && visible.every((exam) => followUpPackageExamIds().includes(exam.id));
+  };
+
+  const toggleSelectAllVisibleFollowUpPackages = () => {
+    const visible = followUpAvailableExams();
+    if (allVisibleFollowUpPackagesSelected()) {
+      const visibleIds = new Set(visible.map((exam) => exam.id));
+      setFollowUpPackageExamIds(followUpPackageExamIds().filter((id) => !visibleIds.has(id)));
+      return;
+    }
+    const merged = new Set([...followUpPackageExamIds(), ...visible.map((exam) => exam.id)]);
+    setFollowUpPackageExamIds(Array.from(merged));
   };
 
   // 5. Buat Sesi Remedial / Susulan
@@ -9923,41 +9958,63 @@ export default function CbtManagement() {
                   Pakai Paket Sesi Induk
                 </button>
               </div>
+              <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div class="relative flex-1">
+                  <input
+                    type="text"
+                    value={followUpPackageSearch()}
+                    onInput={(e) => setFollowUpPackageSearch(e.currentTarget.value)}
+                    placeholder="Cari kode atau judul paket soal..."
+                    class="w-full pl-8 pr-3 py-1.5 text-[11px] rounded-full border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-800 dark:text-secondary-100 focus:outline-none focus:ring-2 focus:ring-action/30"
+                  />
+                  <span class="absolute left-2.5 top-1.5 text-secondary-400 text-[11px]">🔍</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllVisibleFollowUpPackages}
+                    disabled={followUpAvailableExams().length === 0}
+                    class="px-2.5 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 text-[11px] font-semibold text-secondary-700 dark:text-secondary-200 hover:bg-secondary-50 dark:hover:bg-secondary-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {allVisibleFollowUpPackagesSelected() ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                  </button>
+                  <span class="text-[11px] font-semibold text-secondary-500">
+                    {followUpPackageExamIds().length} dipilih
+                  </span>
+                </div>
+              </div>
               <div class="max-h-52 overflow-y-auto rounded-xl border border-secondary-200 dark:border-secondary-700 p-2 space-y-1.5">
-                <For
-                  each={(exams() || []).filter(
-                    (exam) =>
-                      !followUpSchedule()?.contextType ||
-                      !exam.contextType ||
-                      exam.contextType === followUpSchedule()?.contextType,
-                  )}
+                <Show
+                  when={followUpAvailableExams().length > 0}
+                  fallback={
+                    <p class="p-3 text-center text-[11px] text-secondary-500">
+                      Tidak ada paket soal yang cocok dengan pencarian.
+                    </p>
+                  }
                 >
-                  {(exam) => (
-                    <label class="flex items-start gap-2.5 p-2 rounded-lg hover:bg-secondary-50 dark:hover:bg-secondary-800/60 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={followUpPackageExamIds().includes(exam.id)}
-                        onChange={(e) => {
-                          const current = followUpPackageExamIds();
-                          setFollowUpPackageExamIds(
-                            e.currentTarget.checked ? [...current, exam.id] : current.filter((id) => id !== exam.id),
-                          );
-                        }}
-                        class="mt-0.5 rounded text-action focus:ring-action"
-                      />
-                      <span class="text-[11px] leading-snug">
-                        <span class="font-semibold text-secondary-800 dark:text-secondary-100">
-                          [{exam.kodeUjian || exam.kode || `#${exam.id}`}] {exam.judul}
-                        </span>
-                        <Show when={followUpSchedule()?.packages?.some((pkg) => pkg.examId === exam.id)}>
-                          <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
-                            Paket induk
+                  <For each={followUpAvailableExams()}>
+                    {(exam) => (
+                      <label class="flex items-start gap-2.5 p-2 rounded-lg hover:bg-secondary-50 dark:hover:bg-secondary-800/60 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={followUpPackageExamIds().includes(exam.id)}
+                          onChange={(e) => toggleFollowUpPackage(exam.id, e.currentTarget.checked)}
+                          class="mt-0.5 rounded text-action focus:ring-action"
+                        />
+                        <span class="text-[11px] leading-snug">
+                          <span class="font-semibold text-secondary-800 dark:text-secondary-100">
+                            [{exam.kodeUjian || exam.kode || `#${exam.id}`}] {exam.judul}
                           </span>
-                        </Show>
-                      </span>
-                    </label>
-                  )}
-                </For>
+                          <Show when={followUpSchedule()?.packages?.some((pkg) => pkg.examId === exam.id)}>
+                            <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
+                              Paket induk
+                            </span>
+                          </Show>
+                        </span>
+                      </label>
+                    )}
+                  </For>
+                </Show>
               </div>
               <p class="text-[11px] text-secondary-500 dark:text-secondary-400">
                 Bawaan mengikuti paket sesi induk. Pilih paket lain untuk mengganti; minimal satu paket wajib dipilih.
