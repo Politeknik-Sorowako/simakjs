@@ -19,7 +19,7 @@ export const saveKomponenBody = t.Object({
     t.Object({
       id: t.Optional(t.Integer()),
       nama: t.String({ minLength: 1, maxLength: 100 }),
-      bobot: t.Integer({ minimum: 1, maximum: 100 }),
+      bobot: t.Integer({ minimum: 0, maximum: 100 }),
       metodeAgregasi: t.Optional(t.Union([t.Literal('BOBOT'), t.Literal('TERTINGGI')])),
     }),
   ),
@@ -47,7 +47,7 @@ export const saveSubKomponenBody = t.Object({
     t.Object({
       id: t.Optional(t.Integer()),
       nama: t.String({ minLength: 1, maxLength: 100 }),
-      bobot: t.Integer({ minimum: 1, maximum: 100 }),
+      bobot: t.Integer({ minimum: 0, maximum: 100 }),
       urutan: t.Optional(t.Integer({ minimum: 0 })),
     }),
   ),

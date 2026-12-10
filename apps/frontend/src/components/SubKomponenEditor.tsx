@@ -78,6 +78,10 @@ export default function SubKomponenEditor(props: SubKomponenEditorProps) {
       setError('Nama sub-komponen tidak boleh kosong.');
       return;
     }
+    if (list.some((row) => row.bobot < 0 || row.bobot > 100)) {
+      setError('Bobot sub-komponen harus berada di rentang 0 - 100%.');
+      return;
+    }
     if (list.length > 0 && requiresFullWeight() && totalBobot() !== 100) {
       setError('Total bobot sub-komponen harus tepat 100%.');
       return;
