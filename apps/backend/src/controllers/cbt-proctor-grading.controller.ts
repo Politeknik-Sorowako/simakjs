@@ -1050,6 +1050,12 @@ export class CbtProctorGradingController {
           waktuMulai: body?.waktuMulai,
           waktuSelesai: body?.waktuSelesai,
           durasiMenit: body?.durasiMenit !== undefined ? Number(body.durasiMenit) : undefined,
+          nilaiMax:
+            body?.nilaiMax === null
+              ? null
+              : body?.nilaiMax !== undefined && String(body.nilaiMax).trim() !== ''
+                ? Number(body.nilaiMax)
+                : undefined,
           batasGabungMenit: body?.batasGabungMenit !== undefined ? Number(body.batasGabungMenit) : undefined,
           proctorSettings: body?.proctorSettings,
         },

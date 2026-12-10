@@ -405,6 +405,11 @@ export const cbtSchedules = pgTable(
     finalizedAt: timestamp('finalized_at'),
     tokenRuang: varchar('token_ruang', { length: 10 }).notNull(),
     tokenUpdatedAt: timestamp('token_updated_at').defaultNow().notNull(),
+    /**
+     * Nilai maksimal sesi (0-100). Nilai CBT = nilai_max × skor / skor_max.
+     * NULL = 100. Berguna untuk sesi remedial agar plafon nilai dapat dibatasi.
+     */
+    nilaiMax: numeric('nilai_max', { precision: 5, scale: 2 }),
     // Logical References ke Core SIMAK
     periodeId: integer('periode_id'),
     kelasKuliahId: integer('kelas_kuliah_id'),

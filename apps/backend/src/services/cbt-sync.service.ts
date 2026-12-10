@@ -27,6 +27,7 @@ import {
   subKomponenNilai,
 } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
+import { scaleRawScoreToNilaiMax } from '../utils/cbt-scoring';
 import { db } from '../utils/db';
 import { type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
 import { YudisiumService } from './yudisium.service';
@@ -582,7 +583,7 @@ export class CbtSyncService {
 
         const attemptMaxScore = resolveAttemptMaxScore(attempt);
 
-        const scaledScore100 = attemptMaxScore > 0 ? Math.min(100, (rawFinalScore / attemptMaxScore) * 100) : 0;
+        const scaledScore100 = scaleRawScoreToNilaiMax(rawFinalScore, attemptMaxScore, schedule.nilaiMax);
         const finalScoreForSimak =
           targetScaleMax <= 10 ? Math.round((scaledScore100 / 10) * 100) / 100 : Math.round(scaledScore100 * 100) / 100;
 
@@ -752,7 +753,7 @@ export class CbtSyncService {
 
         const attemptMaxScore = resolveAttemptMaxScore(attempt);
 
-        const scaledScore100 = attemptMaxScore > 0 ? Math.min(100, (rawFinalScore / attemptMaxScore) * 100) : 0;
+        const scaledScore100 = scaleRawScoreToNilaiMax(rawFinalScore, attemptMaxScore, schedule.nilaiMax);
         const finalScoreForPmb =
           targetScaleMax <= 10 ? Math.round((scaledScore100 / 10) * 100) / 100 : Math.round(scaledScore100 * 100) / 100;
 
@@ -913,7 +914,15 @@ export class CbtSyncService {
     // Ambil data nilai sesi induk jika sesi ini merupakan Remedial / Susulan
     const parentScheduleId = schedule.proctorSettings?.parentScheduleId;
     const prevScoreMap = new Map<string, number>();
+    let parentNilaiMax: number | null = null;
     if (parentScheduleId) {
+      const [parentScheduleRow] = await cbtDb
+        .select({ nilaiMax: cbtSchedules.nilaiMax })
+        .from(cbtSchedules)
+        .where(eq(cbtSchedules.id, parentScheduleId))
+        .limit(1);
+      parentNilaiMax = parentScheduleRow?.nilaiMax ? Number.parseFloat(parentScheduleRow.nilaiMax) : null;
+
       const parentParticipants = await cbtDb
         .select({
           participant: cbtParticipants,
@@ -926,7 +935,7 @@ export class CbtSyncService {
       for (const pa of parentParticipants) {
         if (pa.finalScore !== null) {
           const raw = Number.parseFloat(pa.finalScore);
-          const scaled = defaultMaxScore > 0 ? Number(Math.min(100, (raw / defaultMaxScore) * 100).toFixed(2)) : raw;
+          const scaled = scaleRawScoreToNilaiMax(raw, defaultMaxScore, parentNilaiMax);
           if (pa.participant.nomorPeserta) prevScoreMap.set(pa.participant.nomorPeserta, scaled);
           if (pa.participant.email) prevScoreMap.set(pa.participant.email, scaled);
           if (pa.participant.userId) prevScoreMap.set(`user_${pa.participant.userId}`, scaled);
@@ -1113,7 +1122,7 @@ export class CbtSyncService {
 
         if (a.finalScore !== null && participantMaxScore > 0) {
           const raw = Number.parseFloat(a.finalScore) || 0;
-          scaledScoreStr = Math.min(100, (raw / participantMaxScore) * 100).toFixed(2);
+          scaledScoreStr = scaleRawScoreToNilaiMax(raw, participantMaxScore, schedule.nilaiMax).toFixed(2);
         }
       }
 

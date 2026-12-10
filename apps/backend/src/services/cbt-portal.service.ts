@@ -35,7 +35,7 @@ import {
   resolveEffectiveExamConfig,
   resolveEffectiveExamId,
 } from '../utils/cbt-exam-resolve';
-import { evaluateShortAnswer } from '../utils/cbt-scoring';
+import { evaluateShortAnswer, scaleRawScoreToNilaiMax } from '../utils/cbt-scoring';
 import {
   buildSectionedQuestionOrder,
   computeSectionWindow,
@@ -3063,6 +3063,7 @@ export class CbtExamPortalService {
           closingAt: cbtSchedules.closingAt,
           finalizedAt: cbtSchedules.finalizedAt,
           statusSesi: cbtSchedules.statusSesi,
+          nilaiMax: cbtSchedules.nilaiMax,
         },
       })
       .from(cbtAttempts)
@@ -3100,7 +3101,7 @@ export class CbtExamPortalService {
       const finalScore = Number.parseFloat(attempt.finalScore);
       let attMaxScore = questions.reduce((acc, q) => acc + (Number.parseFloat(q.bobotDefault || '1') || 1), 0);
       if (attMaxScore <= 0) attMaxScore = 100.0;
-      const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
+      const scaledScore = scaleRawScoreToNilaiMax(finalScore, attMaxScore, schedule.nilaiMax);
 
       return {
         success: true,
@@ -3280,7 +3281,7 @@ export class CbtExamPortalService {
       }
     }
     if (attMaxScore <= 0) attMaxScore = 100.0;
-    const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
+    const scaledScore = scaleRawScoreToNilaiMax(finalScore, attMaxScore, schedule.nilaiMax);
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
     const isPassed = scaledScore >= passingGrade;
     const hasManualQuestions = questions.some((q) => q.tipeSoal === 'ESSAY' || q.tipeSoal === 'SHORT_ANSWER');

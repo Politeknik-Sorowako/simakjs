@@ -47,6 +47,7 @@ interface GradingOverviewData {
     ruangan: string | null;
     examJudul: string;
     passingGrade: number;
+    nilaiMax?: number;
     contextType: string;
     kelasKuliahId?: number | null;
     komponenNilaiId?: number | null;
@@ -1304,6 +1305,12 @@ export default function CbtGradingView() {
               {data()?.schedule.examJudul} • Passing Grade:{' '}
               <span class="font-bold text-slate-700">{data()?.schedule.passingGrade}</span>{' '}
               <span class="text-xs text-slate-400">(Skala 0 - 100)</span>
+              <Show when={(data()?.schedule.nilaiMax ?? 100) !== 100}>
+                <span class="ml-2 text-xs text-slate-400">
+                  • Nilai Maksimal Sesi: <span class="font-bold text-slate-700">{data()?.schedule.nilaiMax}</span>{' '}
+                  (nilai CBT = nilai_max × skor / skor_max)
+                </span>
+              </Show>
               <Show when={data()?.schedule.maxScore}>
                 <span class="ml-2 text-xs text-slate-400">
                   • Total Bobot Soal: <span class="font-bold text-slate-700">{data()?.schedule.maxScore}</span> Poin

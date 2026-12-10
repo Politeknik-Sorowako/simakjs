@@ -446,6 +446,97 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     expect(invalid.errors[0].error).toContain('rentang');
   });
 
+  it('nilai_max sesi menskalakan nilai CBT (nilai_max × skor / skor_max)', async () => {
+    const timestamp = Date.now() + 13;
+
+    const [bank] = await cbtDb
+      .insert(cbtQuestionBanks)
+      .values({ kode: `BANK_NILAIMAX_${timestamp}`, judul: 'Bank Nilai Max', ownerUserId: 1 })
+      .returning();
+
+    const [q1] = await cbtDb
+      .insert(cbtQuestions)
+      .values({
+        bankId: bank.id,
+        tipeSoal: 'SINGLE_CHOICE',
+        pertanyaanMarkdown: 'Soal objektif nilai max',
+        bobotDefault: '100.00',
+      })
+      .returning();
+
+    const [exam] = await cbtDb
+      .insert(cbtExams)
+      .values({
+        kodeUjian: `EXAM_NILAIMAX_${timestamp}`,
+        judul: 'Ujian Nilai Max Sesi',
+        ownerUserId: 1,
+        bankId: bank.id,
+        durasiMenit: 60,
+        passingGrade: '50.00',
+      })
+      .returning();
+
+    await cbtDb.insert(cbtExamQuestions).values({
+      examId: exam.id,
+      questionId: q1.id,
+      urutan: 1,
+      bobot: '100.00',
+    });
+
+    const now = new Date();
+    const [schedule] = await cbtDb
+      .insert(cbtSchedules)
+      .values({
+        examId: exam.id,
+        namaSesi: `Sesi Nilai Max ${timestamp}`,
+        ruangan: 'Lab 3',
+        waktuMulai: now,
+        waktuSelesai: new Date(now.getTime() + 3600000),
+        tokenRuang: `NM${String(timestamp).slice(-6)}`,
+        nilaiMax: '70.00',
+      })
+      .returning();
+
+    const [participant] = await cbtDb
+      .insert(cbtParticipants)
+      .values({
+        scheduleId: schedule.id,
+        nomorPeserta: `N${String(timestamp).slice(-6)}`,
+        namaLengkap: 'Peserta Nilai Max',
+        participantType: 'MAHASISWA',
+      })
+      .returning();
+
+    const [attempt] = await cbtDb
+      .insert(cbtAttempts)
+      .values({
+        participantId: participant.id,
+        scheduleId: schedule.id,
+        examId: exam.id,
+        status: 'SUBMITTED',
+        startedAt: now,
+        expiresAt: new Date(now.getTime() + 3600000),
+        submittedAt: now,
+        activeSessionToken: `sess_nilaimax_${timestamp}`,
+        questionOrderJson: [q1.id],
+        objectiveScore: '80.00',
+        essayScore: '0.00',
+        finalScore: '80.00',
+      })
+      .returning();
+
+    const overview = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(overview.schedule.nilaiMax).toBe(70);
+    const result = overview.results.find((item) => item.participantId === participant.id);
+    // 80/100 × 70 = 56
+    expect(result?.scaledScore).toBe(56);
+    expect(result?.isPassed).toBe(true);
+
+    const recalculated = await CbtGradingService.recalculateAttemptScore(attempt.id);
+    expect(recalculated.scaledScore).toBe(56);
+    expect(recalculated.isPassed).toBe(true);
+  });
+
   it('menampilkan lembar jawaban esai kosong agar pemeriksa tetap dapat memberi skor', async () => {
     const timestamp = Date.now();
 
