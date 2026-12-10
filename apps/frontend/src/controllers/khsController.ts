@@ -310,6 +310,7 @@ export interface LaporanNilaiSemesterResponse {
     trenIps: Array<{ periodeId: string; periodeNama: string; ips: number; sks: number }>;
   };
   warnings: LaporanNilaiSemesterWarning[];
+  warningCounts: Record<string, number>;
 }
 
 export interface PengajuanYudisium {

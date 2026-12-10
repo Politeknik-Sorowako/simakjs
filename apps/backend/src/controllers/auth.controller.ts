@@ -4,7 +4,7 @@ import { users } from '../models/schema';
 import { AccountActivationService } from '../services/account-activation.service';
 import { AuthService } from '../services/auth.service';
 import { EmailOtpService } from '../services/email-otp.service';
-
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { SsoService } from '../services/sso.service';
 import { SystemParameterService } from '../services/system-parameter.service';
 import { TwoFactorService } from '../services/two-factor.service';
@@ -174,6 +174,9 @@ export class AuthController {
       roles: user.roles,
       mustChangePassword: user.mustChangePassword,
       isGlobalScope: user.isGlobalScope ?? false,
+      // Scope prodi efektif agar frontend bisa menyaring pilihan prodi
+      // (null = akses global, array = prodi yang boleh diakses).
+      prodiIds: await ProdiScopeService.getEffectiveProdiScopeIds(user),
     };
     if (user.impersonator) {
       userResponse.impersonator = user.impersonator;
