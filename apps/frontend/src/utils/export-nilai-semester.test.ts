@@ -80,6 +80,7 @@ function buatData(): LaporanNilaiSemesterResponse {
     },
     grafik: { distribusiIps: [], trenIps: [] },
     warnings: [],
+    warningCounts: {},
   };
 }
 

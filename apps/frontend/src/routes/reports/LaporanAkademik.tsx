@@ -287,7 +287,7 @@ export default function LaporanAkademik() {
                     fallback={
                       <tr>
                         <td
-                          colspan={7 + HURUF_MUTU.length}
+                          colspan={HURUF_MUTU.length + 8}
                           class="text-center py-8 text-secondary-400 dark:text-secondary-300"
                         >
                           Tidak ada data sebaran nilai mata kuliah untuk filter yang dipilih

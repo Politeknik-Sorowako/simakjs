@@ -12,6 +12,7 @@ import {
 import { Portal } from 'solid-js/web';
 import { BarChart, LineChart, PieChart, StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   khsController,
@@ -325,6 +326,7 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
 }
 
 export default function LaporanNilaiSemester() {
+  const auth = useAuth();
   const toast = useToast();
 
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
@@ -349,6 +351,15 @@ export default function LaporanNilaiSemester() {
   const [periodes] = createResource(() => periodeAkademikController.getAll('', 1, 100));
   const [prodis] = createResource(() => prodiController.getAll('', 1, 100));
 
+  // Hanya tampilkan prodi yang boleh diakses user. `prodiIds` null/undefined
+  // berarti akses global (atau data scope belum termuat).
+  const prodiOptions = createMemo(() => {
+    const list = prodis()?.data ?? [];
+    const scope = auth.user()?.prodiIds;
+    if (scope === null || scope === undefined) return list;
+    return list.filter((prodi) => scope.includes(prodi.id));
+  });
+
   createEffect(() => {
     const list = periodes()?.data;
     if (list && list.length > 0 && !selectedPeriode()) {
@@ -357,10 +368,13 @@ export default function LaporanNilaiSemester() {
     }
   });
 
-  // Program studi wajib dipilih: default ke prodi pertama yang tersedia.
+  // Program studi wajib dipilih: default ke prodi pertama yang dapat diakses.
   createEffect(() => {
-    const list = prodis()?.data;
-    if (!list || list.length === 0) return;
+    const list = prodiOptions();
+    if (list.length === 0) {
+      if (selectedProdi()) setSelectedProdi('');
+      return;
+    }
     const current = selectedProdi();
     if (!current || !list.some((p) => String(p.id) === current)) {
       setSelectedProdi(String(list[0].id));
@@ -444,10 +458,10 @@ export default function LaporanNilaiSemester() {
   const warningSummary = createMemo(() => {
     const data: LaporanNilaiSemesterResponse | null = laporan() ?? null;
     if (!data) return [] as Array<{ tipe: string; jumlah: number }>;
-    const counter = new Map<string, number>();
-    for (const warning of data.warnings) counter.set(warning.tipe, (counter.get(warning.tipe) ?? 0) + 1);
-    return [...counter.entries()].map(([tipe, jumlah]) => ({ tipe, jumlah }));
+    return Object.entries(data.warningCounts ?? {}).map(([tipe, jumlah]) => ({ tipe, jumlah }));
   });
+
+  const warningTotal = createMemo(() => warningSummary().reduce((sum, item) => sum + item.jumlah, 0));
 
   return (
     <MainLayout>
@@ -515,12 +529,12 @@ export default function LaporanNilaiSemester() {
               <select
                 id="filter-prodi"
                 value={selectedProdi()}
-                disabled={!prodis()?.data?.length}
+                disabled={prodiOptions().length === 0}
                 onChange={(e) => setSelectedProdi(e.currentTarget.value)}
                 class="w-full text-xs rounded-xl border border-secondary-200/80 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/60 px-3 py-2 text-secondary-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-action disabled:opacity-60"
                 required
               >
-                <For each={prodis()?.data}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
+                <For each={prodiOptions()}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
               </select>
             </div>
             <div>
@@ -625,7 +639,8 @@ export default function LaporanNilaiSemester() {
                       aria-expanded={showWarnings()}
                     >
                       <span class="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                        Catatan data: {data().warnings.length} hal perlu ditinjau
+                        Catatan data: {warningTotal()} hal perlu ditinjau
+                        {data().warnings.length < warningTotal() ? ` (${data().warnings.length} ditampilkan)` : ''}
                       </span>
                       <span class="text-[11px] text-amber-700 dark:text-amber-400">
                         {showWarnings() ? 'Sembunyikan' : 'Lihat detail'}
@@ -687,6 +702,12 @@ export default function LaporanNilaiSemester() {
                 {/* Panel: Nilai */}
                 <Show when={tab() === 'nilai'}>
                   <div role="tabpanel" id="panel-nilai" aria-labelledby="tab-nilai" class="space-y-5">
+                    <p class="text-[11px] leading-relaxed text-secondary-500 dark:text-secondary-400">
+                      Status: <span class="font-semibold">Lulus</span> = semua MK bernilai dan tidak ada nilai di bawah
+                      2,00 · <span class="font-semibold">Tunda</span> = ada nilai di bawah 2,00 (D/E) ·{' '}
+                      <span class="font-semibold">Belum Lengkap</span> = ada MK tanpa nilai. Mahasiswa dapat muncul di
+                      lebih dari satu kelompok bila mengambil MK lintas semester.
+                    </p>
                     <Show
                       when={data().kelompok.length > 0}
                       fallback={

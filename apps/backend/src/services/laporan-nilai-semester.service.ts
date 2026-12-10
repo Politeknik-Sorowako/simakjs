@@ -130,6 +130,8 @@ export interface LaporanNilaiSemesterResult {
     trenIps: Array<{ periodeId: string; periodeNama: string; ips: number; sks: number }>;
   };
   warnings: LaporanNilaiSemesterWarning[];
+  /** Jumlah warning per tipe dari SELURUH hasil (tidak terpotong). */
+  warningCounts: Record<string, number>;
 }
 
 interface PeriodeInfo {
@@ -369,6 +371,7 @@ export class LaporanNilaiSemesterService {
       },
       grafik: { distribusiIps: [], trenIps: [] },
       warnings: [],
+      warningCounts: {},
     });
 
     if (baseStudents.length === 0) return emptyResult();
@@ -900,6 +903,12 @@ export class LaporanNilaiSemesterService {
       jumlah: students.reduce((sum, s) => sum + (s.sebaran.find((item) => item.huruf === h.huruf)?.jumlah ?? 0), 0),
     }));
 
+    // Ringkasan dihitung dari seluruh warning sebelum dipotong, agar badge UI
+    // tidak undercount saat hasil melebihi batas payload.
+    const warningCounts: Record<string, number> = {};
+    for (const warning of warnings) {
+      warningCounts[warning.tipe] = (warningCounts[warning.tipe] ?? 0) + 1;
+    }
     const warningsFinal = warnings.slice(0, 300);
 
     return {
@@ -942,6 +951,7 @@ export class LaporanNilaiSemesterService {
         }),
       },
       warnings: warningsFinal,
+      warningCounts,
     };
   }
 }

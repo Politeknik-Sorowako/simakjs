@@ -71,7 +71,6 @@ export default function LaporanRekapNilai() {
     mhsSearchDebounceTimer = setTimeout(() => setDebouncedMhsSearch(value), 350);
   };
 
-  const [exportingDetail, setExportingDetail] = createSignal(false);
   const [selectedMkDetail, setSelectedMkDetail] = createSignal<{
     mataKuliahId: number;
     kodeMk: string;
@@ -100,7 +99,6 @@ export default function LaporanRekapNilai() {
       toast.showToast('Detail nilai belum selesai dimuat', 'info');
       return;
     }
-    setExportingDetail(true);
     try {
       const periode = periodes()?.data?.find((p) => p.id === selectedPeriode());
       exportDetailNilaiExcel(detail, {
@@ -111,8 +109,6 @@ export default function LaporanRekapNilai() {
     } catch (err: unknown) {
       console.error('Gagal mengekspor detail nilai:', err);
       toast.showToast('Gagal membuat berkas Excel', 'error');
-    } finally {
-      setExportingDetail(false);
     }
   };
 
@@ -341,7 +337,7 @@ export default function LaporanRekapNilai() {
                     fallback={
                       <tr>
                         <td
-                          colspan={6 + HURUF_MUTU.length}
+                          colspan={HURUF_MUTU.length + 9}
                           class="text-center py-8 text-secondary-400 dark:text-secondary-300"
                         >
                           Tidak ada data matriks nilai untuk periode yang dipilih
@@ -632,10 +628,10 @@ export default function LaporanRekapNilai() {
                           <button
                             type="button"
                             onClick={handleUnduhDetailExcel}
-                            disabled={exportingDetail()}
+                            disabled={!detailData()}
                             class="px-4 py-2 text-caption font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg disabled:opacity-60 disabled:pointer-events-none"
                           >
-                            {exportingDetail() ? 'Menyiapkan…' : '⬇️ Unduh Excel'}
+                            ⬇️ Unduh Excel
                           </button>
                           <button
                             onClick={() => {

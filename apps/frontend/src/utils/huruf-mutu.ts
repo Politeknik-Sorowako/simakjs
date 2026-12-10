@@ -1,6 +1,7 @@
 /**
  * Huruf mutu standar SIMAK (urut indeks menurun).
  * Satu sumber untuk tabel sebaran nilai dan ekspornya.
+ * Harus tetap sinkron dengan `HURUF_MUTU` di backend `khs.service.ts`.
  */
 export const HURUF_MUTU = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D+', 'D', 'E'] as const;
 

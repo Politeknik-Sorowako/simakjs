@@ -267,6 +267,7 @@ describe('LaporanNilaiSemesterService', () => {
     expect(data.ips).toBe(2);
     expect(result.kelompok[0].mataKuliah).toHaveLength(1);
     expect(result.warnings.some((w) => w.tipe === 'KRS_GANDA')).toBe(true);
+    expect(result.warningCounts.KRS_GANDA).toBe(1);
   });
 
   it('menandai BELUM_LENGKAP bila ada nilai kosong dan TUNDA bila ada nilai gagal', async () => {
@@ -293,6 +294,7 @@ describe('LaporanNilaiSemesterService', () => {
     expect(result.summary.jumlahBelumLengkap).toBe(1);
     expect(result.summary.jumlahTunda).toBe(1);
     expect(result.warnings.some((w) => w.tipe === 'NILAI_KOSONG')).toBe(true);
+    expect(result.warningCounts.NILAI_KOSONG).toBe(1);
   });
 
   it('menampilkan mahasiswa tanpa KRS saat includeTanpaKrs = true', async () => {
@@ -313,6 +315,7 @@ describe('LaporanNilaiSemesterService', () => {
     expect(dengan.summary.totalMahasiswa).toBe(1);
     expect(dengan.kelompok[0].mahasiswa[0].statusSemester).toBe('TANPA_KRS');
     expect(dengan.warnings.some((w) => w.tipe === 'TANPA_KRS')).toBe(true);
+    expect(dengan.warningCounts.TANPA_KRS).toBe(1);
   });
 
   it('mengelompokkan per semester mata kuliah, bukan angkatan mahasiswa', async () => {
