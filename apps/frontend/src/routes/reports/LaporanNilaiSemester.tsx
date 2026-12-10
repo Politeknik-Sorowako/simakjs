@@ -15,9 +15,9 @@ import { MainLayout } from '../../components/MainLayout';
 import { useToast } from '../../contexts/ToastContext';
 import {
   khsController,
+  type LaporanNilaiSemesterKelompok,
   type LaporanNilaiSemesterMahasiswa,
   type LaporanNilaiSemesterResponse,
-  type LaporanNilaiSemesterTingkat,
 } from '../../controllers/khsController';
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 import { prodiController } from '../../controllers/prodiController';
@@ -75,8 +75,8 @@ function formatAngka(value: number | null): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: string[] }) {
-  const mkList = () => props.tingkat.mataKuliah;
+function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf: string[] }) {
+  const mkList = () => props.kelompok.mataKuliah;
   const hurufList = () => props.daftarHuruf;
   const colCount = () => 4 + mkList().length * 3 + 1 + Math.max(hurufList().length, 1);
 
@@ -94,7 +94,7 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
     jenis: string;
   } | null>(null);
 
-  const showTip = (element: HTMLElement, mk: LaporanNilaiSemesterTingkat['mataKuliah'][number]) => {
+  const showTip = (element: HTMLElement, mk: LaporanNilaiSemesterKelompok['mataKuliah'][number]) => {
     const rect = element.getBoundingClientRect();
     const margin = 96;
     const x = Math.min(Math.max(rect.left + rect.width / 2, margin), window.innerWidth - margin);
@@ -121,7 +121,7 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
     <div class="overflow-x-auto">
       <table class="min-w-full border-collapse text-xs tabular-nums">
         <caption class="sr-only">
-          Matriks nilai {props.tingkat.label}: angka, huruf, dan mutu tiap mata kuliah, IPS, serta sebaran huruf.
+          Matriks nilai {props.kelompok.label}: angka, huruf, dan mutu tiap mata kuliah, IPS, serta sebaran huruf.
         </caption>
         <thead>
           <tr class="bg-secondary-100/70 dark:bg-secondary-800/70 text-secondary-700 dark:text-secondary-200">
@@ -226,7 +226,7 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
           </tr>
         </thead>
         <tbody>
-          <For each={props.tingkat.mahasiswa}>
+          <For each={props.kelompok.mahasiswa}>
             {(mhs, index) => {
               const byKey = createMemo(() => nilaiMap(mhs));
               return (
@@ -292,10 +292,10 @@ function TabelNilai(props: { tingkat: LaporanNilaiSemesterTingkat; daftarHuruf: 
               colspan={colCount() - 5}
               class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1 text-right"
             >
-              {props.tingkat.rekapIps.rataIps.toFixed(2)}
+              {props.kelompok.rekapIps.rataIps.toFixed(2)}
             </td>
             <td class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1 text-center">
-              {props.tingkat.rekapIps.jumlahMahasiswa} mhs
+              {props.kelompok.rekapIps.jumlahMahasiswa} mhs
             </td>
           </tr>
         </tfoot>
@@ -329,7 +329,7 @@ export default function LaporanNilaiSemester() {
 
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   const [selectedProdi, setSelectedProdi] = createSignal('');
-  const [angkatan, setAngkatan] = createSignal('');
+  const [semesterMk, setSemesterMk] = createSignal('');
   const [search, setSearch] = createSignal('');
   const [debouncedSearch, setDebouncedSearch] = createSignal('');
   const [includeTanpaKrs, setIncludeTanpaKrs] = createSignal(false);
@@ -371,7 +371,7 @@ export default function LaporanNilaiSemester() {
     () => ({
       periodeId: selectedPeriode(),
       programStudiId: selectedProdi(),
-      angkatan: angkatan().trim(),
+      semesterMk: semesterMk(),
       search: debouncedSearch(),
       includeTanpaKrs: includeTanpaKrs(),
     }),
@@ -381,7 +381,7 @@ export default function LaporanNilaiSemester() {
         return await khsController.getLaporanNilaiSemester({
           periodeId: params.periodeId,
           programStudiId: params.programStudiId,
-          angkatan: params.angkatan || undefined,
+          semesterMk: params.semesterMk ? Number(params.semesterMk) : undefined,
           search: params.search || undefined,
           includeTanpaKrs: params.includeTanpaKrs,
         });
@@ -400,13 +400,21 @@ export default function LaporanNilaiSemester() {
   const allStudents = createMemo<LaporanNilaiSemesterMahasiswa[]>(() => {
     const data = laporan();
     if (!data) return [];
-    return data.tingkat.flatMap((t) => t.mahasiswa);
+    // Satu mahasiswa bisa muncul di beberapa kelompok semester; dedupe agar
+    // tab Resume/Status tidak menggandakan baris.
+    const byId = new Map<number, LaporanNilaiSemesterMahasiswa>();
+    for (const kelompok of data.kelompok) {
+      for (const mahasiswa of kelompok.mahasiswa) {
+        if (!byId.has(mahasiswa.mahasiswaId)) byId.set(mahasiswa.mahasiswaId, mahasiswa);
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.nim.localeCompare(b.nim));
   });
 
   const hurufList = createMemo(() => laporan()?.meta.daftarHuruf.map((h) => h.huruf) ?? []);
 
   const grafikBucketLabels = createMemo(() => {
-    const first = laporan()?.tingkat[0];
+    const first = laporan()?.kelompok[0];
     return first ? first.rekapIps.buckets.map((b) => b.label) : [];
   });
 
@@ -518,20 +526,21 @@ export default function LaporanNilaiSemester() {
             <div>
               <label
                 class="block text-xs font-semibold text-secondary-600 dark:text-secondary-400 mb-1.5"
-                for="filter-angkatan"
+                for="filter-semester-mk"
               >
-                Angkatan (opsional)
+                Semester Mata Kuliah
               </label>
-              <input
-                id="filter-angkatan"
-                type="text"
-                inputMode="numeric"
-                maxlength={4}
-                placeholder="mis. 2026"
-                value={angkatan()}
-                onInput={(e) => setAngkatan(e.currentTarget.value.replace(/\D/g, ''))}
+              <select
+                id="filter-semester-mk"
+                value={semesterMk()}
+                onChange={(e) => setSemesterMk(e.currentTarget.value)}
                 class="w-full text-xs rounded-xl border border-secondary-200/80 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/60 px-3 py-2 text-secondary-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-action"
-              />
+              >
+                <option value="">Semua Semester</option>
+                <For each={laporan()?.meta.daftarSemesterMk ?? []}>
+                  {(sem) => <option value={sem}>Semester {sem}</option>}
+                </For>
+              </select>
             </div>
             <div>
               <label
@@ -583,7 +592,7 @@ export default function LaporanNilaiSemester() {
                   <StatCard
                     title="Total Mahasiswa"
                     value={data().summary.totalMahasiswa}
-                    subtitle={`${data().tingkat.length} tingkat`}
+                    subtitle={`${data().kelompok.length} kelompok semester`}
                     color="brand"
                   />
                   <StatCard
@@ -679,31 +688,31 @@ export default function LaporanNilaiSemester() {
                 <Show when={tab() === 'nilai'}>
                   <div role="tabpanel" id="panel-nilai" aria-labelledby="tab-nilai" class="space-y-5">
                     <Show
-                      when={data().tingkat.length > 0}
+                      when={data().kelompok.length > 0}
                       fallback={
                         <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-10 text-center text-sm text-secondary-500">
-                          Tidak ada mahasiswa dengan KRS pada periode ini.
+                          Tidak ada mahasiswa dengan KRS pada periode/semester ini.
                         </div>
                       }
                     >
-                      <For each={data().tingkat}>
-                        {(tingkat) => (
+                      <For each={data().kelompok}>
+                        {(kelompok) => (
                           <section class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 overflow-hidden">
                             <header class="flex flex-wrap items-center justify-between gap-2 border-b border-secondary-200/70 dark:border-secondary-800 px-4 py-3">
                               <div>
                                 <h2 class="text-sm font-semibold text-secondary-900 dark:text-white">
-                                  {tingkat.label}
+                                  {kelompok.label}
                                 </h2>
                                 <p class="text-[11px] text-secondary-500 dark:text-secondary-400">
-                                  {tingkat.mahasiswa.length} mahasiswa · rata-rata IPS{' '}
-                                  {tingkat.rekapIps.rataIps.toFixed(2)} · {tingkat.mataKuliah.length} mata kuliah
+                                  {kelompok.mahasiswa.length} mahasiswa · rata-rata IPS{' '}
+                                  {kelompok.rekapIps.rataIps.toFixed(2)} · {kelompok.mataKuliah.length} mata kuliah
                                 </p>
                               </div>
                               <span class="rounded-full bg-secondary-100 dark:bg-secondary-800 px-2.5 py-1 text-[11px] text-secondary-600 dark:text-secondary-300">
-                                TK {tingkat.tingkat}
+                                Smt {kelompok.semesterMk ?? '–'}
                               </span>
                             </header>
-                            <TabelNilai tingkat={tingkat} daftarHuruf={hurufList()} />
+                            <TabelNilai kelompok={kelompok} daftarHuruf={hurufList()} />
                           </section>
                         )}
                       </For>
@@ -792,11 +801,11 @@ export default function LaporanNilaiSemester() {
                     class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 overflow-x-auto"
                   >
                     <table class="min-w-full text-xs tabular-nums">
-                      <caption class="sr-only">Rekap distribusi IPS per tingkat.</caption>
+                      <caption class="sr-only">Rekap distribusi IPS per semester mata kuliah.</caption>
                       <thead class="bg-secondary-100/70 dark:bg-secondary-800/70 text-secondary-700 dark:text-secondary-200">
                         <tr>
                           <th scope="col" class="px-3 py-2 text-left font-semibold">
-                            Tingkat
+                            Semester MK
                           </th>
                           <th scope="col" class="px-3 py-2 text-right font-semibold">
                             Jumlah Mhs
@@ -817,16 +826,16 @@ export default function LaporanNilaiSemester() {
                         </tr>
                       </thead>
                       <tbody class="divide-y divide-secondary-200/60 dark:divide-secondary-800">
-                        <For each={data().tingkat}>
-                          {(tingkat) => (
+                        <For each={data().kelompok}>
+                          {(kelompok) => (
                             <tr class="hover:bg-secondary-50 dark:hover:bg-secondary-800/40">
                               <td class="px-3 py-2 font-medium text-secondary-800 dark:text-secondary-100">
-                                {tingkat.label}
+                                {kelompok.label}
                               </td>
-                              <td class="px-3 py-2 text-right">{tingkat.rekapIps.jumlahMahasiswa}</td>
-                              <td class="px-3 py-2 text-right font-semibold">{tingkat.rekapIps.rataIps.toFixed(2)}</td>
-                              <td class="px-3 py-2 text-right">{tingkat.rekapIps.belumAdaNilai}</td>
-                              <For each={tingkat.rekapIps.buckets}>
+                              <td class="px-3 py-2 text-right">{kelompok.rekapIps.jumlahMahasiswa}</td>
+                              <td class="px-3 py-2 text-right font-semibold">{kelompok.rekapIps.rataIps.toFixed(2)}</td>
+                              <td class="px-3 py-2 text-right">{kelompok.rekapIps.belumAdaNilai}</td>
+                              <For each={kelompok.rekapIps.buckets}>
                                 {(bucket) => (
                                   <td class="px-3 py-2 text-right">
                                     {bucket.jumlah}
@@ -921,7 +930,7 @@ export default function LaporanNilaiSemester() {
                   <div role="tabpanel" id="panel-grafik" aria-labelledby="tab-grafik" class="grid gap-4 lg:grid-cols-2">
                     <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-4">
                       <h3 class="mb-3 text-sm font-semibold text-secondary-900 dark:text-white">
-                        Distribusi IPS per Tingkat
+                        Distribusi IPS per Semester MK
                       </h3>
                       <Show
                         when={grafikBucketLabels().length > 0}
@@ -930,7 +939,7 @@ export default function LaporanNilaiSemester() {
                         <BarChart
                           labels={grafikBucketLabels()}
                           height={280}
-                          datasets={data().tingkat.map((t) => ({
+                          datasets={data().kelompok.map((t) => ({
                             label: t.label,
                             data: t.rekapIps.buckets.map((b) => b.jumlah),
                           }))}

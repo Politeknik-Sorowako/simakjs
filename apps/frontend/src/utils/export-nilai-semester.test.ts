@@ -30,8 +30,8 @@ const mhs = {
 };
 
 function buatData(): LaporanNilaiSemesterResponse {
-  const tingkatDasar = {
-    tingkat: 1,
+  const kelompokDasar = {
+    semesterMk: 1,
     programStudiKode: 'TRPF',
     programStudiNama: 'TRPF',
     mataKuliah: [mk],
@@ -54,15 +54,16 @@ function buatData(): LaporanNilaiSemesterResponse {
         { huruf: 'A', indeks: 4 },
         { huruf: 'B', indeks: 3 },
       ],
+      daftarSemesterMk: [1, 2],
       generatedAt: new Date().toISOString(),
     },
-    tingkat: [
-      { ...tingkatDasar, angkatan: '2026', label: 'TK 1 · Angkatan 2026 · TRPF', mahasiswa: [mhs] },
-      // Angkatan lama yang masih berada di tingkat yang sama.
+    kelompok: [
+      { ...kelompokDasar, label: 'Semester 1 · TRPF', mahasiswa: [mhs] },
+      // Kelompok semester lain (mis. MK semester 2).
       {
-        ...tingkatDasar,
-        angkatan: '2025',
-        label: 'TK 1 · Angkatan 2025 · TRPF',
+        ...kelompokDasar,
+        semesterMk: 2,
+        label: 'Semester 2 · TRPF',
         mahasiswa: [{ ...mhs, mahasiswaId: 2, nim: '22502001', angkatan: '2025' }],
       },
     ],
@@ -83,13 +84,13 @@ function buatData(): LaporanNilaiSemesterResponse {
 }
 
 describe('export nilai semester (Excel)', () => {
-  it('membuat nama sheet unik saat dua angkatan berada di tingkat yang sama', () => {
+  it('membuat satu sheet per semester mata kuliah dengan nama unik', () => {
     const wb = buildNilaiSemesterWorkbook(buatData(), { prodiLabel: 'TRPF' });
 
     const sheetNilai = wb.SheetNames.filter((name) => name.startsWith('Nilai'));
     expect(sheetNilai).toHaveLength(2);
     expect(new Set(wb.SheetNames).size).toBe(wb.SheetNames.length);
-    expect(sheetNilai).toEqual(['Nilai TK1 2026', 'Nilai TK1 2025']);
+    expect(sheetNilai).toEqual(['Nilai Smt1', 'Nilai Smt2']);
     expect(wb.SheetNames).toContain('Info');
     expect(wb.SheetNames).toContain('Resume');
     expect(wb.SheetNames).toContain('Status Kelulusan');
@@ -97,7 +98,7 @@ describe('export nilai semester (Excel)', () => {
 
   it('menulis matriks nilai dengan header merge dan angka bertipe numerik', () => {
     const wb = buildNilaiSemesterWorkbook(buatData(), { prodiLabel: 'TRPF' });
-    const ws = wb.Sheets['Nilai TK1 2026'];
+    const ws = wb.Sheets['Nilai Smt1'];
 
     expect(ws).toBeDefined();
     expect(ws['!merges']?.length ?? 0).toBeGreaterThan(0);

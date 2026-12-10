@@ -32,6 +32,12 @@ export interface KhsSummary {
   ipk: number;
 }
 
+/**
+ * Huruf mutu standar SIMAK (urut indeks menurun).
+ * Dipakai laporan sebaran nilai agar kolom A s.d. E konsisten.
+ */
+export const HURUF_MUTU = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D+', 'D', 'E'] as const;
+
 export class KhsService {
   static async checkBebasTanggungan(mahasiswaId: number, activePeriodeId: string) {
     // 1. Check SPP Tagihan for active semester
@@ -900,7 +906,10 @@ export class KhsService {
       const s = `%${options.search.trim()}%`;
       conditions.push(or(ilike(mataKuliah.kode, s), ilike(mataKuliah.nama, s)));
     }
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
+    // Metadata MK + total peserta. Sebaran huruf diambil dari query terpisah
+    // agar daftar huruf dinamis tanpa SUM(CASE ...) yang di-hardcode.
     const rows = await db
       .select({
         mataKuliahId: mataKuliah.id,
@@ -910,18 +919,12 @@ export class KhsService {
         prodiId: mataKuliah.programStudiId,
         prodiNama: programStudi.nama,
         totalPeserta: count(krs.id),
-        gradeA: sql<number>`SUM(CASE WHEN ${krs.nilaiHuruf} IN ('A', 'A+', 'A-') THEN 1 ELSE 0 END)`,
-        gradeB: sql<number>`SUM(CASE WHEN ${krs.nilaiHuruf} IN ('B', 'B+', 'B-') THEN 1 ELSE 0 END)`,
-        gradeC: sql<number>`SUM(CASE WHEN ${krs.nilaiHuruf} IN ('C', 'C+', 'C-') THEN 1 ELSE 0 END)`,
-        gradeD: sql<number>`SUM(CASE WHEN ${krs.nilaiHuruf} IN ('D', 'D+', 'D-') THEN 1 ELSE 0 END)`,
-        gradeE: sql<number>`SUM(CASE WHEN ${krs.nilaiHuruf} = 'E' THEN 1 ELSE 0 END)`,
-        gradeNull: sql<number>`SUM(CASE WHEN ${krs.nilaiHuruf} IS NULL OR ${krs.nilaiHuruf} = '' THEN 1 ELSE 0 END)`,
       })
       .from(mataKuliah)
       .leftJoin(programStudi, eq(mataKuliah.programStudiId, programStudi.id))
       .innerJoin(kelasKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
       .innerJoin(krs, eq(krs.kelasKuliahId, kelasKuliah.id))
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .where(whereClause)
       .groupBy(
         mataKuliah.id,
         mataKuliah.kode,
@@ -932,16 +935,44 @@ export class KhsService {
       )
       .orderBy(mataKuliah.kode);
 
+    const hurufRows = await db
+      .select({
+        mataKuliahId: mataKuliah.id,
+        huruf: sql<string | null>`UPPER(TRIM(${krs.nilaiHuruf}))`,
+        jumlah: sql<number>`COUNT(*)`,
+      })
+      .from(mataKuliah)
+      .innerJoin(kelasKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .innerJoin(krs, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .where(whereClause)
+      .groupBy(mataKuliah.id, sql`UPPER(TRIM(${krs.nilaiHuruf}))`);
+
+    const hurufValid = new Set<string>(HURUF_MUTU);
+    const sebaranMap = new Map<number, { counts: Record<string, number>; nullCount: number; lainnyaCount: number }>();
+    for (const row of hurufRows) {
+      const entry = sebaranMap.get(row.mataKuliahId) ?? {
+        counts: Object.fromEntries(HURUF_MUTU.map((h) => [h, 0])),
+        nullCount: 0,
+        lainnyaCount: 0,
+      };
+      const jumlah = Number(row.jumlah);
+      if (!row.huruf) entry.nullCount += jumlah;
+      else if (hurufValid.has(row.huruf)) entry.counts[row.huruf] += jumlah;
+      else entry.lainnyaCount += jumlah;
+      sebaranMap.set(row.mataKuliahId, entry);
+    }
+
     const data = rows.map((r) => {
       const total = Number(r.totalPeserta);
-      const gradeA = Number(r.gradeA);
-      const gradeB = Number(r.gradeB);
-      const gradeC = Number(r.gradeC);
-      const gradeD = Number(r.gradeD);
-      const gradeE = Number(r.gradeE);
-      const gradeNull = Number(r.gradeNull);
-      const lulus = gradeA + gradeB + gradeC + gradeD;
-      const persenLulus = total > 0 ? Math.round((lulus / total) * 100) : 0;
+      const sebaran = sebaranMap.get(r.mataKuliahId) ?? {
+        counts: Object.fromEntries(HURUF_MUTU.map((h) => [h, 0])),
+        nullCount: 0,
+        lainnyaCount: 0,
+      };
+      const gradeCounts = Object.fromEntries(HURUF_MUTU.map((h) => [h, sebaran.counts[h] ?? 0]));
+      // E, nilai kosong, dan huruf di luar daftar tidak dihitung lulus.
+      const tidakLulus = (gradeCounts.E ?? 0) + sebaran.nullCount + sebaran.lainnyaCount;
+      const persenLulus = total > 0 ? Math.round(((total - tidakLulus) / total) * 100) : 0;
 
       return {
         mataKuliahId: r.mataKuliahId,
@@ -951,12 +982,9 @@ export class KhsService {
         prodiId: r.prodiId,
         prodiNama: r.prodiNama || '-',
         totalPeserta: total,
-        gradeA,
-        gradeB,
-        gradeC,
-        gradeD,
-        gradeE,
-        gradeNull,
+        gradeCounts,
+        gradeLainnya: sebaran.lainnyaCount,
+        gradeNull: sebaran.nullCount,
         persenLulus,
       };
     });
