@@ -40,6 +40,7 @@ import {
 import { getCbtClosingGraceEndsAt, getCbtClosingGraceMs, isCbtClosingGraceActive } from '../utils/cbt-closing';
 import { cbtDb } from '../utils/cbt-db';
 import { type CbtSchedulePackageRow, defaultPackageLabel, resolveEffectiveExamId } from '../utils/cbt-exam-resolve';
+import { scaleRawScoreToNilaiMax } from '../utils/cbt-scoring';
 import { buildSectionedQuestionOrder, normalizeSectionDuration, resolveSectionKey } from '../utils/cbt-sections';
 import { buildGroupedQuestionOrder, SHUFFLEABLE_OPTION_TYPES } from '../utils/cbt-shuffle';
 import {
@@ -3270,6 +3271,7 @@ export class CbtProctorService {
         kelasKuliahId: cbtSchedules.kelasKuliahId,
         komponenNilaiId: cbtSchedules.komponenNilaiId,
         subKomponenNilaiId: cbtSchedules.subKomponenNilaiId,
+        nilaiMax: sql<number | null>`${cbtSchedules.nilaiMax}::float`,
         createdBy: cbtSchedules.createdBy,
         examId: cbtExams.id,
         examJudul: cbtExams.judul,
@@ -3480,6 +3482,8 @@ export class CbtProctorService {
       waktuMulai?: string;
       waktuSelesai?: string | null;
       durasiMenit?: number;
+      /** Nilai maksimal sesi (0-100). null = kembali ke 100. */
+      nilaiMax?: number | null;
       batasGabungMenit?: number;
       proctorSettings?: CbtProctorSettings;
     },
@@ -3542,8 +3546,16 @@ export class CbtProctorService {
       waktuMulai?: Date;
       waktuSelesai?: Date | null;
       catatanPengawas?: string;
+      nilaiMax?: string | null;
       proctorSettings?: CbtProctorSettings;
     } = {};
+
+    if (settings.nilaiMax !== undefined) {
+      schedUpdate.nilaiMax =
+        settings.nilaiMax !== null && Number.isFinite(Number(settings.nilaiMax))
+          ? Number(settings.nilaiMax).toFixed(2)
+          : null;
+    }
 
     if (settings.waktuMulai) {
       schedUpdate.waktuMulai = new Date(settings.waktuMulai);
@@ -5626,6 +5638,8 @@ export class CbtProctorService {
       subKomponenNilaiId?: number;
       autoEnrollClass?: boolean;
       durasiMenit?: number;
+      /** Nilai maksimal sesi (0-100). Kosong/null = 100. */
+      nilaiMax?: number | string | null;
       passingGrade?: number;
       shuffleQuestions?: boolean;
       shuffleOptions?: boolean;
@@ -5724,6 +5738,10 @@ export class CbtProctorService {
         kelasKuliahId: params.kelasKuliahId ? Number(params.kelasKuliahId) : null,
         komponenNilaiId: params.komponenNilaiId ? Number(params.komponenNilaiId) : null,
         subKomponenNilaiId: params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null,
+        nilaiMax:
+          params.nilaiMax !== undefined && params.nilaiMax !== null && String(params.nilaiMax).trim() !== ''
+            ? Number(params.nilaiMax).toFixed(2)
+            : null,
         proctorSettings: activeProctorSettings,
         createdBy: userId,
       })
@@ -5807,6 +5825,8 @@ export class CbtProctorService {
       komponenNilaiId?: number;
       subKomponenNilaiId?: number;
       durasiMenit?: number;
+      /** Nilai maksimal sesi (0-100). Kosong/null = 100. */
+      nilaiMax?: number | string | null;
       passingGrade?: number;
       shuffleQuestions?: boolean;
       shuffleOptions?: boolean;
@@ -5862,6 +5882,10 @@ export class CbtProctorService {
       updateSched.komponenNilaiId = params.komponenNilaiId ? Number(params.komponenNilaiId) : null;
     if (params.subKomponenNilaiId !== undefined)
       updateSched.subKomponenNilaiId = params.subKomponenNilaiId ? Number(params.subKomponenNilaiId) : null;
+    if (params.nilaiMax !== undefined) {
+      updateSched.nilaiMax =
+        params.nilaiMax !== null && String(params.nilaiMax).trim() !== '' ? Number(params.nilaiMax).toFixed(2) : null;
+    }
 
     const mergedSettings: CbtProctorSettings = {
       ...(schedule.proctorSettings || {}),
@@ -6086,6 +6110,7 @@ export class CbtProctorService {
         waktuSelesai: cbtSchedules.waktuSelesai,
         tokenRuang: cbtSchedules.tokenRuang,
         statusSesi: cbtSchedules.statusSesi,
+        nilaiMax: cbtSchedules.nilaiMax,
         kelasKuliahId: cbtSchedules.kelasKuliahId,
         examId: cbtExams.id,
         examJudul: cbtExams.judul,
@@ -6274,7 +6299,7 @@ export class CbtProctorService {
       const rawFinal = attempt?.finalScore ? Number.parseFloat(attempt.finalScore) : null;
       const scaledScore =
         isScoreVisible && rawFinal !== null && maxScore > 0
-          ? Number(Math.min(100, (rawFinal / maxScore) * 100).toFixed(2))
+          ? scaleRawScoreToNilaiMax(rawFinal, maxScore, s.nilaiMax)
           : null;
 
       const item = {
