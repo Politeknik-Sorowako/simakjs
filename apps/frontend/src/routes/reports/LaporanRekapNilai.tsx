@@ -8,6 +8,7 @@ import { mahasiswaController } from '../../controllers/mahasiswaController';
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 import { prodiController } from '../../controllers/prodiController';
 import { ExportColumn } from '../../utils/export';
+import { exportDetailNilaiExcel } from '../../utils/export-detail-nilai';
 import { HURUF_MUTU, hurufTone } from '../../utils/huruf-mutu';
 
 function TableLoadingFallback() {
@@ -70,6 +71,7 @@ export default function LaporanRekapNilai() {
     mhsSearchDebounceTimer = setTimeout(() => setDebouncedMhsSearch(value), 350);
   };
 
+  const [exportingDetail, setExportingDetail] = createSignal(false);
   const [selectedMkDetail, setSelectedMkDetail] = createSignal<{
     mataKuliahId: number;
     kodeMk: string;
@@ -89,6 +91,30 @@ export default function LaporanRekapNilai() {
 
   const [periodes] = createResource(() => periodeAkademikController.getAll('', 1, 100));
   const [prodis] = createResource(() => prodiController.getAll('', 1, 100));
+
+  // Tombol unduh mewarisi akses route induk `/laporan/rekap-nilai` — tidak ada
+  // gate role tambahan di sini.
+  const handleUnduhDetailExcel = () => {
+    const detail = detailData();
+    if (!detail) {
+      toast.showToast('Detail nilai belum selesai dimuat', 'info');
+      return;
+    }
+    setExportingDetail(true);
+    try {
+      const periode = periodes()?.data?.find((p) => p.id === selectedPeriode());
+      exportDetailNilaiExcel(detail, {
+        periodeLabel: periode?.nama ?? selectedPeriode() ?? 'Aktif',
+        periodeId: selectedPeriode() || undefined,
+      });
+      toast.showToast('Excel detail nilai berhasil diunduh', 'success');
+    } catch (err: unknown) {
+      console.error('Gagal mengekspor detail nilai:', err);
+      toast.showToast('Gagal membuat berkas Excel', 'error');
+    } finally {
+      setExportingDetail(false);
+    }
+  };
 
   createEffect(() => {
     const list = periodes()?.data;
@@ -603,6 +629,14 @@ export default function LaporanRekapNilai() {
                     return (
                       <div class="space-y-6">
                         <div class="flex flex-wrap gap-3 justify-end border-b border-secondary-100 dark:border-secondary-800 pb-4">
+                          <button
+                            type="button"
+                            onClick={handleUnduhDetailExcel}
+                            disabled={exportingDetail()}
+                            class="px-4 py-2 text-caption font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg disabled:opacity-60 disabled:pointer-events-none"
+                          >
+                            {exportingDetail() ? 'Menyiapkan…' : '⬇️ Unduh Excel'}
+                          </button>
                           <button
                             onClick={() => {
                               const printWin = window.open('', '_blank');

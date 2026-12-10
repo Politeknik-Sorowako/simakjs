@@ -181,6 +181,27 @@ export interface LaporanIpkResponse {
   };
 }
 
+export interface DetailNilaiMk {
+  mataKuliah: { id: number; kode: string; nama: string; sksTotal: number; prodiNama: string };
+  dosenPengampu: string[];
+  bapList: Array<{
+    id: number;
+    pertemuanKe: number;
+    tanggal: string;
+    materi: string;
+    durasiMenit: number;
+    dosenNama: string;
+  }>;
+  peserta: Array<{
+    mahasiswaId: number;
+    nim: string;
+    nama: string;
+    nilaiAngka: string | null;
+    nilaiHuruf: string | null;
+    nilaiIndeks: string | null;
+  }>;
+}
+
 export interface MatriksNilaiMkItem {
   mataKuliahId: number;
   kodeMk: string;
@@ -769,26 +790,7 @@ export const khsController = {
 
   async getDetailNilaiMK(mataKuliahId: number, periodeId?: string) {
     const qs = periodeId ? `?periodeId=${periodeId}` : '';
-    return fetchApi<{
-      mataKuliah: { id: number; kode: string; nama: string; sksTotal: number; prodiNama: string };
-      dosenPengampu: string[];
-      bapList: Array<{
-        id: number;
-        pertemuanKe: number;
-        tanggal: string;
-        materi: string;
-        durasiMenit: number;
-        dosenNama: string;
-      }>;
-      peserta: Array<{
-        mahasiswaId: number;
-        nim: string;
-        nama: string;
-        nilaiAngka: string | null;
-        nilaiHuruf: string | null;
-        nilaiIndeks: string | null;
-      }>;
-    }>(`/khs/mata-kuliah/${mataKuliahId}/detail-nilai${qs}`);
+    return fetchApi<DetailNilaiMk>(`/khs/mata-kuliah/${mataKuliahId}/detail-nilai${qs}`);
   },
 
   async getYudisiumStats(periodeId?: string) {
