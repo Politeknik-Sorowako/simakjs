@@ -1,5 +1,5 @@
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import autoTable, { type RowInput } from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import type { LaporanNilaiSemesterResponse, LaporanNilaiSemesterTingkat } from '../controllers/khsController';
 
@@ -276,13 +276,27 @@ export interface NilaiSemesterExportOptions {
   filenameBase?: string;
 }
 
-export function exportNilaiSemesterExcel(data: LaporanNilaiSemesterResponse, options: NilaiSemesterExportOptions) {
+export function buildNilaiSemesterWorkbook(
+  data: LaporanNilaiSemesterResponse,
+  options: NilaiSemesterExportOptions,
+): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
 
   XLSX.utils.book_append_sheet(wb, buildInfoSheet(data, options.prodiLabel), 'Info');
 
+  // Nama sheet wajib unik: satu prodi bisa punya dua angkatan pada tingkat
+  // yang sama (mis. angkatan 2025 yang masih di TK 1), jadi sertakan angkatan
+  // dan tetap jaga fallback suffix bila masih bentrok.
+  const usedSheetNames = new Set<string>(['Info']);
   for (const tingkat of data.tingkat) {
-    const name = sanitizeSheetName(`Nilai TK ${tingkat.tingkat}`, `Nilai ${tingkat.tingkat}`);
+    const baseName = sanitizeSheetName(`Nilai TK${tingkat.tingkat} ${tingkat.angkatan}`, `Nilai TK${tingkat.tingkat}`);
+    let name = baseName;
+    let suffix = 2;
+    while (usedSheetNames.has(name)) {
+      const suffixText = ` (${suffix++})`;
+      name = `${sanitizeSheetName(baseName, 'Nilai').slice(0, 31 - suffixText.length)}${suffixText}`;
+    }
+    usedSheetNames.add(name);
     XLSX.utils.book_append_sheet(wb, buildNilaiSheet(data, tingkat), name);
   }
 
@@ -291,6 +305,11 @@ export function exportNilaiSemesterExcel(data: LaporanNilaiSemesterResponse, opt
   XLSX.utils.book_append_sheet(wb, buildStatusSheet(data), 'Status Kelulusan');
   XLSX.utils.book_append_sheet(wb, buildGrafikSheet(data), 'Data Grafik');
 
+  return wb;
+}
+
+export function exportNilaiSemesterExcel(data: LaporanNilaiSemesterResponse, options: NilaiSemesterExportOptions) {
+  const wb = buildNilaiSemesterWorkbook(data, options);
   const base = safeName(
     options.filenameBase ?? `Rekap_Nilai_${options.prodiLabel}_${data.meta.semesterNama}_${data.meta.tahunAkademik}`,
   );
@@ -340,7 +359,7 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
         doc.text(`${tingkat.label} — lanjutan kolom mata kuliah`, marginX, 14);
       }
 
-      const head = [
+      const head: RowInput[] = [
         [
           { content: 'NO', rowSpan: 2 },
           { content: 'NIM', rowSpan: 2 },
@@ -377,7 +396,7 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
       });
 
       autoTable(doc, {
-        head: head as never,
+        head,
         body,
         startY,
         margin: { left: marginX, right: marginX, bottom: 16 },
