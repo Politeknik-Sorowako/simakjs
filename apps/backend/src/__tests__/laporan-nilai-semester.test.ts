@@ -9,6 +9,7 @@ import {
   periodeAkademik,
   programStudi,
 } from '../models/schema';
+import { KhsService } from '../services/khs.service';
 import { LaporanNilaiSemesterService } from '../services/laporan-nilai-semester.service';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
@@ -293,6 +294,38 @@ describe('LaporanNilaiSemesterService', () => {
     expect(result.tingkat[0].tingkat).toBe(1);
     expect(result.tingkat[1].tingkat).toBe(2);
     expect(result.summary.totalMahasiswa).toBe(2);
+  });
+
+  it('IPS identik dengan KHS walau ada MK belum bernilai', async () => {
+    const mhs = await seedMahasiswa('22602077', 'Cek Paritas IPS', '2026');
+    const mk1 = await seedMkKelas('101PF1T', 'BHI 1', 3);
+    const mk2 = await seedMkKelas('102PF2T', 'K3L', 2);
+
+    await seedNilai(mhs.id, mk1.kelas.id, { huruf: 'A', indeks: '4.00', angka: '90' });
+    // MK belum dinilai: tetap masuk penyebut SKS agar sama dengan KHS.
+    await seedNilai(mhs.id, mk2.kelas.id, { huruf: null, indeks: null });
+
+    const laporan = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+    });
+    const khs = await KhsService.getLaporanIpk({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      exportAll: true,
+    });
+
+    const barisLaporan = laporan.tingkat[0].mahasiswa.find((m) => m.nim === '22602077');
+    const barisKhs = khs.data.find((d) => d.nim === '22602077');
+
+    expect(barisLaporan).toBeDefined();
+    expect(barisKhs).toBeDefined();
+    expect(barisLaporan?.sksSemester).toBe(barisKhs?.sksSemester);
+    expect(barisLaporan?.ips).toBe(barisKhs?.ips);
+    // (4.00 × 3) / (3 + 2) = 2.40, bukan 4.00 (hanya MK bernilai).
+    expect(barisLaporan?.sksSemester).toBe(5);
+    expect(barisLaporan?.ips).toBe(2.4);
+    expect(barisLaporan?.jumlahMkNilai).toBe(1);
   });
 
   it('menolak periode yang tidak ada', async () => {

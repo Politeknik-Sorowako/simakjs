@@ -59,6 +59,7 @@ export interface LaporanNilaiSemesterMahasiswa {
   statusYudisium: string | null;
   jumlahMkGagal: number;
   jumlahMkNilaiKosong: number;
+  jumlahMkNilai: number;
 }
 
 export interface LaporanNilaiSemesterRekapIps {
@@ -509,20 +510,29 @@ export class LaporanNilaiSemesterService {
     const students: LaporanNilaiSemesterMahasiswa[] = baseStudents.map((student) => {
       const perMk = selectedKrsByStudent.get(student.id) ?? new Map();
       const rows = [...perMk.values()];
+      const allRows = rowsByStudent.get(student.id) ?? [];
 
+      // IPS harus identik dengan KHS (`getLaporanIpk`): SEMUA attempt
+      // `isApproved && useInGpa` masuk penyebut SKS, sedangkan pembilang
+      // mutu hanya diisi attempt yang sudah punya `nilaiIndeks`.
       let sksSemester = 0;
       let mutuSemester = 0;
+      for (const row of allRows) {
+        if (!row.isApproved || !row.useInGpa) continue;
+        sksSemester += row.sksTotal;
+        const indeks = toNumber(row.nilaiIndeks);
+        if (indeks !== null) mutuSemester += indeks * row.sksTotal;
+      }
+
       let jumlahMkGagal = 0;
       let jumlahMkNilaiKosong = 0;
+      let jumlahMkNilai = 0;
       const sebaranCounter = new Map<string, number>();
 
       for (const row of rows) {
         const huruf = normalisasiHuruf(row.nilaiHuruf);
         const indeks = toNumber(row.nilaiIndeks);
-        if (row.isApproved && row.useInGpa && indeks !== null) {
-          sksSemester += row.sksTotal;
-          mutuSemester += indeks * row.sksTotal;
-        }
+        if (indeks !== null) jumlahMkNilai++;
         if (!huruf) {
           jumlahMkNilaiKosong++;
           warnings.push({
@@ -618,6 +628,7 @@ export class LaporanNilaiSemesterService {
         statusYudisium: yudisiumMap.get(student.id) ?? null,
         jumlahMkGagal,
         jumlahMkNilaiKosong,
+        jumlahMkNilai,
       };
     });
 
@@ -670,7 +681,8 @@ export class LaporanNilaiSemesterService {
         );
       }
 
-      const denganNilai = groupStudents.filter((s) => s.sksSemester > 0);
+      // Hanya mahasiswa yang benar-benar punya nilai masuk distribusi IPS.
+      const denganNilai = groupStudents.filter((s) => s.jumlahMkNilai > 0);
       const rataIps =
         denganNilai.length > 0 ? round2(denganNilai.reduce((sum, s) => sum + s.ips, 0) / denganNilai.length) : 0;
 

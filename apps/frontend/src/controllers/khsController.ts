@@ -218,6 +218,7 @@ export interface LaporanNilaiSemesterMahasiswa {
   statusYudisium: string | null;
   jumlahMkGagal: number;
   jumlahMkNilaiKosong: number;
+  jumlahMkNilai: number;
 }
 
 export interface LaporanNilaiSemesterTingkat {
