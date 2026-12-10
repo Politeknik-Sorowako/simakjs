@@ -1,6 +1,11 @@
 import { A, useParams } from '@solidjs/router';
 import { createSignal, For, onMount, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
+import {
+  type EssayImportMode,
+  type EssayImportRow,
+  EssayScoreImportModal,
+} from '../../components/cbt/EssayScoreImportModal';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { DropdownMenu } from '../../components/ui/DropdownMenu';
@@ -101,6 +106,7 @@ interface PendingEssayItem {
   examId?: number | null;
   examLabel?: string | null;
   questionId: number;
+  nomorSoal?: number | null;
   pertanyaanMarkdown: string;
   rubrikPenskoran: string | null;
   maxBobot: number;
@@ -357,6 +363,7 @@ export default function CbtGradingView() {
   const [essays, setEssays] = createSignal<PendingEssayItem[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [loadingEssays, setLoadingEssays] = createSignal(false);
+  const [showEssayImport, setShowEssayImport] = createSignal(false);
   const [error, setError] = createSignal('');
   const [searchQuery, setSearchQuery] = createSignal('');
 
@@ -616,6 +623,146 @@ export default function CbtGradingView() {
     } finally {
       setLoadingEssays(false);
     }
+  };
+
+  const normalizeParticipantKey = (value: string) => value.trim().toLowerCase();
+
+  const essayQuestionNumbers = () => {
+    const set = new Set<number>();
+    for (const item of essays()) {
+      if (typeof item.nomorSoal === 'number') set.add(item.nomorSoal);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  };
+
+  const essayImportParticipants = () => {
+    const map = new Map<string, string>();
+    for (const item of essays()) {
+      const key = normalizeParticipantKey(item.nomorPeserta);
+      if (!map.has(key)) map.set(key, item.nomorPeserta);
+    }
+    return Array.from(map.values());
+  };
+
+  const perNumberTemplateRows = () => {
+    const rows: string[][] = [['NIM / Nomor Peserta', 'Nomor Soal', 'Skor', 'Feedback (opsional)']];
+    const firstParticipant = essayImportParticipants()[0] ?? '2024001';
+    const numbers = essayQuestionNumbers();
+    if (numbers.length === 0) {
+      rows.push([firstParticipant, '1', '0', '']);
+    } else {
+      for (const nomor of numbers.slice(0, 20)) rows.push([firstParticipant, String(nomor), '0', '']);
+    }
+    return rows;
+  };
+
+  const finalScoreTemplateRows = () => {
+    const rows: string[][] = [['NIM / Nomor Peserta', 'Skor Akhir Esai', 'Feedback (opsional)']];
+    const participants = essayImportParticipants();
+    if (participants.length === 0) {
+      rows.push(['2024001', '0', '']);
+    } else {
+      for (const peserta of participants.slice(0, 50)) rows.push([peserta, '0', '']);
+    }
+    return rows;
+  };
+
+  const round2 = (value: number) => Math.round(value * 100) / 100;
+
+  const handleEssayImport = async (mode: EssayImportMode, rows: EssayImportRow[]) => {
+    const list = essays();
+    const errors: { line: number; error: string }[] = [];
+    const items: Array<{ attemptAnswerId: number; score: number; feedback?: string }> = [];
+
+    const byNumberKey = new Map<string, PendingEssayItem>();
+    for (const item of list) {
+      const nomor = item.nomorSoal ?? item.questionId;
+      byNumberKey.set(`${normalizeParticipantKey(item.nomorPeserta)}|${nomor}`, item);
+    }
+    const byParticipant = new Map<string, PendingEssayItem[]>();
+    for (const item of list) {
+      const key = normalizeParticipantKey(item.nomorPeserta);
+      const group = byParticipant.get(key) ?? [];
+      group.push(item);
+      byParticipant.set(key, group);
+    }
+
+    rows.forEach((row, index) => {
+      const line = index + 2;
+      const key = normalizeParticipantKey(row.nomorPeserta);
+
+      if (mode === 'PER_SOAL') {
+        const item = byNumberKey.get(`${key}|${row.nomorSoal}`);
+        if (!item) {
+          errors.push({
+            line,
+            error: `Peserta ${row.nomorPeserta} / soal ${row.nomorSoal} tidak ditemukan pada sesi ini.`,
+          });
+          return;
+        }
+        if (row.score < 0 || row.score > item.maxBobot) {
+          errors.push({ line, error: `Skor harus 0 - ${item.maxBobot} (soal ${row.nomorSoal}).` });
+          return;
+        }
+        items.push({ attemptAnswerId: item.answerId, score: row.score, feedback: row.feedback });
+        return;
+      }
+
+      // Mode SKOR_AKHIR: distribusikan proporsional menurut bobot maksimal butir.
+      const group = byParticipant.get(key);
+      if (!group || group.length === 0) {
+        errors.push({ line, error: `Peserta ${row.nomorPeserta} tidak ditemukan pada sesi ini.` });
+        return;
+      }
+      const totalBobot = group.reduce((sum, item) => sum + item.maxBobot, 0);
+      if (totalBobot <= 0) {
+        errors.push({ line, error: `Peserta ${row.nomorPeserta} tidak memiliki butir esai berbobot.` });
+        return;
+      }
+      if (row.score < 0 || row.score > totalBobot + 0.001) {
+        errors.push({ line, error: `Skor akhir harus 0 - ${round2(totalBobot)}.` });
+        return;
+      }
+
+      let distributed = 0;
+      group.forEach((item, itemIndex) => {
+        const isLast = itemIndex === group.length - 1;
+        const share = isLast
+          ? Math.min(item.maxBobot, Math.max(0, round2(row.score - distributed)))
+          : round2((row.score * item.maxBobot) / totalBobot);
+        const clamped = Math.min(item.maxBobot, Math.max(0, share));
+        distributed = round2(distributed + clamped);
+        items.push({ attemptAnswerId: item.answerId, score: clamped, feedback: row.feedback });
+      });
+    });
+
+    if (items.length === 0) {
+      return { successCount: 0, errors };
+    }
+
+    const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/grading/essays/batch`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    });
+
+    let resJson: Record<string, unknown> | null = null;
+    try {
+      resJson = (await res.json()) as Record<string, unknown>;
+    } catch {
+      // non-json
+    }
+    if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal mengimpor skor esai.');
+
+    const result = (resJson?.data as { successCount?: number; errors?: { line: number; error: string }[] }) || {};
+    await fetchEssays();
+    await fetchOverview();
+
+    return {
+      successCount: result.successCount ?? 0,
+      errors: [...errors, ...(result.errors ?? [])],
+    };
   };
 
   onMount(() => {
@@ -1720,6 +1867,16 @@ export default function CbtGradingView() {
                     {essayQuestionsHiddenByDefault() ? '👁️ Tampilkan Semua Soal' : '🙈 Sembunyikan Semua Soal'}
                   </button>
 
+                  {/* Impor skor esai dari Excel/CSV/tempel */}
+                  <button
+                    type="button"
+                    onClick={() => setShowEssayImport(true)}
+                    class="px-3 py-1 rounded-full border border-blue-200 bg-blue-50 text-blue-800 font-semibold hover:bg-blue-100 active:scale-95 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                    title="Impor skor esai per nomor soal atau skor akhir dari Excel/CSV/tempel"
+                  >
+                    📥 Impor Skor
+                  </button>
+
                   {/* Pengaturan Ukuran Notasi KaTeX */}
                   <div class="flex items-center gap-1.5 bg-blue-50/90 border border-blue-200 px-3 py-1 rounded-full text-xs shadow-2xs">
                     <span class="font-bold font-mono text-blue-700 text-[11px]">∑ Notasi:</span>
@@ -1816,7 +1973,7 @@ export default function CbtGradingView() {
                               <div class="flex items-center justify-between gap-2 flex-wrap">
                                 <div class="flex items-center gap-2">
                                   <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 font-mono">
-                                    Soal #{item.questionId}
+                                    Soal #{item.nomorSoal ?? item.questionId}
                                   </span>
                                   <span
                                     class={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
@@ -3360,6 +3517,18 @@ export default function CbtGradingView() {
             </div>
           </div>
         </Show>
+
+        <EssayScoreImportModal
+          show={showEssayImport()}
+          onClose={() => setShowEssayImport(false)}
+          perNumberTemplateRows={perNumberTemplateRows()}
+          finalScoreTemplateRows={finalScoreTemplateRows()}
+          onImport={handleEssayImport}
+          onSuccess={() => {
+            void fetchEssays();
+            void fetchOverview();
+          }}
+        />
 
         {/* Modal Dialog In-App */}
         <CbtDialogModal dialog={cbtDialog.dialog()} onClose={cbtDialog.close} />

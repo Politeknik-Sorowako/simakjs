@@ -822,6 +822,43 @@ export class CbtProctorGradingController {
   }
 
   /**
+   * Impor skor esai/isian singkat secara batch (maks. 500 baris).
+   * Partial success: baris tidak valid dilaporkan tanpa membatalkan baris lain.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async batchGradeEssays({ params, body, set, getCurrentUser }: AuthContext<any>): Promise<any> {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        set.status = 401;
+        return { error: 'Sesi pengguna tidak valid.' };
+      }
+
+      const scheduleId = Number(params?.scheduleId);
+      await CbtProctorService.verifyScheduleGradingAccess(scheduleId, user);
+
+      const items = (Array.isArray(body?.items) ? body.items : []).map(
+        (item: { attemptAnswerId?: unknown; score?: unknown; feedback?: unknown }) => ({
+          attemptAnswerId: Number(item.attemptAnswerId),
+          score: Number(item.score),
+          feedback: typeof item.feedback === 'string' ? item.feedback : undefined,
+        }),
+      );
+
+      const result = await CbtGradingService.batchGradeEssayAnswers({
+        scheduleId,
+        graderUserId: user.id,
+        items,
+      });
+
+      return { success: true, data: result };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengimpor skor esai.' };
+    }
+  }
+
+  /**
    * Mengambil detail lembar review pengerjaan jawaban peserta per butir soal
    */
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement

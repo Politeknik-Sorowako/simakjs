@@ -126,6 +126,17 @@ export const cbtBatchGradeEssaySchema = t.Object({
   ),
 });
 
+export const cbtBatchGradeEssaysSchema = t.Object({
+  items: t.Array(
+    t.Object({
+      attemptAnswerId: t.Numeric(),
+      score: t.Numeric({ minimum: 0 }),
+      feedback: t.Optional(t.String()),
+    }),
+    { maxItems: 500 },
+  ),
+});
+
 export const cbtSyncScoreSchema = t.Object({
   targetType: t.Optional(t.Union([t.Literal('AKADEMIK'), t.Literal('PMB'), t.Literal('AUTO')])),
   targetScale: t.Optional(t.Union([t.Literal('AUTO'), t.Literal('0-10'), t.Literal('0-100')])),
