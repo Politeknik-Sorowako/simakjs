@@ -29,6 +29,7 @@ import { type KelasKuliah, kelasKuliahController } from '../controllers/kelasKul
 import {
   type KomponenNilai,
   khsController,
+  type MetodeAgregasiKomponen,
   type NilaiMahasiswa,
   type SubKomponenNilai,
 } from '../controllers/khsController';
@@ -67,9 +68,9 @@ export default function InputNilai() {
   const [selectedKrsIds, setSelectedKrsIds] = createSignal<Set<number>>(new Set());
   const [bulkValue, setBulkValue] = createSignal('');
   const [bulkKomponenId, setBulkKomponenId] = createSignal<number | null>(null);
-  const [editableComponents, setEditableComponents] = createSignal<Array<{ id?: number; name: string; bobot: number }>>(
-    [],
-  );
+  const [editableComponents, setEditableComponents] = createSignal<
+    Array<{ id?: number; name: string; bobot: number; metodeAgregasi: MetodeAgregasiKomponen }>
+  >([]);
   const [inputGrades, setInputGrades] = createSignal<Record<string, string>>({});
   const [inputSubGrades, setInputSubGrades] = createSignal<Record<string, string>>({});
   const [expandedKomponenId, setExpandedKomponenId] = createSignal<number | null>(null);
@@ -450,7 +451,14 @@ export default function InputNilai() {
   createEffect(() => {
     const list = components();
     if (list && list.length > 0) {
-      setEditableComponents(list.map((c) => ({ id: c.id, name: c.nama, bobot: c.bobot })));
+      setEditableComponents(
+        list.map((c) => ({
+          id: c.id,
+          name: c.nama,
+          bobot: c.bobot,
+          metodeAgregasi: c.metodeAgregasi ?? 'BOBOT',
+        })),
+      );
     } else {
       setEditableComponents([]);
     }
@@ -555,7 +563,7 @@ export default function InputNilai() {
 
   // Helper to add component
   const addComponent = () => {
-    setEditableComponents((prev) => [...prev, { name: '', bobot: 0 }]);
+    setEditableComponents((prev) => [...prev, { name: '', bobot: 0, metodeAgregasi: 'BOBOT' }]);
   };
 
   // Helper to remove component
@@ -576,6 +584,11 @@ export default function InputNilai() {
         return item;
       }),
     );
+  };
+
+  // Ubah metode agregasi sub-komponen (bobot vs nilai tertinggi) untuk satu komponen.
+  const updateComponentAggregation = (index: number, mode: MetodeAgregasiKomponen) => {
+    setEditableComponents((prev) => prev.map((item, i) => (i === index ? { ...item, metodeAgregasi: mode } : item)));
   };
 
   // Save component list to backend
@@ -603,7 +616,7 @@ export default function InputNilai() {
     try {
       await khsController.saveKomponen(
         kelasId,
-        list.map((c) => ({ id: c.id, nama: c.name, bobot: c.bobot })),
+        list.map((c) => ({ id: c.id, nama: c.name, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi })),
       );
       toast.showToast('Bobot komponen berhasil disimpan. Nilai yang ada tetap dipertahankan.', 'success');
       refetchComponents();
@@ -620,11 +633,16 @@ export default function InputNilai() {
       const totalRpsBobot = list.reduce((sum, item) => sum + Number(item.bobotEvaluasi), 0);
       const existingByName = new Map((components() || []).map((c) => [c.nama.trim().toLowerCase(), c.id]));
       setEditableComponents(
-        list.map((item) => ({
-          id: existingByName.get(item.namaEvaluasi.trim().toLowerCase()),
-          name: item.namaEvaluasi,
-          bobot: Number(item.bobotEvaluasi),
-        })),
+        list.map((item) => {
+          const existingId = existingByName.get(item.namaEvaluasi.trim().toLowerCase());
+          const existing = (components() || []).find((c) => c.id === existingId);
+          return {
+            id: existingId,
+            name: item.namaEvaluasi,
+            bobot: Number(item.bobotEvaluasi),
+            metodeAgregasi: existing?.metodeAgregasi ?? 'BOBOT',
+          };
+        }),
       );
       toast.showToast(
         `Berhasil mengimpor ${list.length} komponen dari RPS (Total Bobot: ${totalRpsBobot}%).`,
@@ -2287,6 +2305,7 @@ export default function InputNilai() {
                             totalBobot={totalBobot()}
                             onToggleExpand={(id) => setExpandedKomponenId(expandedKomponenId() === id ? null : id)}
                             onUpdateField={updateComponentField}
+                            onUpdateAggregation={updateComponentAggregation}
                             onRemove={removeComponent}
                             onAdd={addComponent}
                             onSave={handleSaveComponents}

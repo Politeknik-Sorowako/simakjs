@@ -105,6 +105,7 @@ export interface AcademicSyncTargetClass {
     id: number;
     nama: string;
     bobot: number;
+    metodeAgregasi?: string;
     subComponents: Array<{
       id: number;
       nama: string;
@@ -241,6 +242,7 @@ export class CbtSyncService {
         id: number;
         nama: string;
         bobot: number;
+        metodeAgregasi: string;
         subKomponenList: Array<{ id: number; nama: string; bobot: number }>;
       }>
     >();
@@ -251,6 +253,7 @@ export class CbtSyncService {
         id: c.id,
         nama: c.nama,
         bobot: c.bobot,
+        metodeAgregasi: c.metodeAgregasi,
         subKomponenList: subsByComp.get(c.id) ?? [],
       });
       compsByKelas.set(c.kelasKuliahId, list);
@@ -262,6 +265,7 @@ export class CbtSyncService {
         id: c.id,
         nama: c.nama,
         bobot: c.bobot,
+        metodeAgregasi: c.metodeAgregasi,
         subComponents: c.subKomponenList.map((s) => ({
           id: s.id,
           nama: s.nama,
@@ -304,6 +308,8 @@ export class CbtSyncService {
     newComponentName?: string;
     createNewSubComponent?: boolean;
     newSubComponentName?: string;
+    /** Terapkan agregasi nilai tertinggi pada komponen target (khusus remedial). */
+    useHighestAggregation?: boolean;
   }): Promise<CbtSyncResult> {
     const {
       scheduleId,
@@ -318,6 +324,7 @@ export class CbtSyncService {
       newComponentName,
       createNewSubComponent,
       newSubComponentName,
+      useHighestAggregation,
     } = params;
 
     // Ambil info jadwal dan paket ujian dari cbtDb
@@ -483,6 +490,19 @@ export class CbtSyncService {
       }
       if (compRecord.kelas.id !== targetKelasId) {
         throw new Error('Komponen nilai yang dipilih bukan milik kelas kuliah target.');
+      }
+
+      // OPSI: Jadikan komponen target memakai agregasi nilai tertinggi agar nilai
+      // remedial tidak pernah menurunkan nilai sebelumnya (nilai lama & baru
+      // tetap tersimpan sebagai sub-komponen terpisah).
+      if (useHighestAggregation && compRecord.komponen.metodeAgregasi !== 'TERTINGGI') {
+        await db
+          .update(komponenNilai)
+          .set({ metodeAgregasi: 'TERTINGGI', updatedAt: new Date() })
+          .where(eq(komponenNilai.id, compRecord.komponen.id));
+        logs.push(
+          `Agregasi komponen "${compRecord.komponen.nama}" diubah ke Nilai Tertinggi (nilai remedial tidak menurunkan nilai sebelumnya).`,
+        );
       }
 
       const isOverridingComp = Boolean(
@@ -656,7 +676,11 @@ export class CbtSyncService {
       if (syncedKrsIds.length > 0 && !compRecord.kelas.isLocked) {
         try {
           const components = await db
-            .select({ id: komponenNilai.id, bobot: komponenNilai.bobot })
+            .select({
+              id: komponenNilai.id,
+              bobot: komponenNilai.bobot,
+              metodeAgregasi: komponenNilai.metodeAgregasi,
+            })
             .from(komponenNilai)
             .where(eq(komponenNilai.kelasKuliahId, compRecord.kelas.id));
           const componentIds = components.map((c) => c.id);

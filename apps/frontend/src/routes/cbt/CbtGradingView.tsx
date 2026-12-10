@@ -396,8 +396,28 @@ export default function CbtGradingView() {
   const [createNewSubComponent, setCreateNewSubComponent] = createSignal(false);
   const [newSubComponentName, setNewSubComponentName] = createSignal('');
   const [syncScaleMode, setSyncScaleMode] = createSignal<'AUTO' | '0-10' | '0-100'>('AUTO');
+  const [useHighestAggregation, setUseHighestAggregation] = createSignal(false);
 
   const effectiveKelasId = () => selectedKelasId() || data()?.schedule.kelasKuliahId || null;
+
+  // Sesi remedial/susulan: tawarkan agregasi nilai tertinggi agar nilai baru
+  // tidak menurunkan nilai sebelumnya (nilai lama & baru tetap tersimpan).
+  const isRemedialOrSusulanSession = () => {
+    const sessionType = data()?.schedule.sessionType;
+    return (
+      sessionType === 'REMEDIAL' ||
+      sessionType === 'SUSULAN' ||
+      Boolean(data()?.schedule.parentScheduleId) ||
+      Boolean(data()?.statistics.isRemedial)
+    );
+  };
+
+  const canUseHighestAggregation = () => {
+    if (syncTargetType() !== 'AKADEMIK' || !isRemedialOrSusulanSession()) return false;
+    if (!selectedComponentId()) return false;
+    if (syncTier() === 'MAIN') return academicSyncMode() === 'EXISTING';
+    return true;
+  };
 
   const formatSyncClassLabel = (target: AcademicTargetItem): string => {
     const rawKelas = (target.namaKelas || target.nama || '').trim();
@@ -962,6 +982,9 @@ export default function CbtGradingView() {
       if (syncTargetType() === 'AKADEMIK' || syncTargetType() === 'AUTO') {
         if (selectedKelasId()) {
           payload.kelasKuliahId = selectedKelasId();
+        }
+        if (useHighestAggregation() && canUseHighestAggregation()) {
+          payload.useHighestAggregation = true;
         }
 
         if (syncTier() === 'MAIN') {
@@ -3035,6 +3058,28 @@ export default function CbtGradingView() {
                       </label>
                     </div>
                   </div>
+
+                  {/* Opsi Remedial: nilai tertinggi agar tidak menurunkan nilai lama */}
+                  <Show when={canUseHighestAggregation()}>
+                    <label class="flex items-start gap-2.5 text-xs cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+                      <input
+                        type="checkbox"
+                        checked={useHighestAggregation()}
+                        onChange={(e) => setUseHighestAggregation(e.currentTarget.checked)}
+                        class="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <div>
+                        <span class="font-semibold text-emerald-900">
+                          Gunakan nilai tertinggi pada komponen ini (nilai remedial tidak menurunkan nilai)
+                        </span>
+                        <p class="text-emerald-700/90 text-[11px] mt-0.5">
+                          Nilai lama dan nilai remedial tetap tercatat sebagai sub-komponen terpisah; nilai komponen
+                          diambil dari yang tertinggi. Mengubah metode agregasi komponen target menjadi
+                          <strong> Nilai Tertinggi</strong>.
+                        </p>
+                      </div>
+                    </label>
+                  </Show>
 
                   {/* KONDISI KOMPONEN UTAMA */}
                   <Show when={syncTier() === 'MAIN'}>

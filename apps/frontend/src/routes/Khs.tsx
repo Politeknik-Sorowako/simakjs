@@ -2148,7 +2148,14 @@ export default function Khs() {
                     >
                       {(k) => (
                         <tr class="hover:bg-secondary-50/20 dark:hover:bg-secondary-800/20">
-                          <td class="p-3 font-bold text-secondary-800 dark:text-white">{k.nama}</td>
+                          <td class="p-3 font-bold text-secondary-800 dark:text-white">
+                            {k.nama}
+                            <Show when={k.metodeAgregasi === 'TERTINGGI'}>
+                              <span class="ml-2 px-2 py-0.5 rounded-full bg-action-50 text-action border border-action-200 text-[10px] font-semibold align-middle dark:bg-action-ondark/20 dark:text-action-ondark dark:border-action-ondark/30">
+                                Nilai Tertinggi
+                              </span>
+                            </Show>
+                          </td>
                           <td class="p-3 text-center">{k.bobot}%</td>
                           <td class="p-3 text-center">{k.nilai !== null ? k.nilai.toFixed(2) : '-'}</td>
                         </tr>

@@ -334,11 +334,15 @@ export interface PengajuanYudisium {
   };
 }
 
+export type MetodeAgregasiKomponen = 'BOBOT' | 'TERTINGGI';
+
 export interface KomponenNilai {
   id?: number;
   kelasKuliahId: number;
   nama: string;
   bobot: number;
+  /** BOBOT = rata-rata berbobot (default), TERTINGGI = nilai sub tertinggi. */
+  metodeAgregasi?: MetodeAgregasiKomponen;
   subCpmkId?: number | null;
   rencanaEvaluasiId?: number | null;
 }
@@ -426,6 +430,8 @@ export interface MahasiswaKeluarStats {
 export interface RincianKomponenItem {
   nama: string;
   bobot: number;
+  /** BOBOT = rata-rata berbobot, TERTINGGI = nilai sub tertinggi. */
+  metodeAgregasi?: MetodeAgregasiKomponen;
   nilai: number | null;
 }
 
@@ -616,6 +622,7 @@ export const khsController = {
       id?: number;
       nama: string;
       bobot: number;
+      metodeAgregasi?: MetodeAgregasiKomponen;
       subCpmkId?: number | null;
       rencanaEvaluasiId?: number | null;
     }>,

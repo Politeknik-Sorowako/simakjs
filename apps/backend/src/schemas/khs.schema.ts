@@ -545,6 +545,7 @@ export const getRincianKomponenSchema = {
         t.Object({
           nama: t.String({ default: 'UTS' }),
           bobot: t.Integer({ default: 30 }),
+          metodeAgregasi: t.Optional(t.String({ default: 'BOBOT' })),
           nilai: t.Union([t.Number(), t.Null()], { default: 80 }),
         }),
       ),

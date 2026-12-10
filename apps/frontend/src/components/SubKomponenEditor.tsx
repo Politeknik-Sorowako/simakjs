@@ -1,5 +1,5 @@
 import { createEffect, createSignal, Index, Show } from 'solid-js';
-import type { SubKomponenNilai } from '../controllers/khsController';
+import type { MetodeAgregasiKomponen, SubKomponenNilai } from '../controllers/khsController';
 
 interface SubRow {
   id?: number;
@@ -10,6 +10,8 @@ interface SubRow {
 interface SubKomponenEditorProps {
   komponenId: number;
   disabled: boolean;
+  /** Mode agregasi komponen induk; TERTINGGI tidak mewajibkan total bobot 100%. */
+  metodeAgregasi?: MetodeAgregasiKomponen;
   subs: SubKomponenNilai[];
   onSave: (komponenId: number, list: Array<{ id?: number; nama: string; bobot: number }>) => Promise<void>;
 }
@@ -45,8 +47,9 @@ export default function SubKomponenEditor(props: SubKomponenEditorProps) {
     setError(null);
   });
 
+  const requiresFullWeight = () => props.metodeAgregasi !== 'TERTINGGI';
   const totalBobot = () => rows().reduce((sum, row) => sum + parseBobot(row.bobot), 0);
-  const totalValid = () => rows().length === 0 || totalBobot() === 100;
+  const totalValid = () => rows().length === 0 || !requiresFullWeight() || totalBobot() === 100;
 
   const updateRow = (index: number, field: 'nama' | 'bobot', value: string) => {
     dirty = true;
@@ -75,7 +78,7 @@ export default function SubKomponenEditor(props: SubKomponenEditorProps) {
       setError('Nama sub-komponen tidak boleh kosong.');
       return;
     }
-    if (list.length > 0 && totalBobot() !== 100) {
+    if (list.length > 0 && requiresFullWeight() && totalBobot() !== 100) {
       setError('Total bobot sub-komponen harus tepat 100%.');
       return;
     }
@@ -92,7 +95,9 @@ export default function SubKomponenEditor(props: SubKomponenEditorProps) {
   return (
     <div class="mt-2 ml-2 pl-3 border-l-2 border-brand-200 flex flex-col gap-2 dark:border-brand-800">
       <p class="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
-        Sub-Komponen (bobot relatif terhadap induk)
+        {requiresFullWeight()
+          ? 'Sub-Komponen (bobot relatif terhadap induk)'
+          : 'Sub-Komponen (bobot opsional — agregasi nilai tertinggi)'}
       </p>
 
       <Index each={rows()}>
@@ -140,7 +145,7 @@ export default function SubKomponenEditor(props: SubKomponenEditorProps) {
           </button>
         </Show>
         <span class={`text-[11px] font-bold ${totalValid() ? 'text-secondary-600' : 'text-rose-600'}`}>
-          Total: {totalBobot()}%
+          Total: {totalBobot()}%{requiresFullWeight() ? '' : ' (tidak wajib 100%)'}
         </span>
       </div>
 

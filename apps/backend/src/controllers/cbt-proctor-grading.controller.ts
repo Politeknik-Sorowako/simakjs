@@ -929,6 +929,7 @@ export class CbtProctorGradingController {
       const newComponentName = body?.newComponentName;
       const createNewSubComponent = Boolean(body?.createNewSubComponent);
       const newSubComponentName = body?.newSubComponentName;
+      const useHighestAggregation = Boolean(body?.useHighestAggregation);
 
       const result = await CbtSyncService.syncScoresToCore({
         scheduleId,
@@ -943,6 +944,7 @@ export class CbtProctorGradingController {
         newComponentName,
         createNewSubComponent,
         newSubComponentName,
+        useHighestAggregation,
       });
 
       return { success: true, data: result };

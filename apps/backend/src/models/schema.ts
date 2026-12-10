@@ -1047,6 +1047,12 @@ export const komponenNilai = pgTable('komponen_nilai', {
     .references(() => kelasKuliah.id, { onDelete: 'cascade' }),
   nama: varchar('nama', { length: 100 }).notNull(),
   bobot: integer('bobot').notNull(), // 0 - 100
+  /**
+   * Metode agregasi nilai sub-komponen menjadi nilai komponen.
+   * - `BOBOT` (default): rata-rata berbobot, butuh seluruh sub terisi & total bobot 100.
+   * - `TERTINGGI`: nilai komponen = nilai sub tertinggi yang terisi, bobot diabaikan.
+   */
+  metodeAgregasi: varchar('metode_agregasi', { length: 20 }).default('BOBOT').notNull(),
   subCpmkId: integer('sub_cpmk_id').references(() => subCpmk.id, { onDelete: 'set null' }),
   rencanaEvaluasiId: integer('rencana_evaluasi_id').references(() => rencanaEvaluasi.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),

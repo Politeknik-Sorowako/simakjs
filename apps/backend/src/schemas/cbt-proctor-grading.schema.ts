@@ -139,6 +139,7 @@ export const cbtSyncScoreSchema = t.Object({
   newComponentName: t.Optional(t.String()),
   createNewSubComponent: t.Optional(t.Boolean()),
   newSubComponentName: t.Optional(t.String()),
+  useHighestAggregation: t.Optional(t.Boolean()),
 });
 
 export const cbtProctorSettingsSchema = t.Optional(

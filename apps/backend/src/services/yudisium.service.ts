@@ -23,6 +23,7 @@ import {
   type KomponenDef,
   type KonversiRule,
   type NilaiEnvelope,
+  resolveAggregationMode,
   resolveGradeFromRules,
   resolveNilaiEnvelope,
   type SubKomponenDef,
@@ -207,6 +208,7 @@ export class YudisiumService {
       id?: number;
       nama: string;
       bobot: number;
+      metodeAgregasi?: string | null;
       subCpmkId?: number | null;
       rencanaEvaluasiId?: number | null;
     }>,
@@ -256,6 +258,7 @@ export class YudisiumService {
             .set({
               nama: item.nama,
               bobot: item.bobot,
+              metodeAgregasi: item.metodeAgregasi ? resolveAggregationMode(item.metodeAgregasi) : match.metodeAgregasi,
               subCpmkId: item.subCpmkId !== undefined ? item.subCpmkId : match.subCpmkId,
               rencanaEvaluasiId:
                 item.rencanaEvaluasiId !== undefined ? item.rencanaEvaluasiId : match.rencanaEvaluasiId,
@@ -271,6 +274,7 @@ export class YudisiumService {
               kelasKuliahId,
               nama: item.nama,
               bobot: item.bobot,
+              metodeAgregasi: resolveAggregationMode(item.metodeAgregasi),
               subCpmkId: item.subCpmkId ?? null,
               rencanaEvaluasiId: item.rencanaEvaluasiId ?? null,
             })
@@ -287,7 +291,7 @@ export class YudisiumService {
 
       // Hitung ulang L0 seluruh kelas dari definisi bobot terbaru (tanpa reset nilai).
       const components = await tx.select().from(komponenNilai).where(eq(komponenNilai.kelasKuliahId, kelasKuliahId));
-      const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot }));
+      const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi }));
       const componentIds = components.map((c) => c.id);
       const subRows =
         componentIds.length > 0
@@ -349,7 +353,8 @@ export class YudisiumService {
 
     if (list.length > 0) {
       const totalBobot = list.reduce((sum, item) => sum + item.bobot, 0);
-      if (totalBobot !== 100) {
+      // Mode TERTINGGI mengabaikan bobot, jadi total 100% tidak wajib.
+      if (resolveAggregationMode(foundKomponen.metodeAgregasi) === 'BOBOT' && totalBobot !== 100) {
         throw new Error('Total bobot sub-komponen harus tepat 100%.');
       }
       const seenNames = new Set<string>();
@@ -419,7 +424,7 @@ export class YudisiumService {
 
       // Hitung ulang L0 kelas dengan definisi sub terbaru; L1/L2 tidak dihapus.
       const components = await tx.select().from(komponenNilai).where(eq(komponenNilai.kelasKuliahId, kelasKuliahId));
-      const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot }));
+      const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi }));
       const componentIds = components.map((c) => c.id);
       const subRows =
         componentIds.length > 0
@@ -648,7 +653,7 @@ export class YudisiumService {
     const envelope = resolveNilaiEnvelope(activeRules);
 
     const components = await this.getKomponen(kelasKuliahId);
-    const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot }));
+    const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi }));
 
     const componentIds = components.map((c) => c.id);
     const subDefsByKomponen =
@@ -754,7 +759,7 @@ export class YudisiumService {
     const envelope = resolveNilaiEnvelope(activeRules);
 
     const components = await this.getKomponen(kelasKuliahId);
-    const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot }));
+    const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi }));
 
     const componentIds = components.map((c) => c.id);
     const subDefsByKomponen =
@@ -1003,7 +1008,7 @@ export class YudisiumService {
 
       // Load components for this class
       const components = await tx.select().from(komponenNilai).where(eq(komponenNilai.kelasKuliahId, kelasKuliahId));
-      const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot }));
+      const componentDefs = components.map((c) => ({ id: c.id, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi }));
       let totalWeight = 0;
       for (const c of components) {
         totalWeight += c.bobot;
@@ -1050,7 +1055,7 @@ export class YudisiumService {
           // Preseden selaras buildFinalScore: override langsung menang, lalu agregasi sub.
           let l1: number | undefined = directGrades.get(comp.id);
           if (l1 === undefined && subs.length > 0) {
-            const subResult = computeKomponenScore(subGrades, subs);
+            const subResult = computeKomponenScore(subGrades, subs, resolveAggregationMode(comp.metodeAgregasi));
             if (subResult.complete && subResult.score !== null) {
               l1 = subResult.score;
             }
