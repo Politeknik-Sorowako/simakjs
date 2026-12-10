@@ -904,6 +904,13 @@
       "when": 1790019000000,
       "tag": "0128_cbt_allow_section_navigation",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1790020000000,
+      "tag": "0129_komponen_nilai_metode_agregasi",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,15 @@
 export interface KomponenDef {
   id: number;
   bobot: number;
+  /** Metode agregasi sub-komponen; default `BOBOT` bila tidak diisi. */
+  metodeAgregasi?: AggregationMode | string | null;
+}
+
+export type AggregationMode = 'BOBOT' | 'TERTINGGI';
+
+/** Normalisasi input bebas dari DB/API menjadi mode agregasi yang dikenal. */
+export function resolveAggregationMode(mode?: string | null): AggregationMode {
+  return mode === 'TERTINGGI' ? 'TERTINGGI' : 'BOBOT';
 }
 
 export interface SubKomponenDef {
@@ -66,12 +75,30 @@ function round2(value: number): number {
 }
 
 /**
- * Menghitung nilai suatu komponen dari nilai sub-komponennya (weighted average).
- * Bobot sub relatif terhadap induk; dianggap lengkap jika seluruh sub terisi dan total bobot sub == 100.
+ * Menghitung nilai suatu komponen dari nilai sub-komponennya.
+ *
+ * - `BOBOT` (default): rata-rata berbobot. Komponen dianggap lengkap hanya bila
+ *   seluruh sub terisi dan total bobot sub == 100.
+ * - `TERTINGGI`: nilai komponen = nilai sub tertinggi yang terisi; bobot
+ *   diabaikan dan komponen dianggap lengkap bila minimal satu sub terisi.
  */
-export function computeKomponenScore(subGrades: Map<number, number>, subDefs: SubKomponenDef[]): KomponenScoreResult {
+export function computeKomponenScore(
+  subGrades: Map<number, number>,
+  subDefs: SubKomponenDef[],
+  mode: AggregationMode = 'BOBOT',
+): KomponenScoreResult {
   if (subDefs.length === 0) {
     return { score: null, complete: false };
+  }
+
+  if (resolveAggregationMode(mode) === 'TERTINGGI') {
+    let highest: number | null = null;
+    for (const def of subDefs) {
+      const value = subGrades.get(def.id);
+      if (value === undefined) continue;
+      if (highest === null || value > highest) highest = value;
+    }
+    return toHighestResult(highest);
   }
 
   let total = 0;
@@ -95,6 +122,12 @@ export function computeKomponenScore(subGrades: Map<number, number>, subDefs: Su
   return { score: round2(total), complete };
 }
 
+/** Bungkus nilai tertinggi (bila ada) menjadi hasil agregasi yang lengkap. */
+function toHighestResult(highest: number | null): KomponenScoreResult {
+  if (highest === null) return { score: null, complete: false };
+  return { score: round2(highest), complete: true };
+}
+
 /**
  * Menghitung nilai akhir mata kuliah (NA) dari seluruh komponen.
  * Preseden: nilai langsung (override eksplisit) menang atas agregasi sub.
@@ -116,7 +149,10 @@ export function buildFinalScore(
     let complete = false;
 
     const direct = directGrades.get(comp.id);
-    const subResult = subs.length > 0 ? computeKomponenScore(subGrades, subs) : { score: null, complete: false };
+    const subResult =
+      subs.length > 0
+        ? computeKomponenScore(subGrades, subs, resolveAggregationMode(comp.metodeAgregasi))
+        : { score: null, complete: false };
 
     if (direct !== undefined) {
       // Override langsung menang; nilai sub tetap tersimpan di level bawah.

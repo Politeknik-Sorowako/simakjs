@@ -156,7 +156,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
    - `kategoriBimbingan`, `bimbingan`, `bimbinganThread`, `sesiBimbingan`, `sesiBimbinganBalasan`, `bimbinganAttachments`: Diskusi, balasan dua arah, dan lampiran berkas bimbingan dosen wali.
 
 8. **Penilaian, Keuangan, Yudisium & Feedback:**
-   - `komponenNilai`, `nilaiKomponenMahasiswa`, `nilaiPraktik`: Komponen bobot & nilai multi-metode (M1, M2, M3).
+   - `komponenNilai`, `nilaiKomponenMahasiswa`, `nilaiPraktik`: Komponen bobot & nilai multi-metode (M1, M2, M3). `komponenNilai.metodeAgregasi` (`BOBOT`/`TERTINGGI`) menentukan cara nilai sub-komponen digabung menjadi nilai komponen.
    - `konversiNilai`, `skalaPredikatKelulusan`: Aturan skala konversi huruf mutu, indeks, & predikat kelulusan.
    - `pengajuanYudisium`: Pengajuan kelulusan mahasiswa.
    - `gelombangAdmisi`, `pendaftar`, `dokumenPendaftar`, `seleksiPendaftar`, `pembayaranAdmisi`: Modul Admisi.
@@ -212,6 +212,11 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - **M1**: Nilai Akhir Langsung.
   - **M2**: Nilai per Komponen (diturunkan dari bobot komponen).
   - **M3**: Nilai per Sub-Komponen (diturunkan dari sub-kriteria evaluasi).
+- **Metode Agregasi Sub-Komponen (`komponen_nilai.metode_agregasi`)**:
+  - `BOBOT` (default): nilai komponen = rata-rata berbobot sub-komponen; komponen dianggap lengkap hanya bila seluruh sub terisi dan total bobot sub = 100%.
+  - `TERTINGGI`: nilai komponen = nilai sub-komponen tertinggi yang terisi; bobot diabaikan, komponen lengkap bila minimal satu sub terisi. Dapat diatur per komponen di panel **Komposisi Bobot Nilai** (`/input-nilai`) dan direkomendasikan untuk nilai remedial agar nilai baru tidak menurunkan nilai sebelumnya.
+  - Sinkronisasi nilai sesi CBT remedial/susulan dapat mengaktifkan opsi ini lewat `useHighestAggregation` pada `POST /cbt/schedules/:id/sync-scores` (opt-in, default mati).
+  - Nilai lama dan nilai remedial tetap tersimpan sebagai sub-komponen terpisah (non-destruktif); helper `resolveAggregationMode()` di `apps/backend/src/utils/grade-calc.ts` dipakai konsisten oleh `buildFinalScore`, `KhsService`, `YudisiumService`, dan hitung ulang pasca-sinkronisasi CBT. Migrasi `0129`.
 - **Envelope Rentang Nilai Dinamis**:
   - Validasi rentang nilai input (`0-100` atau `0.00-10.00`) mengikuti envelope aturan konversi nilai global yang dikonfigurasi pada `/khs` (`resolveNilaiEnvelope()` di `apps/backend/src/utils/grade-calc.ts`).
 - **Visibilitas Draft vs Final Mahasiswa (`kelasKuliah.isLocked`)**:
