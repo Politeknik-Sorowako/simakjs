@@ -119,3 +119,24 @@ export function evaluateShortAnswer(
     bestMatchedKey: bestKey,
   };
 }
+
+/**
+ * Nilai maksimal sesi CBT (`cbt_schedules.nilai_max`). Kosong/tidak valid = 100.
+ * Nilai dibatasi 1..100 karena menjadi skala nilai CBT resmi.
+ */
+export function resolveNilaiMax(value?: number | string | null): number {
+  const num = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
+  if (!Number.isFinite(num) || num <= 0) return 100;
+  return Math.min(100, num);
+}
+
+/**
+ * Konversi skor mentah menjadi nilai CBT: `nilai_max * skor / skor_max`.
+ * Untuk sesi remedial, `nilai_max` (mis. 70) menurunkan plafon nilai akhir.
+ */
+export function scaleRawScoreToNilaiMax(rawScore: number, maxScore: number, nilaiMax?: number | string | null): number {
+  const nm = resolveNilaiMax(nilaiMax);
+  if (!Number.isFinite(maxScore) || maxScore <= 0) return 0;
+  const scaled = (rawScore / maxScore) * nm;
+  return Number(Math.min(nm, Math.max(0, scaled)).toFixed(2));
+}

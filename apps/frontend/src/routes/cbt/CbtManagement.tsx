@@ -40,6 +40,8 @@ interface CbtScheduleItem {
   examOwnerNamaSnapshot?: string | null;
   durasiMenit: number;
   passingGrade?: number;
+  /** Nilai maksimal sesi (0-100). null/undefined = 100. */
+  nilaiMax?: number | null;
   shuffleQuestions?: boolean;
   shuffleOptions?: boolean;
   resultVisibility?: 'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN';
@@ -217,6 +219,7 @@ export default function CbtManagement() {
   const [formWaktuSelesai, setFormWaktuSelesai] = createSignal('');
   const [formDurasiMenit, setFormDurasiMenit] = createSignal(90);
   const [formPassingGrade, setFormPassingGrade] = createSignal(60);
+  const [formNilaiMax, setFormNilaiMax] = createSignal('');
   const [formResultVisibility, setFormResultVisibility] = createSignal<'IMMEDIATE' | 'AFTER_SESSION_END' | 'HIDDEN'>(
     'AFTER_SESSION_END',
   );
@@ -2058,6 +2061,7 @@ export default function CbtManagement() {
     setFormWaktuSelesai(''); // Opsional pada mode Serentak
     setFormDurasiMenit(90);
     setFormPassingGrade(60);
+    setFormNilaiMax('');
     setFormResultVisibility('AFTER_SESSION_END');
     setFormScheduleShuffleQuestions(true);
     setFormScheduleShuffleOptions(true);
@@ -2100,6 +2104,7 @@ export default function CbtManagement() {
     setFormModePelaksanaan('SERENTAK');
     setFormDurasiMenit(item.durasiMenit || 90);
     setFormPassingGrade(item.passingGrade ?? 60);
+    setFormNilaiMax(item.nilaiMax != null ? String(item.nilaiMax) : '');
     setFormResultVisibility(item.resultVisibility || 'AFTER_SESSION_END');
     setFormScheduleShuffleQuestions(item.shuffleQuestions !== false);
     setFormScheduleShuffleOptions(item.shuffleOptions !== false);
@@ -2167,6 +2172,7 @@ export default function CbtManagement() {
         waktuSelesai: formWaktuSelesai() ? new Date(formWaktuSelesai()).toISOString() : null,
         modePelaksanaan: formModePelaksanaan(),
         durasiMenit: Number(formDurasiMenit()) || 90,
+        nilaiMax: formNilaiMax().trim() ? Number(formNilaiMax()) : null,
         passingGrade: Number(formPassingGrade()) || 60,
         resultVisibility: formResultVisibility(),
         shuffleQuestions: formScheduleShuffleQuestions(),
@@ -8515,6 +8521,25 @@ export default function CbtManagement() {
                         class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
                       />
                     </div>
+
+                    <div>
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300 mb-1">
+                        Nilai Maksimal Sesi (nilai_max):
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        step="0.5"
+                        value={formNilaiMax()}
+                        onInput={(e) => setFormNilaiMax(e.currentTarget.value)}
+                        placeholder="100 (default)"
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
+                      />
+                      <span class="text-[11px] text-secondary-400 mt-0.5 block">
+                        Nilai CBT = nilai_max × skor / skor_max. Kosongkan untuk 100.
+                      </span>
+                    </div>
                   </div>
 
                   {/* 3. Searchable Textbox: Tautan Kelas Kuliah */}
@@ -8687,6 +8712,37 @@ export default function CbtManagement() {
                       <span class="text-[11px] text-secondary-500 block">
                         Peserta dengan skor akhir di bawah nilai ini akan berstatus "BELUM MEMENUHI AMBANG BATAS".
                       </span>
+                    </div>
+
+                    {/* Nilai Maksimal Sesi */}
+                    <div class="p-3.5 rounded-2xl border border-secondary-200 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/30 space-y-2">
+                      <label class="block font-semibold text-secondary-700 dark:text-secondary-300">
+                        Nilai Maksimal Sesi (nilai_max):
+                      </label>
+                      <div class="flex items-center gap-3">
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          step="0.5"
+                          value={formNilaiMax()}
+                          onInput={(e) => setFormNilaiMax(e.currentTarget.value)}
+                          placeholder="100"
+                          class="w-32 px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-bold text-base"
+                        />
+                        <span class="text-caption text-secondary-500 font-semibold">Kosong = 100</span>
+                      </div>
+                      <span class="text-[11px] text-secondary-500 block">
+                        Nilai akhir sesi dihitung sebagai <strong>nilai_max × skor / skor_max</strong>. Berguna untuk
+                        sesi remedial agar plafon nilai dapat dibatasi (mis. 70).
+                      </span>
+                      <Show when={Number(formNilaiMax()) > 0 && formPassingGrade() > Number(formNilaiMax())}>
+                        <p class="text-[11px] font-semibold text-amber-700 dark:text-amber-300" role="alert">
+                          ⚠️ Passing grade ({formPassingGrade()}) lebih tinggi dari nilai maksimal sesi ({formNilaiMax()}
+                          ), sehingga tidak ada peserta yang dapat lulus. Turunkan passing grade atau naikkan nilai
+                          maksimal.
+                        </p>
+                      </Show>
                     </div>
 
                     {/* Pengaturan Pengacakan (Shuffling) Sesi */}

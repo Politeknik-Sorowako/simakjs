@@ -911,6 +911,13 @@
       "when": 1790020000000,
       "tag": "0129_komponen_nilai_metode_agregasi",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1790021000000,
+      "tag": "0130_cbt_schedule_nilai_max",
+      "breakpoints": true
     }
   ]
 }

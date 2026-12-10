@@ -14,7 +14,7 @@ import {
 } from '../models/cbt-schema';
 import { konversiNilai } from '../models/schema';
 import { cbtDb } from '../utils/cbt-db';
-import { evaluateShortAnswer } from '../utils/cbt-scoring';
+import { evaluateShortAnswer, scaleRawScoreToNilaiMax } from '../utils/cbt-scoring';
 import { db } from '../utils/db';
 import { type KonversiRule, resolveNilaiEnvelope } from '../utils/grade-calc';
 import type { CbtAttemptQuestionSnapshot } from './cbt-portal.service';
@@ -214,7 +214,15 @@ export class CbtGradingService {
           : 'REGULAR');
 
     const prevScoreMap = new Map<string, number>();
+    let parentNilaiMax: number | null = null;
     if (parentScheduleId) {
+      const [parentScheduleRow] = await cbtDb
+        .select({ nilaiMax: cbtSchedules.nilaiMax })
+        .from(cbtSchedules)
+        .where(eq(cbtSchedules.id, parentScheduleId))
+        .limit(1);
+      parentNilaiMax = parentScheduleRow?.nilaiMax ? Number.parseFloat(parentScheduleRow.nilaiMax) : null;
+
       const parentParticipants = await cbtDb
         .select({
           participant: cbtParticipants,
@@ -227,7 +235,7 @@ export class CbtGradingService {
       for (const pa of parentParticipants) {
         if (pa.attempt && pa.attempt.finalScore !== null) {
           const raw = Number.parseFloat(pa.attempt.finalScore);
-          const scaled = defaultMaxScore > 0 ? Number(Math.min(100, (raw / defaultMaxScore) * 100).toFixed(2)) : raw;
+          const scaled = scaleRawScoreToNilaiMax(raw, defaultMaxScore, parentNilaiMax);
           if (pa.participant.nomorPeserta) prevScoreMap.set(pa.participant.nomorPeserta, scaled);
           if (pa.participant.email) prevScoreMap.set(pa.participant.email, scaled);
           if (pa.participant.userId) prevScoreMap.set(`user_${pa.participant.userId}`, scaled);
@@ -309,7 +317,7 @@ export class CbtGradingService {
 
       const scaled =
         rawFinal !== null && participantMaxScore > 0
-          ? Number(Math.min(100, (rawFinal / participantMaxScore) * 100).toFixed(2))
+          ? scaleRawScoreToNilaiMax(rawFinal, participantMaxScore, schedule.nilaiMax)
           : null;
 
       const isPassed = scaled !== null ? scaled >= passingGrade : att.isPassed;
@@ -374,6 +382,7 @@ export class CbtGradingService {
         ruangan: schedule.ruangan,
         examJudul: exam.judul,
         passingGrade,
+        nilaiMax: schedule.nilaiMax ? Number.parseFloat(schedule.nilaiMax) : 100,
         contextType: exam.contextType,
         kelasKuliahId: schedule.kelasKuliahId,
         komponenNilaiId: schedule.komponenNilaiId,
@@ -617,6 +626,7 @@ export class CbtGradingService {
     const [row] = await cbtDb
       .select({
         attempt: cbtAttempts,
+        schedule: cbtSchedules,
         exam: cbtExams,
       })
       .from(cbtAttempts)
@@ -629,7 +639,7 @@ export class CbtGradingService {
       throw new Error('Attempt tidak ditemukan.');
     }
 
-    const { attempt, exam } = row;
+    const { attempt, schedule, exam } = row;
 
     const allAnswers = await cbtDb
       .select({
@@ -670,7 +680,7 @@ export class CbtGradingService {
       exam.id,
       (attempt.questionOrderJson as number[]) || undefined,
     );
-    const scaledScore = examMaxScore > 0 ? Number(Math.min(100, (finalScore / examMaxScore) * 100).toFixed(2)) : 0;
+    const scaledScore = scaleRawScoreToNilaiMax(finalScore, examMaxScore, schedule.nilaiMax);
     const isPassed = scaledScore >= passingGrade;
     const newStatus = allEssaysGraded ? 'GRADED' : attempt.status;
 
@@ -1101,7 +1111,7 @@ export class CbtGradingService {
       if (attMaxScore <= 0) {
         attMaxScore = 100.0;
       }
-      const scaledScore = attMaxScore > 0 ? Number(Math.min(100, (finalScore / attMaxScore) * 100).toFixed(2)) : 0;
+      const scaledScore = scaleRawScoreToNilaiMax(finalScore, attMaxScore, schedule.nilaiMax);
       const isPassed = scaledScore >= passingGrade;
       const prevFinal = Number.parseFloat(att.finalScore) || 0;
 
@@ -1367,7 +1377,7 @@ export class CbtGradingService {
 
     const examMaxScore = await CbtGradingService.getExamMaxScore(exam.id, questionIds);
     const rawFinal = attempt.finalScore ? Number.parseFloat(attempt.finalScore) : 0;
-    const scaledScore = examMaxScore > 0 ? Number(Math.min(100, (rawFinal / examMaxScore) * 100).toFixed(2)) : 0;
+    const scaledScore = scaleRawScoreToNilaiMax(rawFinal, examMaxScore, schedule.nilaiMax);
     const passingGrade = Number.parseFloat(exam.passingGrade) || 60;
 
     return {

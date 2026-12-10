@@ -178,6 +178,7 @@ export const cbtUpdateScheduleSettingsSchema = t.Object({
   waktuMulai: t.Optional(t.String()),
   waktuSelesai: t.Optional(t.Union([t.String(), t.Null()])),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  nilaiMax: t.Optional(t.Union([t.Numeric({ minimum: 1, maximum: 100 }), t.Null()])),
   batasGabungMenit: t.Optional(t.Numeric({ minimum: 0, maximum: 180 })),
   proctorSettings: cbtProctorSettingsSchema,
 });
@@ -312,6 +313,7 @@ export const cbtCreateScheduleSchema = t.Object({
   subKomponenNilaiId: t.Optional(t.Numeric()),
   autoEnrollClass: t.Optional(t.Boolean()),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  nilaiMax: t.Optional(t.Union([t.Numeric({ minimum: 1, maximum: 100 }), t.Null()])),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   shuffleQuestions: t.Optional(t.Boolean()),
   shuffleOptions: t.Optional(t.Boolean()),
@@ -338,6 +340,7 @@ export const cbtUpdateScheduleSchema = t.Object({
   komponenNilaiId: t.Optional(t.Numeric()),
   subKomponenNilaiId: t.Optional(t.Numeric()),
   durasiMenit: t.Optional(t.Numeric({ minimum: 1, maximum: 600 })),
+  nilaiMax: t.Optional(t.Union([t.Numeric({ minimum: 1, maximum: 100 }), t.Null()])),
   passingGrade: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
   shuffleQuestions: t.Optional(t.Boolean()),
   shuffleOptions: t.Optional(t.Boolean()),
