@@ -6,6 +6,7 @@ import { khsController } from '../../controllers/khsController';
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 import { prodiController } from '../../controllers/prodiController';
 import { ExportColumn } from '../../utils/export';
+import { HURUF_MUTU, hurufTone } from '../../utils/huruf-mutu';
 
 function TableLoadingFallback() {
   return (
@@ -91,14 +92,14 @@ export default function LaporanAkademik() {
     { header: 'Nama Mata Kuliah', accessor: 'namaMk' },
     { header: 'SKS', accessor: 'sks' },
     { header: 'Program Studi', accessor: 'prodiNama' },
-    { header: 'A (A/A-/A+)', accessor: 'gradeA' },
-    { header: 'B (B/B-/B+)', accessor: 'gradeB' },
-    { header: 'C (C/C+)', accessor: 'gradeC' },
-    { header: 'D (D/D+)', accessor: 'gradeD' },
-    { header: 'E', accessor: 'gradeE' },
+    ...HURUF_MUTU.map((huruf) => ({
+      header: huruf,
+      accessor: (row: Record<string, unknown>) => Number((row.gradeCounts as Record<string, number>)?.[huruf] ?? 0),
+    })),
+    { header: 'Lainnya', accessor: 'gradeLainnya' },
     { header: 'Belum Ada', accessor: 'gradeNull' },
     { header: 'Total Peserta', accessor: 'totalPeserta' },
-    { header: '% Lulus (A-D)', accessor: (r: Record<string, unknown>) => `${r.persenLulus}%` },
+    { header: '% Lulus', accessor: (r: Record<string, unknown>) => `${r.persenLulus}%` },
   ];
 
   return (
@@ -271,11 +272,10 @@ export default function LaporanAkademik() {
                     <th class="py-3 px-4">Mata Kuliah</th>
                     <th class="py-3 px-4 text-center">SKS</th>
                     <th class="py-3 px-4">Program Studi</th>
-                    <th class="py-3 px-4 text-center bg-green-500/10 text-green-700 dark:text-green-400">A</th>
-                    <th class="py-3 px-4 text-center bg-blue-500/10 text-blue-700 dark:text-blue-400">B</th>
-                    <th class="py-3 px-4 text-center bg-yellow-500/10 text-yellow-700 dark:text-yellow-400">C</th>
-                    <th class="py-3 px-4 text-center bg-orange-500/10 text-orange-700 dark:text-orange-400">D</th>
-                    <th class="py-3 px-4 text-center bg-rose-500/10 text-rose-700 dark:text-rose-400">E</th>
+                    <For each={HURUF_MUTU}>
+                      {(huruf) => <th class={`py-3 px-2 text-center ${hurufTone(huruf).header}`}>{huruf}</th>}
+                    </For>
+                    <th class="py-3 px-2 text-center text-secondary-400 dark:text-secondary-300">Lainnya</th>
                     <th class="py-3 px-4 text-center text-secondary-400 dark:text-secondary-300">Belum Ada</th>
                     <th class="py-3 px-4 text-center font-bold">Total</th>
                     <th class="py-3 px-4 text-center">% Kelulusan</th>
@@ -286,7 +286,10 @@ export default function LaporanAkademik() {
                     each={matriksNilai() || []}
                     fallback={
                       <tr>
-                        <td colspan="12" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
+                        <td
+                          colspan={HURUF_MUTU.length + 8}
+                          class="text-center py-8 text-secondary-400 dark:text-secondary-300"
+                        >
                           Tidak ada data sebaran nilai mata kuliah untuk filter yang dipilih
                         </td>
                       </tr>
@@ -298,11 +301,16 @@ export default function LaporanAkademik() {
                         <td class="py-3 px-4 font-semibold text-secondary-800 dark:text-white">{item.namaMk}</td>
                         <td class="py-3 px-4 text-center">{item.sks}</td>
                         <td class="py-3 px-4 text-secondary-500 dark:text-secondary-300">{item.prodiNama}</td>
-                        <td class="py-3 px-4 text-center font-bold text-green-600 bg-green-500/5">{item.gradeA}</td>
-                        <td class="py-3 px-4 text-center font-bold text-blue-600 bg-blue-500/5">{item.gradeB}</td>
-                        <td class="py-3 px-4 text-center font-bold text-yellow-600 bg-yellow-500/5">{item.gradeC}</td>
-                        <td class="py-3 px-4 text-center font-bold text-orange-600 bg-orange-500/5">{item.gradeD}</td>
-                        <td class="py-3 px-4 text-center font-bold text-rose-600 bg-rose-500/5">{item.gradeE}</td>
+                        <For each={HURUF_MUTU}>
+                          {(huruf) => (
+                            <td class={`py-3 px-2 text-center font-bold ${hurufTone(huruf).cell}`}>
+                              {item.gradeCounts[huruf] ?? 0}
+                            </td>
+                          )}
+                        </For>
+                        <td class="py-3 px-2 text-center text-secondary-400 dark:text-secondary-300">
+                          {item.gradeLainnya}
+                        </td>
                         <td class="py-3 px-4 text-center text-secondary-400 dark:text-secondary-300">
                           {item.gradeNull}
                         </td>

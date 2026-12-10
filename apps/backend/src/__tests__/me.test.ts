@@ -52,9 +52,14 @@ describe('GET /auth/me', () => {
       }),
     );
     expect(meRes.status).toBe(200);
-    const body = (await meRes.json()) as { user: { email: string }; exp: number | null };
+    const body = (await meRes.json()) as {
+      user: { email: string; prodiIds?: number[] | null };
+      exp: number | null;
+    };
     expect(body.user.email).toBe('me@test.com');
     expect(body.exp).toBeGreaterThan(0);
+    // Scope prodi efektif selalu dikirim: null = global, array = prodi terbatas.
+    expect(body.user.prodiIds === null || Array.isArray(body.user.prodiIds)).toBe(true);
   });
 
   it('harus mengembalikan user untuk sesi via cookie httpOnly', async () => {

@@ -53,6 +53,8 @@ export interface User {
   avatar?: string;
   twoFactorEnabled?: boolean;
   impersonator?: ImpersonatorInfo;
+  /** Scope prodi efektif: null/undefined = akses global, array = prodi yang boleh diakses. */
+  prodiIds?: number[] | null;
 }
 
 export type UserRole = User['role'];

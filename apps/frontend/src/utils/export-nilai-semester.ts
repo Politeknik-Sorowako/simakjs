@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable, { type RowInput } from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import type { LaporanNilaiSemesterResponse, LaporanNilaiSemesterTingkat } from '../controllers/khsController';
+import type { LaporanNilaiSemesterKelompok, LaporanNilaiSemesterResponse } from '../controllers/khsController';
 
 const STATUS_LABEL: Record<string, string> = {
   LULUS: 'Lulus',
@@ -49,12 +49,12 @@ function buildInfoSheet(data: LaporanNilaiSemesterResponse, prodiLabel: string) 
 }
 
 /**
- * Matriks nilai per tingkat dengan header bertingkat (MK → A/H/M, IPS, sebaran huruf).
+ * Matriks nilai per semester mata kuliah dengan header bertingkat (MK → A/H/M, IPS, sebaran huruf).
  * Menggunakan `aoa_to_sheet` + `!merges` karena header tidak bisa dibuat lewat json_to_sheet.
  */
-function buildNilaiSheet(data: LaporanNilaiSemesterResponse, tingkat: LaporanNilaiSemesterTingkat) {
+function buildNilaiSheet(data: LaporanNilaiSemesterResponse, kelompok: LaporanNilaiSemesterKelompok) {
   const hurufList = data.meta.daftarHuruf.map((h) => h.huruf);
-  const mkList = tingkat.mataKuliah;
+  const mkList = kelompok.mataKuliah;
 
   const identityHeaders = ['NO.', 'KELAS', 'NIM', 'NAMA'];
   const sebaranWidth = Math.max(hurufList.length, 1);
@@ -91,7 +91,7 @@ function buildNilaiSheet(data: LaporanNilaiSemesterResponse, tingkat: LaporanNil
   mkHeaderRow.push(...new Array(sebaranWidth).fill(null));
   subHeaderRow.push(...hurufList, ...new Array(Math.max(sebaranWidth - hurufList.length, 0)).fill(null));
 
-  const body: Array<Array<string | number | null>> = tingkat.mahasiswa.map((mhs, index) => {
+  const body: Array<Array<string | number | null>> = kelompok.mahasiswa.map((mhs, index) => {
     const nilaiByKey = new Map(mhs.nilai.map((n) => [n.mkKey, n]));
     const row: Array<string | number | null> = [index + 1, mhs.kelas, mhs.nim, mhs.nama];
     for (const mk of mkList) {
@@ -146,6 +146,7 @@ function buildNilaiSheet(data: LaporanNilaiSemesterResponse, tingkat: LaporanNil
 function buildResumeSheet(data: LaporanNilaiSemesterResponse) {
   const headers = [
     'No',
+    'Smt MK',
     'Tingkat',
     'Angkatan',
     'Kelas',
@@ -164,11 +165,12 @@ function buildResumeSheet(data: LaporanNilaiSemesterResponse) {
   ];
   const rows: Array<Array<string | number | null>> = [];
   let no = 1;
-  for (const tingkat of data.tingkat) {
-    for (const mhs of tingkat.mahasiswa) {
+  for (const kelompok of data.kelompok) {
+    for (const mhs of kelompok.mahasiswa) {
       rows.push([
         no++,
-        tingkat.tingkat,
+        kelompok.semesterMk ?? '-',
+        mhs.tingkat,
         mhs.angkatan,
         mhs.kelas,
         mhs.nim,
@@ -189,7 +191,7 @@ function buildResumeSheet(data: LaporanNilaiSemesterResponse) {
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws['!cols'] = headers.map((h) => ({ wch: Math.max(10, Math.min(30, h.length + 6)) }));
   for (let r = 1; r <= rows.length; r++) {
-    for (const c of [8, 9, 10, 11]) {
+    for (const c of [10, 11, 12, 13]) {
       const cell = ws[XLSX.utils.encode_cell({ r, c })];
       if (cell && typeof cell.v === 'number') cell.z = '0.00';
     }
@@ -199,16 +201,16 @@ function buildResumeSheet(data: LaporanNilaiSemesterResponse) {
 
 function buildRekapIpsSheet(data: LaporanNilaiSemesterResponse) {
   const headers = [
-    'Tingkat',
-    'Angkatan',
+    'Semester MK',
+    'Program Studi',
     'Jumlah Mahasiswa',
     'Rata-rata IPS',
     'Belum Ada Nilai',
-    ...(data.tingkat[0]?.rekapIps.buckets.map((b) => b.label) ?? []),
+    ...(data.kelompok[0]?.rekapIps.buckets.map((b) => b.label) ?? []),
   ];
-  const rows = data.tingkat.map((t) => [
-    t.tingkat,
-    t.angkatan,
+  const rows = data.kelompok.map((t) => [
+    t.semesterMk ?? '-',
+    t.programStudiKode,
     t.rekapIps.jumlahMahasiswa,
     t.rekapIps.rataIps,
     t.rekapIps.belumAdaNilai,
@@ -235,8 +237,8 @@ function buildStatusSheet(data: LaporanNilaiSemesterResponse) {
   ];
   const rows: Array<Array<string | number | null>> = [];
   let no = 1;
-  for (const tingkat of data.tingkat) {
-    for (const mhs of tingkat.mahasiswa) {
+  for (const kelompok of data.kelompok) {
+    for (const mhs of kelompok.mahasiswa) {
       rows.push([
         no++,
         mhs.nim,
@@ -258,8 +260,8 @@ function buildStatusSheet(data: LaporanNilaiSemesterResponse) {
 }
 
 function buildGrafikSheet(data: LaporanNilaiSemesterResponse) {
-  const headers = ['Tingkat', ...(data.meta.daftarHuruf.map((h) => `Nilai ${h.huruf}`) ?? [])];
-  const rows = data.tingkat.map((t) => {
+  const headers = ['Semester MK', ...(data.meta.daftarHuruf.map((h) => `Nilai ${h.huruf}`) ?? [])];
+  const rows = data.kelompok.map((t) => {
     const sebaran = new Map<string, number>();
     for (const mhs of t.mahasiswa) {
       for (const item of mhs.sebaran) sebaran.set(item.huruf, (sebaran.get(item.huruf) ?? 0) + item.jumlah);
@@ -284,12 +286,12 @@ export function buildNilaiSemesterWorkbook(
 
   XLSX.utils.book_append_sheet(wb, buildInfoSheet(data, options.prodiLabel), 'Info');
 
-  // Nama sheet wajib unik: satu prodi bisa punya dua angkatan pada tingkat
-  // yang sama (mis. angkatan 2025 yang masih di TK 1), jadi sertakan angkatan
-  // dan tetap jaga fallback suffix bila masih bentrok.
+  // Nama sheet wajib unik; penjaga suffix tetap dipakai bila ada kelompok
+  // tanpa semester (NA) atau prodi ganda.
   const usedSheetNames = new Set<string>(['Info']);
-  for (const tingkat of data.tingkat) {
-    const baseName = sanitizeSheetName(`Nilai TK${tingkat.tingkat} ${tingkat.angkatan}`, `Nilai TK${tingkat.tingkat}`);
+  for (const kelompok of data.kelompok) {
+    const label = kelompok.semesterMk === null ? 'NA' : String(kelompok.semesterMk);
+    const baseName = sanitizeSheetName(`Nilai Smt${label}`, `Nilai Smt${label}`);
     let name = baseName;
     let suffix = 2;
     while (usedSheetNames.has(name)) {
@@ -297,7 +299,7 @@ export function buildNilaiSemesterWorkbook(
       name = `${sanitizeSheetName(baseName, 'Nilai').slice(0, 31 - suffixText.length)}${suffixText}`;
     }
     usedSheetNames.add(name);
-    XLSX.utils.book_append_sheet(wb, buildNilaiSheet(data, tingkat), name);
+    XLSX.utils.book_append_sheet(wb, buildNilaiSheet(data, kelompok), name);
   }
 
   XLSX.utils.book_append_sheet(wb, buildResumeSheet(data), 'Resume');
@@ -326,10 +328,10 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
 
   const hurufList = data.meta.daftarHuruf.map((h) => h.huruf);
 
-  data.tingkat.forEach((tingkat, idx) => {
+  data.kelompok.forEach((kelompok, idx) => {
     if (idx > 0) doc.addPage();
 
-    // Kop laporan per tingkat
+    // Kop laporan per kelompok semester mata kuliah
     doc.setFontSize(15);
     doc.setTextColor(29, 29, 31);
     doc.text('POLITEKNIK SOROWAKO', pageWidth / 2, 14, { align: 'center' });
@@ -341,7 +343,7 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
     });
     doc.setFontSize(9);
     doc.setTextColor(90, 90, 95);
-    doc.text(`${options.prodiLabel} • ${tingkat.label} • ${tingkat.mahasiswa.length} mahasiswa`, pageWidth / 2, 31, {
+    doc.text(`${options.prodiLabel} • ${kelompok.label} • ${kelompok.mahasiswa.length} mahasiswa`, pageWidth / 2, 31, {
       align: 'center',
     });
     doc.setDrawColor(180, 180, 185);
@@ -349,14 +351,14 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
     doc.line(marginX, 34, pageWidth - marginX, 34);
 
     // Pecah MK ke beberapa tabel agar kolom tidak terpotong (A3 landscape).
-    for (let chunkStart = 0; chunkStart < Math.max(tingkat.mataKuliah.length, 1); chunkStart += MK_CHUNK_SIZE) {
-      const mkChunk = tingkat.mataKuliah.slice(chunkStart, chunkStart + MK_CHUNK_SIZE);
+    for (let chunkStart = 0; chunkStart < Math.max(kelompok.mataKuliah.length, 1); chunkStart += MK_CHUNK_SIZE) {
+      const mkChunk = kelompok.mataKuliah.slice(chunkStart, chunkStart + MK_CHUNK_SIZE);
       if (chunkStart > 0) doc.addPage();
       const startY = chunkStart === 0 ? 38 : 20;
       if (chunkStart > 0) {
         doc.setFontSize(10);
         doc.setTextColor(29, 29, 31);
-        doc.text(`${tingkat.label} — lanjutan kolom mata kuliah`, marginX, 14);
+        doc.text(`${kelompok.label} — lanjutan kolom mata kuliah`, marginX, 14);
       }
 
       const head: RowInput[] = [
@@ -377,7 +379,7 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
         ],
       ];
 
-      const body = tingkat.mahasiswa.map((mhs, index) => {
+      const body = kelompok.mahasiswa.map((mhs, index) => {
         const nilaiByKey = new Map(mhs.nilai.map((n) => [n.mkKey, n]));
         const cells: string[] = [String(index + 1), mhs.nim, mhs.nama];
         for (const mk of mkChunk) {
@@ -435,7 +437,7 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
       legendY,
     );
     doc.text(
-      `Lulus: ${tingkat.mahasiswa.filter((m) => m.statusSemester === 'LULUS').length} • Tunda: ${tingkat.mahasiswa.filter((m) => m.statusSemester === 'TUNDA').length} • Belum Lengkap: ${tingkat.mahasiswa.filter((m) => m.statusSemester === 'BELUM_LENGKAP').length}`,
+      `Lulus: ${kelompok.mahasiswa.filter((m) => m.statusSemester === 'LULUS').length} • Tunda: ${kelompok.mahasiswa.filter((m) => m.statusSemester === 'TUNDA').length} • Belum Lengkap: ${kelompok.mahasiswa.filter((m) => m.statusSemester === 'BELUM_LENGKAP').length}`,
       marginX,
       legendY + 4.5,
     );

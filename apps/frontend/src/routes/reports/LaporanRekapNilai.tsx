@@ -8,6 +8,8 @@ import { mahasiswaController } from '../../controllers/mahasiswaController';
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 import { prodiController } from '../../controllers/prodiController';
 import { ExportColumn } from '../../utils/export';
+import { exportDetailNilaiExcel } from '../../utils/export-detail-nilai';
+import { HURUF_MUTU, hurufTone } from '../../utils/huruf-mutu';
 
 function TableLoadingFallback() {
   return (
@@ -89,6 +91,27 @@ export default function LaporanRekapNilai() {
   const [periodes] = createResource(() => periodeAkademikController.getAll('', 1, 100));
   const [prodis] = createResource(() => prodiController.getAll('', 1, 100));
 
+  // Tombol unduh mewarisi akses route induk `/laporan/rekap-nilai` — tidak ada
+  // gate role tambahan di sini.
+  const handleUnduhDetailExcel = () => {
+    const detail = detailData();
+    if (!detail) {
+      toast.showToast('Detail nilai belum selesai dimuat', 'info');
+      return;
+    }
+    try {
+      const periode = periodes()?.data?.find((p) => p.id === selectedPeriode());
+      exportDetailNilaiExcel(detail, {
+        periodeLabel: periode?.nama ?? selectedPeriode() ?? 'Aktif',
+        periodeId: selectedPeriode() || undefined,
+      });
+      toast.showToast('Excel detail nilai berhasil diunduh', 'success');
+    } catch (err: unknown) {
+      console.error('Gagal mengekspor detail nilai:', err);
+      toast.showToast('Gagal membuat berkas Excel', 'error');
+    }
+  };
+
   createEffect(() => {
     const list = periodes()?.data;
     if (list && list.length > 0 && !selectedPeriode()) {
@@ -163,11 +186,11 @@ export default function LaporanRekapNilai() {
     { header: 'Mata Kuliah', accessor: 'namaMk' },
     { header: 'SKS', accessor: 'sks' },
     { header: 'Program Studi', accessor: 'prodiNama' },
-    { header: 'A (A/A-/A+)', accessor: 'gradeA' },
-    { header: 'B (B/B-/B+)', accessor: 'gradeB' },
-    { header: 'C (C/C+)', accessor: 'gradeC' },
-    { header: 'D (D/D+)', accessor: 'gradeD' },
-    { header: 'E', accessor: 'gradeE' },
+    ...HURUF_MUTU.map((huruf) => ({
+      header: huruf,
+      accessor: (row: Record<string, unknown>) => Number((row.gradeCounts as Record<string, number>)?.[huruf] ?? 0),
+    })),
+    { header: 'Lainnya', accessor: 'gradeLainnya' },
     { header: 'Belum Dinilai', accessor: 'gradeNull' },
     { header: 'Total Peserta', accessor: 'totalPeserta' },
     { header: '% Kelulusan', accessor: (r: Record<string, unknown>) => `${r.persenLulus || 0}%` },
@@ -298,17 +321,10 @@ export default function LaporanRekapNilai() {
                     <th class="py-3 px-4">Mata Kuliah</th>
                     <th class="py-3 px-4 text-center">SKS</th>
                     <th class="py-3 px-4">Program Studi</th>
-                    <th class="py-3 px-3 text-center bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 font-bold">
-                      A
-                    </th>
-                    <th class="py-3 px-3 text-center bg-blue-50/50 dark:bg-blue-950/20 text-blue-700 font-bold">B</th>
-                    <th class="py-3 px-3 text-center bg-yellow-50/50 dark:bg-yellow-950/20 text-yellow-700 font-bold">
-                      C
-                    </th>
-                    <th class="py-3 px-3 text-center bg-orange-50/50 dark:bg-orange-950/20 text-orange-700 font-bold">
-                      D
-                    </th>
-                    <th class="py-3 px-3 text-center bg-rose-50/50 dark:bg-rose-950/20 text-rose-700 font-bold">E</th>
+                    <For each={HURUF_MUTU}>
+                      {(huruf) => <th class={`py-3 px-2 text-center font-bold ${hurufTone(huruf).header}`}>{huruf}</th>}
+                    </For>
+                    <th class="py-3 px-2 text-center text-secondary-400 dark:text-secondary-300">Lainnya</th>
                     <th class="py-3 px-3 text-center text-secondary-400 dark:text-secondary-300">Belum Ada</th>
                     <th class="py-3 px-4 text-center font-bold">Total Peserta</th>
                     <th class="py-3 px-4 text-center font-bold">% Kelulusan</th>
@@ -320,7 +336,10 @@ export default function LaporanRekapNilai() {
                     each={matriksNilai()?.data || []}
                     fallback={
                       <tr>
-                        <td colspan="13" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
+                        <td
+                          colspan={HURUF_MUTU.length + 9}
+                          class="text-center py-8 text-secondary-400 dark:text-secondary-300"
+                        >
                           Tidak ada data matriks nilai untuk periode yang dipilih
                         </td>
                       </tr>
@@ -334,20 +353,15 @@ export default function LaporanRekapNilai() {
                         <td class="py-3 px-4 font-semibold text-secondary-800 dark:text-white">{row.namaMk}</td>
                         <td class="py-3 px-4 text-center">{row.sks}</td>
                         <td class="py-3 px-4 text-secondary-600 dark:text-secondary-300">{row.prodiNama}</td>
-                        <td class="py-3 px-3 text-center font-bold text-emerald-600 bg-emerald-50/30 dark:bg-emerald-950/10">
-                          {row.gradeA}
-                        </td>
-                        <td class="py-3 px-3 text-center font-bold text-blue-600 bg-blue-50/30 dark:bg-blue-950/10">
-                          {row.gradeB}
-                        </td>
-                        <td class="py-3 px-3 text-center font-bold text-amber-600 bg-yellow-50/30 dark:bg-yellow-950/10">
-                          {row.gradeC}
-                        </td>
-                        <td class="py-3 px-3 text-center font-bold text-orange-600 bg-orange-50/30 dark:bg-orange-950/10">
-                          {row.gradeD}
-                        </td>
-                        <td class="py-3 px-3 text-center font-bold text-rose-600 bg-rose-50/30 dark:bg-rose-950/10">
-                          {row.gradeE}
+                        <For each={HURUF_MUTU}>
+                          {(huruf) => (
+                            <td class={`py-3 px-2 text-center font-bold ${hurufTone(huruf).cell}`}>
+                              {row.gradeCounts[huruf] ?? 0}
+                            </td>
+                          )}
+                        </For>
+                        <td class="py-3 px-2 text-center text-secondary-400 dark:text-secondary-300">
+                          {row.gradeLainnya}
                         </td>
                         <td class="py-3 px-3 text-center text-secondary-400 dark:text-secondary-300">
                           {row.gradeNull}
@@ -611,6 +625,14 @@ export default function LaporanRekapNilai() {
                     return (
                       <div class="space-y-6">
                         <div class="flex flex-wrap gap-3 justify-end border-b border-secondary-100 dark:border-secondary-800 pb-4">
+                          <button
+                            type="button"
+                            onClick={handleUnduhDetailExcel}
+                            disabled={!detailData()}
+                            class="px-4 py-2 text-caption font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg disabled:opacity-60 disabled:pointer-events-none"
+                          >
+                            ⬇️ Unduh Excel
+                          </button>
                           <button
                             onClick={() => {
                               const printWin = window.open('', '_blank');

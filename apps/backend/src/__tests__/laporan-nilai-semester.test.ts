@@ -1,9 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { app } from '../app';
 import {
+  angkatanKurikulum,
   kelasKuliah,
   konversiNilai,
   krs,
+  kurikulum,
+  kurikulumMataKuliah,
   mahasiswa,
   mataKuliah,
   periodeAkademik,
@@ -85,6 +89,40 @@ async function seedMkKelas(kode: string, nama: string, sks: number, periodeId = 
   return { mk, kelas };
 }
 
+async function seedKurikulum(options: { semesterByKode: Record<string, number>; angkatanBinding?: string }) {
+  const [kur] = await db
+    .insert(kurikulum)
+    .values({
+      kode: `KUR_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      nama: 'Kurikulum Uji',
+      programStudiId: prodiId,
+      semesterMulai: '20251',
+      jumlahSksLulus: 144,
+      jumlahSksWajib: 144,
+      jumlahSksPilihan: 0,
+    })
+    .returning();
+
+  for (const [kode, semester] of Object.entries(options.semesterByKode)) {
+    const [mk] = await db.select().from(mataKuliah).where(eq(mataKuliah.kode, kode));
+    if (!mk) continue;
+    await db
+      .insert(kurikulumMataKuliah)
+      .values({ kurikulumId: kur.id, mataKuliahId: mk.id, semester, sksMataKuliah: mk.sksTotal });
+  }
+
+  if (options.angkatanBinding) {
+    await db.insert(angkatanKurikulum).values({
+      programStudiId: prodiId,
+      angkatan: options.angkatanBinding,
+      kurikulumId: kur.id,
+      isActive: true,
+    });
+  }
+
+  return kur;
+}
+
 async function seedNilai(
   mahasiswaId: number,
   kelasId: number,
@@ -125,9 +163,9 @@ describe('LaporanNilaiSemesterService', () => {
     );
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { summary: { totalMahasiswa: number }; tingkat: unknown[] };
+    const body = (await res.json()) as { summary: { totalMahasiswa: number }; kelompok: unknown[] };
     expect(body.summary.totalMahasiswa).toBe(1);
-    expect(body.tingkat).toHaveLength(1);
+    expect(body.kelompok).toHaveLength(1);
   });
 
   it('mengizinkan direktur (audiens laporan managerial hingga direksi)', async () => {
@@ -188,16 +226,16 @@ describe('LaporanNilaiSemesterService', () => {
       programStudiId: prodiId,
     });
 
-    expect(result.tingkat).toHaveLength(1);
-    const mahasiswaData = result.tingkat[0].mahasiswa[0];
+    expect(result.kelompok).toHaveLength(1);
+    const mahasiswaData = result.kelompok[0].mahasiswa[0];
     // (4*3 + 3*2) / 5 = 3.6
     expect(mahasiswaData.sksSemester).toBe(5);
     expect(mahasiswaData.ips).toBe(3.6);
     expect(mahasiswaData.ipk).toBe(3.6);
     expect(mahasiswaData.statusSemester).toBe('LULUS');
     expect(mahasiswaData.kelas).toBe('1D');
-    expect(result.tingkat[0].mataKuliah).toHaveLength(2);
-    expect(result.tingkat[0].mataKuliah[0].sks).toBeGreaterThan(0);
+    expect(result.kelompok[0].mataKuliah).toHaveLength(2);
+    expect(result.kelompok[0].mataKuliah[0].sks).toBeGreaterThan(0);
     expect(result.summary.totalMahasiswa).toBe(1);
     expect(result.summary.jumlahLulus).toBe(1);
     expect(result.grafik.trenIps.length).toBeGreaterThan(0);
@@ -224,11 +262,12 @@ describe('LaporanNilaiSemesterService', () => {
       programStudiId: prodiId,
     });
 
-    const data = result.tingkat[0].mahasiswa[0];
+    const data = result.kelompok[0].mahasiswa[0];
     expect(data.sksSemester).toBe(3);
     expect(data.ips).toBe(2);
-    expect(result.tingkat[0].mataKuliah).toHaveLength(1);
+    expect(result.kelompok[0].mataKuliah).toHaveLength(1);
     expect(result.warnings.some((w) => w.tipe === 'KRS_GANDA')).toBe(true);
+    expect(result.warningCounts.KRS_GANDA).toBe(1);
   });
 
   it('menandai BELUM_LENGKAP bila ada nilai kosong dan TUNDA bila ada nilai gagal', async () => {
@@ -247,7 +286,7 @@ describe('LaporanNilaiSemesterService', () => {
       programStudiId: prodiId,
     });
 
-    const byNim = new Map(result.tingkat[0].mahasiswa.map((m) => [m.nim, m]));
+    const byNim = new Map(result.kelompok[0].mahasiswa.map((m) => [m.nim, m]));
     expect(byNim.get('22602003')?.statusSemester).toBe('BELUM_LENGKAP');
     expect(byNim.get('22602003')?.jumlahMkNilaiKosong).toBe(1);
     expect(byNim.get('22602004')?.statusSemester).toBe('TUNDA');
@@ -255,6 +294,7 @@ describe('LaporanNilaiSemesterService', () => {
     expect(result.summary.jumlahBelumLengkap).toBe(1);
     expect(result.summary.jumlahTunda).toBe(1);
     expect(result.warnings.some((w) => w.tipe === 'NILAI_KOSONG')).toBe(true);
+    expect(result.warningCounts.NILAI_KOSONG).toBe(1);
   });
 
   it('menampilkan mahasiswa tanpa KRS saat includeTanpaKrs = true', async () => {
@@ -265,7 +305,7 @@ describe('LaporanNilaiSemesterService', () => {
       periodeId: '20261',
       programStudiId: prodiId,
     });
-    expect(tanpa.tingkat).toHaveLength(0);
+    expect(tanpa.kelompok).toHaveLength(0);
 
     const dengan = await LaporanNilaiSemesterService.getLaporan({
       periodeId: '20261',
@@ -273,15 +313,18 @@ describe('LaporanNilaiSemesterService', () => {
       includeTanpaKrs: true,
     });
     expect(dengan.summary.totalMahasiswa).toBe(1);
-    expect(dengan.tingkat[0].mahasiswa[0].statusSemester).toBe('TANPA_KRS');
+    expect(dengan.kelompok[0].mahasiswa[0].statusSemester).toBe('TANPA_KRS');
     expect(dengan.warnings.some((w) => w.tipe === 'TANPA_KRS')).toBe(true);
+    expect(dengan.warningCounts.TANPA_KRS).toBe(1);
   });
 
-  it('mengelompokkan mahasiswa berbeda angkatan ke tingkat berbeda', async () => {
+  it('mengelompokkan per semester mata kuliah, bukan angkatan mahasiswa', async () => {
     const mhs2026 = await seedMahasiswa('22602010', 'Angkatan 2026', '2026');
+    // Mahasiswa angkatan 2025 yang kembali aktif dan mengambil MK semester 1.
     const mhs2025 = await seedMahasiswa('22502010', 'Angkatan 2025', '2025');
     const mk1 = await seedMkKelas('101PF1T', 'BHI 1', 3);
 
+    await seedKurikulum({ semesterByKode: { '101PF1T': 1 }, angkatanBinding: '2026' });
     await seedNilai(mhs2026.id, mk1.kelas.id, { huruf: 'A', indeks: '4.00' });
     await seedNilai(mhs2025.id, mk1.kelas.id, { huruf: 'B', indeks: '3.00' });
 
@@ -290,10 +333,34 @@ describe('LaporanNilaiSemesterService', () => {
       programStudiId: prodiId,
     });
 
-    expect(result.tingkat).toHaveLength(2);
-    expect(result.tingkat[0].tingkat).toBe(1);
-    expect(result.tingkat[1].tingkat).toBe(2);
+    expect(result.kelompok).toHaveLength(1);
+    expect(result.kelompok[0].semesterMk).toBe(1);
+    expect(result.kelompok[0].mahasiswa.map((m) => m.nim).sort()).toEqual(['22502010', '22602010']);
+    expect(result.meta.daftarSemesterMk).toEqual([1]);
     expect(result.summary.totalMahasiswa).toBe(2);
+  });
+
+  it('memfilter kelompok berdasarkan semester mata kuliah', async () => {
+    const mhs = await seedMahasiswa('22602011', 'Dua Semester', '2026');
+    const mkSmt1 = await seedMkKelas('101PF1T', 'BHI 1', 3);
+    const mkSmt2 = await seedMkKelas('102PF2T', 'K3L', 2);
+
+    await seedKurikulum({ semesterByKode: { '101PF1T': 1, '102PF2T': 2 }, angkatanBinding: '2026' });
+    await seedNilai(mhs.id, mkSmt1.kelas.id, { huruf: 'A', indeks: '4.00' });
+    await seedNilai(mhs.id, mkSmt2.kelas.id, { huruf: 'B', indeks: '3.00' });
+
+    const semua = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20261', programStudiId: prodiId });
+    expect(semua.kelompok.map((k) => k.semesterMk)).toEqual([1, 2]);
+
+    const smt2 = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      semesterMk: 2,
+    });
+    expect(smt2.kelompok).toHaveLength(1);
+    expect(smt2.kelompok[0].semesterMk).toBe(2);
+    expect(smt2.kelompok[0].mataKuliah.map((mk) => mk.kode)).toEqual(['102PF2T']);
+    expect(smt2.kelompok[0].mahasiswa[0].nilai.map((n) => n.huruf)).toEqual(['B']);
   });
 
   it('IPS identik dengan KHS walau ada MK belum bernilai', async () => {
@@ -315,7 +382,7 @@ describe('LaporanNilaiSemesterService', () => {
       exportAll: true,
     });
 
-    const barisLaporan = laporan.tingkat[0].mahasiswa.find((m) => m.nim === '22602077');
+    const barisLaporan = laporan.kelompok[0].mahasiswa.find((m) => m.nim === '22602077');
     const barisKhs = khs.data.find((d) => d.nim === '22602077');
 
     expect(barisLaporan).toBeDefined();

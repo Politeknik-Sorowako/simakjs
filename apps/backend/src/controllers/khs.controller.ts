@@ -745,6 +745,12 @@ export class KhsController {
       return { error: 'Program studi wajib dipilih.' };
     }
 
+    const semesterMk = q.semesterMk ? parseInt(q.semesterMk, 10) : undefined;
+    if (semesterMk !== undefined && (Number.isNaN(semesterMk) || semesterMk < 1 || semesterMk > 20)) {
+      set.status = 400;
+      return { error: 'Semester mata kuliah tidak valid.' };
+    }
+
     let allowedProdiIds: number[] | undefined;
     if (!canAccessAllProdi(user)) {
       const userProdis = await ProdiScopeService.getUserAccessibleProdiIds(user);
@@ -767,6 +773,7 @@ export class KhsController {
         programStudiId: requestedProdiId,
         programStudiIds: allowedProdiIds,
         angkatan: q.angkatan,
+        semesterMk,
         search: q.search,
         includeTanpaKrs: q.includeTanpaKrs === 'true',
       });
