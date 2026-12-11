@@ -1056,6 +1056,8 @@ export class CbtProctorGradingController {
               : body?.nilaiMax !== undefined && String(body.nilaiMax).trim() !== ''
                 ? Number(body.nilaiMax)
                 : undefined,
+          hasilDirilis:
+            body?.hasilDirilis === null || typeof body?.hasilDirilis === 'boolean' ? body.hasilDirilis : undefined,
           batasGabungMenit: body?.batasGabungMenit !== undefined ? Number(body.batasGabungMenit) : undefined,
           proctorSettings: body?.proctorSettings,
         },

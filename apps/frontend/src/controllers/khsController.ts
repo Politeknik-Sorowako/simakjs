@@ -224,6 +224,8 @@ export interface LaporanNilaiSemesterMk {
   nama: string;
   sks: number;
   jenis: 'teori' | 'praktik';
+  /** Nama dosen pengampu pada kelas-kelas MK ini. */
+  dosen?: string[];
 }
 
 export interface LaporanNilaiSemesterNilai {
@@ -274,7 +276,13 @@ export interface LaporanNilaiSemesterKelompok {
 }
 
 export interface LaporanNilaiSemesterWarning {
-  tipe: 'HURUF_TIDAK_DIKENAL' | 'NILAI_KOSONG' | 'KRS_GANDA' | 'KRS_BELUM_DISETUJUI' | 'TANPA_KRS';
+  tipe:
+    | 'HURUF_TIDAK_DIKENAL'
+    | 'NILAI_KOSONG'
+    | 'NILAI_BELUM_DIRILIS'
+    | 'KRS_GANDA'
+    | 'KRS_BELUM_DISETUJUI'
+    | 'TANPA_KRS';
   pesan: string;
   nim?: string;
   nama?: string;
@@ -906,6 +914,7 @@ export const khsController = {
     semesterMk?: number;
     search?: string;
     includeTanpaKrs?: boolean;
+    hanyaDirilis?: boolean;
   }): Promise<LaporanNilaiSemesterResponse> {
     const q = new URLSearchParams();
     q.set('periodeId', params.periodeId);
@@ -914,6 +923,59 @@ export const khsController = {
     if (params.semesterMk !== undefined) q.set('semesterMk', String(params.semesterMk));
     if (params.search) q.set('search', params.search);
     if (params.includeTanpaKrs) q.set('includeTanpaKrs', 'true');
+    if (params.hanyaDirilis !== undefined) q.set('hanyaDirilis', params.hanyaDirilis ? 'true' : 'false');
     return fetchApi<LaporanNilaiSemesterResponse>(`/khs/laporan-nilai-semester?${q.toString()}`);
   },
+
+  async getLaporanNilaiSemesterDetailMk(params: {
+    periodeId: string;
+    programStudiId: string;
+    mataKuliahId: number;
+    search?: string;
+    hanyaDirilis?: boolean;
+  }): Promise<LaporanNilaiSemesterDetailMkResponse> {
+    const q = new URLSearchParams();
+    q.set('periodeId', params.periodeId);
+    q.set('programStudiId', params.programStudiId);
+    q.set('mataKuliahId', String(params.mataKuliahId));
+    if (params.search) q.set('search', params.search);
+    if (params.hanyaDirilis !== undefined) q.set('hanyaDirilis', params.hanyaDirilis ? 'true' : 'false');
+    return fetchApi<LaporanNilaiSemesterDetailMkResponse>(`/khs/laporan-nilai-semester/detail-mk?${q.toString()}`);
+  },
 };
+
+export interface LaporanNilaiSemesterDetailSub {
+  nama: string;
+  bobot: number;
+  nilai: number | null;
+}
+
+export interface LaporanNilaiSemesterDetailKomponen {
+  nama: string;
+  bobot: number;
+  nilai: number | null;
+  subKomponen: LaporanNilaiSemesterDetailSub[];
+}
+
+export interface LaporanNilaiSemesterDetailMahasiswa {
+  nim: string;
+  nama: string;
+  kelas: string;
+  isReleased: boolean;
+  nilaiAngka: number | null;
+  nilaiHuruf: string | null;
+  nilaiIndeks: number | null;
+  komponen: LaporanNilaiSemesterDetailKomponen[];
+}
+
+export interface LaporanNilaiSemesterDetailMkResponse {
+  meta: {
+    periodeId: string;
+    mataKuliahId: number;
+    kode: string;
+    nama: string;
+    sks: number;
+    dosen: string[];
+  };
+  mahasiswa: LaporanNilaiSemesterDetailMahasiswa[];
+}

@@ -222,6 +222,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Sub ber-bobot 0 yang belum diisi **tidak** membuat komponen dianggap belum lengkap; komponen ber-bobot 0 tidak menambah nilai akhir (`buildFinalScore`). Berguna untuk komponen dokumentasi/opsional tanpa mengganggu perhitungan NA.
 - **Envelope Rentang Nilai Dinamis**:
   - Validasi rentang nilai input (`0-100` atau `0.00-10.00`) mengikuti envelope aturan konversi nilai global yang dikonfigurasi pada `/khs` (`resolveNilaiEnvelope()` di `apps/backend/src/utils/grade-calc.ts`).
+- **Laporan Nilai Semester (`/laporan/nilai-semester`)**:
+  - Tabel matriks dapat diurutkan per kolom (No/Kelas/NIM/Nama/IPS/sebaran huruf/kolom MK) dengan siklus asc → desc → default, `aria-sort`, dan nilai kosong di akhir.
+  - Tooltip kode MK menampilkan nama dosen pengampu (dari `dosen_pengajar_kelas`), dan klik kode MK membuka modal detail komponen & sub-komponen per mahasiswa (`GET /khs/laporan-nilai-semester/detail-mk`).
+  - Filter **Hanya nilai yang sudah dirilis/dikunci** (default aktif, `hanyaDirilis=true`): baris dari `kelas_kuliah.is_locked = false` ditampilkan tanpa nilai, memicu warning `NILAI_BELUM_DIRILIS`, dianggap pending (status `BELUM_LENGKAP`), dan dikecualikan dari IPS/IPK/tren serta ekspor. Tanpa filter = perilaku lama.
 - **Visibilitas Draft vs Final Mahasiswa (`kelasKuliah.isLocked`)**:
   - Saat diakses oleh role `mahasiswa`, endpoint rincian komponen (`KhsService.getRincianKomponen`) dan `getKhs` menyembunyikan nilai (`nilaiAngka`, `nilaiHuruf`, `nilaiIndeks`, serta nilai tiap komponen bernilai `null`, `isReleased: false`) selama kelas belum dikunci/final (`kelasKuliah.isLocked = false`).
 
@@ -474,6 +478,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Seluruh nilai CBT dihitung sebagai `nilai_max × skor / skor_max` via helper `scaleRawScoreToNilaiMax()` (`apps/backend/src/utils/cbt-scoring.ts`), dipakai konsisten oleh overview penilaian, portal peserta (hasil akhir & submit), Live Proctor peserta, regrade, attempt review, sinkronisasi SIMAK/PMB, ekspor CSV/XLSX, dan perbandingan nilai sesi induk (remedial/susulan).
   - `passing_grade` tetap dibandingkan terhadap nilai hasil skala; form menampilkan peringatan bila passing grade > `nilai_max`.
   - Utamanya dipakai sesi remedial: mis. `nilai_max = 70` membatasi plafon nilai CBT.
+  - Pengaturan `nilai_max` & **rilis nilai** dipusatkan di halaman penilaian `/cbt/grading/:id` (pemilik/admin; `GRADER` hanya baca). Mengubah `nilai_max` langsung menghitung ulang `is_passed` seluruh attempt sesi (`recalculateSchedulePassedStatus`) tanpa mengubah skor mentah; nilai KHS yang sudah tersinkron tidak berubah otomatis.
+- **Rilis Nilai per Sesi (`cbt_schedules.hasil_dirilis`)**:
+  - Tri-state nullable (migrasi `0131`): `NULL` = ikuti `resultVisibility` paket (perilaku lama), `true` = paksa tampil, `false` = paksa sembunyikan. Portal peserta memakai nilai efektif ini pada respons hasil/submit.
+  - Portal peserta selalu menampilkan pemberitahuan bahwa nilai masih dapat berubah sampai dosen merilis nilai final, dan skala nilai mengikuti `nilai_max`.
 - **Koreksi Esai Jawaban Kosong**:
   - `CbtGradingService.getPendingEssaysForGrading` memastikan setiap pasangan (attempt × soal `ESSAY`/`SHORT_ANSWER`) pada paket memiliki baris `cbt_attempt_answers` (insert idempoten `onConflictDoNothing` per batch 500). Peserta yang tidak mengisi jawaban tetap muncul di **Koreksi Esai Manual** dengan `answerText: ''`, sehingga pemeriksa dapat memberi skor 0..bobot. Tanpa relasi `cbtExamQuestions` (data legacy), perilaku lama dipertahankan.
   - Tab **Koreksi Esai** (`/cbt/grading/:id`) menyediakan toggle **Sembunyikan Soal** per butir dan **Sembunyikan Semua Soal** pada toolbar filter agar pemeriksa fokus pada jawaban & penilaian. Preferensi global disimpan di `localStorage` (`cbt_grading_hide_questions`), override per butir berlaku untuk sesi berjalan. Teks soal + tombol perbesar rumus disembunyikan; **Pedoman Penskoran tetap tampil** karena dipakai menilai. Murni frontend, tanpa perubahan API.

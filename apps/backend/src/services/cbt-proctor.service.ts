@@ -3474,6 +3474,91 @@ export class CbtProctorService {
   /**
    * Memperbarui konfigurasi jadwal sesi, durasi, batas bergabung, visibilitas nilai & passing grade
    */
+
+  /**
+   * Hitung ulang status kelulusan (is_passed) seluruh attempt sesi setelah
+   * `nilai_max` berubah. Skor mentah dan total nilai tetap dipertahankan.
+   */
+  static async recalculateSchedulePassedStatus(scheduleId: number) {
+    const [scheduleRow] = await cbtDb
+      .select({ schedule: cbtSchedules, exam: cbtExams })
+      .from(cbtSchedules)
+      .innerJoin(cbtExams, eq(cbtSchedules.examId, cbtExams.id))
+      .where(eq(cbtSchedules.id, scheduleId))
+      .limit(1);
+    if (!scheduleRow) return { updated: 0 };
+
+    const packages = await CbtProctorService.getSchedulePackages(scheduleId);
+    const packagePassingByExam = new Map(packages.map((pkg) => [pkg.examId, pkg.passingGrade] as const));
+
+    const attempts = await cbtDb
+      .select({
+        id: cbtAttempts.id,
+        examId: cbtAttempts.examId,
+        finalScore: cbtAttempts.finalScore,
+        questionOrderJson: cbtAttempts.questionOrderJson,
+      })
+      .from(cbtAttempts)
+      .where(and(eq(cbtAttempts.scheduleId, scheduleId), inArray(cbtAttempts.status, ['SUBMITTED', 'GRADED'])));
+
+    if (attempts.length === 0) return { updated: 0 };
+
+    const examIds = Array.from(
+      new Set<number>([scheduleRow.exam.id, ...attempts.map((attempt) => attempt.examId ?? scheduleRow.exam.id)]),
+    );
+    const weightRows = await cbtDb
+      .select({
+        examId: cbtExamQuestions.examId,
+        questionId: cbtExamQuestions.questionId,
+        bobot: cbtExamQuestions.bobot,
+        scoringMode: cbtExamQuestions.scoringMode,
+      })
+      .from(cbtExamQuestions)
+      .where(inArray(cbtExamQuestions.examId, examIds));
+
+    const weightByExam = new Map<number, Map<number, number>>();
+    for (const row of weightRows) {
+      if (row.scoringMode === 'VOID') continue;
+      const map = weightByExam.get(row.examId) ?? new Map<number, number>();
+      map.set(row.questionId, Number.parseFloat(row.bobot) || 0);
+      weightByExam.set(row.examId, map);
+    }
+
+    const examRows = await cbtDb
+      .select({ id: cbtExams.id, passingGrade: cbtExams.passingGrade })
+      .from(cbtExams)
+      .where(inArray(cbtExams.id, examIds));
+    const examPassingById = new Map(examRows.map((row) => [row.id, row.passingGrade] as const));
+
+    let updated = 0;
+    for (const attempt of attempts) {
+      const effectiveExamId = attempt.examId ?? scheduleRow.exam.id;
+      const weightMap = weightByExam.get(effectiveExamId) ?? new Map<number, number>();
+      const questionOrders = (attempt.questionOrderJson as number[]) || [];
+
+      let maxScore = 0;
+      if (questionOrders.length > 0 && weightMap.size > 0) {
+        for (const questionId of questionOrders) maxScore += weightMap.get(questionId) ?? 0;
+      } else {
+        for (const weight of weightMap.values()) maxScore += weight;
+      }
+      if (maxScore <= 0) maxScore = 100;
+
+      const rawFinal = attempt.finalScore ? Number.parseFloat(attempt.finalScore) : 0;
+      const scaledScore = scaleRawScoreToNilaiMax(rawFinal, maxScore, scheduleRow.schedule.nilaiMax);
+      const packagePassing = packagePassingByExam.get(effectiveExamId);
+      const passingGrade = Number.parseFloat(packagePassing || examPassingById.get(effectiveExamId) || '60');
+
+      await cbtDb
+        .update(cbtAttempts)
+        .set({ isPassed: scaledScore >= passingGrade, updatedAt: new Date() })
+        .where(eq(cbtAttempts.id, attempt.id));
+      updated++;
+    }
+
+    return { updated };
+  }
+
   static async updateScheduleSettings(
     scheduleId: number,
     settings: {
@@ -3484,6 +3569,8 @@ export class CbtProctorService {
       durasiMenit?: number;
       /** Nilai maksimal sesi (0-100). null = kembali ke 100. */
       nilaiMax?: number | null;
+      /** Rilis hasil: null = otomatis, true = tampil, false = sembunyikan. */
+      hasilDirilis?: boolean | null;
       batasGabungMenit?: number;
       proctorSettings?: CbtProctorSettings;
     },
@@ -3547,8 +3634,13 @@ export class CbtProctorService {
       waktuSelesai?: Date | null;
       catatanPengawas?: string;
       nilaiMax?: string | null;
+      hasilDirilis?: boolean | null;
       proctorSettings?: CbtProctorSettings;
     } = {};
+
+    if (settings.hasilDirilis !== undefined) {
+      schedUpdate.hasilDirilis = settings.hasilDirilis;
+    }
 
     if (settings.nilaiMax !== undefined) {
       schedUpdate.nilaiMax =
@@ -3588,6 +3680,10 @@ export class CbtProctorService {
 
     if (Object.keys(schedUpdate).length > 0) {
       await cbtDb.update(cbtSchedules).set(schedUpdate).where(eq(cbtSchedules.id, scheduleId));
+    }
+
+    if (settings.nilaiMax !== undefined) {
+      await CbtProctorService.recalculateSchedulePassedStatus(scheduleId);
     }
 
     return {
@@ -5706,6 +5802,8 @@ export class CbtProctorService {
       durasiMenit?: number;
       /** Nilai maksimal sesi (0-100). Kosong/null = 100. */
       nilaiMax?: number | string | null;
+      /** Rilis hasil: null = otomatis, true = tampil, false = sembunyikan. */
+      hasilDirilis?: boolean | null;
       passingGrade?: number;
       shuffleQuestions?: boolean;
       shuffleOptions?: boolean;
@@ -5808,6 +5906,7 @@ export class CbtProctorService {
           params.nilaiMax !== undefined && params.nilaiMax !== null && String(params.nilaiMax).trim() !== ''
             ? Number(params.nilaiMax).toFixed(2)
             : null,
+        hasilDirilis: params.hasilDirilis ?? null,
         proctorSettings: activeProctorSettings,
         createdBy: userId,
       })
@@ -5893,6 +5992,8 @@ export class CbtProctorService {
       durasiMenit?: number;
       /** Nilai maksimal sesi (0-100). Kosong/null = 100. */
       nilaiMax?: number | string | null;
+      /** Rilis hasil: null = otomatis, true = tampil, false = sembunyikan. */
+      hasilDirilis?: boolean | null;
       passingGrade?: number;
       shuffleQuestions?: boolean;
       shuffleOptions?: boolean;
@@ -5952,6 +6053,7 @@ export class CbtProctorService {
       updateSched.nilaiMax =
         params.nilaiMax !== null && String(params.nilaiMax).trim() !== '' ? Number(params.nilaiMax).toFixed(2) : null;
     }
+    if (params.hasilDirilis !== undefined) updateSched.hasilDirilis = params.hasilDirilis;
 
     const mergedSettings: CbtProctorSettings = {
       ...(schedule.proctorSettings || {}),
@@ -6036,6 +6138,10 @@ export class CbtProctorService {
 
     if (Object.keys(updateSched).length > 0) {
       await cbtDb.update(cbtSchedules).set(updateSched).where(eq(cbtSchedules.id, scheduleId));
+    }
+
+    if (params.nilaiMax !== undefined) {
+      await CbtProctorService.recalculateSchedulePassedStatus(scheduleId);
     }
 
     if (params.proctorUserIds !== undefined) {
