@@ -56,6 +56,19 @@ import type { UserPayload } from '../utils/types';
 import { CbtGradingService } from './cbt-grading.service';
 import { CbtExamPortalService } from './cbt-portal.service';
 
+/**
+ * Event pelanggaran yang dihitung sebagai alarm pengawas. Event prosedural
+ * pengawas (unlock, force submit) dan event kembali mengerjakan dikecualikan.
+ */
+const CBT_PROCTOR_VIOLATION_EVENT_TYPES = [
+  'TAB_SWITCH',
+  'WINDOW_BLUR',
+  'EXIT_FULLSCREEN',
+  'COPY_PASTE',
+  'DEVTOOLS',
+  'MULTI_DEVICE_ATTEMPT',
+] as const;
+
 /** Daftar aksi massal yang didukung endpoint Live Proctor. */
 export type CbtBulkParticipantAction =
   | 'UNLOCK'
@@ -135,6 +148,10 @@ export interface ProctorParticipantItem {
     userAgent: string | null;
     deviceInfo: CbtClientDeviceInfo;
     lastHeartbeatAt: string | null;
+    /** Waktu pelanggaran terakhir (alarm & triase pengawasan). */
+    lastViolationAt?: string | null;
+    /** Jenis event pelanggaran terakhir. */
+    lastViolationType?: string | null;
     lastWebcamSnapshot?: string | null;
     lastWebcamCapturedAt?: string | null;
     currentSectionKey?: string | null;
@@ -976,6 +993,31 @@ export class CbtProctorService {
       }
     }
 
+    // Pelanggaran terakhir per attempt (untuk alarm & triase pengawasan).
+    const lastViolationByAttempt = new Map<number, { eventType: string; createdAt: Date }>();
+    if (attemptIds.length > 0) {
+      const violationRows = await cbtDb
+        .select({
+          attemptId: cbtCheatLogs.attemptId,
+          eventType: cbtCheatLogs.eventType,
+          createdAt: cbtCheatLogs.createdAt,
+        })
+        .from(cbtCheatLogs)
+        .where(
+          and(
+            inArray(cbtCheatLogs.attemptId, attemptIds),
+            inArray(cbtCheatLogs.eventType, [...CBT_PROCTOR_VIOLATION_EVENT_TYPES]),
+          ),
+        )
+        .orderBy(desc(cbtCheatLogs.createdAt));
+
+      for (const row of violationRows) {
+        if (!lastViolationByAttempt.has(row.attemptId)) {
+          lastViolationByAttempt.set(row.attemptId, { eventType: row.eventType, createdAt: row.createdAt });
+        }
+      }
+    }
+
     const attemptByParticipantId = new Map<number, (typeof attempts)[0]>();
     for (const att of attempts) {
       attemptByParticipantId.set(att.participantId, att);
@@ -1145,6 +1187,8 @@ export class CbtProctorService {
           lastHeartbeatGapSeconds: att.lastHeartbeatGapSeconds,
           lockedAt: att.lockedAt?.toISOString() || null,
           needsReview: att.heartbeatGapCount > 0,
+          lastViolationAt: lastViolationByAttempt.get(att.id)?.createdAt.toISOString() ?? null,
+          lastViolationType: lastViolationByAttempt.get(att.id)?.eventType ?? null,
           lastWebcamSnapshot: att.lastWebcamSnapshot,
           lastWebcamCapturedAt: att.lastWebcamCapturedAt?.toISOString() || null,
           currentSectionKey: att.currentSectionKey || null,
