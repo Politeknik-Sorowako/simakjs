@@ -142,12 +142,26 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
       })
       .returning();
 
+    // Catat satu pelanggaran agar payload overview mengekspos pelanggaran terakhir.
+    const violationAt = new Date(now.getTime() - 30_000);
+    await cbtDb.insert(cbtCheatLogs).values({
+      attemptId: att1.id,
+      eventType: 'TAB_SWITCH',
+      keterangan: 'Peserta berpindah tab saat ujian berlangsung.',
+      createdAt: violationAt,
+    });
+
     // 3. Uji CbtProctorService.getProctorRoomOverview
     const overview = await CbtProctorService.getProctorRoomOverview(schedule.id);
     expect(overview.schedule.id).toBe(schedule.id);
     expect(overview.statistics.totalParticipants).toBe(2);
     expect(overview.statistics.locked).toBe(1);
     expect(overview.statistics.notStarted).toBe(1);
+
+    // Data pelanggaran terakhir untuk alarm & tab pengawasan.
+    const lockedParticipant = overview.participants.find((p) => p.participantId === p1.id);
+    expect(lockedParticipant?.attempt?.lastViolationType).toBe('TAB_SWITCH');
+    expect(lockedParticipant?.attempt?.lastViolationAt).toBe(violationAt.toISOString());
 
     // 4. Uji Proctor Unlock
     const unlockRes = await CbtProctorService.unlockParticipant(
