@@ -462,6 +462,8 @@ describe('LaporanNilaiSemesterService', () => {
     expect(detail.meta.dosen).toEqual(['Dr. Dosen Rilis']);
     expect(detail.mahasiswa.length).toBe(1);
     expect(detail.mahasiswa[0].isReleased).toBe(true);
+    expect(detail.mahasiswa[0].kelas).toBe('1A');
+    expect(detail.mahasiswa[0].kelasKuliah).toBe('1A');
     expect(detail.mahasiswa[0].komponen[0].nama).toBe('UAS');
     expect(detail.mahasiswa[0].komponen[0].nilai).toBe(88);
   });

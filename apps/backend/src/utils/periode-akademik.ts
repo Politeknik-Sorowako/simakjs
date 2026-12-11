@@ -63,13 +63,6 @@ function getPeriodeStartInstant(periodeId: string | null | undefined): Date | nu
   return new Date(start.getTime() - INSTITUTION_UTC_OFFSET_MS);
 }
 
-/** Tanggal selesai (eksklusif) periode: awal periode berikutnya. */
-export function getPeriodeEndDate(periodeId: string | null | undefined): Date | null {
-  const info = parsePeriodeId(periodeId);
-  if (!info) return null;
-  return info.term === 1 ? new Date(Date.UTC(info.tahun + 1, 1, 1)) : new Date(Date.UTC(info.tahun + 1, 8, 1));
-}
-
 /** Apakah periode sudah dimulai pada `now` (default sekarang)? */
 export function isPeriodeStarted(periodeId: string | null | undefined, now: Date = new Date()): boolean {
   const start = getPeriodeStartInstant(periodeId);

@@ -27,6 +27,7 @@ import {
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 import { prodiController } from '../../controllers/prodiController';
 import { exportNilaiSemesterExcel, exportNilaiSemesterPdf } from '../../utils/export-nilai-semester';
+import { isPeriodeStarted } from '../../utils/periode-akademik';
 
 type TabKey = 'nilai' | 'resume' | 'rekap' | 'status' | 'grafik';
 
@@ -472,8 +473,11 @@ export default function LaporanNilaiSemester() {
   createEffect(() => {
     const list = periodes()?.data;
     if (list && list.length > 0 && !selectedPeriode()) {
-      const active = list.find((p) => p.aktif);
-      setSelectedPeriode(active ? active.id : list[0].id);
+      const active = list.find((p) => p.aktif && isPeriodeStarted(p.id));
+      // Jangan default ke periode yang belum dimulai: pilih periode terakhir
+      // yang sudah berjalan agar tidak membuka laporan periode masa depan.
+      const started = list.filter((p) => isPeriodeStarted(p.id));
+      setSelectedPeriode(active ? active.id : (started[0]?.id ?? list[0].id));
     }
   });
 
@@ -1326,6 +1330,7 @@ export default function LaporanNilaiSemester() {
                                 </div>
                                 <span class="mt-0.5 block text-[10px] text-secondary-500 dark:text-secondary-400">
                                   Kelas {mhs.kelas}
+                                  {mhs.kelasKuliah ? ` · MK ${mhs.kelasKuliah}` : ''}
                                 </span>
                               </td>
                               <td class="px-3 py-2.5 font-mono text-[11px] text-secondary-700 dark:text-secondary-200">

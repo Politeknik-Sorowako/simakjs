@@ -307,11 +307,15 @@ export class KelasMahasiswaController {
         return { error: 'Periode dan mahasiswa wajib diisi.' };
       }
       const mahasiswaId = Number(q.mahasiswaId);
-      try {
-        await ProdiScopeService.assertMahasiswaInScope(user, [mahasiswaId]);
-      } catch (err: unknown) {
-        set.status = 403;
-        return { error: err instanceof Error ? err.message : 'Akses ditolak.' };
+      // Otorisasi mengikuti prodi kelas keanggotaan (bukan prodi mahasiswa saat
+      // ini) agar baris tetap bisa dibersihkan setelah mahasiswa pindah prodi.
+      const anggota = await KelasMahasiswaService.findAnggota(String(q.periodeId), mahasiswaId);
+      if (anggota) {
+        const access = await this.assertProdiAccess(user, anggota.programStudiId);
+        if (!access.allowed) {
+          set.status = 403;
+          return { error: access.message };
+        }
       }
       await KelasMahasiswaService.removeAnggota(String(q.periodeId), mahasiswaId);
       return { success: true };
