@@ -1,7 +1,6 @@
 import { A, useParams } from '@solidjs/router';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
-import { type ProctorAttentionItem, ProctorAttentionTab } from '../../components/cbt/ProctorAttentionTab';
 import { ProctorViolationAlarm } from '../../components/cbt/ProctorViolationAlarm';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
@@ -13,8 +12,6 @@ import {
   assessProctorAttention,
   type CbtProctorAlertSeverity,
   type CbtProctorViolationAlert,
-  cbtProctorSeverityRank,
-  cbtViolationEventLabel,
   collectViolationBaseline,
   scanViolationAlerts,
 } from '../../utils/cbt-proctor-alert';
@@ -234,15 +231,14 @@ export default function CbtLiveProctor() {
   const [autoRefresh, setAutoRefresh] = createSignal(true);
   const [searchQuery, setSearchQuery] = createSignal('');
   const [statusFilter, setStatusFilter] = createSignal<
-    'ALL' | 'IN_PROGRESS' | 'LOCKED' | 'SUBMITTED' | 'NOT_STARTED' | 'IDLE' | 'PAUSED'
+    'ALL' | 'IN_PROGRESS' | 'LOCKED' | 'SUBMITTED' | 'NOT_STARTED' | 'IDLE' | 'PAUSED' | 'ATTENTION'
   >('ALL');
   const [packageFilter, setPackageFilter] = createSignal<'ALL' | number>('ALL');
 
   // ==================== ALARM PELANGGARAN ====================
-  const [proctorViewMode, setProctorViewMode] = createSignal<'table' | 'camera' | 'attention'>('table');
+  const [proctorViewMode, setProctorViewMode] = createSignal<'table' | 'camera'>('table');
   const [alarmEnabled, setAlarmEnabled] = createSignal(false);
   const [violationAlerts, setViolationAlerts] = createSignal<CbtProctorViolationAlert[]>([]);
-  const [highlightedAttemptId, setHighlightedAttemptId] = createSignal<number | null>(null);
   const MAX_PROCTOR_ALERTS = 50;
 
   /** Baseline timestamp pelanggaran per attempt (non-reaktif). */
@@ -252,7 +248,6 @@ export default function CbtLiveProctor() {
   let lastBeepAt = 0;
   let beepWindowStart = 0;
   let beepWindowCount = 0;
-  let highlightTimer: number | undefined;
   let originalDocumentTitle: string | null = null;
 
   // Modal State untuk Audit Pelanggaran
@@ -788,10 +783,9 @@ export default function CbtLiveProctor() {
   const acknowledgeAllViolationAlerts = () => setViolationAlerts([]);
 
   const focusViolationAlert = (alert: CbtProctorViolationAlert) => {
-    setHighlightedAttemptId(alert.attemptId);
-    setProctorViewMode('attention');
-    if (highlightTimer) window.clearTimeout(highlightTimer);
-    highlightTimer = window.setTimeout(() => setHighlightedAttemptId(null), 30_000);
+    // Fokus ke peserta: tampilkan filter Perlu Pengawasan + cari nomor peserta.
+    setStatusFilter('ATTENTION');
+    setSearchQuery(alert.nomorPeserta);
   };
 
   const toggleAlarm = () => {
@@ -868,7 +862,6 @@ export default function CbtLiveProctor() {
   onCleanup(() => {
     if (pollTimer) clearInterval(pollTimer);
     if (secondTickTimer) clearInterval(secondTickTimer);
-    if (highlightTimer) window.clearTimeout(highlightTimer);
     if (originalDocumentTitle !== null && typeof document !== 'undefined') {
       document.title = originalDocumentTitle;
     }
@@ -1667,10 +1660,12 @@ export default function CbtLiveProctor() {
         if (statusFilter() === 'NOT_STARTED' && p.attempt !== null) return false;
         if (statusFilter() === 'IDLE' && !p.attempt?.isIdle) return false;
         if (statusFilter() === 'PAUSED' && !p.attempt?.isPaused) return false;
+        if (statusFilter() === 'ATTENTION' && !participantNeedsAttention(p.participantId)) return false;
         if (
           statusFilter() !== 'NOT_STARTED' &&
           statusFilter() !== 'IDLE' &&
           statusFilter() !== 'PAUSED' &&
+          statusFilter() !== 'ATTENTION' &&
           attStatus !== statusFilter()
         )
           return false;
@@ -1688,93 +1683,26 @@ export default function CbtLiveProctor() {
     });
   };
 
-  // ==================== TAB PERLU PENGAWASAN ====================
-  const attentionItems = createMemo<ProctorAttentionItem[]>(() => {
+  // ==================== PESERTA YANG PERLU PENGAWASAN ====================
+  /**
+   * Peta participantId → tingkat keparahan. Dipakai filter "Perlu Pengawasan"
+   * serta penanda border merah pada tabel & kartu kamera.
+   */
+  const attentionSeverityByParticipant = createMemo(() => {
+    const map = new Map<number, CbtProctorAlertSeverity>();
     const d = data();
-    if (!d) return [];
+    if (!d) return map;
     const maxCheat = d.schedule.maxCheatViolations || 3;
-    const query = searchQuery().toLowerCase().trim();
-    const highlighted = highlightedAttemptId();
-
-    const items: Array<ProctorAttentionItem & { _sortLast: number }> = [];
     for (const participant of d.participants) {
-      const attempt = participant.attempt;
-      if (!attempt) continue;
-      if (packageFilter() !== 'ALL') {
-        const effectiveExamId = attempt.examId ?? participant.examId ?? d.schedule.examId;
-        if (effectiveExamId !== packageFilter()) continue;
-      }
-      if (query) {
-        const matches =
-          participant.namaLengkap.toLowerCase().includes(query) ||
-          participant.nomorPeserta.toLowerCase().includes(query) ||
-          (participant.email ? participant.email.toLowerCase().includes(query) : false);
-        if (!matches) continue;
-      }
-
-      const assessment = assessProctorAttention(attempt, maxCheat);
-      if (!assessment.severity) continue;
-
-      const lastViolationMs = attempt.lastViolationAt ? Date.parse(attempt.lastViolationAt) : Number.NaN;
-      const lastViolationAtMs = Number.isFinite(lastViolationMs) ? lastViolationMs : null;
-
-      items.push({
-        participantId: participant.participantId,
-        nomorPeserta: participant.nomorPeserta,
-        namaLengkap: participant.namaLengkap,
-        examLabel: participant.examLabel,
-        attemptId: attempt.id,
-        status: attempt.status,
-        isPaused: Boolean(attempt.isPaused),
-        remainingSeconds: attempt.remainingSeconds,
-        violationCount: assessment.detail.violationCount,
-        maxCheatViolations: maxCheat,
-        lastViolationAtMs,
-        lastViolationLabel: attempt.lastViolationType ? cbtViolationEventLabel(attempt.lastViolationType) : null,
-        deviceLabel: attempt.deviceInfo?.label ?? null,
-        severity: assessment.severity as CbtProctorAlertSeverity,
-        reasons: assessment.reasons,
-        selected: selectedParticipantIds().includes(participant.participantId),
-        highlighted: highlighted !== null && highlighted === attempt.id,
-        _sortLast: lastViolationAtMs ?? 0,
-      });
+      const assessment = assessProctorAttention(participant.attempt, maxCheat);
+      if (assessment.severity) map.set(participant.participantId, assessment.severity);
     }
-
-    return items.sort((a, b) => {
-      const severityDiff = cbtProctorSeverityRank(b.severity) - cbtProctorSeverityRank(a.severity);
-      if (severityDiff !== 0) return severityDiff;
-      return b._sortLast - a._sortLast;
-    });
+    return map;
   });
 
-  const allAttentionSelected = createMemo(() => {
-    const list = attentionItems();
-    return list.length > 0 && list.every((item) => item.selected);
-  });
+  const attentionCount = createMemo(() => attentionSeverityByParticipant().size);
 
-  const toggleAllAttentionSelected = () => {
-    const list = attentionItems();
-    if (list.length === 0) return;
-    if (allAttentionSelected()) {
-      const visibleIds = new Set(list.map((item) => item.participantId));
-      setSelectedParticipantIds((prev) => prev.filter((id) => !visibleIds.has(id)));
-      return;
-    }
-    setSelectedParticipantIds((prev) => Array.from(new Set([...prev, ...list.map((item) => item.participantId)])));
-  };
-
-  const handleAttentionExtraTime = (attemptId: number) => {
-    setExtraTimeAttemptId(attemptId);
-    setBulkExtraTimeAttemptIds([]);
-    setExtraMinutes(10);
-    setExtraTimeReason('');
-    setShowExtraTimeModal(true);
-  };
-
-  const handleAttentionInspect = (participantId: number) => {
-    const found = (data()?.participants || []).find((participant) => participant.participantId === participantId);
-    if (found) setInspectParticipant(found);
-  };
+  const participantNeedsAttention = (participantId: number) => attentionSeverityByParticipant().has(participantId);
 
   // ==================== AKSI MASSAL PESERTA ====================
   const BULK_ACTION_LABEL: Record<BulkParticipantAction, string> = {
@@ -2834,6 +2762,20 @@ export default function CbtLiveProctor() {
                   <span>⏸️</span>
                   <span>Dijeda ({data()?.statistics.paused || 0})</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('ATTENTION')}
+                  aria-pressed={statusFilter() === 'ATTENTION'}
+                  title="Tampilkan peserta yang terkunci, melanggar, idle, atau heartbeat-nya bolong"
+                  class={`px-3.5 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                    statusFilter() === 'ATTENTION'
+                      ? 'bg-rose-600 text-white shadow-sm font-semibold'
+                      : 'text-rose-700 hover:text-rose-900'
+                  }`}
+                >
+                  <span aria-hidden="true">🚨</span>
+                  <span>Perlu Pengawasan ({attentionCount()})</span>
+                </button>
               </div>
 
               {/* Filter Paket Soal (multi-paket) */}
@@ -2907,28 +2849,6 @@ export default function CbtLiveProctor() {
                       }`}
                     />
                     <span>📸 Kamera</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProctorViewMode('attention')}
-                    aria-pressed={proctorViewMode() === 'attention'}
-                    class={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                      proctorViewMode() === 'attention'
-                        ? 'bg-rose-600 text-white shadow-xs font-bold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                    }`}
-                  >
-                    <span>⚠️ Perlu Pengawasan</span>
-                    <span
-                      class={`inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full text-[10px] font-bold tabular-nums ${
-                        proctorViewMode() === 'attention'
-                          ? 'bg-white/25 text-white'
-                          : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                      }`}
-                      aria-label={`${attentionItems().length} peserta perlu pengawasan`}
-                    >
-                      {attentionItems().length}
-                    </span>
                   </button>
                 </div>
 
@@ -3411,11 +3331,28 @@ export default function CbtLiveProctor() {
                     >
                       {(p) => {
                         const att = p.attempt;
+                        const needsAttention = () => attentionSeverityByParticipant().has(p.participantId);
+                        const attentionSeverity = () => attentionSeverityByParticipant().get(p.participantId);
                         return (
                           <tr
-                            class={`hover:bg-slate-50/60 transition-colors ${att?.status === 'LOCKED' ? 'bg-amber-50/40' : ''}`}
+                            class={`hover:bg-slate-50/60 transition-colors ${
+                              needsAttention()
+                                ? 'bg-rose-50/60 dark:bg-rose-950/20'
+                                : att?.status === 'LOCKED'
+                                  ? 'bg-amber-50/40'
+                                  : ''
+                            }`}
                           >
-                            <td class="py-3.5 px-3">
+                            <td
+                              class={`py-3.5 px-3 ${needsAttention() ? 'border-l-4 border-l-rose-500' : ''}`}
+                              title={
+                                needsAttention()
+                                  ? attentionSeverity() === 'critical'
+                                    ? 'Kritis: perlu tindakan pengawas'
+                                    : 'Perlu pengawasan'
+                                  : undefined
+                              }
+                            >
                               <input
                                 type="checkbox"
                                 checked={isParticipantSelected(p.participantId)}
@@ -3770,11 +3707,12 @@ export default function CbtLiveProctor() {
                       const isInProgress = att?.status === 'IN_PROGRESS';
                       const isSubmitted = att?.status === 'SUBMITTED' || att?.status === 'GRADED';
                       const hasViolations = (att?.cheatViolationCount || 0) > 0;
+                      const needsAttention = () => attentionSeverityByParticipant().has(p.participantId);
 
                       return (
                         <div
                           class={`rounded-2xl border transition-all overflow-hidden flex flex-col bg-white dark:bg-slate-900 shadow-sm hover:shadow-md ${
-                            hasViolations
+                            needsAttention() || hasViolations
                               ? 'border-rose-400 ring-2 ring-rose-200 dark:ring-rose-950'
                               : isLocked
                                 ? 'border-amber-400 ring-2 ring-amber-200 dark:ring-amber-950'
@@ -3839,6 +3777,13 @@ export default function CbtLiveProctor() {
                             <Show when={hasViolations}>
                               <div class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-rose-600 text-white font-bold text-[10px] shadow-sm animate-pulse">
                                 ⚠️ {att?.cheatViolationCount}x Curang
+                              </div>
+                            </Show>
+                            <Show
+                              when={needsAttention() && !hasViolations && !isLocked && !att?.isIdle && !att?.isPaused}
+                            >
+                              <div class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-rose-500 text-white font-bold text-[10px] shadow-sm">
+                                PERLU PENGAWASAN
                               </div>
                             </Show>
 
@@ -3940,24 +3885,6 @@ export default function CbtLiveProctor() {
                   </For>
                 </div>
               </div>
-            </Show>
-            {/* TAMPILAN 3: Peserta yang Perlu Pengawasan Khusus */}
-            <Show when={proctorViewMode() === 'attention'}>
-              <ProctorAttentionTab
-                items={attentionItems()}
-                nowMs={nowTime()}
-                allSelected={allAttentionSelected()}
-                onToggleSelect={toggleParticipantSelection}
-                onToggleSelectAll={toggleAllAttentionSelected}
-                onClearSelection={clearParticipantSelection}
-                onUnlock={handleUnlock}
-                onOpenLogs={(attemptId) => void handleViewCheatLogs(attemptId)}
-                onPause={handlePauseExam}
-                onResume={handleResumeExam}
-                onExtraTime={handleAttentionExtraTime}
-                onForceSubmit={handleForceSubmit}
-                onInspect={handleAttentionInspect}
-              />
             </Show>
           </div>
         </Show>
