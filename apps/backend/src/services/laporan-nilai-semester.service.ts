@@ -254,7 +254,10 @@ export interface LaporanNilaiSemesterDetailKomponen {
 export interface LaporanNilaiSemesterDetailMahasiswa {
   nim: string;
   nama: string;
+  /** Kelas administratif mahasiswa (`1A` / `1A · Spesialisasi`). */
   kelas: string;
+  /** Kelas kuliah MK ini (`kelas_kuliah.nama_kelas`) untuk attempt tersebut. */
+  kelasKuliah: string;
   isReleased: boolean;
   nilaiAngka: number | null;
   nilaiHuruf: string | null;
@@ -1314,6 +1317,7 @@ export class LaporanNilaiSemesterService {
           nim: row.nim,
           nama: row.nama,
           kelas: kelasRefMap.get(row.mahasiswaId) ?? deriveKelasLabel([row.namaKelas]),
+          kelasKuliah: row.namaKelas,
           isReleased: Boolean(row.isLocked),
           nilaiAngka: toNumber(row.nilaiAngka),
           nilaiHuruf: normalisasiHuruf(row.nilaiHuruf),

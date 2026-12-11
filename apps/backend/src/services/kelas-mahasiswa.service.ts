@@ -173,6 +173,29 @@ export class KelasMahasiswaService {
       .orderBy(asc(mahasiswa.nim));
   }
 
+  /**
+   * Baris keanggotaan + prodi kelasnya. Dipakai otorisasi `removeAnggota`:
+   * kepemilikan baris ditentukan prodi kelas, bukan prodi mahasiswa saat ini
+   * (mahasiswa bisa sudah pindah prodi).
+   */
+  static async findAnggota(
+    periodeId: string,
+    mahasiswaId: number,
+  ): Promise<{ id: number; kelasMahasiswaId: number; programStudiId: number } | null> {
+    if (!Number.isInteger(mahasiswaId) || mahasiswaId <= 0) return null;
+    const [row] = await db
+      .select({
+        id: kelasMahasiswaAnggota.id,
+        kelasMahasiswaId: kelasMahasiswaAnggota.kelasMahasiswaId,
+        programStudiId: kelasMahasiswa.programStudiId,
+      })
+      .from(kelasMahasiswaAnggota)
+      .innerJoin(kelasMahasiswa, eq(kelasMahasiswaAnggota.kelasMahasiswaId, kelasMahasiswa.id))
+      .where(and(eq(kelasMahasiswaAnggota.periodeId, periodeId), eq(kelasMahasiswaAnggota.mahasiswaId, mahasiswaId)))
+      .limit(1);
+    return row ?? null;
+  }
+
   static async create(data: {
     periodeId: string;
     programStudiId: number;
@@ -314,13 +337,14 @@ export class KelasMahasiswaService {
     if (!Array.isArray(items) || items.length === 0) return result;
 
     const nims = [...new Set(items.map((item) => String(item.nim ?? '').trim()).filter(Boolean))];
-    const mhsRows =
-      nims.length > 0
-        ? await db
-            .select({ id: mahasiswa.id, nim: mahasiswa.nim, programStudiId: mahasiswa.programStudiId })
-            .from(mahasiswa)
-            .where(inArray(mahasiswa.nim, nims))
-        : [];
+    const mhsRows: Array<{ id: number; nim: string; programStudiId: number | null }> = [];
+    for (let i = 0; i < nims.length; i += 1000) {
+      const found = await db
+        .select({ id: mahasiswa.id, nim: mahasiswa.nim, programStudiId: mahasiswa.programStudiId })
+        .from(mahasiswa)
+        .where(inArray(mahasiswa.nim, nims.slice(i, i + 1000)));
+      mhsRows.push(...found);
+    }
     const mhsByNim = new Map(mhsRows.map((m) => [m.nim, m]));
 
     const classRows = await db
@@ -334,6 +358,15 @@ export class KelasMahasiswaService {
         ),
       );
 
+    interface ValidAnggota {
+      row: number;
+      mahasiswaId: number;
+      targetKelasId: number;
+    }
+
+    // 1. Validasi per baris. NIM duplikat: entri terakhir menang, sama seperti
+    // impor lain. Insert ditunda agar bisa di-batch.
+    const perMahasiswa = new Map<number, ValidAnggota>();
     for (let i = 0; i < items.length; i++) {
       const rowNum = i + 1;
       const item = items[i];
@@ -381,18 +414,46 @@ export class KelasMahasiswaService {
           continue;
         }
 
-        const target = candidates[0];
-        await db
-          .insert(kelasMahasiswaAnggota)
-          .values({ kelasMahasiswaId: target.id, mahasiswaId: mhs.id, periodeId })
-          .onConflictDoUpdate({
-            target: [kelasMahasiswaAnggota.periodeId, kelasMahasiswaAnggota.mahasiswaId],
-            set: { kelasMahasiswaId: target.id },
-          });
-        result.success++;
+        if (perMahasiswa.has(mhs.id)) result.skipped++;
+        perMahasiswa.set(mhs.id, { row: rowNum, mahasiswaId: mhs.id, targetKelasId: candidates[0].id });
       } catch (err: unknown) {
         result.failed++;
         result.errors.push({ row: rowNum, pesan: err instanceof Error ? err.message : 'Gagal menyimpan anggota.' });
+      }
+    }
+
+    // 2. Insert batch per kelas (chunk 500) agar cohort besar tidak memicu
+    // timeout reverse proxy. Kegagalan satu chunk dilaporkan per baris.
+    const perKelas = new Map<number, ValidAnggota[]>();
+    for (const entry of perMahasiswa.values()) {
+      const list = perKelas.get(entry.targetKelasId) ?? [];
+      list.push(entry);
+      perKelas.set(entry.targetKelasId, list);
+    }
+
+    for (const [targetKelasId, entries] of perKelas) {
+      for (let i = 0; i < entries.length; i += 500) {
+        const chunk = entries.slice(i, i + 500);
+        try {
+          await db
+            .insert(kelasMahasiswaAnggota)
+            .values(
+              chunk.map((entry) => ({
+                kelasMahasiswaId: targetKelasId,
+                mahasiswaId: entry.mahasiswaId,
+                periodeId,
+              })),
+            )
+            .onConflictDoUpdate({
+              target: [kelasMahasiswaAnggota.periodeId, kelasMahasiswaAnggota.mahasiswaId],
+              set: { kelasMahasiswaId: targetKelasId },
+            });
+          result.success += chunk.length;
+        } catch (err: unknown) {
+          result.failed += chunk.length;
+          const pesan = err instanceof Error ? err.message : 'Gagal menyimpan anggota.';
+          for (const entry of chunk) result.errors.push({ row: entry.row, pesan });
+        }
       }
     }
     return result;

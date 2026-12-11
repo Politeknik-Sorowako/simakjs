@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show, Suspense } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -28,7 +28,16 @@ export default function KelasMahasiswaPage() {
   const [periodeId, setPeriodeId] = createSignal(workspace.activePeriodeId() ?? '');
   const [prodiId, setProdiId] = createSignal(workspace.activeProdiId() ?? 0);
   const [search, setSearch] = createSignal('');
+  const [debouncedSearch, setDebouncedSearch] = createSignal('');
   const [includeInactive, setIncludeInactive] = createSignal(false);
+
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(searchTimer));
+  const handleSearch = (value: string) => {
+    setSearch(value);
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => setDebouncedSearch(value), 300);
+  };
 
   const [periodes] = createResource(() => periodeAkademikController.getAll(undefined, 1, 100));
   const [prodis] = createResource(() => prodiController.getAll(undefined, 1, 100));
@@ -56,7 +65,12 @@ export default function KelasMahasiswaPage() {
   });
 
   const [kelas, { refetch }] = createResource(
-    () => ({ periodeId: periodeId(), prodiId: prodiId(), search: search(), includeInactive: includeInactive() }),
+    () => ({
+      periodeId: periodeId(),
+      prodiId: prodiId(),
+      search: debouncedSearch(),
+      includeInactive: includeInactive(),
+    }),
     async (params) => {
       if (!params.periodeId || !params.prodiId) return null;
       try {
@@ -354,7 +368,7 @@ export default function KelasMahasiswaPage() {
                 id="km-search"
                 type="search"
                 value={search()}
-                onInput={(e) => setSearch(e.currentTarget.value)}
+                onInput={(e) => handleSearch(e.currentTarget.value)}
                 placeholder="Cari kelas / spesialisasi…"
                 class="w-full text-xs rounded-xl border border-secondary-200/80 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/60 px-3 py-2 text-secondary-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-action"
               />

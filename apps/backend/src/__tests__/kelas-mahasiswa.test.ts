@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { KelasMahasiswaController } from '../controllers/kelas-mahasiswa.controller';
-import { kelasMahasiswa, mahasiswa, periodeAkademik, programStudi, users } from '../models/schema';
+import {
+  kelasMahasiswa,
+  kelasMahasiswaAnggota,
+  mahasiswa,
+  periodeAkademik,
+  programStudi,
+  users,
+} from '../models/schema';
 import { KelasMahasiswaService } from '../services/kelas-mahasiswa.service';
 import { db } from '../utils/db';
 import type { AuthContext, UserPayload } from '../utils/types';
@@ -119,6 +126,32 @@ describe('KelasMahasiswaService', () => {
     expect(labelMap.get(mhsA.id)).toBe('2A');
   });
 
+  it('impor anggota dengan NIM duplikat: entri terakhir menang', async () => {
+    const { prodi, mhsA } = await seed();
+    await KelasMahasiswaService.importDefinisi(PERIODE, prodi.id, [
+      { tingkat: 1, huruf: 'A' },
+      { tingkat: 1, huruf: 'B' },
+    ]);
+
+    const result = await KelasMahasiswaService.importAnggota(PERIODE, prodi.id, [
+      { nim: mhsA.nim, tingkat: 1, huruf: 'A' },
+      { nim: mhsA.nim, tingkat: 1, huruf: 'B' },
+    ]);
+    expect(result.success).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(0);
+
+    const [anggota] = await db
+      .select()
+      .from(kelasMahasiswaAnggota)
+      .where(eq(kelasMahasiswaAnggota.mahasiswaId, mhsA.id));
+    const [kelasB] = await db
+      .select()
+      .from(kelasMahasiswa)
+      .where(and(eq(kelasMahasiswa.periodeId, PERIODE), eq(kelasMahasiswa.huruf, 'B')));
+    expect(anggota.kelasMahasiswaId).toBe(kelasB.id);
+  });
+
   it('menonaktifkan kelas yang masih punya anggota', async () => {
     const { prodi, mhsA } = await seed();
     const created = await KelasMahasiswaService.create({
@@ -201,7 +234,7 @@ describe('KelasMahasiswaController — scope prodi', () => {
     expect(row.isActive).toBe(true);
   });
 
-  it('menolak removeAnggota untuk mahasiswa di luar prodi', async () => {
+  it('menolak removeAnggota untuk keanggotaan di kelas prodi lain', async () => {
     const { prodi } = await seed();
     const [prodiLain] = await db
       .insert(programStudi)
@@ -218,11 +251,31 @@ describe('KelasMahasiswaController — scope prodi', () => {
         jenisKelamin: 'L' as const,
       })
       .returning();
+    await KelasMahasiswaService.importDefinisi(PERIODE, prodiLain.id, [{ tingkat: 1, huruf: 'A' }]);
+    await KelasMahasiswaService.importAnggota(PERIODE, prodiLain.id, [{ nim: mhsLain.nim, tingkat: 1, huruf: 'A' }]);
     const user = await seedProdiUser(prodi.id);
 
     const ctx = makeCtx(user, { query: { periodeId: PERIODE, mahasiswaId: String(mhsLain.id) } });
     await KelasMahasiswaController.removeAnggota(ctx);
     expect(ctx.set.status).toBe(403);
+    const masihAda = await db
+      .select()
+      .from(kelasMahasiswaAnggota)
+      .where(eq(kelasMahasiswaAnggota.mahasiswaId, mhsLain.id));
+    expect(masihAda).toHaveLength(1);
+  });
+
+  it('mengizinkan removeAnggota pada kelas prodi sendiri', async () => {
+    const { prodi, mhsA } = await seed();
+    await KelasMahasiswaService.importDefinisi(PERIODE, prodi.id, [{ tingkat: 1, huruf: 'A' }]);
+    await KelasMahasiswaService.importAnggota(PERIODE, prodi.id, [{ nim: mhsA.nim, tingkat: 1, huruf: 'A' }]);
+    const user = await seedProdiUser(prodi.id);
+
+    const ctx = makeCtx(user, { query: { periodeId: PERIODE, mahasiswaId: String(mhsA.id) } });
+    await KelasMahasiswaController.removeAnggota(ctx);
+    expect(ctx.set.status).toBe(200);
+    const sisa = await db.select().from(kelasMahasiswaAnggota).where(eq(kelasMahasiswaAnggota.mahasiswaId, mhsA.id));
+    expect(sisa).toHaveLength(0);
   });
 
   it('mengizinkan akses ke kelas prodi sendiri', async () => {

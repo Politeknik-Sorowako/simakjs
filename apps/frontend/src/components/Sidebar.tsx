@@ -556,7 +556,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
         </Show>
 
         {/* Persiapan Semester */}
-        <Show when={isAdmin() || isDosen()}>
+        <Show when={isAdminMgmt() || isDosen() || isProdi() || auth.hasRole(['kaprodi'])}>
           <div class="pt-2">
             <button
               onClick={() => setIsPerencanaanOpen(!isPerencanaanOpen())}
