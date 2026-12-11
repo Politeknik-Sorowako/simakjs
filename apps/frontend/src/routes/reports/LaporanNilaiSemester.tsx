@@ -1185,83 +1185,145 @@ export default function LaporanNilaiSemester() {
                     </p>
                   </div>
 
-                  <div class="max-h-[60vh] overflow-y-auto space-y-3 pr-1">
-                    <For
-                      each={detail().mahasiswa}
-                      fallback={
-                        <p class="p-6 text-center text-xs text-secondary-500">
-                          Tidak ada mahasiswa dengan nilai pada mata kuliah ini.
-                        </p>
-                      }
-                    >
-                      {(mhs) => (
-                        <div class="rounded-xl border border-secondary-200/80 dark:border-secondary-800 p-3">
-                          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-secondary-100 dark:border-secondary-800 pb-2">
-                            <div>
-                              <p class="text-xs font-bold text-secondary-900 dark:text-white">{mhs.nama}</p>
-                              <p class="text-[11px] text-secondary-500 dark:text-secondary-400 font-mono">
-                                {mhs.nim} · {mhs.kelas}
-                              </p>
-                            </div>
-                            <div class="flex items-center gap-2 text-xs">
-                              <Show
-                                when={mhs.isReleased}
-                                fallback={
-                                  <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
-                                    Belum dirilis
-                                  </span>
-                                }
-                              >
-                                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                                  Dirilis
-                                </span>
-                              </Show>
-                              <span class="font-bold text-secondary-800 dark:text-secondary-100">
-                                {mhs.nilaiHuruf ?? '–'}
-                                <span class="ml-1 font-normal text-secondary-500">
-                                  ({mhs.nilaiAngka ?? '–'} / {mhs.nilaiIndeks ?? '–'})
-                                </span>
-                              </span>
-                            </div>
-                          </div>
-
-                          <div class="mt-2 space-y-1.5">
-                            <For each={mhs.komponen}>
-                              {(komponen) => (
-                                <div class="rounded-lg bg-secondary-50/70 dark:bg-secondary-800/40 px-3 py-2">
-                                  <div class="flex items-center justify-between gap-2 text-[11px]">
-                                    <span class="font-semibold text-secondary-800 dark:text-secondary-100">
-                                      {komponen.nama}{' '}
-                                      <span class="font-normal text-secondary-500">({komponen.bobot}%)</span>
+                  <div class="max-h-[60vh] overflow-auto rounded-xl border border-secondary-200/80 dark:border-secondary-800">
+                    <table class="min-w-full border-collapse text-xs">
+                      <caption class="sr-only">
+                        Detail perolehan nilai {detail().meta.kode}: nama, NIM, komponen penilaian, nilai angka, huruf,
+                        dan mutu tiap mahasiswa.
+                      </caption>
+                      <thead class="sticky top-0 z-10 bg-secondary-100/95 dark:bg-secondary-800/95 backdrop-blur-sm">
+                        <tr class="text-secondary-700 dark:text-secondary-200">
+                          <th
+                            scope="col"
+                            class="border-b border-secondary-200 dark:border-secondary-700 px-3 py-2 text-left font-semibold min-w-[180px]"
+                          >
+                            NAMA
+                          </th>
+                          <th
+                            scope="col"
+                            class="border-b border-secondary-200 dark:border-secondary-700 px-3 py-2 text-left font-semibold min-w-[110px]"
+                          >
+                            NIM
+                          </th>
+                          <th
+                            scope="col"
+                            class="border-b border-secondary-200 dark:border-secondary-700 px-3 py-2 text-left font-semibold"
+                          >
+                            KOMPONEN (%)
+                          </th>
+                          <th
+                            scope="col"
+                            class="border-b border-secondary-200 dark:border-secondary-700 px-2 py-2 text-center font-semibold w-14"
+                            title="Nilai Angka"
+                          >
+                            A
+                          </th>
+                          <th
+                            scope="col"
+                            class="border-b border-secondary-200 dark:border-secondary-700 px-2 py-2 text-center font-semibold w-14"
+                            title="Nilai Huruf"
+                          >
+                            H
+                          </th>
+                          <th
+                            scope="col"
+                            class="border-b border-secondary-200 dark:border-secondary-700 px-2 py-2 text-center font-semibold w-14"
+                            title="Nilai Mutu"
+                          >
+                            M
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-secondary-100 dark:divide-secondary-800">
+                        <For
+                          each={detail().mahasiswa}
+                          fallback={
+                            <tr>
+                              <td colspan="6" class="px-3 py-6 text-center text-xs text-secondary-500">
+                                Tidak ada mahasiswa dengan nilai pada mata kuliah ini.
+                              </td>
+                            </tr>
+                          }
+                        >
+                          {(mhs) => (
+                            <tr class="odd:bg-white even:bg-secondary-50/60 dark:odd:bg-secondary-900 dark:even:bg-secondary-800/40 align-top">
+                              <td class="px-3 py-2.5">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                  <span class="font-bold text-secondary-900 dark:text-white">{mhs.nama}</span>
+                                  <Show
+                                    when={mhs.isReleased}
+                                    fallback={
+                                      <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
+                                        Belum dirilis
+                                      </span>
+                                    }
+                                  >
+                                    <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                      Dirilis
                                     </span>
-                                    <span class="font-bold text-secondary-800 dark:text-secondary-100">
-                                      {komponen.nilai ?? '–'}
-                                    </span>
-                                  </div>
-                                  <Show when={komponen.subKomponen.length > 0}>
-                                    <div class="mt-1 pl-3 border-l border-secondary-200 dark:border-secondary-700 space-y-1">
-                                      <For each={komponen.subKomponen}>
-                                        {(sub) => (
-                                          <div class="flex items-center justify-between gap-2 text-[10px] text-secondary-600 dark:text-secondary-300">
-                                            <span>
-                                              {sub.nama} <span class="text-secondary-400">({sub.bobot}%)</span>
-                                            </span>
-                                            <span class="font-semibold">{sub.nilai ?? '–'}</span>
-                                          </div>
-                                        )}
-                                      </For>
-                                    </div>
                                   </Show>
                                 </div>
-                              )}
-                            </For>
-                            <Show when={mhs.komponen.length === 0}>
-                              <p class="text-[11px] text-secondary-400 italic">Belum ada komponen nilai.</p>
-                            </Show>
-                          </div>
-                        </div>
-                      )}
-                    </For>
+                                <span class="mt-0.5 block text-[10px] text-secondary-500 dark:text-secondary-400">
+                                  Kelas {mhs.kelas}
+                                </span>
+                              </td>
+                              <td class="px-3 py-2.5 font-mono text-[11px] text-secondary-700 dark:text-secondary-200">
+                                {mhs.nim}
+                              </td>
+                              <td class="px-3 py-2.5">
+                                <div class="flex flex-wrap gap-1.5">
+                                  <For each={mhs.komponen}>
+                                    {(komponen) => (
+                                      <div class="rounded-lg border border-secondary-200/80 dark:border-secondary-700 bg-white/80 dark:bg-secondary-900/60 px-2 py-1">
+                                        <div class="flex items-center gap-1.5 text-[10px]">
+                                          <span class="font-semibold text-secondary-800 dark:text-secondary-100">
+                                            {komponen.nama}
+                                          </span>
+                                          <span class="text-secondary-400">({komponen.bobot}%)</span>
+                                          <span class="font-bold text-secondary-900 dark:text-white">
+                                            {komponen.nilai ?? '–'}
+                                          </span>
+                                        </div>
+                                        <Show when={komponen.subKomponen.length > 0}>
+                                          <div class="mt-0.5 space-y-0.5 border-l border-secondary-200 dark:border-secondary-700 pl-1.5">
+                                            <For each={komponen.subKomponen}>
+                                              {(sub) => (
+                                                <div class="flex items-center gap-1 text-[9px] text-secondary-500 dark:text-secondary-400">
+                                                  <span>
+                                                    {sub.nama} ({sub.bobot}%)
+                                                  </span>
+                                                  <span class="font-semibold text-secondary-700 dark:text-secondary-200">
+                                                    {sub.nilai ?? '–'}
+                                                  </span>
+                                                </div>
+                                              )}
+                                            </For>
+                                          </div>
+                                        </Show>
+                                      </div>
+                                    )}
+                                  </For>
+                                  <Show when={mhs.komponen.length === 0}>
+                                    <span class="text-[10px] text-secondary-400 italic">Belum ada komponen nilai.</span>
+                                  </Show>
+                                </div>
+                              </td>
+                              <td class="px-2 py-2.5 text-center font-semibold text-secondary-700 dark:text-secondary-200">
+                                {formatAngka(mhs.nilaiAngka)}
+                              </td>
+                              <td class="px-2 py-2.5 text-center font-bold text-secondary-900 dark:text-white">
+                                {mhs.nilaiHuruf ?? '–'}
+                              </td>
+                              <td class="px-2 py-2.5 text-center text-secondary-600 dark:text-secondary-300">
+                                {mhs.nilaiIndeks !== null && mhs.nilaiIndeks !== undefined
+                                  ? mhs.nilaiIndeks.toFixed(2)
+                                  : '–'}
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
                   </div>
                 </>
               )}
