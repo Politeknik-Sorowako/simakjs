@@ -939,6 +939,13 @@
       "when": 1790024000000,
       "tag": "0133_kelas_mahasiswa_anggota_periode_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1790025000000,
+      "tag": "0134_repair_kelas_mahasiswa",
+      "breakpoints": true
     }
   ]
 }

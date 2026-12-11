@@ -123,7 +123,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
    - `dosen`: Data master dosen (NIDN, NIP, nama, prodi, status).
    - `mahasiswa`: Data master mahasiswa (NIM, nama, prodi, angkatan, status akademik).
    - `mahasiswaKeluar`: Catatan mahasiswa drop-out/lulus/pindah.
-   - `kelasMahasiswa` (`kelas_mahasiswa`) & `kelasMahasiswaAnggota` (`kelas_mahasiswa_anggota`): Referensi kelas administratif per periode — `tingkat` (1–8) + `huruf` (A–Z) + `spesialisasi` bebas (boleh kosong) dan keanggotaan mahasiswa per periode (unik per `periode_id, mahasiswa_id`). Label tampilan `XY` atau `XY · Spesialisasi`. Berbeda dari `kelasKuliah` yang merupakan kelas per mata kuliah. Migrasi `0132`, plus `0133` (composite FK periode anggota ↔ kelas, SQL-only).
+   - `kelasMahasiswa` (`kelas_mahasiswa`) & `kelasMahasiswaAnggota` (`kelas_mahasiswa_anggota`): Referensi kelas administratif per periode — `tingkat` (1–8) + `huruf` (A–Z) + `spesialisasi` bebas (boleh kosong) dan keanggotaan mahasiswa per periode (unik per `periode_id, mahasiswa_id`). Label tampilan `XY` atau `XY · Spesialisasi`. Berbeda dari `kelasKuliah` yang merupakan kelas per mata kuliah. Migrasi `0132`–`0134` (`0134` = repair idempoten pasca insiden tracking migration).
 
 3. **Kurikulum & Outcome-Based Education (OBE):**
    - `kurikulum`, `kurikulumMataKuliah`, `angkatanKurikulum`: Kurikulum dan pemetaannya per angkatan.
