@@ -22,6 +22,7 @@ import {
 import { isCutiGlobal } from '../utils/cuti-guard';
 import { db } from '../utils/db';
 import { parseNamaGelar } from '../utils/nama-gelar';
+import { formatPeriodeName, isPeriodeStarted } from '../utils/periode-akademik';
 import { JENIS_FULL_DAY, JENIS_KOMPEN, type JenisKompen } from './kompensasi-manual.service';
 import { PelanggaranService, resolvePeriodeIdFromTanggal } from './pelanggaran.service';
 import { SystemParameterService } from './system-parameter.service';
@@ -1858,6 +1859,17 @@ export class CsvImportService {
           continue;
         }
         targetPeriodeId = this.calculatePeriodeId(angkatanTahun, semester);
+      }
+
+      // Perhitungan otomatis (angkatan + semester MK) tidak boleh menjatuhkan
+      // nilai ke periode yang belum dimulai. Nilai historis tetap boleh; impor
+      // ke periode masa depan harus eksplisit via kolom periode.
+      if (!rowPeriode && isAutoPeriode && !isPeriodeStarted(targetPeriodeId)) {
+        result.errors.push({
+          line: lineNum,
+          error: `Periode hasil perhitungan otomatis (${formatPeriodeName(targetPeriodeId) ?? targetPeriodeId}) belum dimulai. Isi kolom periode secara eksplisit.`,
+        });
+        continue;
       }
 
       neededPeriodeIds.add(targetPeriodeId);

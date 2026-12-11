@@ -282,7 +282,10 @@ export interface LaporanNilaiSemesterWarning {
     | 'NILAI_BELUM_DIRILIS'
     | 'KRS_GANDA'
     | 'KRS_BELUM_DISETUJUI'
-    | 'TANPA_KRS';
+    | 'TANPA_KRS'
+    | 'SEMESTER_MK_TIDAK_DIKETAHUI'
+    | 'KELAS_MAHASISWA_TIDAK_TERDEFINISI'
+    | 'PERIODE_BELUM_DIMULAI';
   pesan: string;
   nim?: string;
   nama?: string;
@@ -299,6 +302,8 @@ export interface LaporanNilaiSemesterResponse {
     programStudi: Array<{ id: number; kode: string; nama: string; jenjang: string }> | null;
     daftarHuruf: Array<{ huruf: string; indeks: number }>;
     daftarSemesterMk: number[];
+    adaSemesterTidakDiketahui: boolean;
+    periodeBelumDimulai: boolean;
     generatedAt: string;
   };
   kelompok: LaporanNilaiSemesterKelompok[];
@@ -912,6 +917,7 @@ export const khsController = {
     programStudiId?: string;
     angkatan?: string;
     semesterMk?: number;
+    tanpaSemester?: boolean;
     search?: string;
     includeTanpaKrs?: boolean;
     hanyaDirilis?: boolean;
@@ -921,6 +927,7 @@ export const khsController = {
     if (params.programStudiId) q.set('programStudiId', params.programStudiId);
     if (params.angkatan) q.set('angkatan', params.angkatan);
     if (params.semesterMk !== undefined) q.set('semesterMk', String(params.semesterMk));
+    if (params.tanpaSemester) q.set('tanpaSemester', 'true');
     if (params.search) q.set('search', params.search);
     if (params.includeTanpaKrs) q.set('includeTanpaKrs', 'true');
     if (params.hanyaDirilis !== undefined) q.set('hanyaDirilis', params.hanyaDirilis ? 'true' : 'false');

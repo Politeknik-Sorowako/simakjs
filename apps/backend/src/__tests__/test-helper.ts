@@ -42,6 +42,8 @@ import {
   kategoriKegiatanSkpi,
   kegiatanMahasiswaSkpi,
   kelasKuliah,
+  kelasMahasiswa,
+  kelasMahasiswaAnggota,
   kelompokApel,
   kelompokApelAnggota,
   ketidakhadiranMahasiswa,
@@ -173,6 +175,8 @@ export interface MahasiswaSuccessResponse {
 export async function clearDatabase() {
   tokenCache.clear();
   await db.delete(auditLogs);
+  await db.delete(kelasMahasiswaAnggota);
+  await db.delete(kelasMahasiswa);
   await db.delete(aktivitasMbkmStatusLog);
   await db.delete(konversiAktivitasMbkm);
   await db.delete(bimbinganAktivitasMbkm);

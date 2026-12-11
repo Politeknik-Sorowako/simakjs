@@ -6,6 +6,8 @@ import {
   dosen,
   dosenPengajarKelas,
   kelasKuliah,
+  kelasMahasiswa,
+  kelasMahasiswaAnggota,
   komponenNilai,
   konversiNilai,
   krs,
@@ -462,5 +464,55 @@ describe('LaporanNilaiSemesterService', () => {
     expect(detail.mahasiswa[0].isReleased).toBe(true);
     expect(detail.mahasiswa[0].komponen[0].nama).toBe('UAS');
     expect(detail.mahasiswa[0].komponen[0].nilai).toBe(88);
+  });
+
+  it('memakai kelas dari referensi kelas mahasiswa', async () => {
+    const mhs = await seedMahasiswa('20269801', 'Kelas Ref', '2026');
+    const mk = await seedMkKelas('104RM2T', 'Mekanika', 2);
+    await seedNilai(mhs.id, mk.kelas.id, { huruf: 'A', indeks: '4.00' });
+
+    const [kelasRef] = await db
+      .insert(kelasMahasiswa)
+      .values({
+        periodeId: '20261',
+        programStudiId: prodiId,
+        tingkat: 1,
+        huruf: 'A',
+        spesialisasi: 'Pengelasan',
+        spesialisasiKey: 'pengelasan',
+      })
+      .returning();
+    await db
+      .insert(kelasMahasiswaAnggota)
+      .values({ kelasMahasiswaId: kelasRef.id, mahasiswaId: mhs.id, periodeId: '20261' });
+
+    const result = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20261', programStudiId: prodiId });
+    const student = result.kelompok.flatMap((k) => k.mahasiswa).find((m) => m.nim === '20269801');
+    expect(student?.kelas).toBe('1A · Pengelasan');
+    expect(result.warnings.some((w) => w.tipe === 'KELAS_MAHASISWA_TIDAK_TERDEFINISI')).toBe(false);
+    expect(result.meta.periodeBelumDimulai).toBe(false);
+  });
+
+  it('memakai digit kode MK ketika kurikulum tidak memetakan MK', async () => {
+    const mhs = await seedMahasiswa('20269802', 'Fallback Kode', '2026');
+    const mk = await seedMkKelas('501PPM4P', 'Praktik Pemesinan', 4);
+    await seedNilai(mhs.id, mk.kelas.id, { huruf: 'A', indeks: '4.00' });
+
+    const result = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20261', programStudiId: prodiId });
+    const kelompok = result.kelompok.find((k) => k.mataKuliah.some((m) => m.mataKuliahId === mk.mk.id));
+    expect(kelompok?.semesterMk).toBe(5);
+    expect(result.warnings.some((w) => w.tipe === 'SEMESTER_MK_TIDAK_DIKETAHUI')).toBe(false);
+  });
+
+  it('menandai periode yang belum dimulai', async () => {
+    await db.insert(periodeAkademik).values({ id: '20262', nama: 'Genap 2026/2027', aktif: false });
+    const mhs = await seedMahasiswa('20269803', 'Periode Depan', '2026');
+    const mk = await seedMkKelas('102RM2T', 'Statika', 2, '20262');
+    await seedNilai(mhs.id, mk.kelas.id, { huruf: 'A', indeks: '4.00' });
+
+    const result = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20262', programStudiId: prodiId });
+    expect(result.meta.periodeBelumDimulai).toBe(true);
+    expect(result.meta.tahunAkademik).toBe('2026/2027');
+    expect(result.warnings.some((w) => w.tipe === 'PERIODE_BELUM_DIMULAI')).toBe(true);
   });
 });

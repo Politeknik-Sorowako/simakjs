@@ -65,6 +65,7 @@ const EvaluasiKurikulum = lazy(() => import('./routes/EvaluasiKurikulum'));
 const EvaluasiSistem = lazy(() => import('./routes/EvaluasiSistem'));
 const InputNilai = lazy(() => import('./routes/InputNilai'));
 const KelasKuliah = lazy(() => import('./routes/KelasKuliah'));
+const KelasMahasiswa = lazy(() => import('./routes/KelasMahasiswa'));
 const KeuanganDashboard = lazy(() => import('./routes/KeuanganDashboard'));
 const Khs = lazy(() => import('./routes/Khs'));
 const KhsCetak = lazy(() => import('./routes/KhsCetak'));
@@ -379,6 +380,14 @@ function AppContent() {
             element={
               <ProtectedRoute allowedRoles={['admin']}>
                 <KelasKuliah />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/kelas-mahasiswa"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi']}>
+                <KelasMahasiswa />
               </ProtectedRoute>
             }
           />

@@ -123,6 +123,7 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
    - `dosen`: Data master dosen (NIDN, NIP, nama, prodi, status).
    - `mahasiswa`: Data master mahasiswa (NIM, nama, prodi, angkatan, status akademik).
    - `mahasiswaKeluar`: Catatan mahasiswa drop-out/lulus/pindah.
+   - `kelasMahasiswa` (`kelas_mahasiswa`) & `kelasMahasiswaAnggota` (`kelas_mahasiswa_anggota`): Referensi kelas administratif per periode — `tingkat` (1–8) + `huruf` (A–Z) + `spesialisasi` bebas (boleh kosong) dan keanggotaan mahasiswa per periode (unik per `periode_id, mahasiswa_id`). Label tampilan `XY` atau `XY · Spesialisasi`. Berbeda dari `kelasKuliah` yang merupakan kelas per mata kuliah. Migrasi `0132`.
 
 3. **Kurikulum & Outcome-Based Education (OBE):**
    - `kurikulum`, `kurikulumMataKuliah`, `angkatanKurikulum`: Kurikulum dan pemetaannya per angkatan.
@@ -532,6 +533,14 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
 - `GET /auth/me` dan `GET /auth/invitation/verify` memakai limiter read terpisah (120/menit/IP), bukan kuota kredensial.
 - `POST /auth/clear-rate-limit` membersihkan bucket login/forgot per email **dan** bucket global per-IP (default IP pemanggil, bisa `ip` eksplisit).
 - Pesan 429 memakai `retryAfter` aktual; `getClientIp` menghormati `cf-connecting-ip`.
+
+### AB. Referensi Kelas Mahasiswa per Semester (XY + Spesialisasi) & Konsistensi Periode
+- **Modul `/kelas-mahasiswa`** (admin, super_admin, prodi, kaprodi dengan scope prodi) mengelola `kelas_mahasiswa` + `kelas_mahasiswa_anggota` sebagai referensi kelas administratif per semester. Fitur: tambah/edit/hapus (nonaktif bila masih punya anggota), impor definisi (`tingkat,huruf,spesialisasi`), impor anggota (`nim,tingkat,huruf,spesialisasi`), salin antar-periode (offset tingkat, merge/replace, opsional anggota), dan daftar anggota per kelas.
+- Label kanonik satu kolom: `1A` bila spesialisasi kosong, `1A · Pengelasan` bila terisi. Unik per `(periode_id, program_studi_id, tingkat, huruf, lower(btrim(spesialisasi)))` via kolom `spesialisasi_key`. Huruf boleh berulang pada spesialisasi berbeda; impor anggota menolak baris ambigu bila spesialisasi tidak diisi.
+- **Laporan Nilai Semester** memakai `kelas_mahasiswa` sebagai sumber kolom Kelas (per kelompok semester MK), dengan fallback parse `kelas_kuliah.nama_kelas` lama → `XY` dan warning `KELAS_MAHASISWA_TIDAK_TERDEFINISI`. Fallback parse mengenali `1C`, `TI-3A`, `101RM1T-1C`, `A`, dan menolak `LEGACY`.
+- **Resolver semester MK terpusat** `apps/backend/src/utils/semester-mk.ts`: kurikulum angkatan → kurikulum prodi (semester terkecil) → digit pertama kode MK (1–8) → `SEMESTER_MK_TIDAK_DIKETAHUI`. Filter baru `tanpaSemester=true` menampilkan kelompok tak terpetakan.
+- **Periode akademik** `apps/backend/src/utils/periode-akademik.ts`: ID `YYYYT` dengan `YYYY` = tahun awal tahun akademik (Genap `20262` = `2026/2027`, bukan `2025/2026`). Ganjil mulai 1 September, Genap 1 Februari tahun berikutnya. Laporan mengirim `meta.periodeBelumDimulai` + warning `PERIODE_BELUM_DIMULAI`; impor nilai legacy mode AUTO menolak periode hasil hitung yang belum dimulai (periode harus eksplisit).
+- Script audit read-only `apps/backend/src/scripts/audit-nilai-periode-masa-depan.ts` mendata KRS bernilai pada periode belum dimulai untuk diputuskan pindah/impor ulang (backup dulu).
 
 ---
 

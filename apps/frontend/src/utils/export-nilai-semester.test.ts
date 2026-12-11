@@ -55,6 +55,8 @@ function buatData(): LaporanNilaiSemesterResponse {
         { huruf: 'B', indeks: 3 },
       ],
       daftarSemesterMk: [1, 2],
+      adaSemesterTidakDiketahui: false,
+      periodeBelumDimulai: false,
       generatedAt: new Date().toISOString(),
     },
     kelompok: [

@@ -20,6 +20,10 @@ import {
   subKomponenNilai,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { formatKelasLabel, parseKelasLabel } from '../utils/kelas-label';
+import { isPeriodeStarted, parsePeriodeId } from '../utils/periode-akademik';
+import { buildSemesterMkMaps, resolveSemesterMk } from '../utils/semester-mk';
+import { KelasMahasiswaService } from './kelas-mahasiswa.service';
 import { KhsService } from './khs.service';
 
 export type StatusSemesterNilai = 'LULUS' | 'TUNDA' | 'BELUM_LENGKAP' | 'TANPA_KRS' | 'CUTI';
@@ -104,7 +108,10 @@ export interface LaporanNilaiSemesterWarning {
     | 'NILAI_BELUM_DIRILIS'
     | 'KRS_GANDA'
     | 'KRS_BELUM_DISETUJUI'
-    | 'TANPA_KRS';
+    | 'TANPA_KRS'
+    | 'SEMESTER_MK_TIDAK_DIKETAHUI'
+    | 'KELAS_MAHASISWA_TIDAK_TERDEFINISI'
+    | 'PERIODE_BELUM_DIMULAI';
   pesan: string;
   nim?: string;
   nama?: string;
@@ -122,6 +129,10 @@ export interface LaporanNilaiSemesterResult {
     daftarHuruf: Array<{ huruf: string; indeks: number }>;
     /** Semester mata kuliah yang tersedia pada periode ini (untuk filter). */
     daftarSemesterMk: number[];
+    /** Ada MK yang semesternya tidak dapat dipetakan (opsi filter "Tanpa semester"). */
+    adaSemesterTidakDiketahui: boolean;
+    /** Periode belum memasuki tanggal mulai; nilai di dalamnya perlu ditinjau. */
+    periodeBelumDimulai: boolean;
     generatedAt: string;
   };
   kelompok: LaporanNilaiSemesterKelompok[];
@@ -148,13 +159,6 @@ export interface LaporanNilaiSemesterResult {
   warningCounts: Record<string, number>;
 }
 
-interface PeriodeInfo {
-  term: number;
-  tahun: number;
-  semesterNama: string;
-  tahunAkademik: string;
-}
-
 const IPS_BUCKETS: Array<{ label: string; min: number; max: number }> = [
   { label: '< 2,0', min: 0, max: 1.9999 },
   { label: '2,0 – 2,4', min: 2, max: 2.4999 },
@@ -162,14 +166,6 @@ const IPS_BUCKETS: Array<{ label: string; min: number; max: number }> = [
   { label: '3,0 – 3,4', min: 3, max: 3.4999 },
   { label: '3,5 – 4,0', min: 3.5, max: 4.0001 },
 ];
-
-function parsePeriodeInfo(periodeId: string): PeriodeInfo {
-  const tahun = Number.parseInt(periodeId.slice(0, 4), 10) || new Date().getFullYear();
-  const term = Number.parseInt(periodeId.slice(4, 5), 10) || 1;
-  const semesterNama = term === 2 ? 'GENAP' : 'GANJIL';
-  const tahunAkademik = term === 2 ? `${tahun - 1}/${tahun}` : `${tahun}/${tahun + 1}`;
-  return { term, tahun, semesterNama, tahunAkademik };
-}
 
 function normalisasiHuruf(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -191,6 +187,21 @@ function resolveJenisMk(sksTatapMuka: number | null, sksPraktek: number | null):
   const tatapMuka = sksTatapMuka ?? 0;
   const praktek = sksPraktek ?? 0;
   return tatapMuka === 0 && praktek > 0 ? 'praktik' : 'teori';
+}
+
+/**
+ * Fallback label kelas dari `kelas_kuliah.nama_kelas` lama saat mahasiswa belum
+ * terdaftar pada referensi `kelas_mahasiswa`. Hanya bentuk `XY` yang dipakai;
+ * nilai lain (mis. `LEGACY`) dikembalikan apa adanya sebagai penanda.
+ */
+function deriveKelasLabel(names: string[]): string {
+  if (names.length === 0) return '-';
+  const parsed = names
+    .map((name) => parseKelasLabel(name))
+    .filter((parts): parts is NonNullable<ReturnType<typeof parseKelasLabel>> => parts !== null)
+    .map((parts) => formatKelasLabel(parts.tingkat, parts.huruf, parts.spesialisasi));
+  if (parsed.length > 0) return modeOf(parsed);
+  return modeOf(names);
 }
 
 function modeOf(values: string[]): string {
@@ -262,6 +273,8 @@ export class LaporanNilaiSemesterService {
     angkatan?: string;
     /** Filter semester mata kuliah (dari kurikulum), bukan semester mahasiswa. */
     semesterMk?: number;
+    /** Filter khusus kelompok "Semester tidak diketahui". */
+    tanpaSemester?: boolean;
     search?: string;
     includeTanpaKrs?: boolean;
     /** Hanya tampilkan nilai dari kelas yang sudah dikunci/dirilis dosen. */
@@ -273,6 +286,7 @@ export class LaporanNilaiSemesterService {
       programStudiIds,
       angkatan,
       semesterMk,
+      tanpaSemester = false,
       search,
       includeTanpaKrs = false,
       hanyaDirilis = false,
@@ -281,7 +295,10 @@ export class LaporanNilaiSemesterService {
     const [periode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.id, periodeId));
     if (!periode) throw new Error('Periode akademik tidak ditemukan.');
 
-    const info = parsePeriodeInfo(periodeId);
+    const info = parsePeriodeId(periodeId);
+    const semesterNama = info?.semesterNama ?? 'GANJIL';
+    const tahunAkademik = info?.tahunAkademik ?? periodeId;
+    const periodeBelumDimulai = !isPeriodeStarted(periodeId);
 
     // Program studi wajib dipilih (divalidasi controller). Dipakai untuk header
     // laporan dan nama berkas ekspor, termasuk saat belum ada mahasiswa.
@@ -404,11 +421,13 @@ export class LaporanNilaiSemesterService {
       meta: {
         periodeId,
         periodeNama: periode.nama,
-        semesterNama: info.semesterNama,
-        tahunAkademik: info.tahunAkademik,
+        semesterNama,
+        tahunAkademik,
         programStudi: prodiInfo ? [prodiInfo] : null,
         daftarHuruf,
         daftarSemesterMk: [],
+        adaSemesterTidakDiketahui: false,
+        periodeBelumDimulai,
         generatedAt: new Date().toISOString(),
       },
       kelompok: [],
@@ -546,14 +565,21 @@ export class LaporanNilaiSemesterService {
       }
     }
 
-    const resolveSemesterMk = (programStudiId: number, angkatanValue: string | null, mkId: number) => {
-      const kurikulumId = angkatanValue ? kurikulumByAngkatan.get(`${programStudiId}:${angkatanValue}`) : undefined;
-      if (kurikulumId !== undefined) {
-        const fromKurikulum = semesterMkByKurikulum.get(`${kurikulumId}:${mkId}`);
-        if (fromKurikulum !== undefined) return fromKurikulum;
-      }
-      return semesterMkByProdi.get(`${programStudiId}:${mkId}`) ?? null;
-    };
+    // Resolver bersama (kurikulum angkatan → kurikulum prodi → digit kode MK →
+    // tidak diketahui). Fallback digit kode menutup MK legacy yang belum
+    // dipetakan ke kurikulum sehingga tidak menumpuk di "Semester tidak diketahui".
+    const semesterMaps = buildSemesterMkMaps(
+      bindings,
+      [...semesterMkByKurikulum.entries()].map(([key, semester]) => {
+        const [kurikulumId, mataKuliahId] = key.split(':').map((v) => Number.parseInt(v, 10));
+        return { kurikulumId, mataKuliahId, semester };
+      }),
+      [...semesterMkByProdi.entries()].map(([key, semester]) => {
+        const [programStudiId, mataKuliahId] = key.split(':').map((v) => Number.parseInt(v, 10));
+        return { programStudiId, mataKuliahId, semester };
+      }),
+      prodiAngkatanPairs,
+    );
 
     // ---------- 4. IPK kumulatif ----------
     const kumulatifRows = await db
@@ -625,8 +651,20 @@ export class LaporanNilaiSemesterService {
     const angkatanMap = new Map(baseStudents.map((s) => [s.id, s.angkatan]));
     const semesterMap = await KhsService.hitungSemesterBatch(studentIds, periodeId, angkatanMap);
 
-    // ---------- 7. Kelompokkan KRS per mahasiswa & MK ----------
+    // Label kelas dari referensi `kelas_mahasiswa`. Jika tabel belum tersedia
+    // (deploy lama), laporan tetap berjalan dengan fallback parse nama kelas.
+    const kelasRefMap = await KelasMahasiswaService.getLabelMap(periodeId, studentIds).catch(
+      () => new Map<number, string>(),
+    );
     const warnings: LaporanNilaiSemesterWarning[] = [];
+
+    if (periodeBelumDimulai) {
+      warnings.push({
+        tipe: 'PERIODE_BELUM_DIMULAI',
+        pesan: `Periode ${periode.nama} belum memasuki tanggal mulai; nilai pada periode ini perlu ditinjau.`,
+        detail: periodeId,
+      });
+    }
 
     const rowsByStudent = new Map<number, typeof krsRows>();
     for (const row of krsRows) {
@@ -638,18 +676,44 @@ export class LaporanNilaiSemesterService {
     const selectedKrsByStudent = new Map<number, Map<number, (typeof krsRows)[number]>>();
     const semesterMkByKrsId = new Map<number, number | null>();
     const daftarSemesterMkSet = new Set<number>();
+    const semesterTidakDiketahuiMk = new Map<number, string>();
     const studentById = new Map(baseStudents.map((s) => [s.id, s]));
 
     for (const row of krsRows) {
       const student = studentById.get(row.mahasiswaId);
-      const semester = student ? resolveSemesterMk(student.programStudiId, student.angkatan, row.mataKuliahId) : null;
-      semesterMkByKrsId.set(row.krsId, semester);
-      if (semester !== null) daftarSemesterMkSet.add(semester);
+      const resolved = student
+        ? resolveSemesterMk(
+            {
+              programStudiId: student.programStudiId,
+              angkatan: student.angkatan,
+              mataKuliahId: row.mataKuliahId,
+              kodeMk: row.kodeMk,
+            },
+            semesterMaps,
+          )
+        : { semester: null, sumber: 'tidak-diketahui' as const };
+
+      semesterMkByKrsId.set(row.krsId, resolved.semester);
+      if (resolved.semester !== null) daftarSemesterMkSet.add(resolved.semester);
+      else if (!semesterTidakDiketahuiMk.has(row.mataKuliahId)) {
+        semesterTidakDiketahuiMk.set(row.mataKuliahId, row.kodeMk);
+      }
+    }
+
+    for (const [mataKuliahId, kode] of semesterTidakDiketahuiMk) {
+      warnings.push({
+        tipe: 'SEMESTER_MK_TIDAK_DIKETAHUI',
+        mataKuliah: kode,
+        detail: `MK ID ${mataKuliahId}`,
+        pesan: 'Semester mata kuliah tidak dapat dipetakan dari kurikulum maupun kode MK.',
+      });
     }
 
     // Warnings mengikuti filter semester agar panel catatan data konsisten.
-    const rowVisible = (row: (typeof krsRows)[number]) =>
-      semesterMk === undefined || semesterMkByKrsId.get(row.krsId) === semesterMk;
+    const rowVisible = (row: (typeof krsRows)[number]) => {
+      if (tanpaSemester) return semesterMkByKrsId.get(row.krsId) === null;
+      return semesterMk === undefined || semesterMkByKrsId.get(row.krsId) === semesterMk;
+    };
 
     for (const student of baseStudents) {
       const rows = rowsByStudent.get(student.id) ?? [];
@@ -809,11 +873,22 @@ export class LaporanNilaiSemesterService {
         if (!sebaran.some((s) => s.huruf === huruf)) sebaran.push({ huruf, jumlah });
       }
 
+      const kelasRef = kelasRefMap.get(student.id);
+      const kelasFallback = deriveKelasLabel(rows.map((r) => r.namaKelas));
+      if (!kelasRef && (kelasFallback === '-' || kelasFallback === '')) {
+        warnings.push({
+          tipe: 'KELAS_MAHASISWA_TIDAK_TERDEFINISI',
+          nim: student.nim,
+          nama: student.nama,
+          pesan: 'Mahasiswa belum terdaftar pada referensi kelas mahasiswa periode ini.',
+        });
+      }
+
       return {
         mahasiswaId: student.id,
         nim: student.nim,
         nama: student.nama,
-        kelas: modeOf(rows.map((r) => r.namaKelas)),
+        kelas: kelasRef ?? kelasFallback,
         tingkat,
         semester: semester ?? 1,
         angkatan: student.angkatan ?? '-',
@@ -875,7 +950,11 @@ export class LaporanNilaiSemesterService {
 
     for (const row of krsRows) {
       const semester = semesterMkByKrsId.get(row.krsId) ?? null;
-      if (semesterMk !== undefined && semester !== semesterMk) continue;
+      if (tanpaSemester) {
+        if (semester !== null) continue;
+      } else if (semesterMk !== undefined && semester !== semesterMk) {
+        continue;
+      }
 
       const student = studentByIdForGroup.get(row.mahasiswaId);
       if (!student) continue;
@@ -899,7 +978,7 @@ export class LaporanNilaiSemesterService {
 
     // Mahasiswa tanpa KRS (mode `includeTanpaKrs`) tetap ditampilkan pada
     // kelompok "Semester tidak diketahui" agar tidak hilang dari laporan.
-    if (semesterMk === undefined) {
+    if (semesterMk === undefined && !tanpaSemester) {
       for (const student of students) {
         if (rowsByStudent.has(student.mahasiswaId)) continue;
         const key = `${student.programStudiKode}#unknown`;
@@ -932,8 +1011,17 @@ export class LaporanNilaiSemesterService {
       const groupStudents = group.mahasiswa
         .map((student) => {
           const byKey = new Map(student.nilai.map((n) => [n.mkKey, n]));
+          // Kolom kelas dihitung dari MK milik kelompok ini saja, sehingga kelas
+          // MK lain (mis. mahasiswa mengulang MK semester lain) tidak bocor.
+          const groupRows = (rowsByStudent.get(student.mahasiswaId) ?? []).filter(
+            (row) => (semesterMkByKrsId.get(row.krsId) ?? null) === group.semesterMk,
+          );
+          const kelasRef = kelasRefMap.get(student.mahasiswaId);
+          const kelasGroup =
+            kelasRef ?? (groupRows.length > 0 ? deriveKelasLabel(groupRows.map((r) => r.namaKelas)) : student.kelas);
           return {
             ...student,
+            kelas: kelasGroup,
             // Hanya MK milik kelompok ini agar matriks tidak melebar.
             nilai: mataKuliahList.map(
               (mk) => byKey.get(mk.key) ?? { mkKey: mk.key, angka: null, huruf: null, indeks: null },
@@ -1012,11 +1100,13 @@ export class LaporanNilaiSemesterService {
       meta: {
         periodeId,
         periodeNama: periode.nama,
-        semesterNama: info.semesterNama,
-        tahunAkademik: info.tahunAkademik,
+        semesterNama,
+        tahunAkademik,
         programStudi: prodiInfo ? [prodiInfo] : null,
         daftarHuruf,
         daftarSemesterMk: [...daftarSemesterMkSet].sort((a, b) => a - b),
+        adaSemesterTidakDiketahui: semesterTidakDiketahuiMk.size > 0,
+        periodeBelumDimulai,
         generatedAt: new Date().toISOString(),
       },
       kelompok: kelompokList,
