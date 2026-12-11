@@ -383,6 +383,7 @@ export class CbtGradingService {
         examJudul: exam.judul,
         passingGrade,
         nilaiMax: schedule.nilaiMax ? Number.parseFloat(schedule.nilaiMax) : 100,
+        hasilDirilis: schedule.hasilDirilis,
         contextType: exam.contextType,
         kelasKuliahId: schedule.kelasKuliahId,
         komponenNilaiId: schedule.komponenNilaiId,

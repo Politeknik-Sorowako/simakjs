@@ -535,6 +535,24 @@ describe('CBT Milestone 4: Proctoring, Grading, & Score Sync', () => {
     const recalculated = await CbtGradingService.recalculateAttemptScore(attempt.id);
     expect(recalculated.scaledScore).toBe(56);
     expect(recalculated.isPassed).toBe(true);
+
+    // Ubah nilai_max via pengaturan sesi -> status kelulusan attempt dihitung ulang.
+    await CbtProctorService.updateScheduleSettings(schedule.id, { nilaiMax: 50 });
+    const [afterSettings] = await cbtDb.select().from(cbtAttempts).where(eq(cbtAttempts.id, attempt.id));
+    expect(afterSettings.isPassed).toBe(false);
+    const overviewAfter = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(overviewAfter.results.find((item) => item.participantId === participant.id)?.scaledScore).toBe(40);
+
+    // Opsi rilis nilai tri-state: null -> otomatis, true -> rilis, false -> sembunyikan.
+    await CbtProctorService.updateScheduleSettings(schedule.id, { hasilDirilis: false });
+    let overviewVisibility = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(overviewVisibility.schedule.hasilDirilis).toBe(false);
+    await CbtProctorService.updateScheduleSettings(schedule.id, { hasilDirilis: true });
+    overviewVisibility = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(overviewVisibility.schedule.hasilDirilis).toBe(true);
+    await CbtProctorService.updateScheduleSettings(schedule.id, { hasilDirilis: null });
+    overviewVisibility = await CbtGradingService.getScheduleGradingOverview(schedule.id);
+    expect(overviewVisibility.schedule.hasilDirilis).toBeNull();
   });
 
   it('menampilkan lembar jawaban esai kosong agar pemeriksa tetap dapat memberi skor', async () => {

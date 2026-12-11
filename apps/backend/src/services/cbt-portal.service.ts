@@ -3064,6 +3064,7 @@ export class CbtExamPortalService {
           finalizedAt: cbtSchedules.finalizedAt,
           statusSesi: cbtSchedules.statusSesi,
           nilaiMax: cbtSchedules.nilaiMax,
+          hasilDirilis: cbtSchedules.hasilDirilis,
         },
       })
       .from(cbtAttempts)
@@ -3098,6 +3099,12 @@ export class CbtExamPortalService {
           : [];
       const hasEssayQuestions = questions.some((q) => q.tipeSoal === 'ESSAY');
       const passingGrade = Number.parseFloat(exam.passingGrade) || 60.0;
+      const effectiveResultVisibility =
+        schedule.hasilDirilis === true
+          ? 'IMMEDIATE'
+          : schedule.hasilDirilis === false
+            ? 'HIDDEN'
+            : exam.resultVisibility;
       const finalScore = Number.parseFloat(attempt.finalScore);
       let attMaxScore = questions.reduce((acc, q) => acc + (Number.parseFloat(q.bobotDefault || '1') || 1), 0);
       if (attMaxScore <= 0) attMaxScore = 100.0;
@@ -3110,11 +3117,12 @@ export class CbtExamPortalService {
         rawScore: finalScore,
         maxScore: attMaxScore,
         scaledScore,
+        nilaiMax: schedule.nilaiMax ? Number.parseFloat(schedule.nilaiMax) : 100,
         passingGrade,
         isPassed: attempt.isPassed,
         hasEssayQuestions,
-        resultVisibility: exam.resultVisibility,
-        showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+        resultVisibility: effectiveResultVisibility,
+        showResultImmediate: effectiveResultVisibility === 'IMMEDIATE',
         disclaimer: hasEssayQuestions
           ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan penilaian manual pada butir soal esai.'
           : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',
@@ -3309,11 +3317,22 @@ export class CbtExamPortalService {
       rawScore: finalScore,
       maxScore: attMaxScore,
       scaledScore,
+      nilaiMax: schedule.nilaiMax ? Number.parseFloat(schedule.nilaiMax) : 100,
       passingGrade,
       isPassed,
       hasEssayQuestions: hasManualQuestions,
-      resultVisibility: exam.resultVisibility,
-      showResultImmediate: exam.resultVisibility === 'IMMEDIATE',
+      resultVisibility:
+        schedule.hasilDirilis === true
+          ? 'IMMEDIATE'
+          : schedule.hasilDirilis === false
+            ? 'HIDDEN'
+            : exam.resultVisibility,
+      showResultImmediate:
+        schedule.hasilDirilis === true
+          ? true
+          : schedule.hasilDirilis === false
+            ? false
+            : exam.resultVisibility === 'IMMEDIATE',
       disclaimer: hasManualQuestions
         ? 'Nilai yang tercantum merupakan kalkulasi sementara untuk butir soal objektif & isian singkat. Nilai akhir resmi masih dapat mengalami penyesuaian setelah dosen atau pengawas menyelesaikan koreksi dan verifikasi manual.'
         : 'Nilai akhir telah dihitung secara otomatis oleh sistem.',

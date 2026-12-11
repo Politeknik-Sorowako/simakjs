@@ -1,5 +1,5 @@
 import { A, useParams } from '@solidjs/router';
-import { createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onMount, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
 import {
   type EssayImportMode,
@@ -48,6 +48,7 @@ interface GradingOverviewData {
     examJudul: string;
     passingGrade: number;
     nilaiMax?: number;
+    hasilDirilis?: boolean | null;
     contextType: string;
     kelasKuliahId?: number | null;
     komponenNilaiId?: number | null;
@@ -405,6 +406,9 @@ export default function CbtGradingView() {
   const [newSubComponentName, setNewSubComponentName] = createSignal('');
   const [syncScaleMode, setSyncScaleMode] = createSignal<'AUTO' | '0-10' | '0-100'>('AUTO');
   const [useHighestAggregation, setUseHighestAggregation] = createSignal(false);
+  const [sessionNilaiMaxInput, setSessionNilaiMaxInput] = createSignal('');
+  const [sessionHasilDirilis, setSessionHasilDirilis] = createSignal<'AUTO' | 'RILIS' | 'SEMBUNYIKAN'>('AUTO');
+  const [isSavingSessionSettings, setIsSavingSessionSettings] = createSignal(false);
 
   const effectiveKelasId = () => selectedKelasId() || data()?.schedule.kelasKuliahId || null;
 
@@ -1116,6 +1120,64 @@ export default function CbtGradingView() {
     });
   };
 
+  createEffect(() => {
+    const schedule = data()?.schedule;
+    if (!schedule) return;
+    setSessionNilaiMaxInput(schedule.nilaiMax && schedule.nilaiMax !== 100 ? String(schedule.nilaiMax) : '');
+    setSessionHasilDirilis(
+      schedule.hasilDirilis === true ? 'RILIS' : schedule.hasilDirilis === false ? 'SEMBUNYIKAN' : 'AUTO',
+    );
+  });
+
+  const handleSaveSessionSettings = async () => {
+    const canManage = data()?.accessRole !== 'GRADER';
+    if (!canManage) return;
+    setIsSavingSessionSettings(true);
+    try {
+      const rawNilaiMax = sessionNilaiMaxInput().trim();
+      const parsedNilaiMax = rawNilaiMax ? Number(rawNilaiMax) : null;
+      if (
+        parsedNilaiMax !== null &&
+        (!Number.isFinite(parsedNilaiMax) || parsedNilaiMax <= 0 || parsedNilaiMax > 100)
+      ) {
+        throw new Error('Nilai maksimal sesi harus berada di rentang 1 - 100.');
+      }
+
+      const res = await fetch(`${API_URL}/cbt/schedules/${scheduleId}/settings`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nilaiMax: parsedNilaiMax,
+          hasilDirilis: sessionHasilDirilis() === 'AUTO' ? null : sessionHasilDirilis() === 'RILIS' ? true : false,
+        }),
+      });
+      let resJson: Record<string, unknown> | null = null;
+      try {
+        resJson = (await res.json()) as Record<string, unknown>;
+      } catch {
+        // non-json
+      }
+      if (!res.ok) throw new Error((resJson?.error as string) || 'Gagal menyimpan pengaturan nilai.');
+
+      await fetchOverview();
+      cbtDialog.alert({
+        title: 'Pengaturan Nilai Disimpan',
+        message:
+          'Nilai maksimal dan status rilis nilai diperbarui. Nilai yang sudah tersinkron ke KHS tidak berubah otomatis — lakukan sinkronisasi ulang bila perlu.',
+        variant: 'success',
+      });
+    } catch (err: unknown) {
+      cbtDialog.alert({
+        title: 'Gagal Menyimpan',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan nilai.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsSavingSessionSettings(false);
+    }
+  };
+
   // Eksekusi Sinkronisasi Nilai ke SIMAK
   const handleSyncScores = async () => {
     setIsSyncing(true);
@@ -1438,6 +1500,113 @@ export default function CbtGradingView() {
         {/* Error Alert */}
         <Show when={error()}>
           <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">{error()}</div>
+        </Show>
+
+        {/* Pengaturan Nilai Sesi: nilai maksimal & rilis hasil */}
+        <Show when={data()?.schedule}>
+          <div class="p-4 rounded-2xl border border-slate-200/80 bg-white dark:bg-slate-900 dark:border-slate-800 shadow-sm space-y-4">
+            <div class="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Pengelolaan Nilai Ujian</h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Nilai CBT = nilai_max × skor / skor_max. Status rilis menentukan apakah peserta melihat nilainya di
+                  portal.
+                </p>
+              </div>
+              <Show when={data()?.accessRole === 'GRADER'}>
+                <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                  Hanya baca (pemeriksa esai)
+                </span>
+              </Show>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-end">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nilai Maksimal Sesi (nilai_max)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="0.5"
+                  value={sessionNilaiMaxInput()}
+                  onInput={(e) => setSessionNilaiMaxInput(e.currentTarget.value)}
+                  disabled={data()?.accessRole === 'GRADER'}
+                  placeholder="100 (default)"
+                  class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:bg-slate-50 disabled:text-slate-400"
+                />
+              </div>
+
+              <div class="lg:col-span-2">
+                <label class="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Rilis Nilai ke Mahasiswa
+                </label>
+                <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-full w-full sm:w-fit">
+                  <For
+                    each={[
+                      { key: 'AUTO' as const, label: 'Otomatis' },
+                      { key: 'RILIS' as const, label: 'Rilis' },
+                      { key: 'SEMBUNYIKAN' as const, label: 'Sembunyikan' },
+                    ]}
+                  >
+                    {(option) => (
+                      <button
+                        type="button"
+                        disabled={data()?.accessRole === 'GRADER'}
+                        aria-pressed={sessionHasilDirilis() === option.key}
+                        onClick={() => setSessionHasilDirilis(option.key)}
+                        class={`flex-1 sm:flex-none px-3.5 py-1.5 rounded-full text-[11px] font-semibold transition-all active:scale-95 disabled:opacity-50 ${
+                          sessionHasilDirilis() === option.key
+                            ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-blue-300'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                  {sessionHasilDirilis() === 'AUTO'
+                    ? 'Mengikuti kebijakan paket soal (default).'
+                    : sessionHasilDirilis() === 'RILIS'
+                      ? 'Peserta melihat nilai dan status kelulusan segera setelah submit.'
+                      : 'Peserta tidak melihat nilai sampai diubah menjadi Rilis.'}
+                </p>
+              </div>
+            </div>
+
+            <Show
+              when={
+                Number(sessionNilaiMaxInput()) > 0 &&
+                data()?.schedule.passingGrade !== undefined &&
+                data()!.schedule.passingGrade > Number(sessionNilaiMaxInput())
+              }
+            >
+              <p class="text-[11px] font-semibold text-amber-700 dark:text-amber-300" role="alert">
+                ⚠️ Passing grade ({data()?.schedule.passingGrade}) lebih tinggi dari nilai maksimal sesi (
+                {sessionNilaiMaxInput()}), sehingga tidak ada peserta yang dapat lulus.
+              </p>
+            </Show>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                Mengubah nilai maksimal menghitung ulang status kelulusan peserta, tetapi tidak mengubah nilai yang
+                sudah tersinkron ke KHS.
+              </p>
+              <Show when={data()?.accessRole !== 'GRADER'}>
+                <Button
+                  type="button"
+                  onClick={() => void handleSaveSessionSettings()}
+                  disabled={isSavingSessionSettings()}
+                  class="rounded-full text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                >
+                  {isSavingSessionSettings() ? 'Menyimpan...' : 'Simpan Pengaturan Nilai'}
+                </Button>
+              </Show>
+            </div>
+          </div>
         </Show>
 
         <Show
