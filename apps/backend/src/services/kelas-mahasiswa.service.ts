@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray } from 'drizzle-orm';
 import { kelasMahasiswa, kelasMahasiswaAnggota, mahasiswa, periodeAkademik } from '../models/schema';
 import { db } from '../utils/db';
 import {
@@ -116,11 +116,17 @@ export class KelasMahasiswaService {
       .where(and(...conditions))
       .orderBy(asc(kelasMahasiswa.tingkat), asc(kelasMahasiswa.huruf), asc(kelasMahasiswa.spesialisasi));
 
-    const counts = await db
-      .select({ kelasMahasiswaId: kelasMahasiswaAnggota.kelasMahasiswaId, jumlah: count() })
-      .from(kelasMahasiswaAnggota)
-      .where(eq(kelasMahasiswaAnggota.periodeId, params.periodeId))
-      .groupBy(kelasMahasiswaAnggota.kelasMahasiswaId);
+    // Hitung anggota hanya untuk kelas yang benar-benar dikembalikan agar
+    // agregat tidak menyapu seluruh periode (termasuk prodi lain).
+    const kelasIds = rows.map((row) => row.id);
+    const counts =
+      kelasIds.length > 0
+        ? await db
+            .select({ kelasMahasiswaId: kelasMahasiswaAnggota.kelasMahasiswaId, jumlah: count() })
+            .from(kelasMahasiswaAnggota)
+            .where(inArray(kelasMahasiswaAnggota.kelasMahasiswaId, kelasIds))
+            .groupBy(kelasMahasiswaAnggota.kelasMahasiswaId)
+        : [];
     const countMap = new Map(counts.map((c) => [c.kelasMahasiswaId, Number(c.jumlah)]));
 
     const search = params.search?.trim().toLocaleLowerCase('id-ID');
@@ -134,6 +140,21 @@ export class KelasMahasiswaService {
         if (!search) return true;
         return row.label.toLocaleLowerCase('id-ID').includes(search);
       });
+  }
+
+  /** Baris minimal (id + kepemilikan) untuk penegakan scope prodi di controller. */
+  static async getById(id: number): Promise<{ id: number; periodeId: string; programStudiId: number } | null> {
+    if (!Number.isInteger(id) || id <= 0) return null;
+    const [row] = await db
+      .select({
+        id: kelasMahasiswa.id,
+        periodeId: kelasMahasiswa.periodeId,
+        programStudiId: kelasMahasiswa.programStudiId,
+      })
+      .from(kelasMahasiswa)
+      .where(eq(kelasMahasiswa.id, id))
+      .limit(1);
+    return row ?? null;
   }
 
   static async getAnggota(kelasMahasiswaId: number): Promise<KelasMahasiswaAnggotaRow[]> {
@@ -427,8 +448,20 @@ export class KelasMahasiswaService {
       const key = `${targetTingkat}:${source.huruf}:${source.spesialisasiKey}`;
       const existing = targetByKey.get(key);
       if (existing) {
+        // Kelas target bisa sudah ada dalam status nonaktif (mis. pernah
+        // dihapus saat masih punya anggota). Aktifkan kembali agar anggota hasil
+        // salin tidak tersembunyi dari UI sekaligus tetap ada di periode target.
+        if (!existing.isActive) {
+          await db
+            .update(kelasMahasiswa)
+            .set({ isActive: true, updatedAt: new Date() })
+            .where(eq(kelasMahasiswa.id, existing.id));
+          existing.isActive = true;
+          kelasDibuat++;
+        } else {
+          kelasDilewati++;
+        }
         sourceToTarget.set(source.id, existing.id);
-        kelasDilewati++;
         continue;
       }
       const [inserted] = await db
@@ -567,15 +600,5 @@ export class KelasMahasiswaService {
     await db
       .delete(kelasMahasiswaAnggota)
       .where(and(eq(kelasMahasiswaAnggota.periodeId, periodeId), eq(kelasMahasiswaAnggota.mahasiswaId, mahasiswaId)));
-  }
-
-  /** Cek cepat ketersediaan tabel (untuk fallback aman laporan). */
-  static async isAvailable(): Promise<boolean> {
-    try {
-      await db.execute(sql`select 1 from kelas_mahasiswa limit 1`);
-      return true;
-    } catch {
-      return false;
-    }
   }
 }

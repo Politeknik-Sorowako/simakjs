@@ -267,9 +267,13 @@ export default function KelasMahasiswaPage() {
   };
 
   const removeAnggota = async (mhs: KelasMahasiswaAnggota) => {
+    const kelasAktif = detailKelas();
+    if (!kelasAktif) return;
     if (!confirm(`Keluarkan ${mhs.nama} dari kelas ini?`)) return;
     try {
-      await kelasMahasiswaController.removeAnggota(periodeId(), mhs.mahasiswaId);
+      // Pakai periode kelas yang sedang dibuka, bukan filter periode di halaman,
+      // agar tidak menghapus keanggotaan pada periode lain saat filter berubah.
+      await kelasMahasiswaController.removeAnggota(kelasAktif.periodeId, mhs.mahasiswaId);
       toast.showToast('Mahasiswa dikeluarkan dari kelas', 'success');
       refetchAnggota();
       refetch();
@@ -601,7 +605,7 @@ export default function KelasMahasiswaPage() {
                 class={selectClass}
               >
                 <option value="merge">Gabung (lewati yang ada)</option>
-                <option value="replace">Timpa anggota target</option>
+                <option value="replace">Timpa anggota pada kelas target hasil pemetaan</option>
               </select>
             </div>
           </div>

@@ -23,6 +23,22 @@ export class KelasMahasiswaController {
     return { allowed: true };
   }
 
+  /**
+   * Scope untuk endpoint berbasis id kelas: kelas tidak membawa `programStudiId`
+   * pada URL, sehingga kepemilikan harus diambil dari baris tersimpan sebelum
+   * `prodi`/`kaprodi` diizinkan membaca atau mengubah.
+   */
+  private static async assertKelasAccess(
+    user: UserPayload,
+    kelasMahasiswaId: number,
+  ): Promise<{ allowed: boolean; notFound?: boolean; message?: string }> {
+    const row = await KelasMahasiswaService.getById(kelasMahasiswaId);
+    if (!row) {
+      return { allowed: false, notFound: true, message: 'Kelas mahasiswa tidak ditemukan.' };
+    }
+    return await this.assertProdiAccess(user, row.programStudiId);
+  }
+
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getAll({ query, set, getCurrentUser }: AuthContext<any>): Promise<any> {
     try {
@@ -71,6 +87,11 @@ export class KelasMahasiswaController {
       if (!this.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
+      }
+      const access = await this.assertKelasAccess(user, Number(params.id));
+      if (!access.allowed) {
+        set.status = access.notFound ? 404 : 403;
+        return { error: access.message };
       }
       const data = await KelasMahasiswaService.getAnggota(Number(params.id));
       return { success: true, data };
@@ -124,6 +145,11 @@ export class KelasMahasiswaController {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
+      const access = await this.assertKelasAccess(user, Number(params.id));
+      if (!access.allowed) {
+        set.status = access.notFound ? 404 : 403;
+        return { error: access.message };
+      }
       const data = await KelasMahasiswaService.update(Number(params.id), body);
       return { success: true, data };
     } catch (err: unknown) {
@@ -143,6 +169,11 @@ export class KelasMahasiswaController {
       if (!this.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
+      }
+      const access = await this.assertKelasAccess(user, Number(params.id));
+      if (!access.allowed) {
+        set.status = access.notFound ? 404 : 403;
+        return { error: access.message };
       }
       const result = await KelasMahasiswaService.delete(Number(params.id));
       return {
@@ -275,7 +306,14 @@ export class KelasMahasiswaController {
         set.status = 400;
         return { error: 'Periode dan mahasiswa wajib diisi.' };
       }
-      await KelasMahasiswaService.removeAnggota(String(q.periodeId), Number(q.mahasiswaId));
+      const mahasiswaId = Number(q.mahasiswaId);
+      try {
+        await ProdiScopeService.assertMahasiswaInScope(user, [mahasiswaId]);
+      } catch (err: unknown) {
+        set.status = 403;
+        return { error: err instanceof Error ? err.message : 'Akses ditolak.' };
+      }
+      await KelasMahasiswaService.removeAnggota(String(q.periodeId), mahasiswaId);
       return { success: true };
     } catch (err: unknown) {
       set.status = 400;
@@ -285,7 +323,11 @@ export class KelasMahasiswaController {
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getTemplateDefinisi({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
-    await getCurrentUser();
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
     set.headers['content-type'] = 'text/csv; charset=utf-8';
     set.headers['content-disposition'] = 'attachment; filename=template-kelas-mahasiswa.csv';
     return KelasMahasiswaService.getTemplateCsv();
@@ -293,7 +335,11 @@ export class KelasMahasiswaController {
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getTemplateAnggota({ set, getCurrentUser }: AuthContext<any>): Promise<any> {
-    await getCurrentUser();
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
     set.headers['content-type'] = 'text/csv; charset=utf-8';
     set.headers['content-disposition'] = 'attachment; filename=template-anggota-kelas-mahasiswa.csv';
     return KelasMahasiswaService.getTemplateAnggotaCsv();

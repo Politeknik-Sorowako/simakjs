@@ -6,9 +6,16 @@
  * akademik dan `T` adalah term (1 = Ganjil, 2 = Genap).
  *
  * Contoh: `20261` = Ganjil 2026/2027, `20262` = Genap 2026/2027.
+ *
+ * Batas hari mengikuti zona waktu institusi (Asia/Makassar, UTC+8) agar
+ * penentuan periode berjalan dan "periode sudah dimulai" tidak bergeser pada
+ * 00:00–08:00 WITA di hari pertama semester.
  */
 
 export type PeriodeTerm = 1 | 2;
+
+/** Offset Asia/Makassar (WITA) terhadap UTC dalam milidetik. */
+const INSTITUTION_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 export interface PeriodeInfo {
   id: string;
@@ -37,7 +44,8 @@ export function parsePeriodeId(periodeId: string | null | undefined): PeriodeInf
 }
 
 /**
- * Tanggal mulai periode menurut kalender akademik:
+ * Tanggal mulai periode menurut kalender akademik (tanggal kalender murni,
+ * dipakai untuk tampilan/audit):
  * - Ganjil (tahun T) mulai 1 September T.
  * - Genap (tahun T) mulai 1 Februari T+1.
  * Mengembalikan `null` bila ID tidak valid.
@@ -46,6 +54,13 @@ export function getPeriodeStartDate(periodeId: string | null | undefined): Date 
   const info = parsePeriodeId(periodeId);
   if (!info) return null;
   return info.term === 1 ? new Date(Date.UTC(info.tahun, 8, 1)) : new Date(Date.UTC(info.tahun + 1, 1, 1));
+}
+
+/** Instan UTC saat periode benar-benar dimulai (00:00 WITA hari pertama). */
+function getPeriodeStartInstant(periodeId: string | null | undefined): Date | null {
+  const start = getPeriodeStartDate(periodeId);
+  if (!start) return null;
+  return new Date(start.getTime() - INSTITUTION_UTC_OFFSET_MS);
 }
 
 /** Tanggal selesai (eksklusif) periode: awal periode berikutnya. */
@@ -57,15 +72,16 @@ export function getPeriodeEndDate(periodeId: string | null | undefined): Date | 
 
 /** Apakah periode sudah dimulai pada `now` (default sekarang)? */
 export function isPeriodeStarted(periodeId: string | null | undefined, now: Date = new Date()): boolean {
-  const start = getPeriodeStartDate(periodeId);
+  const start = getPeriodeStartInstant(periodeId);
   if (!start) return false;
   return now.getTime() >= start.getTime();
 }
 
-/** ID periode yang sedang berjalan pada `now`. */
+/** ID periode yang sedang berjalan pada `now` (kalender WITA). */
 export function getCurrentPeriodeId(now: Date = new Date()): string | null {
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth(); // 0-based
+  const local = new Date(now.getTime() + INSTITUTION_UTC_OFFSET_MS);
+  const year = local.getUTCFullYear();
+  const month = local.getUTCMonth(); // 0-based
   // Ganjil: Sep (8) – Jan berikutnya. Genap: Feb (1) – Agu (7).
   if (month >= 8) return `${year}1`;
   if (month === 0) return `${year - 1}1`;

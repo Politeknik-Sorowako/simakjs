@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { kelasMahasiswa, mahasiswa, periodeAkademik, programStudi } from '../models/schema';
+import { KelasMahasiswaController } from '../controllers/kelas-mahasiswa.controller';
+import { kelasMahasiswa, mahasiswa, periodeAkademik, programStudi, users } from '../models/schema';
 import { KelasMahasiswaService } from '../services/kelas-mahasiswa.service';
 import { db } from '../utils/db';
+import type { AuthContext, UserPayload } from '../utils/types';
 import { clearDatabase } from './test-helper';
 
 const PERIODE = '20261';
@@ -132,5 +134,110 @@ describe('KelasMahasiswaService', () => {
 
     const [row] = await db.select().from(kelasMahasiswa).where(eq(kelasMahasiswa.id, created.id));
     expect(row.isActive).toBe(false);
+  });
+});
+
+describe('KelasMahasiswaController — scope prodi', () => {
+  beforeEach(async () => {
+    await clearDatabase();
+  });
+
+  async function seedProdiUser(programStudiId: number): Promise<UserPayload> {
+    const stamp = Date.now();
+    const [row] = await db
+      .insert(users)
+      .values({
+        email: `prodi-scope-${stamp}@test.com`,
+        password: 'x',
+        nama: 'Kaprodi Terbatas',
+        role: 'prodi',
+        prodiIds: [programStudiId],
+        isActive: true,
+      })
+      .returning({ id: users.id, email: users.email, nama: users.nama });
+    return { id: row.id, email: row.email, nama: row.nama, role: 'prodi', roles: ['prodi'] };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: test double for Elysia AuthContext
+  function makeCtx(user: UserPayload, overrides: Record<string, unknown> = {}): any {
+    return {
+      set: { status: 200, headers: {} },
+      params: {},
+      query: {},
+      body: {},
+      getCurrentUser: async () => user,
+      ...overrides,
+    } satisfies Partial<AuthContext>;
+  }
+
+  it('menolak getAnggota/update/delete lintas prodi', async () => {
+    const { prodi } = await seed();
+    const [prodiLain] = await db
+      .insert(programStudi)
+      .values({ kode: `LAIN${Date.now()}`, nama: 'Prodi Lain', jenjang: 'D4' })
+      .returning();
+    const kelasLain = await KelasMahasiswaService.create({
+      periodeId: PERIODE,
+      programStudiId: prodiLain.id,
+      tingkat: 1,
+      huruf: 'A',
+    });
+    const user = await seedProdiUser(prodi.id);
+
+    const ctxAnggota = makeCtx(user, { params: { id: String(kelasLain.id) } });
+    await KelasMahasiswaController.getAnggota(ctxAnggota);
+    expect(ctxAnggota.set.status).toBe(403);
+
+    const ctxUpdate = makeCtx(user, { params: { id: String(kelasLain.id) }, body: { tingkat: 2 } });
+    await KelasMahasiswaController.update(ctxUpdate);
+    expect(ctxUpdate.set.status).toBe(403);
+
+    const ctxDelete = makeCtx(user, { params: { id: String(kelasLain.id) } });
+    await KelasMahasiswaController.delete(ctxDelete);
+    expect(ctxDelete.set.status).toBe(403);
+
+    const [row] = await db.select().from(kelasMahasiswa).where(eq(kelasMahasiswa.id, kelasLain.id));
+    expect(row.tingkat).toBe(1);
+    expect(row.isActive).toBe(true);
+  });
+
+  it('menolak removeAnggota untuk mahasiswa di luar prodi', async () => {
+    const { prodi } = await seed();
+    const [prodiLain] = await db
+      .insert(programStudi)
+      .values({ kode: `LAINM${Date.now()}`, nama: 'Prodi Lain', jenjang: 'D4' })
+      .returning();
+    const [mhsLain] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: `LAIN${Date.now()}`,
+        nama: 'Mahasiswa Prodi Lain',
+        email: `lain${Date.now()}@test.com`,
+        programStudiId: prodiLain.id,
+        angkatan: '2026',
+        jenisKelamin: 'L' as const,
+      })
+      .returning();
+    const user = await seedProdiUser(prodi.id);
+
+    const ctx = makeCtx(user, { query: { periodeId: PERIODE, mahasiswaId: String(mhsLain.id) } });
+    await KelasMahasiswaController.removeAnggota(ctx);
+    expect(ctx.set.status).toBe(403);
+  });
+
+  it('mengizinkan akses ke kelas prodi sendiri', async () => {
+    const { prodi } = await seed();
+    const kelasSendiri = await KelasMahasiswaService.create({
+      periodeId: PERIODE,
+      programStudiId: prodi.id,
+      tingkat: 1,
+      huruf: 'A',
+    });
+    const user = await seedProdiUser(prodi.id);
+
+    const ctx = makeCtx(user, { params: { id: String(kelasSendiri.id) } });
+    const res = await KelasMahasiswaController.getAnggota(ctx);
+    expect(ctx.set.status).toBe(200);
+    expect(res.success).toBe(true);
   });
 });

@@ -36,6 +36,14 @@ describe('periode akademik', () => {
     expect(isPeriodeStarted('20262', new Date('2027-03-01T00:00:00Z'))).toBe(true);
   });
 
+  it('memakai batas hari WITA (UTC+8) saat periode mulai', () => {
+    // 31 Agu 2026 15:00 UTC = 23:00 WITA (belum masuk 1 Sep).
+    expect(isPeriodeStarted('20261', new Date('2026-08-31T15:00:00Z'))).toBe(false);
+    // 31 Agu 2026 17:00 UTC = 1 Sep 01:00 WITA (sudah masuk).
+    expect(isPeriodeStarted('20261', new Date('2026-08-31T17:00:00Z'))).toBe(true);
+    expect(getCurrentPeriodeId(new Date('2026-08-31T17:00:00Z'))).toBe('20261');
+  });
+
   it('menghitung periode berjalan', () => {
     expect(getCurrentPeriodeId(new Date('2026-10-01T00:00:00Z'))).toBe('20261');
     expect(getCurrentPeriodeId(new Date('2027-01-15T00:00:00Z'))).toBe('20261');

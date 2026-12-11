@@ -70,6 +70,9 @@ describe('Impor nilai legacy (huruf mutu)', () => {
   });
 
   it('menolak periode masa depan pada mode otomatis', async () => {
+    // Angkatan jauh di depan agar periode hasil hitung otomatis selalu belum
+    // dimulai, apa pun tanggal eksekusi test (bukan bergantung "hari ini").
+    const angkatanDepan = String(new Date().getUTCFullYear() + 10);
     const [mkDua] = await db
       .insert(mataKuliah)
       .values({ kode: '2002PM1T', nama: 'MK Semester 2', sksTotal: 2, programStudiId: prodiId })
@@ -80,7 +83,7 @@ describe('Impor nilai legacy (huruf mutu)', () => {
       email: 'depan@test.com',
       programStudiId: prodiId,
       status: 'aktif',
-      angkatan: '2026',
+      angkatan: angkatanDepan,
       jenisKelamin: 'L',
     });
 

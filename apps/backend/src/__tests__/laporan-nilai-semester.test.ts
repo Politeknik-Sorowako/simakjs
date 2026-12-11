@@ -505,14 +505,20 @@ describe('LaporanNilaiSemesterService', () => {
   });
 
   it('menandai periode yang belum dimulai', async () => {
-    await db.insert(periodeAkademik).values({ id: '20262', nama: 'Genap 2026/2027', aktif: false });
+    // Periode jauh di depan agar selalu "belum dimulai" tanpa bergantung
+    // tanggal eksekusi test.
+    const tahunDepan = new Date().getUTCFullYear() + 10;
+    const periodeDepan = `${tahunDepan}1`;
+    await db
+      .insert(periodeAkademik)
+      .values({ id: periodeDepan, nama: `Ganjil ${tahunDepan}/${tahunDepan + 1}`, aktif: false });
     const mhs = await seedMahasiswa('20269803', 'Periode Depan', '2026');
-    const mk = await seedMkKelas('102RM2T', 'Statika', 2, '20262');
+    const mk = await seedMkKelas('102RM2T', 'Statika', 2, periodeDepan);
     await seedNilai(mhs.id, mk.kelas.id, { huruf: 'A', indeks: '4.00' });
 
-    const result = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20262', programStudiId: prodiId });
+    const result = await LaporanNilaiSemesterService.getLaporan({ periodeId: periodeDepan, programStudiId: prodiId });
     expect(result.meta.periodeBelumDimulai).toBe(true);
-    expect(result.meta.tahunAkademik).toBe('2026/2027');
+    expect(result.meta.tahunAkademik).toBe(`${tahunDepan}/${tahunDepan + 1}`);
     expect(result.warnings.some((w) => w.tipe === 'PERIODE_BELUM_DIMULAI')).toBe(true);
   });
 });

@@ -204,6 +204,15 @@ function deriveKelasLabel(names: string[]): string {
   return modeOf(names);
 }
 
+/**
+ * True bila minimal satu `nama_kelas` lama bisa diurai menjadi `XY`/huruf.
+ * Dipakai untuk membedakan fallback sah dari penanda mentah (mis. `LEGACY`)
+ * yang tidak boleh dianggap sebagai kelas terdefinisi.
+ */
+function hasParsableKelasName(names: string[]): boolean {
+  return names.some((name) => parseKelasLabel(name) !== null);
+}
+
 function modeOf(values: string[]): string {
   if (values.length === 0) return '-';
   const counter = new Map<string, number>();
@@ -874,8 +883,11 @@ export class LaporanNilaiSemesterService {
       }
 
       const kelasRef = kelasRefMap.get(student.id);
-      const kelasFallback = deriveKelasLabel(rows.map((r) => r.namaKelas));
-      if (!kelasRef && (kelasFallback === '-' || kelasFallback === '')) {
+      const namaKelasRows = rows.map((r) => r.namaKelas);
+      const kelasFallback = deriveKelasLabel(namaKelasRows);
+      // Penanda mentah (mis. `LEGACY`) tetap ditampilkan, tetapi mahasiswa tetap
+      // ditandai belum punya kelas terdefinisi agar bisa dilengkapi referensinya.
+      if (!kelasRef && !hasParsableKelasName(namaKelasRows)) {
         warnings.push({
           tipe: 'KELAS_MAHASISWA_TIDAK_TERDEFINISI',
           nim: student.nim,
@@ -1177,6 +1189,7 @@ export class LaporanNilaiSemesterService {
         kelasKuliahId: kelasKuliah.id,
         namaKelas: kelasKuliah.namaKelas,
         isLocked: kelasKuliah.isLocked,
+        mahasiswaId: mahasiswa.id,
         nim: mahasiswa.nim,
         nama: mahasiswa.nama,
       })
@@ -1195,6 +1208,11 @@ export class LaporanNilaiSemesterService {
       .orderBy(mahasiswa.nim);
 
     const kelasIds = [...new Set(rows.map((row) => row.kelasKuliahId))];
+    // Label kelas mengikuti referensi `kelas_mahasiswa` (sama seperti tabel
+    // laporan), dengan fallback parse `nama_kelas` lama.
+    const kelasRefMap = await KelasMahasiswaService.getLabelMap(periodeId, [
+      ...new Set(rows.map((row) => row.mahasiswaId)),
+    ]).catch(() => new Map<number, string>());
     const dosenNames = new Set<string>();
     if (kelasIds.length > 0) {
       const dosenRows = await db
@@ -1295,7 +1313,7 @@ export class LaporanNilaiSemesterService {
         return {
           nim: row.nim,
           nama: row.nama,
-          kelas: row.namaKelas,
+          kelas: kelasRefMap.get(row.mahasiswaId) ?? deriveKelasLabel([row.namaKelas]),
           isReleased: Boolean(row.isLocked),
           nilaiAngka: toNumber(row.nilaiAngka),
           nilaiHuruf: normalisasiHuruf(row.nilaiHuruf),
