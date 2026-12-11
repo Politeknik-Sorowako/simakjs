@@ -12,12 +12,15 @@ import {
 import { Portal } from 'solid-js/web';
 import { BarChart, LineChart, PieChart, StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
+import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   khsController,
+  type LaporanNilaiSemesterDetailMkResponse,
   type LaporanNilaiSemesterKelompok,
   type LaporanNilaiSemesterMahasiswa,
+  type LaporanNilaiSemesterMk,
   type LaporanNilaiSemesterResponse,
 } from '../../controllers/khsController';
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
@@ -76,12 +79,86 @@ function formatAngka(value: number | null): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf: string[] }) {
+function TabelNilai(props: {
+  kelompok: LaporanNilaiSemesterKelompok;
+  daftarHuruf: string[];
+  onOpenMk: (mk: LaporanNilaiSemesterMk) => void;
+}) {
   const mkList = () => props.kelompok.mataKuliah;
   const hurufList = () => props.daftarHuruf;
   const colCount = () => 4 + mkList().length * 3 + 1 + Math.max(hurufList().length, 1);
 
   const nilaiMap = (mhs: LaporanNilaiSemesterMahasiswa) => new Map(mhs.nilai.map((n) => [n.mkKey, n]));
+
+  // ---------- Pengurutan tabel per kolom ----------
+  const [sortKey, setSortKey] = createSignal<string | null>(null);
+  const [sortDir, setSortDir] = createSignal<'asc' | 'desc'>('asc');
+
+  const toggleSort = (key: string) => {
+    if (sortKey() !== key) {
+      setSortKey(key);
+      setSortDir('asc');
+      return;
+    }
+    if (sortDir() === 'asc') {
+      setSortDir('desc');
+      return;
+    }
+    setSortKey(null);
+    setSortDir('asc');
+  };
+
+  const sortAria = (key: string): 'ascending' | 'descending' | 'none' =>
+    sortKey() === key ? (sortDir() === 'asc' ? 'ascending' : 'descending') : 'none';
+
+  const sortIndicator = (key: string) => (sortKey() === key ? (sortDir() === 'asc' ? '▲' : '▼') : '');
+
+  const headerSortProps = (key: string) => ({
+    tabindex: 0,
+    'aria-sort': sortAria(key),
+    onClick: () => toggleSort(key),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleSort(key);
+      }
+    },
+  });
+
+  const sortValue = (mhs: LaporanNilaiSemesterMahasiswa, key: string): string | number | null => {
+    if (key === 'kelas') return mhs.kelas;
+    if (key === 'nim') return mhs.nim;
+    if (key === 'nama') return mhs.nama;
+    if (key === 'ips') return mhs.ips;
+    if (key.startsWith('h:')) {
+      const huruf = key.slice(2);
+      return mhs.sebaran.find((item) => item.huruf === huruf)?.jumlah ?? 0;
+    }
+    if (key.startsWith('mk:')) {
+      const [, mkKey, field] = key.split(':');
+      const nilai = nilaiMap(mhs).get(mkKey);
+      if (!nilai) return null;
+      if (field === 'angka') return nilai.angka;
+      if (field === 'huruf') return nilai.huruf;
+      return nilai.indeks;
+    }
+    return null;
+  };
+
+  const sortedMahasiswa = () => {
+    const key = sortKey();
+    const list = [...props.kelompok.mahasiswa];
+    if (!key) return list;
+    const dir = sortDir() === 'asc' ? 1 : -1;
+    return list.sort((a, b) => {
+      const av = sortValue(a, key);
+      const bv = sortValue(b, key);
+      if (av === null || av === undefined) return bv === null || bv === undefined ? 0 : 1;
+      if (bv === null || bv === undefined) return -1;
+      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+      return String(av).localeCompare(String(bv), 'id', { numeric: true }) * dir;
+    });
+  };
 
   // Tooltip nama MK: posisi `fixed` + Portal agar tidak terpotong container
   // `overflow-x-auto` dan tidak menambah layout shift pada tabel.
@@ -93,6 +170,7 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
     nama: string;
     sks: number;
     jenis: string;
+    dosen: string[];
   } | null>(null);
 
   const showTip = (element: HTMLElement, mk: LaporanNilaiSemesterKelompok['mataKuliah'][number]) => {
@@ -108,6 +186,7 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
       nama: mk.nama,
       sks: mk.sks,
       jenis: mk.jenis,
+      dosen: mk.dosen ?? [],
     });
   };
 
@@ -136,23 +215,26 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
             <th
               scope="col"
               rowspan={2}
-              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold"
+              {...headerSortProps('kelas')}
+              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
             >
-              Kelas
+              Kelas {sortIndicator('kelas')}
             </th>
             <th
               scope="col"
               rowspan={2}
-              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold"
+              {...headerSortProps('nim')}
+              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
             >
-              NIM
+              NIM {sortIndicator('nim')}
             </th>
             <th
               scope="col"
               rowspan={2}
-              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 text-left font-semibold min-w-[200px]"
+              {...headerSortProps('nama')}
+              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 text-left font-semibold min-w-[200px] cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
             >
-              Nama
+              Nama {sortIndicator('nama')}
             </th>
             <For each={mkList()}>
               {(mk) => (
@@ -165,7 +247,15 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
                   onMouseLeave={() => setTip(null)}
                   onFocus={(e) => showTip(e.currentTarget, mk)}
                   onBlur={() => setTip(null)}
-                  class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold whitespace-nowrap cursor-help hover:bg-brand-50 dark:hover:bg-brand-950/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-action"
+                  onClick={() => props.onOpenMk(mk)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      props.onOpenMk(mk);
+                    }
+                  }}
+                  title="Klik untuk melihat detail perolehan nilai"
+                  class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold whitespace-nowrap cursor-pointer hover:bg-brand-50 dark:hover:bg-brand-950/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-action"
                 >
                   {mk.kode}
                   <span class="block text-[10px] font-normal text-secondary-500 dark:text-secondary-400">
@@ -177,9 +267,10 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
             <th
               scope="col"
               rowspan={2}
-              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold bg-secondary-200/60 dark:bg-secondary-700/60"
+              {...headerSortProps('ips')}
+              class="border border-secondary-200/70 dark:border-secondary-700 px-2 py-1.5 font-semibold bg-secondary-200/60 dark:bg-secondary-700/60 cursor-pointer select-none hover:bg-brand-100/60 dark:hover:bg-brand-950/40"
             >
-              IPS
+              IPS {sortIndicator('ips')}
             </th>
             <th
               scope="colgroup"
@@ -191,23 +282,29 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
           </tr>
           <tr class="bg-secondary-50 dark:bg-secondary-800/40 text-secondary-600 dark:text-secondary-300">
             <For each={mkList()}>
-              {() => (
+              {(mk) => (
                 <>
                   <th
                     scope="col"
-                    class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-8 font-medium"
+                    {...headerSortProps(`mk:${mk.key}:angka`)}
+                    class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-8 font-medium cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
+                    title="Urutkan berdasarkan nilai angka"
                   >
                     A
                   </th>
                   <th
                     scope="col"
-                    class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-8 font-medium"
+                    {...headerSortProps(`mk:${mk.key}:huruf`)}
+                    class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-8 font-medium cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
+                    title="Urutkan berdasarkan nilai huruf"
                   >
                     H
                   </th>
                   <th
                     scope="col"
-                    class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-10 font-medium"
+                    {...headerSortProps(`mk:${mk.key}:indeks`)}
+                    class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-10 font-medium cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
+                    title="Urutkan berdasarkan nilai mutu"
                   >
                     M
                   </th>
@@ -218,16 +315,18 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
               {(huruf) => (
                 <th
                   scope="col"
-                  class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-7 font-medium"
+                  {...headerSortProps(`h:${huruf}`)}
+                  class="border border-secondary-200/70 dark:border-secondary-700 px-1.5 py-1 w-7 font-medium cursor-pointer select-none hover:bg-brand-50 dark:hover:bg-brand-950/40"
                 >
                   {huruf}
+                  {sortIndicator(`h:${huruf}`)}
                 </th>
               )}
             </For>
           </tr>
         </thead>
         <tbody>
-          <For each={props.kelompok.mahasiswa}>
+          <For each={sortedMahasiswa()}>
             {(mhs, index) => {
               const byKey = createMemo(() => nilaiMap(mhs));
               return (
@@ -317,6 +416,12 @@ function TabelNilai(props: { kelompok: LaporanNilaiSemesterKelompok; daftarHuruf
               <span class="mt-0.5 block text-[10px] text-secondary-300">
                 {t().sks} SKS · {t().jenis}
               </span>
+              <span class="mt-0.5 block text-[10px] text-secondary-300">
+                Dosen: {t().dosen.length > 0 ? t().dosen.join(', ') : '–'}
+              </span>
+              <span class="mt-1 block text-[10px] font-semibold text-action-ondark">
+                Klik kode untuk detail perolehan nilai
+              </span>
             </div>
           </Portal>
         )}
@@ -335,6 +440,8 @@ export default function LaporanNilaiSemester() {
   const [search, setSearch] = createSignal('');
   const [debouncedSearch, setDebouncedSearch] = createSignal('');
   const [includeTanpaKrs, setIncludeTanpaKrs] = createSignal(false);
+  const [hanyaDirilis, setHanyaDirilis] = createSignal(true);
+  const [detailMk, setDetailMk] = createSignal<LaporanNilaiSemesterMk | null>(null);
   const [tab, setTab] = createSignal<TabKey>('nilai');
   const [showWarnings, setShowWarnings] = createSignal(false);
   const [exporting, setExporting] = createSignal<'excel' | 'pdf' | null>(null);
@@ -388,6 +495,7 @@ export default function LaporanNilaiSemester() {
       semesterMk: semesterMk(),
       search: debouncedSearch(),
       includeTanpaKrs: includeTanpaKrs(),
+      hanyaDirilis: hanyaDirilis(),
     }),
     async (params) => {
       if (!params.periodeId || !params.programStudiId) return null;
@@ -398,6 +506,7 @@ export default function LaporanNilaiSemester() {
           semesterMk: params.semesterMk ? Number(params.semesterMk) : undefined,
           search: params.search || undefined,
           includeTanpaKrs: params.includeTanpaKrs,
+          hanyaDirilis: params.hanyaDirilis,
         });
       } catch (err: unknown) {
         toast.showToast(err instanceof Error ? err.message : 'Gagal memuat laporan nilai semester', 'error');
@@ -405,6 +514,22 @@ export default function LaporanNilaiSemester() {
       }
     },
   );
+
+  const [detailData] = createResource(detailMk, async (mk) => {
+    if (!mk) return null;
+    try {
+      return await khsController.getLaporanNilaiSemesterDetailMk({
+        periodeId: selectedPeriode(),
+        programStudiId: selectedProdi(),
+        mataKuliahId: mk.mataKuliahId,
+        search: debouncedSearch() || undefined,
+        hanyaDirilis: hanyaDirilis(),
+      });
+    } catch (err: unknown) {
+      toast.showToast(err instanceof Error ? err.message : 'Gagal memuat detail nilai mata kuliah', 'error');
+      return null;
+    }
+  });
 
   const prodiLabel = createMemo(() => {
     const prodi = prodis()?.data?.find((p) => String(p.id) === selectedProdi());
@@ -573,15 +698,26 @@ export default function LaporanNilaiSemester() {
               />
             </div>
           </div>
-          <label class="mt-3 inline-flex items-center gap-2 text-xs text-secondary-600 dark:text-secondary-300">
-            <input
-              type="checkbox"
-              checked={includeTanpaKrs()}
-              onChange={(e) => setIncludeTanpaKrs(e.currentTarget.checked)}
-              class="rounded border-secondary-300 text-action focus:ring-action"
-            />
-            Tampilkan mahasiswa tanpa KRS / cuti
-          </label>
+          <div class="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
+            <label class="inline-flex items-center gap-2 text-xs text-secondary-600 dark:text-secondary-300">
+              <input
+                type="checkbox"
+                checked={includeTanpaKrs()}
+                onChange={(e) => setIncludeTanpaKrs(e.currentTarget.checked)}
+                class="rounded border-secondary-300 text-action focus:ring-action"
+              />
+              Tampilkan mahasiswa tanpa KRS / cuti
+            </label>
+            <label class="inline-flex items-center gap-2 text-xs text-secondary-600 dark:text-secondary-300">
+              <input
+                type="checkbox"
+                checked={hanyaDirilis()}
+                onChange={(e) => setHanyaDirilis(e.currentTarget.checked)}
+                class="rounded border-secondary-300 text-action focus:ring-action"
+              />
+              Hanya nilai yang sudah dirilis/dikunci dosen
+            </label>
+          </div>
         </div>
 
         <Suspense
@@ -733,7 +869,11 @@ export default function LaporanNilaiSemester() {
                                 Smt {kelompok.semesterMk ?? '–'}
                               </span>
                             </header>
-                            <TabelNilai kelompok={kelompok} daftarHuruf={hurufList()} />
+                            <TabelNilai
+                              kelompok={kelompok}
+                              daftarHuruf={hurufList()}
+                              onOpenMk={(mk) => setDetailMk(mk)}
+                            />
                           </section>
                         )}
                       </For>
@@ -1012,6 +1152,123 @@ export default function LaporanNilaiSemester() {
           </Show>
         </Suspense>
       </div>
+
+      <Modal
+        show={Boolean(detailMk())}
+        onClose={() => setDetailMk(null)}
+        title={detailMk() ? `Detail Nilai ${detailMk()!.kode}` : 'Detail Nilai Mata Kuliah'}
+        maxWidth="2xl"
+      >
+        <div class="space-y-4">
+          <Show
+            when={!detailData.loading}
+            fallback={<div class="p-8 text-center text-sm text-secondary-500">Memuat detail nilai…</div>}
+          >
+            <Show
+              when={detailData()}
+              fallback={<div class="p-8 text-center text-sm text-secondary-500">Detail nilai tidak tersedia.</div>}
+            >
+              {(detail) => (
+                <>
+                  <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-secondary-50/60 dark:bg-secondary-800/40 p-4">
+                    <p class="text-sm font-bold text-secondary-900 dark:text-white">
+                      [{detail().meta.kode}] {detail().meta.nama}
+                    </p>
+                    <p class="text-xs text-secondary-500 dark:text-secondary-400 mt-0.5">
+                      {detail().meta.sks} SKS · Dosen:{' '}
+                      {detail().meta.dosen.length > 0 ? detail().meta.dosen.join(', ') : '–'}
+                    </p>
+                    <p class="text-[11px] text-secondary-500 dark:text-secondary-400 mt-1">
+                      {hanyaDirilis()
+                        ? 'Hanya nilai dari kelas yang sudah dirilis/dikunci yang ditampilkan.'
+                        : 'Menampilkan seluruh nilai (termasuk kelas yang belum dirilis).'}
+                    </p>
+                  </div>
+
+                  <div class="max-h-[60vh] overflow-y-auto space-y-3 pr-1">
+                    <For
+                      each={detail().mahasiswa}
+                      fallback={
+                        <p class="p-6 text-center text-xs text-secondary-500">
+                          Tidak ada mahasiswa dengan nilai pada mata kuliah ini.
+                        </p>
+                      }
+                    >
+                      {(mhs) => (
+                        <div class="rounded-xl border border-secondary-200/80 dark:border-secondary-800 p-3">
+                          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-secondary-100 dark:border-secondary-800 pb-2">
+                            <div>
+                              <p class="text-xs font-bold text-secondary-900 dark:text-white">{mhs.nama}</p>
+                              <p class="text-[11px] text-secondary-500 dark:text-secondary-400 font-mono">
+                                {mhs.nim} · {mhs.kelas}
+                              </p>
+                            </div>
+                            <div class="flex items-center gap-2 text-xs">
+                              <Show
+                                when={mhs.isReleased}
+                                fallback={
+                                  <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
+                                    Belum dirilis
+                                  </span>
+                                }
+                              >
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                  Dirilis
+                                </span>
+                              </Show>
+                              <span class="font-bold text-secondary-800 dark:text-secondary-100">
+                                {mhs.nilaiHuruf ?? '–'}
+                                <span class="ml-1 font-normal text-secondary-500">
+                                  ({mhs.nilaiAngka ?? '–'} / {mhs.nilaiIndeks ?? '–'})
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div class="mt-2 space-y-1.5">
+                            <For each={mhs.komponen}>
+                              {(komponen) => (
+                                <div class="rounded-lg bg-secondary-50/70 dark:bg-secondary-800/40 px-3 py-2">
+                                  <div class="flex items-center justify-between gap-2 text-[11px]">
+                                    <span class="font-semibold text-secondary-800 dark:text-secondary-100">
+                                      {komponen.nama}{' '}
+                                      <span class="font-normal text-secondary-500">({komponen.bobot}%)</span>
+                                    </span>
+                                    <span class="font-bold text-secondary-800 dark:text-secondary-100">
+                                      {komponen.nilai ?? '–'}
+                                    </span>
+                                  </div>
+                                  <Show when={komponen.subKomponen.length > 0}>
+                                    <div class="mt-1 pl-3 border-l border-secondary-200 dark:border-secondary-700 space-y-1">
+                                      <For each={komponen.subKomponen}>
+                                        {(sub) => (
+                                          <div class="flex items-center justify-between gap-2 text-[10px] text-secondary-600 dark:text-secondary-300">
+                                            <span>
+                                              {sub.nama} <span class="text-secondary-400">({sub.bobot}%)</span>
+                                            </span>
+                                            <span class="font-semibold">{sub.nilai ?? '–'}</span>
+                                          </div>
+                                        )}
+                                      </For>
+                                    </div>
+                                  </Show>
+                                </div>
+                              )}
+                            </For>
+                            <Show when={mhs.komponen.length === 0}>
+                              <p class="text-[11px] text-secondary-400 italic">Belum ada komponen nilai.</p>
+                            </Show>
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </>
+              )}
+            </Show>
+          </Show>
+        </div>
+      </Modal>
     </MainLayout>
   );
 }

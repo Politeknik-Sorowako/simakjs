@@ -596,5 +596,22 @@ export const getLaporanNilaiSemesterSchema = {
     semesterMk: t.Optional(t.String()),
     search: t.Optional(t.String()),
     includeTanpaKrs: t.Optional(t.String()),
+    hanyaDirilis: t.Optional(t.String()),
+  }),
+};
+
+export const getLaporanNilaiSemesterDetailMkSchema = {
+  detail: {
+    tags: ['KHS & Transkrip'],
+    summary: 'Detail Perolehan Nilai Satu Mata Kuliah',
+    description:
+      'Rincian nilai komponen & sub-komponen per mahasiswa untuk satu mata kuliah pada periode terpilih. Hanya memuat kelas yang sudah dikunci/dirilis (kecuali hanyaDirilis=false).',
+  },
+  query: t.Object({
+    periodeId: t.String({ minLength: 4, maxLength: 10 }),
+    programStudiId: t.String({ minLength: 1 }),
+    mataKuliahId: t.String({ minLength: 1 }),
+    search: t.Optional(t.String()),
+    hanyaDirilis: t.Optional(t.String()),
   }),
 };

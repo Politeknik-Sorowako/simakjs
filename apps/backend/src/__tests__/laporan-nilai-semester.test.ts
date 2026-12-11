@@ -1,15 +1,19 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { app } from '../app';
 import {
   angkatanKurikulum,
+  dosen,
+  dosenPengajarKelas,
   kelasKuliah,
+  komponenNilai,
   konversiNilai,
   krs,
   kurikulum,
   kurikulumMataKuliah,
   mahasiswa,
   mataKuliah,
+  nilaiKomponenMahasiswa,
   periodeAkademik,
   programStudi,
 } from '../models/schema';
@@ -399,5 +403,64 @@ describe('LaporanNilaiSemesterService', () => {
     await expect(
       LaporanNilaiSemesterService.getLaporan({ periodeId: '99991', programStudiId: prodiId }),
     ).rejects.toThrow('Periode akademik tidak ditemukan.');
+  });
+  it('filter hanya nilai dirilis, dosen pengampu, dan detail MK per komponen', async () => {
+    const mhs = await seedMahasiswa('20269901', 'Mahasiswa Rilis', '2026');
+    const { mk: mkRilis, kelas: kelasRilis } = await seedMkKelas('RIL1', 'MK Sudah Dirilis', 3, '20261', '1A');
+    const { mk: mkDraft, kelas: kelasDraft } = await seedMkKelas('DRA1', 'MK Belum Dirilis', 2, '20261', '1B');
+    await db.update(kelasKuliah).set({ isLocked: false }).where(eq(kelasKuliah.id, kelasDraft.id));
+
+    await seedNilai(mhs.id, kelasRilis.id, { huruf: 'A', indeks: '4.00', angka: '88' });
+    await seedNilai(mhs.id, kelasDraft.id, { huruf: 'E', indeks: '0.00', angka: '20' });
+
+    const [dsn] = await db
+      .insert(dosen)
+      .values({ nip: 'NIP-RILIS-1', nama: 'Dr. Dosen Rilis', email: 'dosen-rilis@test.com', programStudiId: prodiId })
+      .returning();
+    await db.insert(dosenPengajarKelas).values({ dosenId: dsn.id, kelasKuliahId: kelasRilis.id });
+
+    // Komponen & nilai komponen untuk detail MK.
+    const [komponen] = await db
+      .insert(komponenNilai)
+      .values({ kelasKuliahId: kelasRilis.id, nama: 'UAS', bobot: 100 })
+      .returning();
+    const [krsRilis] = await db
+      .select()
+      .from(krs)
+      .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, kelasRilis.id)));
+    await db.insert(nilaiKomponenMahasiswa).values({ krsId: krsRilis.id, komponenNilaiId: komponen.id, nilai: '88' });
+
+    const raw = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20261', programStudiId: prodiId });
+    const rawNilai = raw.kelompok
+      .flatMap((k) => k.mahasiswa)
+      .find((m) => m.nim === '20269901')
+      ?.nilai.find((n) => n.mkKey === String(mkDraft.id));
+    expect(rawNilai?.huruf).toBe('E');
+
+    const filtered = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      hanyaDirilis: true,
+    });
+    const studentFiltered = filtered.kelompok.flatMap((k) => k.mahasiswa).find((m) => m.nim === '20269901');
+    expect(studentFiltered?.nilai.find((n) => n.mkKey === String(mkRilis.id))?.huruf).toBe('A');
+    expect(studentFiltered?.nilai.find((n) => n.mkKey === String(mkDraft.id))?.huruf).toBeNull();
+    expect(studentFiltered?.statusSemester).toBe('BELUM_LENGKAP');
+    expect(filtered.warnings.some((w) => w.tipe === 'NILAI_BELUM_DIRILIS')).toBe(true);
+
+    const mkRilisMeta = filtered.kelompok.flatMap((k) => k.mataKuliah).find((m) => m.mataKuliahId === mkRilis.id);
+    expect(mkRilisMeta?.dosen).toEqual(['Dr. Dosen Rilis']);
+
+    const detail = await LaporanNilaiSemesterService.getDetailMk({
+      periodeId: '20261',
+      programStudiIds: [prodiId],
+      mataKuliahId: mkRilis.id,
+      hanyaDirilis: true,
+    });
+    expect(detail.meta.dosen).toEqual(['Dr. Dosen Rilis']);
+    expect(detail.mahasiswa.length).toBe(1);
+    expect(detail.mahasiswa[0].isReleased).toBe(true);
+    expect(detail.mahasiswa[0].komponen[0].nama).toBe('UAS');
+    expect(detail.mahasiswa[0].komponen[0].nilai).toBe(88);
   });
 });

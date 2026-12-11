@@ -222,6 +222,10 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Sub ber-bobot 0 yang belum diisi **tidak** membuat komponen dianggap belum lengkap; komponen ber-bobot 0 tidak menambah nilai akhir (`buildFinalScore`). Berguna untuk komponen dokumentasi/opsional tanpa mengganggu perhitungan NA.
 - **Envelope Rentang Nilai Dinamis**:
   - Validasi rentang nilai input (`0-100` atau `0.00-10.00`) mengikuti envelope aturan konversi nilai global yang dikonfigurasi pada `/khs` (`resolveNilaiEnvelope()` di `apps/backend/src/utils/grade-calc.ts`).
+- **Laporan Nilai Semester (`/laporan/nilai-semester`)**:
+  - Tabel matriks dapat diurutkan per kolom (No/Kelas/NIM/Nama/IPS/sebaran huruf/kolom MK) dengan siklus asc → desc → default, `aria-sort`, dan nilai kosong di akhir.
+  - Tooltip kode MK menampilkan nama dosen pengampu (dari `dosen_pengajar_kelas`), dan klik kode MK membuka modal detail komponen & sub-komponen per mahasiswa (`GET /khs/laporan-nilai-semester/detail-mk`).
+  - Filter **Hanya nilai yang sudah dirilis/dikunci** (default aktif, `hanyaDirilis=true`): baris dari `kelas_kuliah.is_locked = false` ditampilkan tanpa nilai, memicu warning `NILAI_BELUM_DIRILIS`, dianggap pending (status `BELUM_LENGKAP`), dan dikecualikan dari IPS/IPK/tren serta ekspor. Tanpa filter = perilaku lama.
 - **Visibilitas Draft vs Final Mahasiswa (`kelasKuliah.isLocked`)**:
   - Saat diakses oleh role `mahasiswa`, endpoint rincian komponen (`KhsService.getRincianKomponen`) dan `getKhs` menyembunyikan nilai (`nilaiAngka`, `nilaiHuruf`, `nilaiIndeks`, serta nilai tiap komponen bernilai `null`, `isReleased: false`) selama kelas belum dikunci/final (`kelasKuliah.isLocked = false`).
 

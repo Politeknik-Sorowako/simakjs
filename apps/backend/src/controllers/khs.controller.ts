@@ -776,10 +776,74 @@ export class KhsController {
         semesterMk,
         search: q.search,
         includeTanpaKrs: q.includeTanpaKrs === 'true',
+        hanyaDirilis: q.hanyaDirilis === 'true',
       });
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal memuat laporan perolehan nilai semester.' };
+    }
+  }
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getLaporanNilaiSemesterDetailMk({ query, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu.' };
+    }
+    if (
+      !hasRole(user, [
+        'admin',
+        'super_admin',
+        'prodi',
+        'kaprodi',
+        'kemahasiswaan',
+        'wadir1',
+        'wadir2',
+        'wadir3',
+        'direktur',
+      ])
+    ) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const q = (query || {}) as Record<string, string | undefined>;
+    const periodeId = q.periodeId;
+    const mataKuliahId = q.mataKuliahId ? parseInt(q.mataKuliahId, 10) : Number.NaN;
+    const requestedProdiId = q.programStudiId ? parseInt(q.programStudiId, 10) : undefined;
+
+    if (!periodeId) {
+      set.status = 400;
+      return { error: 'Periode akademik wajib diisi.' };
+    }
+    if (Number.isNaN(mataKuliahId)) {
+      set.status = 400;
+      return { error: 'Mata kuliah tidak valid.' };
+    }
+    if (requestedProdiId === undefined || Number.isNaN(requestedProdiId)) {
+      set.status = 400;
+      return { error: 'Program studi wajib dipilih.' };
+    }
+
+    if (!canAccessAllProdi(user)) {
+      const userProdis = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (userProdis !== null && !userProdis.includes(requestedProdiId)) {
+        set.status = 403;
+        return { error: 'Akses ditolak ke program studi tersebut.' };
+      }
+    }
+
+    try {
+      return await LaporanNilaiSemesterService.getDetailMk({
+        periodeId,
+        mataKuliahId,
+        programStudiIds: [requestedProdiId],
+        search: q.search,
+        hanyaDirilis: q.hanyaDirilis !== 'false',
+      });
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal memuat detail nilai mata kuliah.' };
     }
   }
 }
