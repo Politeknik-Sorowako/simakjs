@@ -17,6 +17,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   khsController,
+  type LaporanNilaiSemesterDetailMahasiswa,
   type LaporanNilaiSemesterDetailMkResponse,
   type LaporanNilaiSemesterKelompok,
   type LaporanNilaiSemesterMahasiswa,
@@ -530,6 +531,23 @@ export default function LaporanNilaiSemester() {
       return null;
     }
   });
+
+  // Union komponen dari seluruh mahasiswa (kolom dinamis per komponen).
+  const detailKomponenDefs = createMemo(() => {
+    const data = detailData();
+    if (!data) return [] as Array<{ key: string; nama: string; bobot: number }>;
+    const map = new Map<string, { key: string; nama: string; bobot: number }>();
+    for (const mhs of data.mahasiswa) {
+      for (const komponen of mhs.komponen) {
+        const key = komponen.nama.trim().toLowerCase();
+        if (!map.has(key)) map.set(key, { key, nama: komponen.nama.trim(), bobot: komponen.bobot });
+      }
+    }
+    return [...map.values()];
+  });
+
+  const komponenNilai = (mhs: LaporanNilaiSemesterDetailMahasiswa, key: string) =>
+    mhs.komponen.find((komponen) => komponen.nama.trim().toLowerCase() === key);
 
   const prodiLabel = createMemo(() => {
     const prodi = prodis()?.data?.find((p) => String(p.id) === selectedProdi());
@@ -1205,12 +1223,28 @@ export default function LaporanNilaiSemester() {
                           >
                             NIM
                           </th>
-                          <th
-                            scope="col"
-                            class="border-b border-secondary-200 dark:border-secondary-700 px-3 py-2 text-left font-semibold"
-                          >
-                            KOMPONEN (%)
-                          </th>
+                          <For each={detailKomponenDefs()}>
+                            {(komponen) => (
+                              <th
+                                scope="col"
+                                class="border-b border-secondary-200 dark:border-secondary-700 px-2 py-2 text-center font-semibold whitespace-nowrap min-w-[92px]"
+                                title={`${komponen.nama} (${komponen.bobot}%)`}
+                              >
+                                <span class="block">{komponen.nama.toUpperCase()}</span>
+                                <span class="block text-[10px] font-normal text-secondary-500 dark:text-secondary-400">
+                                  {komponen.bobot}%
+                                </span>
+                              </th>
+                            )}
+                          </For>
+                          <Show when={detailKomponenDefs().length === 0}>
+                            <th
+                              scope="col"
+                              class="border-b border-secondary-200 dark:border-secondary-700 px-3 py-2 text-left font-semibold"
+                            >
+                              KOMPONEN (%)
+                            </th>
+                          </Show>
                           <th
                             scope="col"
                             class="border-b border-secondary-200 dark:border-secondary-700 px-2 py-2 text-center font-semibold w-14"
@@ -1239,7 +1273,10 @@ export default function LaporanNilaiSemester() {
                           each={detail().mahasiswa}
                           fallback={
                             <tr>
-                              <td colspan="6" class="px-3 py-6 text-center text-xs text-secondary-500">
+                              <td
+                                colspan={6 + detailKomponenDefs().length}
+                                class="px-3 py-6 text-center text-xs text-secondary-500"
+                              >
                                 Tidak ada mahasiswa dengan nilai pada mata kuliah ini.
                               </td>
                             </tr>
@@ -1270,44 +1307,39 @@ export default function LaporanNilaiSemester() {
                               <td class="px-3 py-2.5 font-mono text-[11px] text-secondary-700 dark:text-secondary-200">
                                 {mhs.nim}
                               </td>
-                              <td class="px-3 py-2.5">
-                                <div class="flex flex-wrap gap-1.5">
-                                  <For each={mhs.komponen}>
-                                    {(komponen) => (
-                                      <div class="rounded-lg border border-secondary-200/80 dark:border-secondary-700 bg-white/80 dark:bg-secondary-900/60 px-2 py-1">
-                                        <div class="flex items-center gap-1.5 text-[10px]">
-                                          <span class="font-semibold text-secondary-800 dark:text-secondary-100">
-                                            {komponen.nama}
-                                          </span>
-                                          <span class="text-secondary-400">({komponen.bobot}%)</span>
-                                          <span class="font-bold text-secondary-900 dark:text-white">
-                                            {komponen.nilai ?? '–'}
-                                          </span>
+                              <For each={detailKomponenDefs()}>
+                                {(komponenDef) => {
+                                  const komponen = () => komponenNilai(mhs, komponenDef.key);
+                                  return (
+                                    <td class="px-2 py-2.5 text-center align-top">
+                                      <span class="block font-bold text-secondary-900 dark:text-white">
+                                        {komponen()?.nilai ?? '–'}
+                                      </span>
+                                      <Show when={(komponen()?.subKomponen.length ?? 0) > 0}>
+                                        <div class="mt-1 space-y-0.5 border-t border-secondary-100 dark:border-secondary-800 pt-1">
+                                          <For each={komponen()!.subKomponen}>
+                                            {(sub) => (
+                                              <div class="text-[9px] leading-tight text-secondary-500 dark:text-secondary-400">
+                                                <span>{sub.nama}</span>
+                                                <span class="ml-1 font-semibold text-secondary-700 dark:text-secondary-200">
+                                                  {sub.nilai ?? '–'}
+                                                </span>
+                                              </div>
+                                            )}
+                                          </For>
                                         </div>
-                                        <Show when={komponen.subKomponen.length > 0}>
-                                          <div class="mt-0.5 space-y-0.5 border-l border-secondary-200 dark:border-secondary-700 pl-1.5">
-                                            <For each={komponen.subKomponen}>
-                                              {(sub) => (
-                                                <div class="flex items-center gap-1 text-[9px] text-secondary-500 dark:text-secondary-400">
-                                                  <span>
-                                                    {sub.nama} ({sub.bobot}%)
-                                                  </span>
-                                                  <span class="font-semibold text-secondary-700 dark:text-secondary-200">
-                                                    {sub.nilai ?? '–'}
-                                                  </span>
-                                                </div>
-                                              )}
-                                            </For>
-                                          </div>
-                                        </Show>
-                                      </div>
-                                    )}
-                                  </For>
+                                      </Show>
+                                    </td>
+                                  );
+                                }}
+                              </For>
+                              <Show when={detailKomponenDefs().length === 0}>
+                                <td class="px-3 py-2.5">
                                   <Show when={mhs.komponen.length === 0}>
                                     <span class="text-[10px] text-secondary-400 italic">Belum ada komponen nilai.</span>
                                   </Show>
-                                </div>
-                              </td>
+                                </td>
+                              </Show>
                               <td class="px-2 py-2.5 text-center font-semibold text-secondary-700 dark:text-secondary-200">
                                 {formatAngka(mhs.nilaiAngka)}
                               </td>
