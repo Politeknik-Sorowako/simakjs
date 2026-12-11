@@ -1,17 +1,23 @@
 import { and, eq, ilike, inArray, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm';
 import {
   angkatanKurikulum,
+  dosen,
+  dosenPengajarKelas,
   kelasKuliah,
+  komponenNilai,
   konversiNilai,
   krs,
   kurikulum,
   kurikulumMataKuliah,
   mahasiswa,
   mataKuliah,
+  nilaiKomponenMahasiswa,
+  nilaiSubKomponenMahasiswa,
   pengajuanYudisium,
   periodeAkademik,
   programStudi,
   skalaPredikatKelulusan,
+  subKomponenNilai,
 } from '../models/schema';
 import { db } from '../utils/db';
 import { KhsService } from './khs.service';
@@ -27,6 +33,8 @@ export interface LaporanNilaiSemesterMk {
   nama: string;
   sks: number;
   jenis: JenisMataKuliah;
+  /** Nama dosen pengampu pada kelas-kelas MK ini (periode terpilih). */
+  dosen: string[];
 }
 
 export interface LaporanNilaiSemesterNilai {
@@ -90,7 +98,13 @@ export interface LaporanNilaiSemesterKelompok {
 }
 
 export interface LaporanNilaiSemesterWarning {
-  tipe: 'HURUF_TIDAK_DIKENAL' | 'NILAI_KOSONG' | 'KRS_GANDA' | 'KRS_BELUM_DISETUJUI' | 'TANPA_KRS';
+  tipe:
+    | 'HURUF_TIDAK_DIKENAL'
+    | 'NILAI_KOSONG'
+    | 'NILAI_BELUM_DIRILIS'
+    | 'KRS_GANDA'
+    | 'KRS_BELUM_DISETUJUI'
+    | 'TANPA_KRS';
   pesan: string;
   nim?: string;
   nama?: string;
@@ -203,6 +217,43 @@ function modeOf(values: string[]): string {
  * - IPS & IPK hanya menghitung attempt `useInGpa = true` dan `isApproved = true`.
  * - Nomor semester memakai `KhsService.hitungSemesterBatch` (satu sumber matematika).
  */
+
+export interface LaporanNilaiSemesterDetailSub {
+  nama: string;
+  bobot: number;
+  nilai: number | null;
+}
+
+export interface LaporanNilaiSemesterDetailKomponen {
+  nama: string;
+  bobot: number;
+  nilai: number | null;
+  subKomponen: LaporanNilaiSemesterDetailSub[];
+}
+
+export interface LaporanNilaiSemesterDetailMahasiswa {
+  nim: string;
+  nama: string;
+  kelas: string;
+  isReleased: boolean;
+  nilaiAngka: number | null;
+  nilaiHuruf: string | null;
+  nilaiIndeks: number | null;
+  komponen: LaporanNilaiSemesterDetailKomponen[];
+}
+
+export interface LaporanNilaiSemesterDetailMkResult {
+  meta: {
+    periodeId: string;
+    mataKuliahId: number;
+    kode: string;
+    nama: string;
+    sks: number;
+    dosen: string[];
+  };
+  mahasiswa: LaporanNilaiSemesterDetailMahasiswa[];
+}
+
 export class LaporanNilaiSemesterService {
   static async getLaporan(params: {
     periodeId: string;
@@ -213,6 +264,8 @@ export class LaporanNilaiSemesterService {
     semesterMk?: number;
     search?: string;
     includeTanpaKrs?: boolean;
+    /** Hanya tampilkan nilai dari kelas yang sudah dikunci/dirilis dosen. */
+    hanyaDirilis?: boolean;
   }): Promise<LaporanNilaiSemesterResult> {
     const {
       periodeId,
@@ -222,6 +275,7 @@ export class LaporanNilaiSemesterService {
       semesterMk,
       search,
       includeTanpaKrs = false,
+      hanyaDirilis = false,
     } = params;
 
     const [periode] = await db.select().from(periodeAkademik).where(eq(periodeAkademik.id, periodeId));
@@ -389,6 +443,8 @@ export class LaporanNilaiSemesterService {
         useInGpa: krs.useInGpa,
         isApproved: krs.isApproved,
         namaKelas: kelasKuliah.namaKelas,
+        kelasKuliahId: kelasKuliah.id,
+        isLocked: kelasKuliah.isLocked,
         mataKuliahId: mataKuliah.id,
         kodeMk: mataKuliah.kode,
         namaMk: mataKuliah.nama,
@@ -401,6 +457,25 @@ export class LaporanNilaiSemesterService {
       .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
       .where(and(inArray(krs.mahasiswaId, studentIds), eq(kelasKuliah.periodeId, periodeId)))
       .orderBy(mataKuliah.kode);
+
+    // ---------- 3a. Peta dosen pengampu per mata kuliah ----------
+    const kelasIdsForDosen = [...new Set(krsRows.map((row) => row.kelasKuliahId))];
+    const kelasToMkId = new Map(krsRows.map((row) => [row.kelasKuliahId, row.mataKuliahId] as const));
+    const dosenNamesByMk = new Map<number, Set<string>>();
+    if (kelasIdsForDosen.length > 0) {
+      const dosenRows = await db
+        .select({ kelasKuliahId: dosenPengajarKelas.kelasKuliahId, nama: dosen.nama })
+        .from(dosenPengajarKelas)
+        .innerJoin(dosen, eq(dosenPengajarKelas.dosenId, dosen.id))
+        .where(inArray(dosenPengajarKelas.kelasKuliahId, kelasIdsForDosen));
+      for (const row of dosenRows) {
+        const mkId = kelasToMkId.get(row.kelasKuliahId);
+        if (mkId === undefined) continue;
+        const set = dosenNamesByMk.get(mkId) ?? new Set<string>();
+        if (row.nama?.trim()) set.add(row.nama.trim());
+        dosenNamesByMk.set(mkId, set);
+      }
+    }
 
     // ---------- 3b. Peta semester mata kuliah (kurikulum) ----------
     // Semester MK diambil dari `kurikulum_mata_kuliah` lewat kurikulum yang
@@ -499,6 +574,7 @@ export class LaporanNilaiSemesterService {
           eq(krs.isApproved, true),
           eq(krs.useInGpa, true),
           isNotNull(krs.nilaiIndeks),
+          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
         ),
       )
       .groupBy(krs.mahasiswaId);
@@ -530,6 +606,7 @@ export class LaporanNilaiSemesterService {
           eq(krs.isApproved, true),
           eq(krs.useInGpa, true),
           isNotNull(krs.nilaiIndeks),
+          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
         ),
       )
       .groupBy(kelasKuliah.periodeId)
@@ -632,6 +709,7 @@ export class LaporanNilaiSemesterService {
       let mutuSemester = 0;
       for (const row of allRows) {
         if (!row.isApproved || !row.useInGpa) continue;
+        if (hanyaDirilis && !row.isLocked) continue;
         sksSemester += row.sksTotal;
         const indeks = toNumber(row.nilaiIndeks);
         if (indeks !== null) mutuSemester += indeks * row.sksTotal;
@@ -643,6 +721,21 @@ export class LaporanNilaiSemesterService {
       const sebaranCounter = new Map<string, number>();
 
       for (const row of rows) {
+        // Nilai dari kelas yang belum dikunci/dirilis dianggap pending.
+        if (hanyaDirilis && !row.isLocked) {
+          jumlahMkNilaiKosong++;
+          if (rowVisible(row)) {
+            warnings.push({
+              tipe: 'NILAI_BELUM_DIRILIS',
+              nim: student.nim,
+              nama: student.nama,
+              mataKuliah: row.kodeMk,
+              pesan: 'Nilai belum dirilis/dikunci oleh dosen pengampu.',
+            });
+          }
+          continue;
+        }
+
         const huruf = normalisasiHuruf(row.nilaiHuruf);
         const indeks = toNumber(row.nilaiIndeks);
         if (indeks !== null) jumlahMkNilai++;
@@ -726,12 +819,15 @@ export class LaporanNilaiSemesterService {
         angkatan: student.angkatan ?? '-',
         programStudiKode: student.programStudiKode,
         programStudiNama: student.programStudiNama,
-        nilai: rows.map((row) => ({
-          mkKey: String(row.mataKuliahId),
-          angka: toNumber(row.nilaiAngka),
-          huruf: normalisasiHuruf(row.nilaiHuruf),
-          indeks: toNumber(row.nilaiIndeks),
-        })),
+        nilai: rows.map((row) => {
+          const released = !hanyaDirilis || Boolean(row.isLocked);
+          return {
+            mkKey: String(row.mataKuliahId),
+            angka: released ? toNumber(row.nilaiAngka) : null,
+            huruf: released ? normalisasiHuruf(row.nilaiHuruf) : null,
+            indeks: released ? toNumber(row.nilaiIndeks) : null,
+          };
+        }),
         sksSemester,
         ips,
         sksKumulatif: kumulatif.sks,
@@ -760,6 +856,7 @@ export class LaporanNilaiSemesterService {
         nama: row.namaMk,
         sks: row.sksTotal,
         jenis: resolveJenisMk(row.sksTatapMuka, row.sksPraktek),
+        dosen: [...(dosenNamesByMk.get(row.mataKuliahId) ?? [])].sort((a, b) => a.localeCompare(b)),
       });
     }
 
@@ -952,6 +1049,170 @@ export class LaporanNilaiSemesterService {
       },
       warnings: warningsFinal,
       warningCounts,
+    };
+  }
+  /**
+   * Detail perolehan nilai satu mata kuliah (komponen & sub-komponen) untuk
+   * laporan nilai semester. Hanya memuat kelas yang sudah dikunci/dirilis;
+   * scope prodi mengikuti pemanggil.
+   */
+  static async getDetailMk(params: {
+    periodeId: string;
+    programStudiIds?: number[];
+    mataKuliahId: number;
+    search?: string;
+    hanyaDirilis?: boolean;
+  }): Promise<LaporanNilaiSemesterDetailMkResult> {
+    const { periodeId, programStudiIds, mataKuliahId, search, hanyaDirilis = true } = params;
+
+    const [mkRow] = await db.select().from(mataKuliah).where(eq(mataKuliah.id, mataKuliahId)).limit(1);
+    if (!mkRow) throw new Error('Mata kuliah tidak ditemukan.');
+
+    const studentConditions: SQL[] = [];
+    if (programStudiIds && programStudiIds.length > 0) {
+      studentConditions.push(inArray(mahasiswa.programStudiId, programStudiIds));
+    }
+    if (search && search.trim()) {
+      const term = `%${search.trim()}%`;
+      const cond = or(ilike(mahasiswa.nim, term), ilike(mahasiswa.nama, term));
+      if (cond) studentConditions.push(cond);
+    }
+
+    const rows = await db
+      .select({
+        krsId: krs.id,
+        nilaiAngka: krs.nilaiAngka,
+        nilaiHuruf: krs.nilaiHuruf,
+        nilaiIndeks: krs.nilaiIndeks,
+        kelasKuliahId: kelasKuliah.id,
+        namaKelas: kelasKuliah.namaKelas,
+        isLocked: kelasKuliah.isLocked,
+        nim: mahasiswa.nim,
+        nama: mahasiswa.nama,
+      })
+      .from(krs)
+      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+      .where(
+        and(
+          eq(kelasKuliah.periodeId, periodeId),
+          eq(mataKuliah.id, mataKuliahId),
+          studentConditions.length > 0 ? and(...studentConditions) : undefined,
+          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+        ),
+      )
+      .orderBy(mahasiswa.nim);
+
+    const kelasIds = [...new Set(rows.map((row) => row.kelasKuliahId))];
+    const dosenNames = new Set<string>();
+    if (kelasIds.length > 0) {
+      const dosenRows = await db
+        .select({ nama: dosen.nama })
+        .from(dosenPengajarKelas)
+        .innerJoin(dosen, eq(dosenPengajarKelas.dosenId, dosen.id))
+        .where(inArray(dosenPengajarKelas.kelasKuliahId, kelasIds));
+      for (const row of dosenRows) if (row.nama?.trim()) dosenNames.add(row.nama.trim());
+    }
+
+    const komponenRows =
+      kelasIds.length > 0
+        ? await db
+            .select({
+              id: komponenNilai.id,
+              kelasKuliahId: komponenNilai.kelasKuliahId,
+              nama: komponenNilai.nama,
+              bobot: komponenNilai.bobot,
+            })
+            .from(komponenNilai)
+            .where(inArray(komponenNilai.kelasKuliahId, kelasIds))
+            .orderBy(komponenNilai.id)
+        : [];
+    const komponenIds = komponenRows.map((row) => row.id);
+    const subRows =
+      komponenIds.length > 0
+        ? await db
+            .select({
+              id: subKomponenNilai.id,
+              komponenNilaiId: subKomponenNilai.komponenNilaiId,
+              nama: subKomponenNilai.nama,
+              bobot: subKomponenNilai.bobot,
+            })
+            .from(subKomponenNilai)
+            .where(inArray(subKomponenNilai.komponenNilaiId, komponenIds))
+            .orderBy(subKomponenNilai.urutan, subKomponenNilai.id)
+        : [];
+
+    const krsIds = rows.map((row) => row.krsId);
+    const nilaiKomponenRows =
+      krsIds.length > 0
+        ? await db.select().from(nilaiKomponenMahasiswa).where(inArray(nilaiKomponenMahasiswa.krsId, krsIds))
+        : [];
+    const nilaiSubRows =
+      krsIds.length > 0
+        ? await db.select().from(nilaiSubKomponenMahasiswa).where(inArray(nilaiSubKomponenMahasiswa.krsId, krsIds))
+        : [];
+
+    const directByKrs = new Map<number, Map<number, number>>();
+    for (const row of nilaiKomponenRows) {
+      const map = directByKrs.get(row.krsId) ?? new Map<number, number>();
+      map.set(row.komponenNilaiId, Number.parseFloat(row.nilai));
+      directByKrs.set(row.krsId, map);
+    }
+    const subByKrs = new Map<number, Map<number, number>>();
+    for (const row of nilaiSubRows) {
+      const map = subByKrs.get(row.krsId) ?? new Map<number, number>();
+      map.set(row.subKomponenNilaiId, Number.parseFloat(row.nilai));
+      subByKrs.set(row.krsId, map);
+    }
+
+    const subsByKomponen = new Map<number, typeof subRows>();
+    for (const row of subRows) {
+      const list = subsByKomponen.get(row.komponenNilaiId) ?? [];
+      list.push(row);
+      subsByKomponen.set(row.komponenNilaiId, list);
+    }
+    const komponenByKelas = new Map<number, typeof komponenRows>();
+    for (const row of komponenRows) {
+      const list = komponenByKelas.get(row.kelasKuliahId) ?? [];
+      list.push(row);
+      komponenByKelas.set(row.kelasKuliahId, list);
+    }
+
+    return {
+      meta: {
+        periodeId,
+        mataKuliahId,
+        kode: mkRow.kode,
+        nama: mkRow.nama,
+        sks: mkRow.sksTotal,
+        dosen: [...dosenNames].sort((a, b) => a.localeCompare(b)),
+      },
+      mahasiswa: rows.map((row) => {
+        const direct = directByKrs.get(row.krsId) ?? new Map<number, number>();
+        const subGrades = subByKrs.get(row.krsId) ?? new Map<number, number>();
+        const komponen = (komponenByKelas.get(row.kelasKuliahId) ?? []).map((komponen) => ({
+          nama: komponen.nama,
+          bobot: komponen.bobot,
+          nilai: direct.get(komponen.id) ?? null,
+          subKomponen: (subsByKomponen.get(komponen.id) ?? []).map((sub) => ({
+            nama: sub.nama,
+            bobot: sub.bobot,
+            nilai: subGrades.get(sub.id) ?? null,
+          })),
+        }));
+
+        return {
+          nim: row.nim,
+          nama: row.nama,
+          kelas: row.namaKelas,
+          isReleased: Boolean(row.isLocked),
+          nilaiAngka: toNumber(row.nilaiAngka),
+          nilaiHuruf: normalisasiHuruf(row.nilaiHuruf),
+          nilaiIndeks: toNumber(row.nilaiIndeks),
+          komponen,
+        };
+      }),
     };
   }
 }
