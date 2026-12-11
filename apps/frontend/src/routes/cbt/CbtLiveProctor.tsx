@@ -1,12 +1,23 @@
 import { A, useParams } from '@solidjs/router';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
+import { type ProctorAttentionItem, ProctorAttentionTab } from '../../components/cbt/ProctorAttentionTab';
+import { ProctorViolationAlarm } from '../../components/cbt/ProctorViolationAlarm';
 import { MainLayout } from '../../components/MainLayout';
 import { Button } from '../../components/ui/Button';
 import { DropdownMenu, type DropdownMenuItem } from '../../components/ui/DropdownMenu';
 import { API_URL } from '../../utils/api';
 import { cbtFetch } from '../../utils/cbt-api';
 import { cheatLogDurationMs, cheatLogLockedDurationMs, summarizeCheatLogs } from '../../utils/cbt-cheat-summary';
+import {
+  assessProctorAttention,
+  type CbtProctorAlertSeverity,
+  type CbtProctorViolationAlert,
+  cbtProctorSeverityRank,
+  cbtViolationEventLabel,
+  collectViolationBaseline,
+  scanViolationAlerts,
+} from '../../utils/cbt-proctor-alert';
 
 interface ProctorSettingsData {
   allowedBrowsers?: string[];
@@ -152,6 +163,8 @@ interface ProctorData {
       idleSeconds?: number;
       isIdle?: boolean;
       isPaused?: boolean;
+      lastViolationAt?: string | null;
+      lastViolationType?: string | null;
       currentSectionKey?: string | null;
       currentSectionName?: string | null;
       sectionRemainingSeconds?: number | null;
@@ -224,6 +237,23 @@ export default function CbtLiveProctor() {
     'ALL' | 'IN_PROGRESS' | 'LOCKED' | 'SUBMITTED' | 'NOT_STARTED' | 'IDLE' | 'PAUSED'
   >('ALL');
   const [packageFilter, setPackageFilter] = createSignal<'ALL' | number>('ALL');
+
+  // ==================== ALARM PELANGGARAN ====================
+  const [proctorViewMode, setProctorViewMode] = createSignal<'table' | 'camera' | 'attention'>('table');
+  const [alarmEnabled, setAlarmEnabled] = createSignal(false);
+  const [violationAlerts, setViolationAlerts] = createSignal<CbtProctorViolationAlert[]>([]);
+  const [highlightedAttemptId, setHighlightedAttemptId] = createSignal<number | null>(null);
+  const MAX_PROCTOR_ALERTS = 50;
+
+  /** Baseline timestamp pelanggaran per attempt (non-reaktif). */
+  let violationBaseline = new Map<number, number>();
+  let violationBaselineReady = false;
+  let alarmAudioContext: AudioContext | null = null;
+  let lastBeepAt = 0;
+  let beepWindowStart = 0;
+  let beepWindowCount = 0;
+  let highlightTimer: number | undefined;
+  let originalDocumentTitle: string | null = null;
 
   // Modal State untuk Audit Pelanggaran
   const [activeCheatAttemptId, setActiveCheatAttemptId] = createSignal<number | null>(null);
@@ -366,7 +396,6 @@ export default function CbtLiveProctor() {
   const [isSavingSecurity, setIsSavingSecurity] = createSignal(false);
 
   // Tampilan Pengawas (Tabel vs Galeri Kamera) & Modal Inspeksi
-  const [proctorViewMode, setProctorViewMode] = createSignal<'table' | 'camera'>('table');
   const [inspectParticipant, setInspectParticipant] = createSignal<ProctorData['participants'][0] | null>(null);
 
   // Modal Dispensasi Batasan Proctor per Peserta
@@ -667,6 +696,7 @@ export default function CbtLiveProctor() {
       const payload = resJson?.data as unknown as ProctorData;
       setData(payload);
       if (payload?.participants) {
+        handleViolationScan(payload.participants);
         const availableIds = new Set(payload.participants.map((participant) => participant.participantId));
         setSelectedParticipantIds((prev) => prev.filter((id) => availableIds.has(id)));
       }
@@ -677,6 +707,139 @@ export default function CbtLiveProctor() {
       setLoading(false);
     }
   };
+
+  // ==================== ALARM PELANGGARAN: DETEKSI & SUARA ====================
+  const ensureAlarmAudioContext = (): AudioContext | null => {
+    if (alarmAudioContext) return alarmAudioContext;
+    const Ctor =
+      typeof window !== 'undefined'
+        ? window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        : undefined;
+    if (!Ctor) return null;
+    try {
+      alarmAudioContext = new Ctor();
+    } catch {
+      alarmAudioContext = null;
+    }
+    return alarmAudioContext;
+  };
+
+  /** Beep dua nada singkat, maksimal 3 kali tiap 10 detik. */
+  const playViolationBeep = () => {
+    if (!alarmEnabled()) return;
+    const ctx = ensureAlarmAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+
+    const now = Date.now();
+    if (now - beepWindowStart > 10_000) {
+      beepWindowStart = now;
+      beepWindowCount = 0;
+    }
+    if (beepWindowCount >= 3 || now - lastBeepAt < 800) return;
+    beepWindowCount += 1;
+    lastBeepAt = now;
+
+    const tones = [
+      { frequency: 880, offset: 0 },
+      { frequency: 660, offset: 0.22 },
+    ];
+    for (const tone of tones) {
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = tone.frequency;
+      const startAt = ctx.currentTime + tone.offset;
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(0.12, startAt + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.18);
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 0.2);
+    }
+  };
+
+  const handleViolationScan = (participants: ProctorData['participants']) => {
+    if (!violationBaselineReady) {
+      violationBaseline = collectViolationBaseline(participants);
+      violationBaselineReady = true;
+      return;
+    }
+    const { alerts, baseline } = scanViolationAlerts(participants, violationBaseline);
+    violationBaseline = baseline;
+    if (alerts.length === 0) return;
+
+    // Satu bunyi per batch poll, bukan per peserta.
+    playViolationBeep();
+
+    setViolationAlerts((prev) => {
+      const known = new Set(prev.map((alert) => alert.id));
+      const fresh = alerts.filter((alert) => !known.has(alert.id));
+      if (fresh.length === 0) return prev;
+      return [...fresh, ...prev].slice(0, MAX_PROCTOR_ALERTS);
+    });
+  };
+
+  const acknowledgeViolationAlert = (alertId: string) => {
+    setViolationAlerts((prev) => prev.filter((alert) => alert.id !== alertId));
+  };
+
+  const acknowledgeAllViolationAlerts = () => setViolationAlerts([]);
+
+  const focusViolationAlert = (alert: CbtProctorViolationAlert) => {
+    setHighlightedAttemptId(alert.attemptId);
+    setProctorViewMode('attention');
+    if (highlightTimer) window.clearTimeout(highlightTimer);
+    highlightTimer = window.setTimeout(() => setHighlightedAttemptId(null), 30_000);
+  };
+
+  const toggleAlarm = () => {
+    const next = !alarmEnabled();
+    setAlarmEnabled(next);
+    if (next) {
+      // Gesture pengguna: aman membuat/melanjutkan AudioContext.
+      const ctx = ensureAlarmAudioContext();
+      if (ctx?.state === 'suspended') void ctx.resume();
+    }
+  };
+
+  const testAlarm = () => {
+    if (!alarmEnabled()) return;
+    const ctx = ensureAlarmAudioContext();
+    if (ctx?.state === 'suspended') void ctx.resume();
+    if (ctx) {
+      // Uji tetap berbunyi walau batas 3×/10 dtk tercapai.
+      beepWindowStart = Date.now();
+      beepWindowCount = 0;
+      lastBeepAt = 0;
+    }
+    playViolationBeep();
+  };
+
+  // Judul tab: tandai jumlah alarm yang belum diakui.
+  createEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (originalDocumentTitle === null) originalDocumentTitle = document.title;
+    const pending = violationAlerts().length;
+    document.title = pending > 0 ? `(${pending}) ${originalDocumentTitle}` : originalDocumentTitle;
+  });
+
+  // Preferensi alarm (default mati) disimpan lokal.
+  onMount(() => {
+    try {
+      setAlarmEnabled(window.localStorage.getItem('cbt_proctor_alarm_enabled') === '1');
+    } catch {
+      // localStorage tidak tersedia; biarkan default mati.
+    }
+  });
+  createEffect(() => {
+    try {
+      window.localStorage.setItem('cbt_proctor_alarm_enabled', alarmEnabled() ? '1' : '0');
+    } catch {
+      // abaikan
+    }
+  });
 
   onMount(() => {
     fetchRoomData();
@@ -705,6 +868,14 @@ export default function CbtLiveProctor() {
   onCleanup(() => {
     if (pollTimer) clearInterval(pollTimer);
     if (secondTickTimer) clearInterval(secondTickTimer);
+    if (highlightTimer) window.clearTimeout(highlightTimer);
+    if (originalDocumentTitle !== null && typeof document !== 'undefined') {
+      document.title = originalDocumentTitle;
+    }
+    if (alarmAudioContext) {
+      void alarmAudioContext.close().catch(() => undefined);
+      alarmAudioContext = null;
+    }
   });
 
   // Handler Buka Kunci Peserta
@@ -1515,6 +1686,94 @@ export default function CbtLiveProctor() {
         (p.email && p.email.toLowerCase().includes(q))
       );
     });
+  };
+
+  // ==================== TAB PERLU PENGAWASAN ====================
+  const attentionItems = createMemo<ProctorAttentionItem[]>(() => {
+    const d = data();
+    if (!d) return [];
+    const maxCheat = d.schedule.maxCheatViolations || 3;
+    const query = searchQuery().toLowerCase().trim();
+    const highlighted = highlightedAttemptId();
+
+    const items: Array<ProctorAttentionItem & { _sortLast: number }> = [];
+    for (const participant of d.participants) {
+      const attempt = participant.attempt;
+      if (!attempt) continue;
+      if (packageFilter() !== 'ALL') {
+        const effectiveExamId = attempt.examId ?? participant.examId ?? d.schedule.examId;
+        if (effectiveExamId !== packageFilter()) continue;
+      }
+      if (query) {
+        const matches =
+          participant.namaLengkap.toLowerCase().includes(query) ||
+          participant.nomorPeserta.toLowerCase().includes(query) ||
+          (participant.email ? participant.email.toLowerCase().includes(query) : false);
+        if (!matches) continue;
+      }
+
+      const assessment = assessProctorAttention(attempt, maxCheat);
+      if (!assessment.severity) continue;
+
+      const lastViolationMs = attempt.lastViolationAt ? Date.parse(attempt.lastViolationAt) : Number.NaN;
+      const lastViolationAtMs = Number.isFinite(lastViolationMs) ? lastViolationMs : null;
+
+      items.push({
+        participantId: participant.participantId,
+        nomorPeserta: participant.nomorPeserta,
+        namaLengkap: participant.namaLengkap,
+        examLabel: participant.examLabel,
+        attemptId: attempt.id,
+        status: attempt.status,
+        isPaused: Boolean(attempt.isPaused),
+        remainingSeconds: attempt.remainingSeconds,
+        violationCount: assessment.detail.violationCount,
+        maxCheatViolations: maxCheat,
+        lastViolationAtMs,
+        lastViolationLabel: attempt.lastViolationType ? cbtViolationEventLabel(attempt.lastViolationType) : null,
+        deviceLabel: attempt.deviceInfo?.label ?? null,
+        severity: assessment.severity as CbtProctorAlertSeverity,
+        reasons: assessment.reasons,
+        selected: selectedParticipantIds().includes(participant.participantId),
+        highlighted: highlighted !== null && highlighted === attempt.id,
+        _sortLast: lastViolationAtMs ?? 0,
+      });
+    }
+
+    return items.sort((a, b) => {
+      const severityDiff = cbtProctorSeverityRank(b.severity) - cbtProctorSeverityRank(a.severity);
+      if (severityDiff !== 0) return severityDiff;
+      return b._sortLast - a._sortLast;
+    });
+  });
+
+  const allAttentionSelected = createMemo(() => {
+    const list = attentionItems();
+    return list.length > 0 && list.every((item) => item.selected);
+  });
+
+  const toggleAllAttentionSelected = () => {
+    const list = attentionItems();
+    if (list.length === 0) return;
+    if (allAttentionSelected()) {
+      const visibleIds = new Set(list.map((item) => item.participantId));
+      setSelectedParticipantIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+      return;
+    }
+    setSelectedParticipantIds((prev) => Array.from(new Set([...prev, ...list.map((item) => item.participantId)])));
+  };
+
+  const handleAttentionExtraTime = (attemptId: number) => {
+    setExtraTimeAttemptId(attemptId);
+    setBulkExtraTimeAttemptIds([]);
+    setExtraMinutes(10);
+    setExtraTimeReason('');
+    setShowExtraTimeModal(true);
+  };
+
+  const handleAttentionInspect = (participantId: number) => {
+    const found = (data()?.participants || []).find((participant) => participant.participantId === participantId);
+    if (found) setInspectParticipant(found);
   };
 
   // ==================== AKSI MASSAL PESERTA ====================
@@ -2479,6 +2738,18 @@ export default function CbtLiveProctor() {
             </div>
           </div>
 
+          {/* Alarm Pelanggaran Peserta */}
+          <ProctorViolationAlarm
+            alerts={violationAlerts()}
+            alarmEnabled={alarmEnabled()}
+            nowMs={nowTime()}
+            onToggleAlarm={toggleAlarm}
+            onTestAlarm={testAlarm}
+            onAcknowledge={acknowledgeViolationAlert}
+            onAcknowledgeAll={acknowledgeAllViolationAlerts}
+            onFocusParticipant={focusViolationAlert}
+          />
+
           {/* Filter & Kontrol Tabel */}
           <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-4">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -2636,6 +2907,28 @@ export default function CbtLiveProctor() {
                       }`}
                     />
                     <span>📸 Kamera</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProctorViewMode('attention')}
+                    aria-pressed={proctorViewMode() === 'attention'}
+                    class={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                      proctorViewMode() === 'attention'
+                        ? 'bg-rose-600 text-white shadow-xs font-bold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>⚠️ Perlu Pengawasan</span>
+                    <span
+                      class={`inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full text-[10px] font-bold tabular-nums ${
+                        proctorViewMode() === 'attention'
+                          ? 'bg-white/25 text-white'
+                          : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                      }`}
+                      aria-label={`${attentionItems().length} peserta perlu pengawasan`}
+                    >
+                      {attentionItems().length}
+                    </span>
                   </button>
                 </div>
 
@@ -3647,6 +3940,24 @@ export default function CbtLiveProctor() {
                   </For>
                 </div>
               </div>
+            </Show>
+            {/* TAMPILAN 3: Peserta yang Perlu Pengawasan Khusus */}
+            <Show when={proctorViewMode() === 'attention'}>
+              <ProctorAttentionTab
+                items={attentionItems()}
+                nowMs={nowTime()}
+                allSelected={allAttentionSelected()}
+                onToggleSelect={toggleParticipantSelection}
+                onToggleSelectAll={toggleAllAttentionSelected}
+                onClearSelection={clearParticipantSelection}
+                onUnlock={handleUnlock}
+                onOpenLogs={(attemptId) => void handleViewCheatLogs(attemptId)}
+                onPause={handlePauseExam}
+                onResume={handleResumeExam}
+                onExtraTime={handleAttentionExtraTime}
+                onForceSubmit={handleForceSubmit}
+                onInspect={handleAttentionInspect}
+              />
             </Show>
           </div>
         </Show>
