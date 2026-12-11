@@ -37,6 +37,7 @@ import { evaluasiKurikulumRoutes } from './routes/evaluasi-kurikulum.routes';
 import { feedbackRoutes } from './routes/feedback.routes';
 import { kategoriBimbinganRoutes } from './routes/kategori-bimbingan.routes';
 import { kelasKuliahRoutes } from './routes/kelas-kuliah.routes';
+import { kelasMahasiswaRoutes } from './routes/kelas-mahasiswa.routes';
 import { khsRoutes } from './routes/khs.routes';
 import { kompensasiManualRoutes } from './routes/kompensasi-manual.routes';
 import { ketidakhadiranRiwayatRoutes, kompensasiRekamanRoutes } from './routes/kompensasi-riwayat.routes';
@@ -558,6 +559,7 @@ export const app = new Elysia()
   .use(periodeAkademikRoutes)
   .use(mataKuliahRoutes)
   .use(kelasKuliahRoutes)
+  .use(kelasMahasiswaRoutes)
   .use(krsRoutes)
   .use(tagihanRoutes)
   .use(dosenPengajarRoutes)

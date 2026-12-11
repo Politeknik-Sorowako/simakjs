@@ -9,6 +9,7 @@ import {
   pgEnum,
   pgTable,
   serial,
+  smallint,
   text,
   time,
   timestamp,
@@ -315,6 +316,76 @@ export const krs = pgTable(
       mahasiswaIdIdx: index('krs_mahasiswa_id_idx').on(table.mahasiswaId),
       kelasKuliahIdIdx: index('krs_kelas_kuliah_id_idx').on(table.kelasKuliahId),
       mahasiswaKelasUnique: unique('krs_mahasiswa_kelas_unique').on(table.mahasiswaId, table.kelasKuliahId),
+    };
+  },
+);
+
+// Relationships (references above are resolved lazily).
+
+// ---------------------------------------------------------------------------
+// Kelas mahasiswa (referensi administratif per semester)
+// ---------------------------------------------------------------------------
+// Berbeda dari `kelas_kuliah` (kelas per mata kuliah). `kelas_mahasiswa`
+// mendefinisikan rombongan mahasiswa per periode: tingkat + huruf (+
+// spesialisasi opsional). Label tampilan = `XY` atau `XY · Spesialisasi`.
+export const kelasMahasiswa = pgTable(
+  'kelas_mahasiswa',
+  {
+    id: serial('id').primaryKey(),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'restrict' }),
+    programStudiId: integer('program_studi_id')
+      .notNull()
+      .references(() => programStudi.id, { onDelete: 'cascade' }),
+    /** Tingkat/angkatan kelas (1..8), bagian X dari label XY. */
+    tingkat: smallint('tingkat').notNull(),
+    /** Huruf rombel (A..Z), bagian Y dari label XY. */
+    huruf: varchar('huruf', { length: 1 }).notNull(),
+    /** Spesialisasi/konsentrasi bebas; kosong berarti kelas umum. */
+    spesialisasi: varchar('spesialisasi', { length: 100 }).notNull().default(''),
+    /** Bentuk ternormalisasi (lowercase, spasi dirapikan) untuk constraint unik. */
+    spesialisasiKey: varchar('spesialisasi_key', { length: 100 }).notNull().default(''),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => {
+    return {
+      unik: unique('kelas_mahasiswa_unique').on(
+        table.periodeId,
+        table.programStudiId,
+        table.tingkat,
+        table.huruf,
+        table.spesialisasiKey,
+      ),
+      periodeIdx: index('kelas_mahasiswa_periode_idx').on(table.periodeId, table.programStudiId),
+    };
+  },
+);
+
+export const kelasMahasiswaAnggota = pgTable(
+  'kelas_mahasiswa_anggota',
+  {
+    id: serial('id').primaryKey(),
+    kelasMahasiswaId: integer('kelas_mahasiswa_id')
+      .notNull()
+      .references(() => kelasMahasiswa.id, { onDelete: 'cascade' }),
+    mahasiswaId: integer('mahasiswa_id')
+      .notNull()
+      .references(() => mahasiswa.id, { onDelete: 'cascade' }),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => {
+    return {
+      unik: unique('kelas_mahasiswa_anggota_unique').on(table.periodeId, table.mahasiswaId),
+      kelasIdx: index('kelas_mahasiswa_anggota_kelas_idx').on(table.kelasMahasiswaId),
     };
   },
 );

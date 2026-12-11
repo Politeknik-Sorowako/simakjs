@@ -774,6 +774,7 @@ export class KhsController {
         programStudiIds: allowedProdiIds,
         angkatan: q.angkatan,
         semesterMk,
+        tanpaSemester: q.tanpaSemester === 'true',
         search: q.search,
         includeTanpaKrs: q.includeTanpaKrs === 'true',
         hanyaDirilis: q.hanyaDirilis === 'true',

@@ -594,6 +594,7 @@ export const getLaporanNilaiSemesterSchema = {
     programStudiId: t.String({ minLength: 1 }),
     angkatan: t.Optional(t.String()),
     semesterMk: t.Optional(t.String()),
+    tanpaSemester: t.Optional(t.String()),
     search: t.Optional(t.String()),
     includeTanpaKrs: t.Optional(t.String()),
     hanyaDirilis: t.Optional(t.String()),
