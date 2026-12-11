@@ -410,6 +410,11 @@ export const cbtSchedules = pgTable(
      * NULL = 100. Berguna untuk sesi remedial agar plafon nilai dapat dibatasi.
      */
     nilaiMax: numeric('nilai_max', { precision: 5, scale: 2 }),
+    /**
+     * Rilis hasil ke peserta. NULL = ikuti `resultVisibility` paket soal,
+     * true = paksa tampil, false = paksa sembunyikan.
+     */
+    hasilDirilis: boolean('hasil_dirilis'),
     // Logical References ke Core SIMAK
     periodeId: integer('periode_id'),
     kelasKuliahId: integer('kelas_kuliah_id'),

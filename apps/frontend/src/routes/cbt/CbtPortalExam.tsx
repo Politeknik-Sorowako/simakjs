@@ -110,6 +110,7 @@ interface CbtFinishResult {
   rawScore?: number;
   maxScore?: number;
   scaledScore?: number;
+  nilaiMax?: number;
   passingGrade?: number;
   isPassed: boolean;
   resultVisibility: string;
@@ -2417,6 +2418,9 @@ export default function CbtPortalExam() {
                   <p class="text-[11px] text-secondary-400 italic">
                     Seluruh berkas jawaban dan naskah esai Anda telah tersimpan secara permanen.
                   </p>
+                  <p class="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    Nilai masih dapat berubah sampai dosen merilis nilai final.
+                  </p>
                 </div>
               }
             >
@@ -2428,7 +2432,9 @@ export default function CbtPortalExam() {
                   <p class="text-title-1 font-bold text-action">
                     {finishResult()?.scaledScore ?? finishResult()?.finalScore}
                   </p>
-                  <span class="text-xs text-secondary-500 font-medium">(Skala 0 - 100)</span>
+                  <span class="text-xs text-secondary-500 font-medium">
+                    (Skala 0 - {finishResult()?.nilaiMax ?? 100})
+                  </span>
                 </div>
                 <Show when={finishResult()?.maxScore}>
                   <p class="text-xs text-secondary-500 font-mono">
@@ -2447,12 +2453,18 @@ export default function CbtPortalExam() {
                 <p class="text-[11px] text-secondary-400">
                   Ambang Batas (Passing Grade):{' '}
                   <span class="font-semibold text-secondary-700 dark:text-secondary-300">
-                    {finishResult()?.passingGrade ?? 60} Poin (Skala 0 - 100)
+                    {finishResult()?.passingGrade ?? 60} Poin (Skala 0 - {finishResult()?.nilaiMax ?? 100})
                   </span>
                 </p>
               </div>
 
               {/* Catatan / Pernyataan Profesional */}
+              <div class="p-4 rounded-2xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/50 mb-3 text-left">
+                <p class="text-[11px] font-semibold text-sky-800 dark:text-sky-200">
+                  Nilai masih dapat berubah sampai dosen merilis nilai final, misalnya setelah koreksi esai atau
+                  verifikasi pengawas.
+                </p>
+              </div>
               <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 mb-6 text-left">
                 <div class="flex items-start gap-2.5">
                   <span class="text-amber-600 dark:text-amber-400 text-base leading-none mt-0.5">ℹ️</span>

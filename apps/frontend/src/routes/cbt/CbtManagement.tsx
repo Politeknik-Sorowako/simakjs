@@ -8581,12 +8581,23 @@ export default function CbtManagement() {
                         step="0.5"
                         value={formNilaiMax()}
                         onInput={(e) => setFormNilaiMax(e.currentTarget.value)}
+                        disabled={isEditingSchedule()}
                         placeholder="100 (default)"
-                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action"
+                        class="w-full px-3.5 py-2 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 text-xs font-semibold focus:ring-2 focus:ring-action disabled:bg-secondary-50 disabled:text-secondary-400 dark:disabled:bg-secondary-800/50"
                       />
                       <span class="text-[11px] text-secondary-400 mt-0.5 block">
-                        Nilai CBT = nilai_max × skor / skor_max. Kosongkan untuk 100.
+                        {isEditingSchedule()
+                          ? 'Nilai maksimal diatur di halaman penilaian sesi.'
+                          : 'Nilai CBT = nilai_max × skor / skor_max. Kosongkan untuk 100.'}
                       </span>
+                      <Show when={isEditingSchedule() && editingScheduleId()}>
+                        <a
+                          href={`/cbt/grading/${editingScheduleId()}`}
+                          class="text-[11px] font-semibold text-action hover:underline"
+                        >
+                          Atur di halaman penilaian →
+                        </a>
+                      </Show>
                     </div>
                   </div>
 
@@ -8775,15 +8786,25 @@ export default function CbtManagement() {
                           step="0.5"
                           value={formNilaiMax()}
                           onInput={(e) => setFormNilaiMax(e.currentTarget.value)}
+                          disabled={isEditingSchedule()}
                           placeholder="100"
-                          class="w-32 px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-bold text-base"
+                          class="w-32 px-3.5 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-800 text-secondary-900 dark:text-secondary-100 focus:ring-2 focus:ring-action font-bold text-base disabled:bg-secondary-50 disabled:text-secondary-400 dark:disabled:bg-secondary-800/50"
                         />
                         <span class="text-caption text-secondary-500 font-semibold">Kosong = 100</span>
                       </div>
                       <span class="text-[11px] text-secondary-500 block">
-                        Nilai akhir sesi dihitung sebagai <strong>nilai_max × skor / skor_max</strong>. Berguna untuk
-                        sesi remedial agar plafon nilai dapat dibatasi (mis. 70).
+                        {isEditingSchedule()
+                          ? 'Nilai maksimal dan status rilis nilai diatur dari halaman penilaian sesi.'
+                          : 'Nilai akhir sesi dihitung sebagai nilai_max × skor / skor_max. Berguna untuk sesi remedial agar plafon nilai dapat dibatasi (mis. 70).'}
                       </span>
+                      <Show when={isEditingSchedule() && editingScheduleId()}>
+                        <a
+                          href={`/cbt/grading/${editingScheduleId()}`}
+                          class="text-[11px] font-semibold text-action hover:underline"
+                        >
+                          Atur di halaman penilaian →
+                        </a>
+                      </Show>
                       <Show when={Number(formNilaiMax()) > 0 && formPassingGrade() > Number(formNilaiMax())}>
                         <p class="text-[11px] font-semibold text-amber-700 dark:text-amber-300" role="alert">
                           ⚠️ Passing grade ({formPassingGrade()}) lebih tinggi dari nilai maksimal sesi ({formNilaiMax()}
