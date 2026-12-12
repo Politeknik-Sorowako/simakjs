@@ -293,4 +293,22 @@ describe('KelasMahasiswaController — scope prodi', () => {
     expect(ctx.set.status).toBe(200);
     expect(res.success).toBe(true);
   });
+
+  it('handler tetap berjalan saat dipanggil Elysia tanpa binding this', async () => {
+    const { prodi } = await seed();
+    const kelasSendiri = await KelasMahasiswaService.create({
+      periodeId: PERIODE,
+      programStudiId: prodi.id,
+      tingkat: 1,
+      huruf: 'A',
+    });
+    const user = await seedProdiUser(prodi.id);
+
+    // Elysia memanggil handler sebagai fungsi lepas: `this` tidak terikat.
+    const handler = KelasMahasiswaController.getAnggota;
+    const ctx = makeCtx(user, { params: { id: String(kelasSendiri.id) } });
+    const res = await handler(ctx);
+    expect(ctx.set.status).toBe(200);
+    expect(res.success).toBe(true);
+  });
 });
