@@ -27,6 +27,7 @@ import {
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
 import { prodiController } from '../../controllers/prodiController';
 import { exportNilaiSemesterExcel, exportNilaiSemesterPdf } from '../../utils/export-nilai-semester';
+import { isPeriodeStarted } from '../../utils/periode-akademik';
 
 type TabKey = 'nilai' | 'resume' | 'rekap' | 'status' | 'grafik';
 
@@ -438,6 +439,7 @@ export default function LaporanNilaiSemester() {
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   const [selectedProdi, setSelectedProdi] = createSignal('');
   const [semesterMk, setSemesterMk] = createSignal('');
+  const [tanpaSemester, setTanpaSemester] = createSignal(false);
   const [search, setSearch] = createSignal('');
   const [debouncedSearch, setDebouncedSearch] = createSignal('');
   const [includeTanpaKrs, setIncludeTanpaKrs] = createSignal(false);
@@ -471,8 +473,11 @@ export default function LaporanNilaiSemester() {
   createEffect(() => {
     const list = periodes()?.data;
     if (list && list.length > 0 && !selectedPeriode()) {
-      const active = list.find((p) => p.aktif);
-      setSelectedPeriode(active ? active.id : list[0].id);
+      const active = list.find((p) => p.aktif && isPeriodeStarted(p.id));
+      // Jangan default ke periode yang belum dimulai: pilih periode terakhir
+      // yang sudah berjalan agar tidak membuka laporan periode masa depan.
+      const started = list.filter((p) => isPeriodeStarted(p.id));
+      setSelectedPeriode(active ? active.id : (started[0]?.id ?? list[0].id));
     }
   });
 
@@ -494,6 +499,7 @@ export default function LaporanNilaiSemester() {
       periodeId: selectedPeriode(),
       programStudiId: selectedProdi(),
       semesterMk: semesterMk(),
+      tanpaSemester: tanpaSemester(),
       search: debouncedSearch(),
       includeTanpaKrs: includeTanpaKrs(),
       hanyaDirilis: hanyaDirilis(),
@@ -505,6 +511,7 @@ export default function LaporanNilaiSemester() {
           periodeId: params.periodeId,
           programStudiId: params.programStudiId,
           semesterMk: params.semesterMk ? Number(params.semesterMk) : undefined,
+          tanpaSemester: params.tanpaSemester,
           search: params.search || undefined,
           includeTanpaKrs: params.includeTanpaKrs,
           hanyaDirilis: params.hanyaDirilis,
@@ -689,11 +696,23 @@ export default function LaporanNilaiSemester() {
               </label>
               <select
                 id="filter-semester-mk"
-                value={semesterMk()}
-                onChange={(e) => setSemesterMk(e.currentTarget.value)}
+                value={tanpaSemester() ? 'tanpa' : semesterMk()}
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  if (value === 'tanpa') {
+                    setTanpaSemester(true);
+                    setSemesterMk('');
+                    return;
+                  }
+                  setTanpaSemester(false);
+                  setSemesterMk(value);
+                }}
                 class="w-full text-xs rounded-xl border border-secondary-200/80 dark:border-secondary-700 bg-secondary-50/50 dark:bg-secondary-800/60 px-3 py-2 text-secondary-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-action"
               >
                 <option value="">Semua Semester</option>
+                <Show when={laporan()?.meta.adaSemesterTidakDiketahui}>
+                  <option value="tanpa">Tanpa semester (tidak terpetakan)</option>
+                </Show>
                 <For each={laporan()?.meta.daftarSemesterMk ?? []}>
                   {(sem) => <option value={sem}>Semester {sem}</option>}
                 </For>
@@ -782,6 +801,15 @@ export default function LaporanNilaiSemester() {
                     color="rose"
                   />
                 </div>
+
+                {/* Peringatan periode belum dimulai */}
+                <Show when={data().meta.periodeBelumDimulai}>
+                  <div class="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/20 px-4 py-3 text-xs text-rose-800 dark:text-rose-300">
+                    <span class="font-semibold">Periode belum dimulai.</span> Nilai pada {data().meta.periodeNama}{' '}
+                    berasal dari data yang sudah tercatat sebelum tanggal mulai periode. Tinjau kembali periode nilai
+                    tersebut sebelum dipakai dalam rapat kelulusan.
+                  </div>
+                </Show>
 
                 {/* Warnings */}
                 <Show when={data().warnings.length > 0}>
@@ -1302,6 +1330,7 @@ export default function LaporanNilaiSemester() {
                                 </div>
                                 <span class="mt-0.5 block text-[10px] text-secondary-500 dark:text-secondary-400">
                                   Kelas {mhs.kelas}
+                                  {mhs.kelasKuliah ? ` · MK ${mhs.kelasKuliah}` : ''}
                                 </span>
                               </td>
                               <td class="px-3 py-2.5 font-mono text-[11px] text-secondary-700 dark:text-secondary-200">

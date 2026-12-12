@@ -69,6 +69,32 @@ describe('Impor nilai legacy (huruf mutu)', () => {
     await seedKonversi();
   });
 
+  it('menolak periode masa depan pada mode otomatis', async () => {
+    // Angkatan jauh di depan agar periode hasil hitung otomatis selalu belum
+    // dimulai, apa pun tanggal eksekusi test (bukan bergantung "hari ini").
+    const angkatanDepan = String(new Date().getUTCFullYear() + 10);
+    const [mkDua] = await db
+      .insert(mataKuliah)
+      .values({ kode: '2002PM1T', nama: 'MK Semester 2', sksTotal: 2, programStudiId: prodiId })
+      .returning();
+    await db.insert(mahasiswa).values({
+      nim: '22601001',
+      nama: 'Mahasiswa Angkatan Depan',
+      email: 'depan@test.com',
+      programStudiId: prodiId,
+      status: 'aktif',
+      angkatan: angkatanDepan,
+      jenisKelamin: 'L',
+    });
+
+    const csv = `NIM,KodeMatakuliah,Nilai\n22601001,${mkDua.kode},A\n`;
+    const result = await CsvImportService.importNilaiLegacy(csv);
+
+    expect(result.successCount).toBe(0);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].error).toContain('belum dimulai');
+  });
+
   it('mengimpor nilai huruf valid menjadi kelas LEGACY + KRS + nilai', async () => {
     const csv = 'NIM,KodeMatakuliah,Nilai\n22401001,1001PM1T,A-\n';
     const result = await CsvImportService.importNilaiLegacy(csv, PERIODE_ID);
