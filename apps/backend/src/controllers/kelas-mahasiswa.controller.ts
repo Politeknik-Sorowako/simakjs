@@ -36,7 +36,7 @@ export class KelasMahasiswaController {
     if (!row) {
       return { allowed: false, notFound: true, message: 'Kelas mahasiswa tidak ditemukan.' };
     }
-    return await this.assertProdiAccess(user, row.programStudiId);
+    return await KelasMahasiswaController.assertProdiAccess(user, row.programStudiId);
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -47,7 +47,7 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -58,7 +58,7 @@ export class KelasMahasiswaController {
         set.status = 400;
         return { error: 'Periode dan program studi wajib diisi.' };
       }
-      const access = await this.assertProdiAccess(user, programStudiId);
+      const access = await KelasMahasiswaController.assertProdiAccess(user, programStudiId);
       if (!access.allowed) {
         set.status = 403;
         return { error: access.message };
@@ -84,11 +84,11 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
-      const access = await this.assertKelasAccess(user, Number(params.id));
+      const access = await KelasMahasiswaController.assertKelasAccess(user, Number(params.id));
       if (!access.allowed) {
         set.status = access.notFound ? 404 : 403;
         return { error: access.message };
@@ -109,7 +109,7 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -120,7 +120,7 @@ export class KelasMahasiswaController {
         huruf: string;
         spesialisasi?: string | null;
       };
-      const access = await this.assertProdiAccess(user, Number(payload.programStudiId));
+      const access = await KelasMahasiswaController.assertProdiAccess(user, Number(payload.programStudiId));
       if (!access.allowed) {
         set.status = 403;
         return { error: access.message };
@@ -141,11 +141,11 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
-      const access = await this.assertKelasAccess(user, Number(params.id));
+      const access = await KelasMahasiswaController.assertKelasAccess(user, Number(params.id));
       if (!access.allowed) {
         set.status = access.notFound ? 404 : 403;
         return { error: access.message };
@@ -166,11 +166,11 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
-      const access = await this.assertKelasAccess(user, Number(params.id));
+      const access = await KelasMahasiswaController.assertKelasAccess(user, Number(params.id));
       if (!access.allowed) {
         set.status = access.notFound ? 404 : 403;
         return { error: access.message };
@@ -195,7 +195,7 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -204,7 +204,7 @@ export class KelasMahasiswaController {
         programStudiId: number;
         items: { tingkat: number | string; huruf: string; spesialisasi?: string | null }[];
       };
-      const access = await this.assertProdiAccess(user, Number(payload.programStudiId));
+      const access = await KelasMahasiswaController.assertProdiAccess(user, Number(payload.programStudiId));
       if (!access.allowed) {
         set.status = 403;
         return { error: access.message };
@@ -228,7 +228,7 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -237,7 +237,7 @@ export class KelasMahasiswaController {
         programStudiId: number;
         items: { nim: string; tingkat: number | string; huruf: string; spesialisasi?: string | null }[];
       };
-      const access = await this.assertProdiAccess(user, Number(payload.programStudiId));
+      const access = await KelasMahasiswaController.assertProdiAccess(user, Number(payload.programStudiId));
       if (!access.allowed) {
         set.status = 403;
         return { error: access.message };
@@ -261,7 +261,7 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -273,7 +273,7 @@ export class KelasMahasiswaController {
         includeAnggota?: boolean;
         mode?: 'merge' | 'replace';
       };
-      const access = await this.assertProdiAccess(user, Number(payload.programStudiId));
+      const access = await KelasMahasiswaController.assertProdiAccess(user, Number(payload.programStudiId));
       if (!access.allowed) {
         set.status = 403;
         return { error: access.message };
@@ -297,7 +297,7 @@ export class KelasMahasiswaController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!this.isAuthorized(user)) {
+      if (!KelasMahasiswaController.isAuthorized(user)) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
@@ -311,7 +311,7 @@ export class KelasMahasiswaController {
       // ini) agar baris tetap bisa dibersihkan setelah mahasiswa pindah prodi.
       const anggota = await KelasMahasiswaService.findAnggota(String(q.periodeId), mahasiswaId);
       if (anggota) {
-        const access = await this.assertProdiAccess(user, anggota.programStudiId);
+        const access = await KelasMahasiswaController.assertProdiAccess(user, anggota.programStudiId);
         if (!access.allowed) {
           set.status = 403;
           return { error: access.message };
