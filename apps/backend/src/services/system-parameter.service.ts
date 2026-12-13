@@ -76,6 +76,22 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     type: 'boolean',
     description: 'Wajibkan verifikasi Cloudflare Turnstile pada portal login CBT /cbt (default nonaktif)',
   },
+  CBT_KIOSK_ENABLED: {
+    value: 'true',
+    type: 'boolean',
+    description:
+      'Izinkan aplikasi kiosk CBT (Android/iOS) mengakses ujian. Web /cbt tetap berjalan normal (default aktif)',
+  },
+  CBT_KIOSK_MIN_APP_VERSION: {
+    value: '0.0.0',
+    type: 'string',
+    description: 'Versi minimum aplikasi kiosk CBT yang diizinkan (semver, 0.0.0 = tanpa batas)',
+  },
+  CBT_KIOSK_FORCE_UPDATE: {
+    value: 'false',
+    type: 'boolean',
+    description: 'Blokir peserta dengan versi aplikasi kiosk di bawah minimum hingga memperbarui aplikasi',
+  },
   CBT_HEARTBEAT_GUARD_ENABLED: {
     value: 'false',
     type: 'boolean',
@@ -487,6 +503,26 @@ export class SystemParameterService {
   /** Turnstile pada portal login CBT (/cbt). Fail-close ke `false` (opt-in via admin). */
   static async isCbtLoginTurnstileEnabled(): Promise<boolean> {
     const raw = await SystemParameterService.getRaw('CBT_LOGIN_TURNSTILE_ENABLED');
+    if (raw === null || raw === '') return false;
+    return raw === 'true' || raw === '1';
+  }
+
+  /** Aplikasi kiosk CBT diizinkan. Fail-open ke `true` agar web tidak terpengaruh. */
+  static async isCbtKioskEnabled(): Promise<boolean> {
+    const raw = await SystemParameterService.getRaw('CBT_KIOSK_ENABLED');
+    if (raw === null || raw === '') return true;
+    return raw === 'true' || raw === '1';
+  }
+
+  /** Versi minimum aplikasi kiosk CBT (semver). Kosong = tanpa batas. */
+  static async getCbtKioskMinAppVersion(): Promise<string> {
+    const raw = await SystemParameterService.getRaw('CBT_KIOSK_MIN_APP_VERSION');
+    return raw?.trim() || '0.0.0';
+  }
+
+  /** Wajibkan pembaruan aplikasi kiosk CBT. Default `false` (kill switch). */
+  static async isCbtKioskForceUpdate(): Promise<boolean> {
+    const raw = await SystemParameterService.getRaw('CBT_KIOSK_FORCE_UPDATE');
     if (raw === null || raw === '') return false;
     return raw === 'true' || raw === '1';
   }

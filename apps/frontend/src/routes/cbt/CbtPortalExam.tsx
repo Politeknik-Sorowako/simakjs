@@ -12,6 +12,7 @@ import { collectCbtClientInfo, formatCbtClientSummary, isIosTouchDevice } from '
 import { getOrCreateCbtDeviceId } from '../../utils/cbt-device';
 import { type FullscreenCapability, isFullscreenActive, requestExamFullscreen } from '../../utils/cbt-fullscreen';
 import { groupQuestionsForPalette, resolveQuestionGroupMeta } from '../../utils/cbt-group';
+import { isCbtKioskApp, requestCbtKioskStart, requestCbtKioskStop, subscribeCbtCapture } from '../../utils/cbt-kiosk';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 
 interface CbtOption {
@@ -793,6 +794,20 @@ export default function CbtPortalExam() {
     window.addEventListener('offline', handleOffline);
     window.addEventListener('resize', handleWindowResize);
 
+    // Sinyal aplikasi kiosk (Android/iOS): tangkapan layar/recording dicatat
+    // sebagai bahan review pengawas. Sengaja TIDAK menambah hitungan lock—
+    // perangkat BYOD tidak dapat dicegah sepenuhnya oleh aplikasi.
+    const unsubscribeCapture = subscribeCbtCapture(() => {
+      void recordViolationLocally(
+        'SCREEN_CAPTURE',
+        'Terdeteksi tangkapan layar / perekaman layar pada aplikasi kiosk.',
+        { countsAsViolation: false, metadata: { source: 'kiosk' } },
+      );
+    });
+    if (isCbtKioskApp()) {
+      void requestCbtKioskStart();
+    }
+
     onCleanup(() => {
       window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('copy', handleCopy);
@@ -802,6 +817,10 @@ export default function CbtPortalExam() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('resize', handleWindowResize);
+      unsubscribeCapture();
+      if (isCbtKioskApp()) {
+        void requestCbtKioskStop();
+      }
       stopCamera();
       stopAllExamIntervals();
       releaseWakeLock();

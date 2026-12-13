@@ -1,5 +1,7 @@
+import type { CbtCheatEventType } from '../models/cbt-schema';
 import { CbtCredentialError, CbtDeviceConflictError, CbtExamPortalService } from '../services/cbt-portal.service';
 import { SystemParameterService } from '../services/system-parameter.service';
+import { CBT_KIOSK_TYPES } from '../utils/cbt-kiosk';
 import type { CbtClientInfoInput } from '../utils/device-info';
 import { createRateLimiter, rateLimitMessage } from '../utils/rate-limit';
 import { verifyTurnstile } from '../utils/turnstile';
@@ -62,6 +64,33 @@ export class CbtExamPortalController {
     return {
       enabled: await SystemParameterService.isCbtLoginTurnstileEnabled(),
       configured: Boolean(process.env.TURNSTILE_SECRET_KEY),
+    };
+  }
+
+  /**
+   * Konfigurasi aplikasi kiosk CBT (publik, tanpa sesi). Dipakai shell native
+   * untuk layar force-update dan status fitur. Web /cbt tidak bergantung pada
+   * endpoint ini; `webAccess` selalu true.
+   */
+  static async getMobileConfig(): Promise<{
+    kiosk: { enabled: boolean; minAppVersion: string; forceUpdate: boolean; allowedTypes: string[] };
+    webAccess: boolean;
+    serverTime: string;
+  }> {
+    const [enabled, minAppVersion, forceUpdate] = await Promise.all([
+      SystemParameterService.isCbtKioskEnabled(),
+      SystemParameterService.getCbtKioskMinAppVersion(),
+      SystemParameterService.isCbtKioskForceUpdate(),
+    ]);
+    return {
+      kiosk: {
+        enabled,
+        minAppVersion,
+        forceUpdate,
+        allowedTypes: [...CBT_KIOSK_TYPES],
+      },
+      webAccess: true,
+      serverTime: new Date().toISOString(),
     };
   }
 
@@ -408,27 +437,13 @@ export class CbtExamPortalController {
       deviceFingerprint?: string;
       clientInfo?: CbtClientInfoInput;
       cheatEvent?: {
-        eventType:
-          | 'TAB_SWITCH'
-          | 'WINDOW_BLUR'
-          | 'EXIT_FULLSCREEN'
-          | 'COPY_PASTE'
-          | 'DEVTOOLS'
-          | 'MULTI_DEVICE_ATTEMPT'
-          | 'RETURN_TO_EXAM';
+        eventType: CbtCheatEventType;
         keterangan: string;
         metadata?: Record<string, unknown>;
       };
       pendingCheatEvents?: Array<{
         clientEventId: string;
-        eventType:
-          | 'TAB_SWITCH'
-          | 'WINDOW_BLUR'
-          | 'EXIT_FULLSCREEN'
-          | 'COPY_PASTE'
-          | 'DEVTOOLS'
-          | 'MULTI_DEVICE_ATTEMPT'
-          | 'RETURN_TO_EXAM';
+        eventType: CbtCheatEventType;
         keterangan: string;
         occurredAt?: string;
         wasOffline?: boolean;

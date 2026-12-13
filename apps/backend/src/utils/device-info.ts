@@ -1,3 +1,5 @@
+import { type CbtKioskType, formatKioskLabel, normalizeKioskType } from './cbt-kiosk';
+
 export interface CbtDeviceBrowserInfo {
   name: string;
   version: string | null;
@@ -21,6 +23,20 @@ export interface CbtClientInfoInput {
   fullscreenSupported?: boolean | null;
   fullscreenCapability?: string | null;
   model?: string | null;
+  // Sinyal aplikasi kiosk CBT (Android/iOS). Hanya untuk pengawasan.
+  app?: string | null;
+  appVersion?: string | null;
+  kioskMode?: boolean | null;
+  kioskType?: string | null;
+  captureDetected?: boolean | null;
+}
+
+export interface CbtClientKioskInfo {
+  app: string | null;
+  appVersion: string | null;
+  mode: boolean;
+  type: CbtKioskType | null;
+  captureDetected: boolean;
 }
 
 export interface CbtClientDeviceInfo {
@@ -37,6 +53,7 @@ export interface CbtClientDeviceInfo {
   displayMode: 'browser' | 'standalone';
   fullscreenSupported: boolean;
   fullscreenCapability: CbtFullscreenCapability | null;
+  kiosk: CbtClientKioskInfo | null;
   label: string;
 }
 
@@ -240,6 +257,19 @@ export function buildCbtDeviceInfo(
 
   const clientSaysUnavailable = fullscreenCapability === 'absent' || fullscreenCapability === 'rejected';
 
+  const kioskType = normalizeKioskType(clientInfo?.kioskType);
+  const kioskMode = Boolean(clientInfo?.kioskMode) && kioskType !== null && kioskType !== 'browser';
+  const kiosk: CbtClientKioskInfo | null =
+    kioskMode || clientInfo?.app === 'cbt-kiosk' || clientInfo?.captureDetected
+      ? {
+          app: clientInfo?.app?.trim() || null,
+          appVersion: clientInfo?.appVersion?.trim() || null,
+          mode: kioskMode,
+          type: kioskType ?? (kioskMode ? ('screen_pinning' as CbtKioskType) : null),
+          captureDetected: Boolean(clientInfo?.captureDetected),
+        }
+      : null;
+
   return {
     deviceType: isIpadDesktopMode ? 'tablet' : parsed.deviceType,
     os: { ...parsed.os, version: osVersion },
@@ -257,6 +287,9 @@ export function buildCbtDeviceInfo(
     fullscreenSupported:
       parsed.fullscreenSupported && clientInfo?.fullscreenSupported !== false && !clientSaysUnavailable,
     fullscreenCapability,
-    label: `${osLabel} · ${browserLabel}`,
+    kiosk,
+    label: kiosk?.mode
+      ? `${osLabel} · ${formatKioskLabel(kiosk.type, kiosk.appVersion)}`
+      : `${osLabel} · ${browserLabel}`,
   };
 }

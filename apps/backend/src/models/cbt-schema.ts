@@ -68,6 +68,10 @@ export const cbtCheatEventTypeEnum = pgEnum('cbt_cheat_event_type', [
   'RETURN_TO_EXAM',
   'PROCTOR_UNLOCK',
   'PROCTOR_FORCE_SUBMIT',
+  /** Tangkapan layar/screen recording terdeteksi (kiosk Android/iOS). Metadata saja. */
+  'SCREEN_CAPTURE',
+  /** Upaya keluar dari mode kiosk. Metadata saja (BYOD tidak bisa dilarang total). */
+  'KIOSK_EXIT_ATTEMPT',
 ]);
 
 export type CbtCheatEventType = (typeof cbtCheatEventTypeEnum.enumValues)[number];

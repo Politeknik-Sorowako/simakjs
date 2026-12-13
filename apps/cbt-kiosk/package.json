@@ -1,0 +1,15 @@
+{
+  "name": "@simak/cbt-kiosk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shell kiosk CBT (Android/iOS) — membungkus portal peserta /cbt SIMAK Vokasi",
+  "scripts": {
+    "sync": "cap sync",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios",
+    "add:android": "cap add android",
+    "add:ios": "cap add ios"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
