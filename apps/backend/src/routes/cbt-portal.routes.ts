@@ -18,6 +18,20 @@ export const cbtPortalRoutes = new Elysia({ prefix: '/cbt/portal' })
       200: t.Object({ enabled: t.Boolean(), configured: t.Boolean() }),
     },
   })
+  .get('/mobile-config', CbtExamPortalController.getMobileConfig, {
+    response: {
+      200: t.Object({
+        kiosk: t.Object({
+          enabled: t.Boolean(),
+          minAppVersion: t.String(),
+          forceUpdate: t.Boolean(),
+          allowedTypes: t.Array(t.String()),
+        }),
+        webAccess: t.Boolean(),
+        serverTime: t.String(),
+      }),
+    },
+  })
   .post('/auth/login', CbtExamPortalController.login, cbtPortalLoginSchema)
   .post('/session/start', CbtExamPortalController.startAttempt, {
     body: t.Object({

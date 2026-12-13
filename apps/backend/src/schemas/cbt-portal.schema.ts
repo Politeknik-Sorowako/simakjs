@@ -27,6 +27,20 @@ export const cbtClientInfoSchema = t.Optional(
       t.Union([t.Literal('standalone'), t.Literal('entered'), t.Literal('rejected'), t.Literal('absent')]),
     ),
     model: t.Optional(t.String({ maxLength: 120 })),
+    // Sinyal aplikasi kiosk CBT (Android/iOS) — untuk pengawasan, bukan penegakan.
+    app: t.Optional(t.String({ maxLength: 40 })),
+    appVersion: t.Optional(t.String({ maxLength: 40 })),
+    kioskMode: t.Optional(t.Boolean()),
+    kioskType: t.Optional(
+      t.Union([
+        t.Literal('aac'),
+        t.Literal('guided_access'),
+        t.Literal('screen_pinning'),
+        t.Literal('device_owner'),
+        t.Literal('browser'),
+      ]),
+    ),
+    captureDetected: t.Optional(t.Boolean()),
   }),
 );
 
@@ -99,6 +113,10 @@ const cbtCheatEventTypeSchema = t.Union([
   t.Literal('DEVTOOLS'),
   t.Literal('MULTI_DEVICE_ATTEMPT'),
   t.Literal('RETURN_TO_EXAM'),
+  // Sinyal aplikasi kiosk: tangkapan layar/recording dan upaya keluar kiosk.
+  // Keduanya dicatat sebagai bahan review pengawas dan TIDAK menambah hitungan lock.
+  t.Literal('SCREEN_CAPTURE'),
+  t.Literal('KIOSK_EXIT_ATTEMPT'),
 ]);
 
 export const cbtPortalHeartbeatSchema = {

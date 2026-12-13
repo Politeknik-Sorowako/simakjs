@@ -1,4 +1,5 @@
 import { type FullscreenCapability, isStandaloneDisplayMode, supportsFullscreenApi } from './cbt-fullscreen';
+import { type CbtKioskType, formatCbtKioskTypeLabel, readCbtKioskSnapshot } from './cbt-kiosk';
 
 export interface CbtClientInfoPayload {
   platform: string;
@@ -12,6 +13,12 @@ export interface CbtClientInfoPayload {
   displayMode: 'browser' | 'standalone';
   fullscreenSupported: boolean;
   fullscreenCapability?: FullscreenCapability;
+  /** Sinyal aplikasi kiosk CBT (hanya dikirim bila berjalan di shell kiosk). */
+  app?: 'cbt-kiosk';
+  appVersion?: string;
+  kioskMode?: boolean;
+  kioskType?: CbtKioskType;
+  captureDetected?: boolean;
 }
 
 /**
@@ -33,6 +40,7 @@ export function collectCbtClientInfo(overrides?: {
   const height = typeof window !== 'undefined' ? window.screen?.height || 0 : 0;
   const standalone = isStandaloneDisplayMode();
   const isTouch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+  const kiosk = readCbtKioskSnapshot();
 
   return {
     platform,
@@ -59,6 +67,15 @@ export function collectCbtClientInfo(overrides?: {
     displayMode: standalone ? 'standalone' : 'browser',
     fullscreenSupported: supportsFullscreenApi(),
     ...(overrides?.fullscreenCapability ? { fullscreenCapability: overrides.fullscreenCapability } : {}),
+    ...(kiosk.isKiosk
+      ? {
+          app: 'cbt-kiosk' as const,
+          ...(kiosk.appVersion ? { appVersion: kiosk.appVersion } : {}),
+          kioskMode: true,
+          ...(kiosk.kioskType ? { kioskType: kiosk.kioskType } : {}),
+          ...(kiosk.captureDetected ? { captureDetected: true } : {}),
+        }
+      : {}),
   };
 }
 
@@ -107,6 +124,11 @@ function resolvePlatformLabel(info: CbtClientInfoPayload): string {
 export function formatCbtClientSummary(info: CbtClientInfoPayload): string {
   const platform = resolvePlatformLabel(info);
   const screen = info.screen.width > 0 && info.screen.height > 0 ? ` · ${info.screen.width}×${info.screen.height}` : '';
+  if (info.app === 'cbt-kiosk') {
+    const version = info.appVersion ? ` v${info.appVersion}` : '';
+    const type = info.kioskType ? ` · ${formatCbtKioskTypeLabel(info.kioskType)}` : '';
+    return `${platform}${screen} · Kiosk${version}${type}`;
+  }
   const mode = info.displayMode === 'standalone' ? ' · Mode aplikasi' : ' · Tab browser';
   return `${platform}${screen}${mode}`;
 }
