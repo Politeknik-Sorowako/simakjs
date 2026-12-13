@@ -2415,3 +2415,42 @@ describe('CBT Exam Portal & Security Guard', () => {
     expect(statusAfterFinalize.attemptStatus).toBe('SUBMITTED');
   });
 });
+
+describe('CBT Kiosk mobile config', () => {
+  it('mengekspos konfigurasi kiosk publik dan mengikuti parameter global', async () => {
+    const originalMin = await SystemParameterService.getRaw('CBT_KIOSK_MIN_APP_VERSION');
+    const originalForce = await SystemParameterService.getRaw('CBT_KIOSK_FORCE_UPDATE');
+    const originalEnabled = await SystemParameterService.getRaw('CBT_KIOSK_ENABLED');
+
+    try {
+      const res = await app.handle(new Request('http://localhost/cbt/portal/mobile-config'));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        kiosk: { enabled: boolean; minAppVersion: string; forceUpdate: boolean; allowedTypes: string[] };
+        webAccess: boolean;
+        serverTime: string;
+      };
+      expect(body.kiosk.enabled).toBe(true);
+      expect(body.kiosk.forceUpdate).toBe(false);
+      expect(body.kiosk.allowedTypes).toContain('screen_pinning');
+      expect(body.webAccess).toBe(true);
+      expect(Number.isNaN(Date.parse(body.serverTime))).toBe(false);
+
+      await SystemParameterService.set('CBT_KIOSK_MIN_APP_VERSION', '1.2.0');
+      await SystemParameterService.set('CBT_KIOSK_FORCE_UPDATE', 'true');
+      await SystemParameterService.set('CBT_KIOSK_ENABLED', 'false');
+
+      const res2 = await app.handle(new Request('http://localhost/cbt/portal/mobile-config'));
+      const body2 = (await res2.json()) as typeof body;
+      expect(body2.kiosk.minAppVersion).toBe('1.2.0');
+      expect(body2.kiosk.forceUpdate).toBe(true);
+      expect(body2.kiosk.enabled).toBe(false);
+      // Web tetap tersedia walau fitur kiosk dimatikan.
+      expect(body2.webAccess).toBe(true);
+    } finally {
+      await SystemParameterService.set('CBT_KIOSK_MIN_APP_VERSION', originalMin ?? '0.0.0');
+      await SystemParameterService.set('CBT_KIOSK_FORCE_UPDATE', originalForce ?? 'false');
+      await SystemParameterService.set('CBT_KIOSK_ENABLED', originalEnabled ?? 'true');
+    }
+  });
+});
