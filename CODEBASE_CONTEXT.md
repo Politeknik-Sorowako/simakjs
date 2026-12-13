@@ -500,6 +500,13 @@ Seluruh entitas database dikelola melalui Drizzle ORM pada file [schema.ts](file
   - Proctor dapat mengaktifkan **Wajib Mode Terang** dari modal keamanan Live Proctor atau form buat/edit sesi; nilai disimpan pada `cbt_schedules.proctor_settings` (jsonb, tanpa migrasi).
   - Portal peserta memakai override sementara pada `ThemeContext` (`forcedTheme`/`setForcedTheme`) sehingga tampilan dipaksa light **tanpa mengubah preferensi tema tersimpan**; setelah keluar ujian tema kembali seperti semula. Tombol ganti tema diganti pill status “Mode terang wajib” (bukan warna/ikon saja).
   - Kebijakan disiarkan real-time lewat `GET /cbt/portal/session/status` (`forceLightMode`, dipoll 3 detik) dan data awal login/start, sehingga perubahan proctor berlaku tanpa reload peserta.
+- **Aplikasi Kiosk CBT (Android/iOS, BYOD — `apps/cbt-kiosk`)**:
+  - Shell **Capacitor** yang memuat portal peserta remote `/cbt?kiosk=1`; web `/cbt` tetap didukung penuh dan tidak bergantung pada aplikasi.
+  - Sinyal kiosk dikirim di `clientInfo` (`app: 'cbt-kiosk'`, `appVersion`, `kioskMode`, `kioskType` = `aac`/`guided_access`/`screen_pinning`/`device_owner`/`browser`, `captureDetected`) lalu disimpan di `cbt_attempts.device_info.kiosk` (jsonb, tanpa migrasi skema) dan ditampilkan pada label Live Proctor (mis. `Android 14 · Kiosk v1.2.0 (Screen Pinning)`).
+  - Kebijakan: `blockMobile` mengecualikan kiosk resmi yang versinya memenuhi `CBT_KIOSK_MIN_APP_VERSION`; event `EXIT_FULLSCREEN` diabaikan untuk klien kiosk; nilai dianggap hanya sinyal pengawasan (server tetap sumber kebenaran).
+  - Event integritas baru `SCREEN_CAPTURE` & `KIOSK_EXIT_ATTEMPT` (migrasi `0135_cbt_kiosk_client_signals.sql`) dicatat ke `cbt_cheat_logs` tetapi **tidak** menambah `cheat_violation_count` (BYOD tidak bisa dikunci absolut; bahan review pengawas).
+  - Konfigurasi publik `GET /cbt/portal/mobile-config` (`enabled`, `minAppVersion`, `forceUpdate`, `allowedTypes`, `webAccess`) diatur parameter global `CBT_KIOSK_ENABLED`, `CBT_KIOSK_MIN_APP_VERSION`, `CBT_KIOSK_FORCE_UPDATE`; layar force-update tampil di login hanya bila `forceUpdate=true` (kill switch tanpa rilis aplikasi).
+  - Util terpusat: `apps/backend/src/utils/cbt-kiosk.ts` (evaluasi/versi/label) dan `apps/frontend/src/utils/cbt-kiosk.ts` (deteksi `window.__CBT_KIOSK__`, event `cbt:screen-capture`, plugin `CbtKiosk`).
 
 ### Y. Admisi Tahapan Dinamis, Approval Pleno Berjenjang, & Biodata Terpusat (PMB)
 - **Skema & Migrasi**:

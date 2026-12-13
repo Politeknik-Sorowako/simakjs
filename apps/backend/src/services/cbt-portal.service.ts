@@ -35,6 +35,7 @@ import {
   resolveEffectiveExamConfig,
   resolveEffectiveExamId,
 } from '../utils/cbt-exam-resolve';
+import { evaluateKioskClient } from '../utils/cbt-kiosk';
 import { evaluateShortAnswer, scaleRawScoreToNilaiMax } from '../utils/cbt-scoring';
 import {
   buildSectionedQuestionOrder,
@@ -53,6 +54,18 @@ import {
 } from '../utils/device-info';
 import { normalizeEmailInput } from '../utils/email-normalize';
 import { SystemParameterService } from './system-parameter.service';
+
+/**
+ * Kejadian integritas yang dicatat untuk review pengawas tetapi TIDAK menambah
+ * hitungan pelanggaran otomatis (`cheatViolationCount`). Sinyal kiosk bersifat
+ * informatif: pada perangkat BYOD, keluar aplikasi/tangkapan layar tidak boleh
+ * otomatis mengunci peserta tanpa penilaian pengawas.
+ */
+const CBT_NON_VIOLATION_EVENT_TYPES: ReadonlySet<CbtCheatEventType> = new Set<CbtCheatEventType>([
+  'RETURN_TO_EXAM',
+  'SCREEN_CAPTURE',
+  'KIOSK_EXIT_ATTEMPT',
+]);
 
 export interface CbtClientQuestion {
   id: number;
@@ -1338,9 +1351,15 @@ export class CbtExamPortalService {
       const isIpadDesktopMode = parsedDevice.os.name === 'macOS' && clientTouch === true;
       const isMobile =
         parsedDevice.deviceType === 'mobile' || parsedDevice.deviceType === 'tablet' || isIpadDesktopMode;
-      if (isMobile) {
+      // Aplikasi kiosk resmi (versi memenuhi minimum & fitur aktif) dikecualikan:
+      // tujuannya justru memakai perangkat sendiri dengan penguncian lebih ketat.
+      const kiosk = evaluateKioskClient(clientInfo, {
+        enabled: await SystemParameterService.isCbtKioskEnabled(),
+        minAppVersion: await SystemParameterService.getCbtKioskMinAppVersion(),
+      });
+      if (isMobile && !kiosk.approved) {
         throw new Error(
-          'Ujian ini tidak dapat diakses melalui perangkat smartphone atau tablet. Harap gunakan komputer/laptop desktop.',
+          'Ujian ini tidak dapat diakses melalui perangkat smartphone atau tablet. Harap gunakan komputer/laptop desktop atau aplikasi kiosk SIMAK.',
         );
       }
     }
@@ -2807,7 +2826,9 @@ export class CbtExamPortalService {
       clientFullscreenCapability === 'rejected' ||
       clientFullscreenCapability === 'standalone';
     const ignoreFullscreenEvents =
-      !uaFullscreenSupported || (mergedDeviceInfo.deviceType !== 'desktop' && clientSaysUnavailable);
+      mergedDeviceInfo.kiosk?.mode === true ||
+      !uaFullscreenSupported ||
+      (mergedDeviceInfo.deviceType !== 'desktop' && clientSaysUnavailable);
     if (incomingEvents.length > 0 && ignoreFullscreenEvents) {
       for (let i = incomingEvents.length - 1; i >= 0; i--) {
         if (incomingEvents[i].eventType === 'EXIT_FULLSCREEN') {
@@ -2882,6 +2903,7 @@ export class CbtExamPortalService {
         // dipercaya mentah. Hitung ulang dari awayStartedAt server + clamp ke
         // durasi ujian, lalu tandai bila berbeda jauh dari nilai klien.
         const isReturnEvent = ev.eventType === 'RETURN_TO_EXAM';
+        const isNonViolationEvent = CBT_NON_VIOLATION_EVENT_TYPES.has(ev.eventType);
         if (isReturnEvent) {
           const examWindowMs = Math.max(0, attempt.expiresAt.getTime() - attempt.startedAt.getTime());
           const awayStartedAtRaw = mergedMetadata.awayStartedAt;
@@ -2903,6 +2925,8 @@ export class CbtExamPortalService {
           }
           if (serverDuration !== null) mergedMetadata.durationMs = serverDuration;
           mergedMetadata.isViolation = false;
+        } else if (isNonViolationEvent) {
+          mergedMetadata.isViolation = false;
         }
 
         await cbtDb.insert(cbtCheatLogs).values({
@@ -2918,7 +2942,7 @@ export class CbtExamPortalService {
           syncedEventIds.push(ev.clientEventId);
         }
 
-        if (!isReturnEvent && maxViolations > 0) {
+        if (!isNonViolationEvent && maxViolations > 0) {
           violationCount += 1;
 
           if (newStatus === 'IN_PROGRESS' && violationCount >= maxViolations) {
