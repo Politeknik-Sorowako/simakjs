@@ -14,6 +14,8 @@ interface BarChartProps {
   title?: string;
   height?: number;
   horizontal?: boolean;
+  /** Dipanggil saat batang grafik diklik (index = kategori, datasetIndex = seri data). */
+  onBarClick?: (index: number, datasetIndex: number) => void;
 }
 
 export function BarChart(props: BarChartProps) {
@@ -59,6 +61,15 @@ export function BarChart(props: BarChartProps) {
         scales: {
           x: { ticks: { color: textColor, font: { size: 10 } }, grid: { color: isDark ? '#334155' : '#e2e8f0' } },
           y: { ticks: { color: textColor, font: { size: 10 } }, grid: { color: isDark ? '#334155' : '#e2e8f0' } },
+        },
+        onClick: (_event, elements) => {
+          if (elements.length === 0) return;
+          const hit = elements[0];
+          props.onBarClick?.(hit.index, hit.datasetIndex);
+        },
+        onHover: (event, elements) => {
+          const target = event.native?.target as HTMLCanvasElement | undefined;
+          if (target) target.style.cursor = elements.length > 0 && props.onBarClick ? 'pointer' : 'default';
         },
       },
     });
