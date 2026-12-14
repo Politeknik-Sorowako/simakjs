@@ -351,6 +351,26 @@ export default function InputNilai() {
     return all.filter((stud) => memberIds.has(stud.mahasiswaId));
   });
 
+  const [showWithheld, setShowWithheld] = createSignal(true);
+  const withheldStudents = createMemo(() => (studentsGrades() || []).filter((stud) => stud.isWithheld));
+  const tableStudents = createMemo<NilaiMahasiswa[]>(() => {
+    const list = visibleStudents() || [];
+    if (showWithheld()) return list;
+    return list.filter((stud) => !stud.isWithheld);
+  });
+  const toggleShowWithheld = () => {
+    const next = !showWithheld();
+    setShowWithheld(next);
+    if (!next) {
+      const hiddenIds = new Set(withheldStudents().map((stud) => stud.krsId));
+      setSelectedKrsIds((prev) => {
+        const nextSel = new Set(prev);
+        for (const id of hiddenIds) nextSel.delete(id);
+        return nextSel;
+      });
+    }
+  };
+
   // Anggota rombel yang belum punya KRS di kelas induk → tidak dapat diberi nilai.
   const rombelNonKrs = createMemo(() => {
     if (!selectedRombelId()) return [];
@@ -386,12 +406,12 @@ export default function InputNilai() {
   };
 
   const allVisibleSelected = () => {
-    const list = visibleStudents();
+    const list = tableStudents();
     return list.length > 0 && list.every((stud) => selectedKrsIds().has(stud.krsId));
   };
 
   const toggleSelectAll = () => {
-    const list = visibleStudents();
+    const list = tableStudents();
     if (allVisibleSelected()) {
       setSelectedKrsIds((prev) => {
         const next = new Set(prev);
@@ -409,7 +429,7 @@ export default function InputNilai() {
 
   const selectedCount = () => {
     const sel = selectedKrsIds();
-    return visibleStudents().filter((stud) => sel.has(stud.krsId)).length;
+    return tableStudents().filter((stud) => sel.has(stud.krsId)).length;
   };
 
   const selectedClassDetails = () => classes()?.find((c) => c.id === selectedKelasId()) || null;
@@ -790,7 +810,7 @@ export default function InputNilai() {
       return;
     }
 
-    const list = visibleStudents() || [];
+    const list = tableStudents() || [];
     let filled = 0;
     let skipped = 0;
 
@@ -2433,22 +2453,53 @@ export default function InputNilai() {
                         <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800">
                           {withheldCount()} rilis ditahan
                         </span>
+                        <button
+                          type="button"
+                          onClick={toggleShowWithheld}
+                          aria-pressed={!showWithheld()}
+                          title={
+                            showWithheld()
+                              ? 'Sembunyikan baris mahasiswa yang rilisnya ditahan dari tabel'
+                              : 'Tampilkan kembali baris mahasiswa yang rilisnya ditahan'
+                          }
+                          class="px-2.5 py-1 rounded-full text-[10px] font-semibold border border-amber-300 text-amber-800 bg-white/60 hover:bg-amber-100 active:scale-95 transition-all dark:border-amber-800 dark:text-amber-300 dark:bg-secondary-900/40 dark:hover:bg-amber-950/40"
+                        >
+                          {showWithheld() ? 'Sembunyikan nilai ditahan' : 'Tampilkan nilai ditahan'}
+                        </button>
                       </Show>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleSetWithheld(
-                          incompleteNotWithheld().map((stud) => stud.krsId),
-                          true,
-                        )
-                      }
-                      disabled={incompleteNotWithheld().length === 0 || withholdLoading()}
-                      title="Tarik rilis untuk semua mahasiswa yang NA-nya belum lengkap"
-                      class="px-3 py-1.5 rounded-full bg-amber-600 text-white font-semibold text-[11px] hover:bg-amber-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      Tarik rilis nilai belum lengkap ({incompleteNotWithheld().length})
-                    </button>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Show when={withheldCount() > 0}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSetWithheld(
+                              withheldStudents().map((stud) => stud.krsId),
+                              false,
+                            )
+                          }
+                          disabled={withholdLoading()}
+                          title="Rilis ulang semua nilai mahasiswa yang rilisnya ditahan"
+                          class="px-3 py-1.5 rounded-full bg-emerald-600 text-white font-semibold text-[11px] hover:bg-emerald-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          Rilis ulang semua ditahan ({withheldCount()})
+                        </button>
+                      </Show>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSetWithheld(
+                            incompleteNotWithheld().map((stud) => stud.krsId),
+                            true,
+                          )
+                        }
+                        disabled={incompleteNotWithheld().length === 0 || withholdLoading()}
+                        title="Tarik rilis untuk semua mahasiswa yang NA-nya belum lengkap"
+                        class="px-3 py-1.5 rounded-full bg-amber-600 text-white font-semibold text-[11px] hover:bg-amber-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        Tarik rilis nilai belum lengkap ({incompleteNotWithheld().length})
+                      </button>
+                    </div>
                   </div>
                 </Show>
 
@@ -2553,7 +2604,7 @@ export default function InputNilai() {
                     </thead>
                     <tbody class="divide-y divide-secondary-50 text-secondary-600 dark:text-secondary-200 font-medium">
                       <For
-                        each={visibleStudents()}
+                        each={tableStudents()}
                         fallback={
                           <tr>
                             <td
