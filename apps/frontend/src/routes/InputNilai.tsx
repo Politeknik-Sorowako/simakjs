@@ -351,21 +351,27 @@ export default function InputNilai() {
     return all.filter((stud) => memberIds.has(stud.mahasiswaId));
   });
 
-  const [showWithheld, setShowWithheld] = createSignal(true);
+  // Filter tabel: tampilkan seluruh mahasiswa (default) atau hanya yang rilisnya ditahan.
+  const [onlyWithheld, setOnlyWithheld] = createSignal(false);
   const withheldStudents = createMemo(() => (studentsGrades() || []).filter((stud) => stud.isWithheld));
   const tableStudents = createMemo<NilaiMahasiswa[]>(() => {
     const list = visibleStudents() || [];
-    if (showWithheld()) return list;
-    return list.filter((stud) => !stud.isWithheld);
+    if (!onlyWithheld()) return list;
+    return list.filter((stud) => stud.isWithheld);
   });
-  const toggleShowWithheld = () => {
-    const next = !showWithheld();
-    setShowWithheld(next);
-    if (!next) {
-      const hiddenIds = new Set(withheldStudents().map((stud) => stud.krsId));
+  const selectedWithheldStudents = createMemo(() => {
+    const sel = selectedKrsIds();
+    return withheldStudents().filter((stud) => sel.has(stud.krsId));
+  });
+  const toggleOnlyWithheld = () => {
+    const next = !onlyWithheld();
+    setOnlyWithheld(next);
+    if (next) {
+      // Saat hanya menampilkan baris ditahan, selection dibatasi ke baris ditahan.
+      const withheldIds = new Set(withheldStudents().map((stud) => stud.krsId));
       setSelectedKrsIds((prev) => {
-        const nextSel = new Set(prev);
-        for (const id of hiddenIds) nextSel.delete(id);
+        const nextSel = new Set<number>();
+        for (const id of prev) if (withheldIds.has(id)) nextSel.add(id);
         return nextSel;
       });
     }
@@ -2016,6 +2022,14 @@ export default function InputNilai() {
         'success',
       );
       await refetchStudentsGrades();
+      if (!withheld) {
+        const releasedIds = new Set(res.krsIds);
+        setSelectedKrsIds((prev) => {
+          const nextSel = new Set(prev);
+          for (const id of releasedIds) nextSel.delete(id);
+          return nextSel;
+        });
+      }
     } catch (e: unknown) {
       toast.showToast((e as Error).message || 'Gagal mengubah status rilis nilai.', 'error');
     } finally {
@@ -2455,34 +2469,44 @@ export default function InputNilai() {
                         </span>
                         <button
                           type="button"
-                          onClick={toggleShowWithheld}
-                          aria-pressed={!showWithheld()}
+                          onClick={toggleOnlyWithheld}
+                          aria-pressed={onlyWithheld()}
                           title={
-                            showWithheld()
-                              ? 'Sembunyikan baris mahasiswa yang rilisnya ditahan dari tabel'
-                              : 'Tampilkan kembali baris mahasiswa yang rilisnya ditahan'
+                            onlyWithheld()
+                              ? 'Tampilkan semua mahasiswa kembali'
+                              : 'Filter tabel: tampilkan hanya mahasiswa yang rilis nilainya ditahan'
                           }
-                          class="px-2.5 py-1 rounded-full text-[10px] font-semibold border border-amber-300 text-amber-800 bg-white/60 hover:bg-amber-100 active:scale-95 transition-all dark:border-amber-800 dark:text-amber-300 dark:bg-secondary-900/40 dark:hover:bg-amber-950/40"
+                          class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border active:scale-95 transition-all ${
+                            onlyWithheld()
+                              ? 'bg-amber-600 text-white border-amber-600 hover:bg-amber-700'
+                              : 'border-amber-300 text-amber-800 bg-white/60 hover:bg-amber-100 dark:border-amber-800 dark:text-amber-300 dark:bg-secondary-900/40 dark:hover:bg-amber-950/40'
+                          }`}
                         >
-                          {showWithheld() ? 'Sembunyikan nilai ditahan' : 'Tampilkan nilai ditahan'}
+                          <Show when={onlyWithheld()}>
+                            <span aria-hidden="true">✓</span>
+                          </Show>
+                          Hanya nilai ditahan ({withheldCount()})
                         </button>
                       </Show>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                       <Show when={withheldCount() > 0}>
+                        <span class="text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                          {selectedWithheldStudents().length} ditahan dipilih
+                        </span>
                         <button
                           type="button"
                           onClick={() =>
                             void handleSetWithheld(
-                              withheldStudents().map((stud) => stud.krsId),
+                              selectedWithheldStudents().map((stud) => stud.krsId),
                               false,
                             )
                           }
-                          disabled={withholdLoading()}
-                          title="Rilis ulang semua nilai mahasiswa yang rilisnya ditahan"
+                          disabled={selectedWithheldStudents().length === 0 || withholdLoading()}
+                          title="Rilis ulang nilai mahasiswa ditahan yang dipilih (centang barisnya terlebih dahulu)"
                           class="px-3 py-1.5 rounded-full bg-emerald-600 text-white font-semibold text-[11px] hover:bg-emerald-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Rilis ulang semua ditahan ({withheldCount()})
+                          Rilis ulang terpilih ({selectedWithheldStudents().length})
                         </button>
                       </Show>
                       <button
@@ -2611,7 +2635,9 @@ export default function InputNilai() {
                               colspan={(displayComponents()?.length || 0) + 3}
                               class="p-4 text-center text-secondary-400 italic"
                             >
-                              Tidak ada mahasiswa terdaftar di kelas ini.
+                              {onlyWithheld()
+                                ? 'Tidak ada mahasiswa dengan rilis nilai ditahan.'
+                                : 'Tidak ada mahasiswa terdaftar di kelas ini.'}
                             </td>
                           </tr>
                         }
