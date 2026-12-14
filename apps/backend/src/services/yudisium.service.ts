@@ -28,6 +28,7 @@ import {
   resolveNilaiEnvelope,
   type SubKomponenDef,
 } from '../utils/grade-calc';
+import { canEditNilaiKrsList } from '../utils/nilai-release';
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -457,6 +458,7 @@ export class YudisiumService {
         nilaiAngka: krs.nilaiAngka,
         nilaiHuruf: krs.nilaiHuruf,
         nilaiIndeks: krs.nilaiIndeks,
+        isWithheld: krs.isWithheld,
       })
       .from(krs)
       .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
@@ -500,6 +502,29 @@ export class YudisiumService {
       nilaiKomponen: gradesMap.get(stud.krsId) || [],
       nilaiSub: subGradesMap.get(stud.krsId) || [],
     }));
+  }
+
+  /**
+   * Kelas terkunci: hanya nilai KRS yang rilisnya ditahan (`is_withheld = true`) yang
+   * boleh diubah. Definisi komponen/sub tetap terkunci lewat pemeriksaan terpisah.
+   */
+  private static async assertCanEditNilai(
+    kelasIsLocked: boolean,
+    kelasKuliahId: number,
+    krsIds: number[],
+  ): Promise<void> {
+    if (!kelasIsLocked) return;
+    const uniqueIds = [...new Set(krsIds)];
+    const rows =
+      uniqueIds.length > 0
+        ? await db
+            .select({ isWithheld: krs.isWithheld })
+            .from(krs)
+            .where(and(eq(krs.kelasKuliahId, kelasKuliahId), inArray(krs.id, uniqueIds)))
+        : [];
+    if (rows.length !== uniqueIds.length || !canEditNilaiKrsList(true, rows)) {
+      throw new Error('Nilai kelas ini telah dikunci. Hanya nilai mahasiswa yang rilisnya ditahan yang dapat diubah.');
+    }
   }
 
   static buildSubDefsMap(
@@ -643,8 +668,10 @@ export class YudisiumService {
     const foundKelas = await db.query.kelasKuliah.findFirst({
       where: eq(kelasKuliah.id, kelasKuliahId),
     });
-    if (foundKelas?.isLocked) {
-      throw new Error('Nilai kelas ini telah dikunci dan tidak dapat diubah.');
+    const kelasIsLocked = Boolean(foundKelas?.isLocked);
+    if (kelasIsLocked) {
+      const krsIds = [...new Set(list.map((item) => item.krsId))];
+      await this.assertCanEditNilai(true, kelasKuliahId, krsIds);
     }
 
     // Load global conversion rules (mata kuliah global, tidak terikat prodi)
@@ -751,7 +778,8 @@ export class YudisiumService {
       where: eq(kelasKuliah.id, kelasKuliahId),
     });
     if (foundKelas?.isLocked) {
-      throw new Error('Nilai kelas ini telah dikunci dan tidak dapat diubah.');
+      const krsIds = [...new Set(list.map((item) => item.krsId))];
+      await this.assertCanEditNilai(true, kelasKuliahId, krsIds);
     }
 
     const allRules = await db.select().from(konversiNilai);
@@ -889,7 +917,8 @@ export class YudisiumService {
       throw new Error('Kelas kuliah tidak ditemukan.');
     }
     if (foundKelas.isLocked) {
-      throw new Error('Nilai kelas ini telah dikunci dan tidak dapat diubah.');
+      const krsIds = [...new Set(list.map((item) => item.krsId))];
+      await this.assertCanEditNilai(true, kelasKuliahId, krsIds);
     }
 
     // Normalisasi duplikat: krsId unik, entri terakhir menang.
@@ -1173,6 +1202,41 @@ export class YudisiumService {
 
       return updated;
     });
+  }
+
+  static async setNilaiWithheld(kelasKuliahId: number, krsIds: number[], withheld: boolean) {
+    const uniqueIds = [...new Set(krsIds)];
+    if (uniqueIds.length === 0) {
+      return { success: true, updatedCount: 0, krsIds: [] as number[], withheld };
+    }
+
+    const foundKelas = await db.query.kelasKuliah.findFirst({
+      where: eq(kelasKuliah.id, kelasKuliahId),
+    });
+    if (!foundKelas) {
+      throw new Error('Kelas kuliah tidak ditemukan.');
+    }
+
+    const validRows = await db
+      .select({ id: krs.id })
+      .from(krs)
+      .where(and(eq(krs.kelasKuliahId, kelasKuliahId), inArray(krs.id, uniqueIds)));
+    if (validRows.length !== uniqueIds.length) {
+      throw new Error('Sebagian data KRS tidak ditemukan pada kelas ini.');
+    }
+
+    const updated = await db
+      .update(krs)
+      .set({ isWithheld: withheld, updatedAt: new Date() })
+      .where(and(eq(krs.kelasKuliahId, kelasKuliahId), inArray(krs.id, uniqueIds)))
+      .returning({ id: krs.id });
+
+    return {
+      success: true,
+      updatedCount: updated.length,
+      krsIds: updated.map((row) => row.id),
+      withheld,
+    };
   }
 
   static async unlockKelas(kelasKuliahId: number) {

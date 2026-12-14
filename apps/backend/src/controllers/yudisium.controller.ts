@@ -346,6 +346,45 @@ export class YudisiumController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async setNilaiWithheld({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'instruktur'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const kelasKuliahId = parseInt(params.kelasKuliahId);
+    if (Number.isNaN(kelasKuliahId)) {
+      set.status = 400;
+      return { error: 'ID Kelas Kuliah tidak valid.' };
+    }
+    const scopeError = await guardKelasScope(user, kelasKuliahId);
+    if (scopeError) {
+      set.status = 403;
+      return { error: scopeError };
+    }
+
+    const krsIds: number[] = ((body.krsIds || []) as unknown[])
+      .map((id: unknown) => Number(id))
+      .filter((id: number) => Number.isInteger(id) && id > 0);
+    if (krsIds.length === 0) {
+      set.status = 400;
+      return { error: 'Minimal satu data mahasiswa (KRS) harus dipilih.' };
+    }
+
+    try {
+      return await YudisiumService.setNilaiWithheld(kelasKuliahId, krsIds, Boolean(body.withheld));
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengubah status rilis nilai mahasiswa.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async lockKelas({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {

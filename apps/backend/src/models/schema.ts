@@ -300,6 +300,8 @@ export const krs = pgTable(
     nilaiIndeks: numeric('nilai_indeks', { precision: 3, scale: 2 }),
     useInGpa: boolean('use_in_gpa').default(true).notNull(),
     isApproved: boolean('is_approved').default(false).notNull(),
+    /** Rilis nilai per mahasiswa ditahan: disembunyikan dari mahasiswa & dikecualikan dari IP walau kelas terkunci. */
+    isWithheld: boolean('is_withheld').default(false).notNull(),
     approvedById: integer('approved_by_id').references(() => dosen.id, { onDelete: 'set null' }),
     approvedAt: timestamp('approved_at'),
     idPddikti: varchar('id_pddikti', { length: 50 }).unique(),

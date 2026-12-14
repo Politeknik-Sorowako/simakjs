@@ -414,6 +414,11 @@ export default function InputNilai() {
 
   const selectedClassDetails = () => classes()?.find((c) => c.id === selectedKelasId()) || null;
   const isClassLocked = () => selectedClassDetails()?.isLocked || false;
+  const isRowEditable = (stud: Pick<NilaiMahasiswa, 'isWithheld'>) => !isClassLocked() || Boolean(stud.isWithheld);
+  const canManageWithheld = () => auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'instruktur']);
+  const [withholdLoading, setWithholdLoading] = createSignal(false);
+  const withheldCount = () => (studentsGrades() || []).filter((stud) => stud.isWithheld).length;
+  const hasWithheld = () => withheldCount() > 0;
   const selectedProdiId = () => selectedClassDetails()?.mataKuliah?.programStudiId || null;
 
   const [konversiRules] = createResource(
@@ -864,8 +869,8 @@ export default function InputNilai() {
     setOverrideL1Key(null);
   };
 
-  const beginL1Override = (krsId: number, komponenId: number) => {
-    if (isClassLocked()) return;
+  const beginL1Override = (krsId: number, komponenId: number, locked: boolean = isClassLocked()) => {
+    if (locked) return;
     setOverrideL1Key(`${krsId}_${komponenId}`);
   };
 
@@ -951,6 +956,12 @@ export default function InputNilai() {
       huruf,
     };
   };
+
+  // Mahasiswa yang NA-nya belum lengkap (kandidat utama penarikan rilis).
+  const incompleteVisibleStudents = createMemo(() =>
+    (visibleStudents() || []).filter((stud) => getDynamicFinalGrade(stud) === null),
+  );
+  const incompleteNotWithheld = createMemo(() => incompleteVisibleStudents().filter((stud) => !stud.isWithheld));
 
   // ===== Envelope & validasi visual =====
   const nilaiEnvelope = createMemo(() => {
@@ -1448,10 +1459,23 @@ export default function InputNilai() {
   // Save direct component grades (M2) — silent mode untuk auto-save di latar belakang.
   const handleSaveKomponenOnly = async (silent: boolean = false) => {
     const kelasId = selectedKelasId();
-    if (!kelasId || isClassLocked()) return;
-    const list = targetStudents();
+    if (!kelasId) return;
+    const rawList = targetStudents();
+    // Saat kelas terkunci, hanya nilai mahasiswa yang rilisnya ditahan yang boleh diubah.
+    const list = isClassLocked() ? rawList.filter((stud) => stud.isWithheld) : rawList;
+    if (list.length === 0) {
+      if (!silent) {
+        toast.showToast(
+          isClassLocked()
+            ? 'Tidak ada mahasiswa dengan rilis ditahan yang dapat disimpan.'
+            : 'Isi minimal satu nilai komponen.',
+          'error',
+        );
+      }
+      return;
+    }
     const comps = validComponents();
-    if (!list || !comps) return;
+    if (!comps) return;
 
     const savedKeys: string[] = [];
     const payload = list
@@ -1556,7 +1580,7 @@ export default function InputNilai() {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        if (selectedKelasId() && !isClassLocked()) {
+        if (selectedKelasId() && (!isClassLocked() || hasWithheld())) {
           void handleSaveKomponenOnly(false);
         }
       }
@@ -1949,6 +1973,34 @@ export default function InputNilai() {
     setShowMappingModal(false);
     setPendingImportRows([]);
     setColumnMapping({});
+  };
+
+  const handleSetWithheld = async (krsIds: number[], withheld: boolean) => {
+    const kelasId = selectedKelasId();
+    if (!kelasId || krsIds.length === 0 || withholdLoading()) return;
+
+    const names = (studentsGrades() || []).filter((stud) => krsIds.includes(stud.krsId)).map((stud) => stud.nama);
+    const preview = names.slice(0, 5).join(', ') + (names.length > 5 ? `, +${names.length - 5} lainnya` : '');
+    const confirmMsg = withheld
+      ? `Tarik rilis nilai untuk ${krsIds.length} mahasiswa (${preview})?\n\nNilai akan disembunyikan dari KHS/Transkrip mahasiswa dan dikecualikan dari IPS/IPK sampai rilis dikembalikan.`
+      : `Rilis ulang nilai untuk ${krsIds.length} mahasiswa (${preview})?\n\nNilai kembali terlihat di KHS/Transkrip dan dihitung ke IPS/IPK mahasiswa.`;
+    if (!confirm(confirmMsg)) return;
+
+    setWithholdLoading(true);
+    try {
+      const res = await khsController.setNilaiWithheld(kelasId, krsIds, withheld);
+      toast.showToast(
+        withheld
+          ? `Rilis nilai ${res.updatedCount} mahasiswa berhasil ditahan.`
+          : `Rilis nilai ${res.updatedCount} mahasiswa berhasil dikembalikan.`,
+        'success',
+      );
+      await refetchStudentsGrades();
+    } catch (e: unknown) {
+      toast.showToast((e as Error).message || 'Gagal mengubah status rilis nilai.', 'error');
+    } finally {
+      setWithholdLoading(false);
+    }
   };
 
   const handleLockKelas = async () => {
@@ -2365,6 +2417,41 @@ export default function InputNilai() {
                   </div>
                 </Show>
 
+                <Show
+                  when={
+                    isClassLocked() &&
+                    canManageWithheld() &&
+                    (incompleteNotWithheld().length > 0 || withheldCount() > 0)
+                  }
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs dark:border-amber-900/50 dark:bg-amber-950/20">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-semibold text-amber-800 dark:text-amber-300">
+                        Kelas terkunci. Kelola rilis nilai per mahasiswa:
+                      </span>
+                      <Show when={withheldCount() > 0}>
+                        <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800">
+                          {withheldCount()} rilis ditahan
+                        </span>
+                      </Show>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSetWithheld(
+                          incompleteNotWithheld().map((stud) => stud.krsId),
+                          true,
+                        )
+                      }
+                      disabled={incompleteNotWithheld().length === 0 || withholdLoading()}
+                      title="Tarik rilis untuk semua mahasiswa yang NA-nya belum lengkap"
+                      class="px-3 py-1.5 rounded-full bg-amber-600 text-white font-semibold text-[11px] hover:bg-amber-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Tarik rilis nilai belum lengkap ({incompleteNotWithheld().length})
+                    </button>
+                  </div>
+                </Show>
+
                 <Show when={!isClassLocked()}>
                   {/* Bulk nilai awal — hanya mengisi sel kosong mahasiswa terpilih */}
                   <div class="flex flex-wrap items-end gap-2 bg-secondary-50 border border-secondary-100 rounded-xl p-3 dark:bg-secondary-800/50 dark:border-secondary-700">
@@ -2495,6 +2582,44 @@ export default function InputNilai() {
                                 <div class="flex flex-col">
                                   <span class="font-bold text-sm text-secondary-800 dark:text-white">{stud.nama}</span>
                                   <span class="text-[11px] text-secondary-400">NIM: {stud.nim}</span>
+                                  <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                    <Show when={stud.isWithheld}>
+                                      <span
+                                        class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50"
+                                        title="Nilai mahasiswa ini ditahan: tidak tampil di KHS/Transkrip dan tidak dihitung ke IPS/IPK"
+                                      >
+                                        Rilis Ditahan
+                                      </span>
+                                    </Show>
+                                    <Show when={canManageWithheld() && isClassLocked()}>
+                                      <Show
+                                        when={stud.isWithheld}
+                                        fallback={
+                                          <button
+                                            type="button"
+                                            disabled={withholdLoading()}
+                                            onClick={() => void handleSetWithheld([stud.krsId], true)}
+                                            aria-label={`Tarik rilis nilai ${stud.nama}`}
+                                            title="Tarik rilis nilai mahasiswa ini (sembunyikan dari KHS/Transkrip)"
+                                            class="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-amber-300 text-amber-700 hover:bg-amber-50 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                                          >
+                                            Tarik Rilis
+                                          </button>
+                                        }
+                                      >
+                                        <button
+                                          type="button"
+                                          disabled={withholdLoading()}
+                                          onClick={() => void handleSetWithheld([stud.krsId], false)}
+                                          aria-label={`Rilis ulang nilai ${stud.nama}`}
+                                          title="Kembalikan rilis nilai mahasiswa ini ke KHS/Transkrip"
+                                          class="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-emerald-300 text-emerald-700 hover:bg-emerald-50 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                                        >
+                                          Rilis Ulang
+                                        </button>
+                                      </Show>
+                                    </Show>
+                                  </div>
                                 </div>
                               </div>
                             </td>
@@ -2508,7 +2633,7 @@ export default function InputNilai() {
                                         <input
                                           type="text"
                                           placeholder="0.00"
-                                          disabled={isClassLocked()}
+                                          disabled={!isRowEditable(stud)}
                                           value={
                                             inputGrades()[`${stud.krsId}_${c.id}`] !== undefined
                                               ? inputGrades()[`${stud.krsId}_${c.id}`]
@@ -2543,7 +2668,7 @@ export default function InputNilai() {
                                                 : 'text-secondary-800 dark:text-white'
                                             }`}
                                             title="Double-click untuk override nilai komponen"
-                                            onDblClick={() => beginL1Override(stud.krsId, c.id)}
+                                            onDblClick={() => beginL1Override(stud.krsId, c.id, !isRowEditable(stud))}
                                           >
                                             {komponenAggLabel(stud.krsId, c.id, c.bobot)}
                                           </span>
@@ -2553,7 +2678,7 @@ export default function InputNilai() {
                                           <input
                                             type="text"
                                             placeholder="0.00"
-                                            disabled={isClassLocked()}
+                                            disabled={!isRowEditable(stud)}
                                             ref={(el) => el?.focus()}
                                             value={inputGrades()[`${stud.krsId}_${c.id}`] ?? ''}
                                             onInput={(e) => handleGradeChange(stud.krsId, c.id, e.currentTarget.value)}
@@ -2578,7 +2703,7 @@ export default function InputNilai() {
                                           </Show>
                                           <button
                                             type="button"
-                                            disabled={isClassLocked()}
+                                            disabled={!isRowEditable(stud)}
                                             onMouseDown={(e) => {
                                               e.preventDefault();
                                               resetL1ToAuto(stud.krsId, c.id);
@@ -2592,7 +2717,7 @@ export default function InputNilai() {
                                       </Show>
                                       <button
                                         type="button"
-                                        disabled={isClassLocked()}
+                                        disabled={!isRowEditable(stud)}
                                         onClick={() => openSubPopup(stud, c)}
                                         title="Input nilai sub-komponen"
                                         class="px-2.5 py-1 rounded-full bg-action-50 text-action border border-brand-200 text-[10px] font-semibold hover:bg-action-100 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed dark:bg-brand-900/30 dark:text-brand-300 dark:border-brand-800"
@@ -2740,6 +2865,18 @@ export default function InputNilai() {
                   Terkunci
                 </span>
               </Show>
+
+              <Show when={withheldCount() > 0}>
+                <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                  {withheldCount()} rilis ditahan
+                </span>
+              </Show>
+
+              <Show when={isClassLocked() && dirtyCount() > 0}>
+                <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                  {dirtyCount()} belum disimpan
+                </span>
+              </Show>
             </div>
 
             {/* Action Buttons Group (Dropdowns) */}
@@ -2836,14 +2973,21 @@ export default function InputNilai() {
               <Show
                 when={!isClassLocked()}
                 fallback={
-                  <Show
-                    when={role() === 'admin' || role() === 'prodi' || role() === 'kaprodi'}
-                    fallback={<span class="text-xs text-secondary-400 italic">Kelas Terkunci</span>}
-                  >
-                    <Button variant="primary" size="sm" onClick={handleUnlockKelas}>
-                      Buka Kunci Nilai
-                    </Button>
-                  </Show>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Show when={hasWithheld() && canManageWithheld()}>
+                      <Button variant="primary" size="sm" onClick={() => handleSaveKomponenOnly(false)}>
+                        Simpan Perubahan Ditahan
+                      </Button>
+                    </Show>
+                    <Show
+                      when={role() === 'admin' || role() === 'prodi' || role() === 'kaprodi'}
+                      fallback={<span class="text-xs text-secondary-400 italic">Kelas Terkunci</span>}
+                    >
+                      <Button variant="primary" size="sm" onClick={handleUnlockKelas}>
+                        Buka Kunci Nilai
+                      </Button>
+                    </Show>
+                  </div>
                 }
               >
                 <div class="inline-flex items-center rounded-full shadow-sm bg-action p-0.5">
@@ -3080,7 +3224,7 @@ export default function InputNilai() {
             initialValues={popup.initial}
             storedValues={popup.storedValues}
             envelope={nilaiEnvelope()}
-            isLocked={isClassLocked()}
+            isLocked={isClassLocked() && !popup.student.isWithheld}
             onDraftSave={handleSubDraftSave}
             onClose={() => setSubPopup(null)}
           />
