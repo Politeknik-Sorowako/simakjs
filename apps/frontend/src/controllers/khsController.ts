@@ -398,6 +398,7 @@ export interface NilaiMahasiswa {
   nilaiAngka: string | null;
   nilaiHuruf: string | null;
   nilaiIndeks: string | null;
+  isWithheld?: boolean;
   nilaiKomponen: Array<{
     id: number;
     komponenNilaiId: number;
@@ -731,6 +732,20 @@ export const khsController = {
     });
   },
 
+  async setNilaiWithheld(
+    kelasKuliahId: number,
+    krsIds: number[],
+    withheld: boolean,
+  ): Promise<{ success: boolean; updatedCount: number; krsIds: number[]; withheld: boolean }> {
+    return fetchApi<{ success: boolean; updatedCount: number; krsIds: number[]; withheld: boolean }>(
+      `/yudisium/kelas/${kelasKuliahId}/withhold`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ krsIds, withheld }),
+      },
+    );
+  },
+
   async getPddiktiStats(): Promise<{
     mahasiswa: { total: number; synced: number; unsynced: number };
     kelasKuliah: { total: number; synced: number; unsynced: number };
@@ -961,6 +976,10 @@ export interface LaporanNilaiSemesterDetailKomponen {
   nama: string;
   bobot: number;
   nilai: number | null;
+  /** `true` bila `nilai` sah dipakai (nilai langsung atau agregasi sub yang lengkap). */
+  isComplete: boolean;
+  /** `true` bila `nilai` berasal dari agregasi sub-komponen (tidak ada nilai langsung). */
+  isAggregated: boolean;
   subKomponen: LaporanNilaiSemesterDetailSub[];
 }
 

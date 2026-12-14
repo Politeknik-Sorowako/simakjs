@@ -247,7 +247,7 @@ export class KhsController {
     }
 
     try {
-      return await KhsService.getRiwayatNilaiMk(mataKuliahId, mahasiswaId);
+      return await KhsService.getRiwayatNilaiMk(mataKuliahId, mahasiswaId, hasRole(user, ['mahasiswa']));
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal mengambil riwayat nilai mata kuliah.' };
@@ -548,7 +548,7 @@ export class KhsController {
     }
     const periodeId = (query as Record<string, unknown>)?.periodeId as string | undefined;
     try {
-      return await KhsService.getRekapNilai(mhsId, periodeId);
+      return await KhsService.getRekapNilai(mhsId, periodeId, hasRole(user, ['mahasiswa']));
     } catch (err: unknown) {
       set.status = 400;
       return { error: err instanceof Error ? err.message : 'Gagal memproses permintaan' };

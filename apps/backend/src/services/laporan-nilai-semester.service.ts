@@ -20,7 +20,9 @@ import {
   subKomponenNilai,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { computeKomponenScore, resolveAggregationMode } from '../utils/grade-calc';
 import { formatKelasLabel, parseKelasLabel } from '../utils/kelas-label';
+import { isNilaiReleased } from '../utils/nilai-release';
 import { isPeriodeStarted, parsePeriodeId } from '../utils/periode-akademik';
 import { buildSemesterMkMaps, resolveSemesterMk } from '../utils/semester-mk';
 import { KelasMahasiswaService } from './kelas-mahasiswa.service';
@@ -248,6 +250,10 @@ export interface LaporanNilaiSemesterDetailKomponen {
   nama: string;
   bobot: number;
   nilai: number | null;
+  /** `true` bila `nilai` sah dipakai (nilai langsung atau agregasi sub yang lengkap). */
+  isComplete: boolean;
+  /** `true` bila `nilai` berasal dari agregasi sub-komponen (tidak ada nilai langsung). */
+  isAggregated: boolean;
   subKomponen: LaporanNilaiSemesterDetailSub[];
 }
 
@@ -476,6 +482,7 @@ export class LaporanNilaiSemesterService {
         namaKelas: kelasKuliah.namaKelas,
         kelasKuliahId: kelasKuliah.id,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
         mataKuliahId: mataKuliah.id,
         kodeMk: mataKuliah.kode,
         namaMk: mataKuliah.nama,
@@ -612,7 +619,7 @@ export class LaporanNilaiSemesterService {
           eq(krs.isApproved, true),
           eq(krs.useInGpa, true),
           isNotNull(krs.nilaiIndeks),
-          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
         ),
       )
       .groupBy(krs.mahasiswaId);
@@ -644,7 +651,7 @@ export class LaporanNilaiSemesterService {
           eq(krs.isApproved, true),
           eq(krs.useInGpa, true),
           isNotNull(krs.nilaiIndeks),
-          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
         ),
       )
       .groupBy(kelasKuliah.periodeId)
@@ -785,7 +792,7 @@ export class LaporanNilaiSemesterService {
       let mutuSemester = 0;
       for (const row of allRows) {
         if (!row.isApproved || !row.useInGpa) continue;
-        if (hanyaDirilis && !row.isLocked) continue;
+        if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) continue;
         sksSemester += row.sksTotal;
         const indeks = toNumber(row.nilaiIndeks);
         if (indeks !== null) mutuSemester += indeks * row.sksTotal;
@@ -797,8 +804,8 @@ export class LaporanNilaiSemesterService {
       const sebaranCounter = new Map<string, number>();
 
       for (const row of rows) {
-        // Nilai dari kelas yang belum dikunci/dirilis dianggap pending.
-        if (hanyaDirilis && !row.isLocked) {
+        // Nilai dari kelas yang belum dikunci/dirilis atau rilis mahasiswa yang ditahan dianggap pending.
+        if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) {
           jumlahMkNilaiKosong++;
           if (rowVisible(row)) {
             warnings.push({
@@ -910,7 +917,7 @@ export class LaporanNilaiSemesterService {
         programStudiKode: student.programStudiKode,
         programStudiNama: student.programStudiNama,
         nilai: rows.map((row) => {
-          const released = !hanyaDirilis || Boolean(row.isLocked);
+          const released = !hanyaDirilis || isNilaiReleased(Boolean(row.isLocked), row.isWithheld);
           return {
             mkKey: String(row.mataKuliahId),
             angka: released ? toNumber(row.nilaiAngka) : null,
@@ -1192,6 +1199,7 @@ export class LaporanNilaiSemesterService {
         kelasKuliahId: kelasKuliah.id,
         namaKelas: kelasKuliah.namaKelas,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
         mahasiswaId: mahasiswa.id,
         nim: mahasiswa.nim,
         nama: mahasiswa.nama,
@@ -1205,7 +1213,7 @@ export class LaporanNilaiSemesterService {
           eq(kelasKuliah.periodeId, periodeId),
           eq(mataKuliah.id, mataKuliahId),
           studentConditions.length > 0 ? and(...studentConditions) : undefined,
-          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
         ),
       )
       .orderBy(mahasiswa.nim);
@@ -1234,6 +1242,7 @@ export class LaporanNilaiSemesterService {
               kelasKuliahId: komponenNilai.kelasKuliahId,
               nama: komponenNilai.nama,
               bobot: komponenNilai.bobot,
+              metodeAgregasi: komponenNilai.metodeAgregasi,
             })
             .from(komponenNilai)
             .where(inArray(komponenNilai.kelasKuliahId, kelasIds))
@@ -1302,23 +1311,53 @@ export class LaporanNilaiSemesterService {
       mahasiswa: rows.map((row) => {
         const direct = directByKrs.get(row.krsId) ?? new Map<number, number>();
         const subGrades = subByKrs.get(row.krsId) ?? new Map<number, number>();
-        const komponen = (komponenByKelas.get(row.kelasKuliahId) ?? []).map((komponen) => ({
-          nama: komponen.nama,
-          bobot: komponen.bobot,
-          nilai: direct.get(komponen.id) ?? null,
-          subKomponen: (subsByKomponen.get(komponen.id) ?? []).map((sub) => ({
+        const komponen = (komponenByKelas.get(row.kelasKuliahId) ?? []).map((komponen) => {
+          const subs = subsByKomponen.get(komponen.id) ?? [];
+          const subKomponen = subs.map((sub) => ({
             nama: sub.nama,
             bobot: sub.bobot,
             nilai: subGrades.get(sub.id) ?? null,
-          })),
-        }));
+          }));
+
+          // Preseden sama dengan KHS (`buildFinalScore`): nilai langsung menang,
+          // selain itu agregasi sub-komponen yang lengkap (bobot 100% / TERTINGGI).
+          const directNilai = direct.get(komponen.id);
+          let nilai: number | null = null;
+          let isComplete = false;
+          let isAggregated = false;
+
+          if (directNilai !== undefined) {
+            nilai = directNilai;
+            isComplete = true;
+          } else if (subs.length > 0) {
+            const result = computeKomponenScore(
+              subGrades,
+              subs.map((sub) => ({ id: sub.id, bobot: sub.bobot })),
+              resolveAggregationMode(komponen.metodeAgregasi),
+            );
+            if (result.complete && result.score !== null) {
+              nilai = result.score;
+              isComplete = true;
+              isAggregated = true;
+            }
+          }
+
+          return {
+            nama: komponen.nama,
+            bobot: komponen.bobot,
+            nilai,
+            isComplete,
+            isAggregated,
+            subKomponen,
+          };
+        });
 
         return {
           nim: row.nim,
           nama: row.nama,
           kelas: kelasRefMap.get(row.mahasiswaId) ?? deriveKelasLabel([row.namaKelas]),
           kelasKuliah: row.namaKelas,
-          isReleased: Boolean(row.isLocked),
+          isReleased: isNilaiReleased(Boolean(row.isLocked), row.isWithheld),
           nilaiAngka: toNumber(row.nilaiAngka),
           nilaiHuruf: normalisasiHuruf(row.nilaiHuruf),
           nilaiIndeks: toNumber(row.nilaiIndeks),

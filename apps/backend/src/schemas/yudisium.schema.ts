@@ -272,6 +272,7 @@ export const getNilaiMahasiswaYudisiumSchema = {
         nilaiAngka: t.Optional(t.Union([t.String(), t.Null()], { default: '85.5' })),
         nilaiHuruf: t.Optional(t.Union([t.String(), t.Null()], { default: 'A' })),
         nilaiIndeks: t.Optional(t.Union([t.String(), t.Null()], { default: '4.0' })),
+        isWithheld: t.Optional(t.Boolean({ default: false })),
         nilaiKomponen: t.Optional(
           t.Array(
             t.Object({
@@ -379,6 +380,30 @@ export const saveNilaiMahasiswaYudisiumSchema = {
         nilaiIndeks: t.Optional(t.Union([t.String(), t.Null()], { default: '4.0' })),
       }),
     ),
+  },
+};
+
+export const setNilaiWithheldYudisiumSchema = {
+  detail: {
+    tags: ['Yudisium & Komponen Nilai'],
+    summary: 'Tarik / Rilis Ulang Nilai per Mahasiswa',
+    description:
+      'Menahan (`withheld=true`) atau merilis ulang (`withheld=false`) nilai mahasiswa tertentu pada satu kelas: nilai disembunyikan dari mahasiswa dan dikecualikan dari IPS/IPK selama ditahan.',
+  },
+  params: t.Object({
+    kelasKuliahId: t.Numeric(),
+  }),
+  body: t.Object({
+    krsIds: t.Array(t.Numeric(), { minItems: 1 }),
+    withheld: t.Boolean(),
+  }),
+  response: {
+    200: t.Object({
+      success: t.Boolean(),
+      updatedCount: t.Integer(),
+      krsIds: t.Array(t.Integer()),
+      withheld: t.Boolean(),
+    }),
   },
 };
 
