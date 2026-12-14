@@ -16,8 +16,10 @@ import {
   mahasiswa,
   mataKuliah,
   nilaiKomponenMahasiswa,
+  nilaiSubKomponenMahasiswa,
   periodeAkademik,
   programStudi,
+  subKomponenNilai,
 } from '../models/schema';
 import { KhsService } from '../services/khs.service';
 import { LaporanNilaiSemesterService } from '../services/laporan-nilai-semester.service';
@@ -466,6 +468,87 @@ describe('LaporanNilaiSemesterService', () => {
     expect(detail.mahasiswa[0].kelasKuliah).toBe('1A');
     expect(detail.mahasiswa[0].komponen[0].nama).toBe('UAS');
     expect(detail.mahasiswa[0].komponen[0].nilai).toBe(88);
+    expect(detail.mahasiswa[0].komponen[0].isAggregated).toBe(false);
+    expect(detail.mahasiswa[0].komponen[0].isComplete).toBe(true);
+  });
+
+  it('menghitung nilai komponen dari sub-komponen pada detail MK', async () => {
+    const mhs = await seedMahasiswa('20269902', 'Detail Agregasi', '2026');
+    const mk = await seedMkKelas('114RM1P', 'Praktik Mesin', 1);
+    await seedNilai(mhs.id, mk.kelas.id, { huruf: 'A', indeks: '4.00', angka: '88' });
+
+    const [krsRow] = await db
+      .select()
+      .from(krs)
+      .where(and(eq(krs.mahasiswaId, mhs.id), eq(krs.kelasKuliahId, mk.kelas.id)));
+
+    const [komponenLaporan] = await db
+      .insert(komponenNilai)
+      .values({ kelasKuliahId: mk.kelas.id, nama: 'LAPORAN', bobot: 40, metodeAgregasi: 'BOBOT' })
+      .returning();
+    const [komponenSikap] = await db
+      .insert(komponenNilai)
+      .values({ kelasKuliahId: mk.kelas.id, nama: 'SIKAP', bobot: 20, metodeAgregasi: 'TERTINGGI' })
+      .returning();
+    const [komponenUts] = await db
+      .insert(komponenNilai)
+      .values({ kelasKuliahId: mk.kelas.id, nama: 'UTS', bobot: 40, metodeAgregasi: 'BOBOT' })
+      .returning();
+
+    // LAPORAN: bobot sub lengkap 100% → 7*0.55 + 8*0.45 = 7.45
+    const [laporanA] = await db
+      .insert(subKomponenNilai)
+      .values({ komponenNilaiId: komponenLaporan.id, nama: 'Kelengkapan', bobot: 55, urutan: 1 })
+      .returning();
+    const [laporanB] = await db
+      .insert(subKomponenNilai)
+      .values({ komponenNilaiId: komponenLaporan.id, nama: 'Penyajian', bobot: 45, urutan: 2 })
+      .returning();
+    await db.insert(nilaiSubKomponenMahasiswa).values([
+      { krsId: krsRow.id, subKomponenNilaiId: laporanA.id, nilai: '7' },
+      { krsId: krsRow.id, subKomponenNilaiId: laporanB.id, nilai: '8' },
+    ]);
+
+    // SIKAP mode TERTINGGI: bobot diabaikan, ambil nilai sub tertinggi.
+    const [sikapA] = await db
+      .insert(subKomponenNilai)
+      .values({ komponenNilaiId: komponenSikap.id, nama: 'Disiplin', bobot: 60, urutan: 1 })
+      .returning();
+    const [sikapB] = await db
+      .insert(subKomponenNilai)
+      .values({ komponenNilaiId: komponenSikap.id, nama: 'Safety', bobot: 40, urutan: 2 })
+      .returning();
+    await db.insert(nilaiSubKomponenMahasiswa).values([
+      { krsId: krsRow.id, subKomponenNilaiId: sikapA.id, nilai: '6' },
+      { krsId: krsRow.id, subKomponenNilaiId: sikapB.id, nilai: '9' },
+    ]);
+
+    // UTS: nilai langsung, sub belum lengkap (hanya 1 dari 2 terisi).
+    const [utsA] = await db
+      .insert(subKomponenNilai)
+      .values({ komponenNilaiId: komponenUts.id, nama: 'Soal A', bobot: 50, urutan: 1 })
+      .returning();
+    await db
+      .insert(subKomponenNilai)
+      .values({ komponenNilaiId: komponenUts.id, nama: 'Soal B', bobot: 50, urutan: 2 })
+      .returning();
+    await db.insert(nilaiSubKomponenMahasiswa).values({ krsId: krsRow.id, subKomponenNilaiId: utsA.id, nilai: '8' });
+
+    const detail = await LaporanNilaiSemesterService.getDetailMk({
+      periodeId: '20261',
+      programStudiIds: [prodiId],
+      mataKuliahId: mk.mk.id,
+      hanyaDirilis: true,
+    });
+
+    const komponen = new Map(detail.mahasiswa[0].komponen.map((k) => [k.nama, k]));
+    expect(komponen.get('LAPORAN')?.nilai).toBe(7.45);
+    expect(komponen.get('LAPORAN')?.isAggregated).toBe(true);
+    expect(komponen.get('LAPORAN')?.isComplete).toBe(true);
+    expect(komponen.get('SIKAP')?.nilai).toBe(9);
+    expect(komponen.get('SIKAP')?.isAggregated).toBe(true);
+    expect(komponen.get('UTS')?.nilai).toBeNull();
+    expect(komponen.get('UTS')?.isComplete).toBe(false);
   });
 
   it('memakai kelas dari referensi kelas mahasiswa', async () => {
