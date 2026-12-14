@@ -398,6 +398,7 @@ export interface NilaiMahasiswa {
   nilaiAngka: string | null;
   nilaiHuruf: string | null;
   nilaiIndeks: string | null;
+  isWithheld?: boolean;
   nilaiKomponen: Array<{
     id: number;
     komponenNilaiId: number;
@@ -729,6 +730,20 @@ export const khsController = {
     return fetchApi<{ message: string }>(`/yudisium/kelas/${kelasKuliahId}/unlock`, {
       method: 'POST',
     });
+  },
+
+  async setNilaiWithheld(
+    kelasKuliahId: number,
+    krsIds: number[],
+    withheld: boolean,
+  ): Promise<{ success: boolean; updatedCount: number; krsIds: number[]; withheld: boolean }> {
+    return fetchApi<{ success: boolean; updatedCount: number; krsIds: number[]; withheld: boolean }>(
+      `/yudisium/kelas/${kelasKuliahId}/withhold`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ krsIds, withheld }),
+      },
+    );
   },
 
   async getPddiktiStats(): Promise<{

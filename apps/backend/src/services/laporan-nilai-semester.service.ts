@@ -22,6 +22,7 @@ import {
 import { db } from '../utils/db';
 import { computeKomponenScore, resolveAggregationMode } from '../utils/grade-calc';
 import { formatKelasLabel, parseKelasLabel } from '../utils/kelas-label';
+import { isNilaiReleased } from '../utils/nilai-release';
 import { isPeriodeStarted, parsePeriodeId } from '../utils/periode-akademik';
 import { buildSemesterMkMaps, resolveSemesterMk } from '../utils/semester-mk';
 import { KelasMahasiswaService } from './kelas-mahasiswa.service';
@@ -481,6 +482,7 @@ export class LaporanNilaiSemesterService {
         namaKelas: kelasKuliah.namaKelas,
         kelasKuliahId: kelasKuliah.id,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
         mataKuliahId: mataKuliah.id,
         kodeMk: mataKuliah.kode,
         namaMk: mataKuliah.nama,
@@ -617,7 +619,7 @@ export class LaporanNilaiSemesterService {
           eq(krs.isApproved, true),
           eq(krs.useInGpa, true),
           isNotNull(krs.nilaiIndeks),
-          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
         ),
       )
       .groupBy(krs.mahasiswaId);
@@ -649,7 +651,7 @@ export class LaporanNilaiSemesterService {
           eq(krs.isApproved, true),
           eq(krs.useInGpa, true),
           isNotNull(krs.nilaiIndeks),
-          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
         ),
       )
       .groupBy(kelasKuliah.periodeId)
@@ -790,7 +792,7 @@ export class LaporanNilaiSemesterService {
       let mutuSemester = 0;
       for (const row of allRows) {
         if (!row.isApproved || !row.useInGpa) continue;
-        if (hanyaDirilis && !row.isLocked) continue;
+        if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) continue;
         sksSemester += row.sksTotal;
         const indeks = toNumber(row.nilaiIndeks);
         if (indeks !== null) mutuSemester += indeks * row.sksTotal;
@@ -802,8 +804,8 @@ export class LaporanNilaiSemesterService {
       const sebaranCounter = new Map<string, number>();
 
       for (const row of rows) {
-        // Nilai dari kelas yang belum dikunci/dirilis dianggap pending.
-        if (hanyaDirilis && !row.isLocked) {
+        // Nilai dari kelas yang belum dikunci/dirilis atau rilis mahasiswa yang ditahan dianggap pending.
+        if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) {
           jumlahMkNilaiKosong++;
           if (rowVisible(row)) {
             warnings.push({
@@ -915,7 +917,7 @@ export class LaporanNilaiSemesterService {
         programStudiKode: student.programStudiKode,
         programStudiNama: student.programStudiNama,
         nilai: rows.map((row) => {
-          const released = !hanyaDirilis || Boolean(row.isLocked);
+          const released = !hanyaDirilis || isNilaiReleased(Boolean(row.isLocked), row.isWithheld);
           return {
             mkKey: String(row.mataKuliahId),
             angka: released ? toNumber(row.nilaiAngka) : null,
@@ -1197,6 +1199,7 @@ export class LaporanNilaiSemesterService {
         kelasKuliahId: kelasKuliah.id,
         namaKelas: kelasKuliah.namaKelas,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
         mahasiswaId: mahasiswa.id,
         nim: mahasiswa.nim,
         nama: mahasiswa.nama,
@@ -1210,7 +1213,7 @@ export class LaporanNilaiSemesterService {
           eq(kelasKuliah.periodeId, periodeId),
           eq(mataKuliah.id, mataKuliahId),
           studentConditions.length > 0 ? and(...studentConditions) : undefined,
-          hanyaDirilis ? eq(kelasKuliah.isLocked, true) : undefined,
+          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
         ),
       )
       .orderBy(mahasiswa.nim);
@@ -1354,7 +1357,7 @@ export class LaporanNilaiSemesterService {
           nama: row.nama,
           kelas: kelasRefMap.get(row.mahasiswaId) ?? deriveKelasLabel([row.namaKelas]),
           kelasKuliah: row.namaKelas,
-          isReleased: Boolean(row.isLocked),
+          isReleased: isNilaiReleased(Boolean(row.isLocked), row.isWithheld),
           nilaiAngka: toNumber(row.nilaiAngka),
           nilaiHuruf: normalisasiHuruf(row.nilaiHuruf),
           nilaiIndeks: toNumber(row.nilaiIndeks),

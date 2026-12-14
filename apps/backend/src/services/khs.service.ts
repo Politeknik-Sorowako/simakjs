@@ -27,6 +27,7 @@ import {
   resolveAggregationMode,
   resolveNilaiEnvelope,
 } from '../utils/grade-calc';
+import { isNilaiReleased } from '../utils/nilai-release';
 import { PelanggaranService } from './pelanggaran.service';
 import { PresensiService } from './presensi.service';
 import { SystemParameterService } from './system-parameter.service';
@@ -93,6 +94,7 @@ export class KhsService {
         nilaiHuruf: krs.nilaiHuruf,
         nilaiIndeks: krs.nilaiIndeks,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
       })
       .from(krs)
       .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
@@ -102,7 +104,7 @@ export class KhsService {
       throw new Error('KRS mahasiswa tidak ditemukan pada kelas ini.');
     }
 
-    const isReleased = krsRecord.isLocked;
+    const isReleased = isNilaiReleased(krsRecord.isLocked, krsRecord.isWithheld);
 
     const components = await db
       .select({
@@ -190,6 +192,7 @@ export class KhsService {
         nilaiIndeks: krs.nilaiIndeks,
         isApproved: krs.isApproved,
         useInGpa: krs.useInGpa,
+        isWithheld: krs.isWithheld,
         kelasKuliah: {
           id: kelasKuliah.id,
           namaKelas: kelasKuliah.namaKelas,
@@ -210,7 +213,7 @@ export class KhsService {
     // Bila pemanggil adalah mahasiswa dan kelas belum dikunci (Draft),
     // sembunyikan nilai (tampilkan status draft) dan jangan sertakan dalam kalkulasi IP semester.
     const krsList = rawKrsList.map((item) => {
-      const isClassFinal = item.kelasKuliah.isLocked;
+      const isClassFinal = isNilaiReleased(item.kelasKuliah.isLocked, item.isWithheld);
       const maskGrade = isMahasiswaRole && !isClassFinal;
       return {
         ...item,
@@ -246,6 +249,7 @@ export class KhsService {
         sksTotal: mataKuliah.sksTotal,
         useInGpa: krs.useInGpa,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
       })
       .from(krs)
       .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
@@ -257,7 +261,8 @@ export class KhsService {
 
     for (const item of allApprovedKrs) {
       if (!item.useInGpa) continue;
-      if (isMahasiswaRole && !item.isLocked) continue; // Jangan masukkan draft kelas ke IPK mahasiswa
+      // Jangan masukkan draft kelas atau rilis yang ditahan ke IPK mahasiswa
+      if (isMahasiswaRole && !isNilaiReleased(item.isLocked, item.isWithheld)) continue;
       const sks = item.sksTotal;
       const index = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
       if (index !== null) {
@@ -311,6 +316,7 @@ export class KhsService {
         useInGpa: krs.useInGpa,
         periodeId: kelasKuliah.periodeId,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
         mataKuliah: {
           id: mataKuliah.id,
           kode: mataKuliah.kode,
@@ -323,8 +329,10 @@ export class KhsService {
       .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
       .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(krs.isApproved, true), isNotNull(krs.nilaiIndeks)));
 
-    // Jika mahasiswa, hanya masukkan nilai yang kelasnya sudah final (isLocked=true)
-    const filteredList = isMahasiswaRole ? list.filter((item) => item.isLocked) : list;
+    // Jika mahasiswa, hanya masukkan nilai yang kelasnya sudah final & rilis tidak ditahan
+    const filteredList = isMahasiswaRole
+      ? list.filter((item) => isNilaiReleased(item.isLocked, item.isWithheld))
+      : list;
 
     // IPK hanya menghitung attempt yang `useInGpa=true`.
     let totalSks = 0;
@@ -817,7 +825,7 @@ export class KhsService {
 
   // --- REKAP NILAI ---
 
-  static async getRekapNilai(mahasiswaId: number, periodeId?: string) {
+  static async getRekapNilai(mahasiswaId: number, periodeId?: string, isMahasiswaRole: boolean = false) {
     const mhs = await db.query.mahasiswa.findFirst({
       where: eq(mahasiswa.id, mahasiswaId),
       with: { programStudi: true },
@@ -828,7 +836,7 @@ export class KhsService {
       ? and(eq(krs.mahasiswaId, mahasiswaId), eq(kelasKuliah.periodeId, periodeId))
       : eq(krs.mahasiswaId, mahasiswaId);
 
-    const krsList = await db
+    const rawKrsList = await db
       .select({
         krsId: krs.id,
         mataKuliahId: kelasKuliah.mataKuliahId,
@@ -839,11 +847,23 @@ export class KhsService {
         nilaiHuruf: krs.nilaiHuruf,
         nilaiIndeks: krs.nilaiIndeks,
         isApproved: krs.isApproved,
+        isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
       })
       .from(krs)
       .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
       .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
       .where(whereClause);
+
+    const krsList = rawKrsList.map((row) => {
+      const maskGrade = isMahasiswaRole && !isNilaiReleased(row.isLocked, row.isWithheld);
+      return {
+        ...row,
+        nilaiAngka: maskGrade ? null : row.nilaiAngka,
+        nilaiHuruf: maskGrade ? null : row.nilaiHuruf,
+        nilaiIndeks: maskGrade ? null : row.nilaiIndeks,
+      };
+    });
 
     let totalSks = 0;
     let totalBobot = 0;
@@ -1371,7 +1391,7 @@ export class KhsService {
     };
   }
 
-  static async getRiwayatNilaiMk(mataKuliahId: number, mahasiswaId: number) {
+  static async getRiwayatNilaiMk(mataKuliahId: number, mahasiswaId: number, isMahasiswaRole: boolean = false) {
     const attempts = await db
       .select({
         id: krs.id,
@@ -1383,6 +1403,7 @@ export class KhsService {
         useInGpa: krs.useInGpa,
         isApproved: krs.isApproved,
         isLocked: kelasKuliah.isLocked,
+        isWithheld: krs.isWithheld,
         mataKuliahKode: mataKuliah.kode,
         mataKuliahNama: mataKuliah.nama,
         mataKuliahSks: mataKuliah.sksTotal,
@@ -1393,6 +1414,16 @@ export class KhsService {
       .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(mataKuliah.id, mataKuliahId), eq(krs.isApproved, true)))
       .orderBy(asc(kelasKuliah.periodeId));
 
+    const visibleAttempts = attempts.map((item) => {
+      const maskGrade = isMahasiswaRole && !isNilaiReleased(item.isLocked, item.isWithheld);
+      return {
+        ...item,
+        nilaiAngka: maskGrade ? null : item.nilaiAngka,
+        nilaiHuruf: maskGrade ? null : item.nilaiHuruf,
+        nilaiIndeks: maskGrade ? null : item.nilaiIndeks,
+      };
+    });
+
     return {
       mataKuliah: attempts[0]
         ? {
@@ -1402,7 +1433,7 @@ export class KhsService {
             sksTotal: attempts[0].mataKuliahSks,
           }
         : null,
-      attempts,
+      attempts: visibleAttempts,
     };
   }
 

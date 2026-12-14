@@ -15,6 +15,7 @@ import {
   saveNilaiMahasiswaYudisiumSchema,
   saveNilaiSubYudisiumSchema,
   saveSubKomponenYudisiumSchema,
+  setNilaiWithheldYudisiumSchema,
   submitPengajuanYudisiumSchema,
   unlockKelasYudisiumSchema,
   updateYudisiumStatusSchema,
@@ -39,4 +40,5 @@ export const yudisiumRoutes = new Elysia({ prefix: '/yudisium' })
   .post('/kelas/nilai-akhir', YudisiumController.saveNilaiAkhir, saveNilaiAkhirYudisiumSchema)
   .post('/import-nilai-legacy', YudisiumController.importNilaiLegacy, importNilaiLegacySchema)
   .post('/kelas/:kelasKuliahId/lock', YudisiumController.lockKelas, lockKelasYudisiumSchema)
+  .post('/kelas/:kelasKuliahId/withhold', YudisiumController.setNilaiWithheld, setNilaiWithheldYudisiumSchema)
   .post('/kelas/:kelasKuliahId/unlock', YudisiumController.unlockKelas, unlockKelasYudisiumSchema);
