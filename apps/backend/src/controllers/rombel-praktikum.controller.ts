@@ -1,5 +1,6 @@
 import { ProdiScopeService } from '../services/prodi-scope.service';
 import { RombelPraktikumService } from '../services/rombel-praktikum.service';
+import { guardRombelScope } from '../utils/dosen-scope';
 import { hasRole } from '../utils/role';
 import { type AuthContext, type PublicContext } from '../utils/types';
 
@@ -57,11 +58,17 @@ export class RombelPraktikumController {
   static async deleteRombel({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     try {
       const user = await getCurrentUser();
-      if (!hasRole(user, ['admin', 'super_admin'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'dosen', 'instruktur'])) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya admin yang dapat menghapus rombel.' };
+        return { error: 'Akses ditolak.' };
       }
-      return await RombelPraktikumService.deleteRombel(parseInt(params.id));
+      const rombelId = parseInt(params.id);
+      const scopeError = await guardRombelScope(user, rombelId);
+      if (scopeError) {
+        set.status = 403;
+        return { error: scopeError };
+      }
+      return await RombelPraktikumService.deleteRombel(rombelId);
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Unknown error' };
