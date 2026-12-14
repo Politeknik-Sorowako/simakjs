@@ -8,6 +8,7 @@ import {
   photoToFile,
   rotatePhoto,
 } from '../../utils/cbt-camera';
+import { describeCbtCameraError } from '../../utils/cbt-camera-error';
 import { CbtDialogModal, createCbtDialog } from './CbtDialogModal';
 
 export interface CbtEssayCameraAttachment {
@@ -130,11 +131,7 @@ export function CbtEssayCameraCapture(props: CbtEssayCameraCaptureProps) {
       }
       stopStream();
       setState('idle');
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Kamera tidak dapat dibuka. Gunakan opsi unggah/pindai sebagai alternatif.',
-      );
+      setErrorMessage(describeCbtCameraError(error));
     }
   };
 

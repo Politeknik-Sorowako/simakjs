@@ -1018,7 +1018,9 @@ export default function CbtPortalExam() {
           setCameraStream(stream);
         } catch {
           throw new Error(
-            'Kamera web pengawasan wajib diizinkan untuk memulai ujian ini. Mohon berikan izin kamera pada browser Anda.',
+            isCbtKioskApp()
+              ? 'Kamera pengawasan wajib diizinkan. Buka Pengaturan perangkat → Aplikasi → SIMAK CBT Kiosk → Izin → Kamera, aktifkan, lalu muat ulang ujian.'
+              : 'Kamera web pengawasan wajib diizinkan untuk memulai ujian ini. Mohon berikan izin kamera pada browser Anda.',
           );
         }
       }
