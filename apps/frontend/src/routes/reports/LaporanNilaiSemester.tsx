@@ -10,7 +10,7 @@ import {
   Suspense,
 } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { BarChart, LineChart, PieChart, StatCard } from '../../components/charts';
+import { BarChart, LineChart, StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
 import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../contexts/AuthContext';
@@ -582,6 +582,100 @@ export default function LaporanNilaiSemester() {
     return first ? first.rekapIps.buckets.map((b) => b.label) : [];
   });
 
+  // Palet batang sebaran huruf mutu (10 huruf standar).
+  const HURUF_COLORS = [
+    '#6366f1',
+    '#06b6d4',
+    '#22c55e',
+    '#f43f5e',
+    '#eab308',
+    '#f97316',
+    '#a855f7',
+    '#ec4899',
+    '#0ea5e9',
+    '#64748b',
+  ];
+  const hurufChart = createMemo(() => {
+    const list = laporan()?.summary.sebaranHuruf ?? [];
+    return {
+      labels: list.map((s) => s.huruf),
+      counts: list.map((s) => s.jumlah),
+      colors: list.map((_, i) => HURUF_COLORS[i % HURUF_COLORS.length]),
+    };
+  });
+
+  // Drill-down grafik: huruf mutu → daftar MK + mahasiswa penerima nilai tersebut.
+  const [hurufDrill, setHurufDrill] = createSignal<string | null>(null);
+  const hurufDrillData = createMemo(() => {
+    const huruf = hurufDrill();
+    const dataVal = laporan();
+    if (!huruf || !dataVal) return null;
+    const groups = new Map<
+      string,
+      {
+        mk: LaporanNilaiSemesterMk;
+        students: Array<{ mahasiswaId: number; nim: string; nama: string; kelas: string }>;
+      }
+    >();
+    const seen = new Set<string>();
+    for (const kelompok of dataVal.kelompok) {
+      const mkMap = new Map(kelompok.mataKuliah.map((mk) => [mk.key, mk]));
+      for (const mhs of kelompok.mahasiswa) {
+        for (const nilai of mhs.nilai) {
+          if (nilai.huruf !== huruf) continue;
+          const mk = mkMap.get(nilai.mkKey);
+          if (!mk) continue;
+          const dedupeKey = `${mk.key}:${mhs.mahasiswaId}`;
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          const entry = groups.get(mk.key) ?? { mk, students: [] };
+          entry.students.push({
+            mahasiswaId: mhs.mahasiswaId,
+            nim: mhs.nim,
+            nama: mhs.nama,
+            kelas: mhs.kelas,
+          });
+          groups.set(mk.key, entry);
+        }
+      }
+    }
+    const list = [...groups.values()]
+      .map((g) => ({ ...g, students: g.students.sort((a, b) => a.nim.localeCompare(b.nim)) }))
+      .sort((a, b) => a.mk.kode.localeCompare(b.mk.kode));
+    const totalEntries = list.reduce((sum, g) => sum + g.students.length, 0);
+    const totalStudents = new Set(list.flatMap((g) => g.students.map((s) => s.mahasiswaId))).size;
+    return { huruf, groups: list, totalEntries, totalStudents };
+  });
+
+  // Drill-down grafik: distribusi IPS → daftar mahasiswa pada rentang IPS tersebut.
+  const [ipsDrill, setIpsDrill] = createSignal<{ kelompokIndex: number; bucketIndex: number } | null>(null);
+  const ipsDrillData = createMemo(() => {
+    const sel = ipsDrill();
+    const dataVal = laporan();
+    if (!sel || !dataVal) return null;
+    const kelompok = dataVal.kelompok[sel.kelompokIndex];
+    if (!kelompok) return null;
+    const bucket = kelompok.rekapIps.buckets[sel.bucketIndex];
+    if (!bucket) return null;
+    const students = kelompok.mahasiswa
+      .filter((mhs) => mhs.jumlahMkNilai > 0 && mhs.ips >= bucket.min && mhs.ips <= bucket.max)
+      .sort((a, b) => b.ips - a.ips || a.nim.localeCompare(b.nim));
+    const rata = students.length > 0 ? students.reduce((sum, s) => sum + s.ips, 0) / students.length : 0;
+    return {
+      kelompokLabel: kelompok.label,
+      bucket,
+      students,
+      rataIps: Math.round(rata * 100) / 100,
+    };
+  });
+
+  // Tutup drill-down saat data laporan berubah (filter periode/prodi/search).
+  createEffect(() => {
+    laporan();
+    setHurufDrill(null);
+    setIpsDrill(null);
+  });
+
   const handleExport = async (format: 'excel' | 'pdf') => {
     const data = laporan();
     if (!data) {
@@ -1150,7 +1244,44 @@ export default function LaporanNilaiSemester() {
                             label: t.label,
                             data: t.rekapIps.buckets.map((b) => b.jumlah),
                           }))}
+                          onBarClick={(bucketIndex, datasetIndex) =>
+                            setIpsDrill({ kelompokIndex: datasetIndex, bucketIndex })
+                          }
                         />
+                        <p class="mt-2 text-[11px] text-secondary-500 dark:text-secondary-400">
+                          Klik batang untuk melihat daftar mahasiswa pada rentang IPS tersebut.
+                        </p>
+                        <details class="mt-1 text-[11px]">
+                          <summary class="cursor-pointer select-none font-medium text-secondary-500 hover:text-action dark:text-secondary-400 dark:hover:text-brand-300">
+                            Pilih lewat daftar (aksesibel keyboard)
+                          </summary>
+                          <div class="mt-2 space-y-2">
+                            <For each={data().kelompok}>
+                              {(kelompok, kIdx) => (
+                                <div>
+                                  <div class="font-semibold text-secondary-700 dark:text-secondary-200">
+                                    {kelompok.label}
+                                  </div>
+                                  <div class="mt-1 flex flex-wrap gap-1.5">
+                                    <For each={kelompok.rekapIps.buckets}>
+                                      {(bucket, bIdx) => (
+                                        <button
+                                          type="button"
+                                          disabled={bucket.jumlah === 0}
+                                          onClick={() => setIpsDrill({ kelompokIndex: kIdx(), bucketIndex: bIdx() })}
+                                          aria-label={`Lihat ${bucket.jumlah} mahasiswa dengan IPS ${bucket.label} pada ${kelompok.label}`}
+                                          class="rounded-full border border-secondary-200 px-2 py-0.5 font-medium text-secondary-600 hover:border-action hover:text-action active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed dark:border-secondary-700 dark:text-secondary-300 dark:hover:border-brand-400 dark:hover:text-brand-300"
+                                        >
+                                          {bucket.label} ({bucket.jumlah})
+                                        </button>
+                                      )}
+                                    </For>
+                                  </div>
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                        </details>
                       </Show>
                     </div>
                     <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-4">
@@ -1184,11 +1315,48 @@ export default function LaporanNilaiSemester() {
                         when={data().summary.sebaranHuruf.some((s) => s.jumlah > 0)}
                         fallback={<p class="text-xs text-secondary-500">Belum ada nilai huruf.</p>}
                       >
-                        <PieChart
-                          labels={data().summary.sebaranHuruf.map((s) => s.huruf)}
-                          data={data().summary.sebaranHuruf.map((s) => s.jumlah)}
+                        <BarChart
+                          labels={hurufChart().labels}
                           height={280}
+                          datasets={[
+                            {
+                              label: 'Jumlah Nilai',
+                              data: hurufChart().counts,
+                              backgroundColor: hurufChart().colors,
+                              borderColor: hurufChart().colors,
+                            },
+                          ]}
+                          onBarClick={(index) => {
+                            const huruf = hurufChart().labels[index];
+                            if (huruf) setHurufDrill(huruf);
+                          }}
                         />
+                        <p class="mt-2 text-[11px] text-secondary-500 dark:text-secondary-400">
+                          Klik batang atau tombol huruf untuk melihat mata kuliah dan mahasiswa yang memperoleh nilai
+                          tersebut.
+                        </p>
+                        <div class="mt-2 flex flex-wrap gap-1.5">
+                          <For each={data().summary.sebaranHuruf}>
+                            {(s, idx) => (
+                              <button
+                                type="button"
+                                disabled={s.jumlah === 0}
+                                onClick={() => setHurufDrill(s.huruf)}
+                                aria-label={`Lihat rincian nilai ${s.huruf}: ${s.jumlah} nilai`}
+                                class="inline-flex items-center gap-1.5 rounded-full border border-secondary-200 px-2.5 py-1 text-[11px] font-semibold text-secondary-700 hover:border-action hover:text-action active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed dark:border-secondary-700 dark:text-secondary-200 dark:hover:border-brand-400 dark:hover:text-brand-300"
+                              >
+                                <span
+                                  class="inline-block h-2 w-2 rounded-full"
+                                  style={{
+                                    background: HURUF_COLORS[idx() % HURUF_COLORS.length],
+                                  }}
+                                  aria-hidden="true"
+                                />
+                                {s.huruf} ({s.jumlah})
+                              </button>
+                            )}
+                          </For>
+                        </div>
                       </Show>
                     </div>
                   </div>
@@ -1413,6 +1581,159 @@ export default function LaporanNilaiSemester() {
             </Show>
           </Show>
         </div>
+      </Modal>
+
+      {/* Drill-down: Sebaran Huruf Mutu → mata kuliah & mahasiswa */}
+      <Modal
+        show={Boolean(hurufDrillData())}
+        onClose={() => setHurufDrill(null)}
+        title={hurufDrillData() ? `Rincian Huruf Mutu ${hurufDrillData()!.huruf}` : 'Rincian Huruf Mutu'}
+        maxWidth="2xl"
+      >
+        <Show when={hurufDrillData()}>
+          {(drill) => (
+            <div class="space-y-4">
+              <div class="flex flex-wrap items-center gap-2 rounded-xl border border-secondary-200/80 bg-secondary-50/60 p-3 text-xs text-secondary-600 dark:border-secondary-800 dark:bg-secondary-800/40 dark:text-secondary-300">
+                <span class="rounded-full bg-secondary-100 px-2.5 py-1 font-semibold dark:bg-secondary-800">
+                  {drill().totalEntries} nilai
+                </span>
+                <span class="rounded-full bg-secondary-100 px-2.5 py-1 font-semibold dark:bg-secondary-800">
+                  {drill().totalStudents} mahasiswa
+                </span>
+                <span class="rounded-full bg-secondary-100 px-2.5 py-1 font-semibold dark:bg-secondary-800">
+                  {drill().groups.length} mata kuliah
+                </span>
+              </div>
+              <div class="max-h-[60vh] space-y-3 overflow-auto pr-1">
+                <For each={drill().groups}>
+                  {(group) => (
+                    <div class="overflow-hidden rounded-xl border border-secondary-200/80 dark:border-secondary-800">
+                      <div class="flex flex-wrap items-center justify-between gap-2 bg-secondary-50 px-3 py-2.5 dark:bg-secondary-800/60">
+                        <div>
+                          <p class="text-xs font-bold text-secondary-900 dark:text-white">
+                            [{group.mk.kode}] {group.mk.nama}
+                          </p>
+                          <p class="text-[11px] text-secondary-500 dark:text-secondary-400">
+                            {group.mk.sks} SKS · {group.students.length} mahasiswa
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mk = group.mk;
+                            setHurufDrill(null);
+                            setDetailMk(mk);
+                          }}
+                          class="rounded-full border border-action px-3 py-1 text-[11px] font-semibold text-action hover:bg-action-50 active:scale-95 transition-all dark:border-brand-600 dark:text-brand-300 dark:hover:bg-brand-900/30"
+                        >
+                          Detail MK
+                        </button>
+                      </div>
+                      <div class="divide-y divide-secondary-100 dark:divide-secondary-800">
+                        <For each={group.students}>
+                          {(mhs) => (
+                            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                              <span class="text-secondary-800 dark:text-secondary-100">
+                                <span class="font-semibold">{mhs.nama}</span>
+                                <span class="ml-1.5 text-secondary-500 dark:text-secondary-400">· {mhs.nim}</span>
+                              </span>
+                              <span class="text-[11px] text-secondary-500 dark:text-secondary-400">
+                                Kelas {mhs.kelas}
+                              </span>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          )}
+        </Show>
+      </Modal>
+
+      {/* Drill-down: Distribusi IPS → daftar mahasiswa */}
+      <Modal
+        show={Boolean(ipsDrillData())}
+        onClose={() => setIpsDrill(null)}
+        title={
+          ipsDrillData()
+            ? `Mahasiswa IPS ${ipsDrillData()!.bucket.label} — ${ipsDrillData()!.kelompokLabel}`
+            : 'Rincian Distribusi IPS'
+        }
+        maxWidth="lg"
+      >
+        <Show when={ipsDrillData()}>
+          {(drill) => (
+            <div class="space-y-3">
+              <div class="flex flex-wrap items-center gap-2 rounded-xl border border-secondary-200/80 bg-secondary-50/60 p-3 text-xs text-secondary-600 dark:border-secondary-800 dark:bg-secondary-800/40 dark:text-secondary-300">
+                <span class="rounded-full bg-secondary-100 px-2.5 py-1 font-semibold dark:bg-secondary-800">
+                  {drill().students.length} mahasiswa
+                </span>
+                <span class="rounded-full bg-secondary-100 px-2.5 py-1 font-semibold dark:bg-secondary-800">
+                  Rata-rata IPS {drill().rataIps.toFixed(2)}
+                </span>
+              </div>
+              <div class="max-h-[60vh] overflow-auto rounded-xl border border-secondary-200/80 dark:border-secondary-800">
+                <table class="min-w-full border-collapse text-xs">
+                  <caption class="sr-only">
+                    Daftar mahasiswa dengan IPS {drill().bucket.label} pada {drill().kelompokLabel}
+                  </caption>
+                  <thead class="sticky top-0 z-10 bg-secondary-100/95 backdrop-blur-sm dark:bg-secondary-800/95">
+                    <tr class="text-left text-secondary-700 dark:text-secondary-200">
+                      <th
+                        scope="col"
+                        class="border-b border-secondary-200 px-3 py-2 font-semibold dark:border-secondary-700"
+                      >
+                        NIM
+                      </th>
+                      <th
+                        scope="col"
+                        class="border-b border-secondary-200 px-3 py-2 font-semibold dark:border-secondary-700"
+                      >
+                        Nama
+                      </th>
+                      <th
+                        scope="col"
+                        class="border-b border-secondary-200 px-3 py-2 font-semibold dark:border-secondary-700"
+                      >
+                        Kelas
+                      </th>
+                      <th
+                        scope="col"
+                        class="border-b border-secondary-200 px-3 py-2 text-right font-semibold dark:border-secondary-700"
+                      >
+                        IPS
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-secondary-100 dark:divide-secondary-800">
+                    <For
+                      each={drill().students}
+                      fallback={
+                        <tr>
+                          <td colspan="4" class="p-4 text-center text-secondary-400 italic">
+                            Tidak ada mahasiswa pada rentang IPS ini.
+                          </td>
+                        </tr>
+                      }
+                    >
+                      {(mhs) => (
+                        <tr class="text-secondary-700 dark:text-secondary-200">
+                          <td class="px-3 py-2 font-mono text-[11px]">{mhs.nim}</td>
+                          <td class="px-3 py-2 font-semibold text-secondary-900 dark:text-white">{mhs.nama}</td>
+                          <td class="px-3 py-2">{mhs.kelas}</td>
+                          <td class="px-3 py-2 text-right font-bold">{mhs.ips.toFixed(2)}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </Show>
       </Modal>
     </MainLayout>
   );
