@@ -110,6 +110,7 @@ CBT_KIOSK_SERVER_URL=https://staging-simak.politekniksorowako.ac.id bunx cap syn
 
 - `FLAG_SECURE` → screenshot & screen recording diblokir.
 - `FLAG_KEEP_SCREEN_ON` → layar tidak mati saat ujian.
+- `android.permission.CAMERA` dideklarasikan agar WebView (`getUserMedia` + file chooser) dapat meminta izin kamera; `uses-feature` kamera dibuat `required="false"` supaya tablet tanpa kamera tetap bisa memasang app.
 - `startLockTask()` tanpa device owner = **screen pinning**; peserta masih bisa
   keluar lewat gesture. Server mencatatnya sebagai pelanggaran.
 - `ScreenCaptureCallback` (API 34+) sebagai cadangan bila `FLAG_SECURE` dilepas.
