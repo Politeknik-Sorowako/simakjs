@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { describeCbtCameraError } from '../../utils/cbt-camera-error';
 import { isIosTouchDevice } from '../../utils/cbt-client-info';
 import { type FullscreenCapability, isStandaloneDisplayMode } from '../../utils/cbt-fullscreen';
 import { Button } from '../ui/Button';
@@ -133,7 +134,7 @@ export function CbtReadinessCheck(props: CbtReadinessCheckProps) {
       setCameraState('ok');
     } catch (err: unknown) {
       setCameraState('error');
-      setCameraError(err instanceof Error ? err.message : 'Kamera tidak dapat diakses.');
+      setCameraError(describeCbtCameraError(err));
     }
   };
 

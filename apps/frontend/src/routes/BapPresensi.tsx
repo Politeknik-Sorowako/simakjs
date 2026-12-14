@@ -19,7 +19,6 @@ import { dosenController, Dosen as IDosen } from '../controllers/dosenController
 import { KelasKuliah, kelasKuliahController } from '../controllers/kelasKuliahController';
 import { krsController } from '../controllers/krsController';
 import { Mahasiswa as IMahasiswa, mahasiswaController } from '../controllers/mahasiswaController';
-import { nilaiPraktikController } from '../controllers/nilaiPraktikController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { BAP, CPMK, MonitoringRpsItem, PresensiItem, presensiController } from '../controllers/presensiController';
 import { prodiController } from '../controllers/prodiController';
@@ -128,13 +127,6 @@ export default function BapPresensi() {
   >({});
   const [isSavingPresensiPrak, setIsSavingPresensiPrak] = createSignal(false);
 
-  // Nilai Praktikum Form state
-  const [showNilaiPrakModal, setShowNilaiPrakModal] = createSignal(false);
-  const [nilaiPrakSheet, setNilaiPrakSheet] = createSignal<Record<number, { nilaiAngka: number; keterangan: string }>>(
-    {},
-  );
-  const [isSavingNilaiPrak, setIsSavingNilaiPrak] = createSignal(false);
-
   // Assign Rombel Members state
   const [showAssignMhsModal, setShowAssignMhsModal] = createSignal(false);
   const [searchAssignMhsText, setSearchAssignMhsText] = createSignal('');
@@ -215,7 +207,6 @@ export default function BapPresensi() {
   const [selectedBapPrakIds, setSelectedBapPrakIds] = createSignal<number[]>([]);
   const [bulkActionLoading, setBulkActionLoading] = createSignal<'generate' | 'sync' | 'delete' | null>(null);
   const [syncLoadingPresensiId, setSyncLoadingPresensiId] = createSignal<number | null>(null);
-  const [syncLoadingNilai, setSyncLoadingNilai] = createSignal(false);
 
   createEffect(() => {
     selectedRombelId();
@@ -615,18 +606,6 @@ export default function BapPresensi() {
     }
   };
 
-  const handleSyncNilai = async (rombelId: number) => {
-    setSyncLoadingNilai(true);
-    try {
-      const res = await rombelPraktikumController.syncNilaiToKelas(rombelId);
-      toast.showToast(`Nilai praktikum tersinkron ke kelas induk (${res.syncedCount} komponen)`, 'success');
-    } catch (e: unknown) {
-      toast.showToast(e instanceof Error ? e.message : 'Gagal sinkronisasi nilai', 'error');
-    } finally {
-      setSyncLoadingNilai(false);
-    }
-  };
-
   const handleCreateRombel = async (e: Event) => {
     e.preventDefault();
     const kelasId = selectedKelasId();
@@ -863,58 +842,6 @@ export default function BapPresensi() {
       toast.showToast(err instanceof Error ? err.message : 'Gagal menyimpan presensi praktikum', 'error');
     } finally {
       setIsSavingPresensiPrak(false);
-    }
-  };
-
-  const openNilaiPrakModal = async () => {
-    const rombelId = selectedRombelId();
-    if (!rombelId) return;
-
-    try {
-      const saved = await nilaiPraktikController.getByRombel(rombelId);
-      const r = currentRombel();
-      const mhsList = r?.mahasiswaList || [];
-      const sheet: Record<number, { nilaiAngka: number; keterangan: string }> = {};
-
-      for (const item of mhsList) {
-        const existing = saved.find((n) => n.mahasiswaId === item.mahasiswaId);
-        sheet[item.mahasiswaId] = {
-          nilaiAngka: existing ? Number(existing.nilaiAngka) : 0,
-          keterangan: existing?.keterangan || '',
-        };
-      }
-      setNilaiPrakSheet(sheet);
-      setShowNilaiPrakModal(true);
-    } catch (err: unknown) {
-      toast.showToast('Gagal memuat nilai praktikum', 'error');
-    }
-  };
-
-  const handleSaveNilaiPrak = async (e: Event) => {
-    e.preventDefault();
-    const rombelId = selectedRombelId();
-    if (!rombelId) return;
-
-    setIsSavingNilaiPrak(true);
-    try {
-      const sheet = nilaiPrakSheet();
-      const nilaiList = Object.entries(sheet).map(([mhsIdStr, val]) => ({
-        mahasiswaId: parseInt(mhsIdStr),
-        nilaiAngka: val.nilaiAngka,
-        keterangan: val.keterangan,
-      }));
-
-      await nilaiPraktikController.saveBulk({
-        rombelPraktikumId: rombelId,
-        nilaiList,
-      });
-
-      toast.showToast('Nilai praktikum berhasil disimpan', 'success');
-      setShowNilaiPrakModal(false);
-    } catch (err: unknown) {
-      toast.showToast(err instanceof Error ? err.message : 'Gagal menyimpan nilai praktikum', 'error');
-    } finally {
-      setIsSavingNilaiPrak(false);
     }
   };
 
@@ -1761,8 +1688,8 @@ export default function BapPresensi() {
                   <div>
                     <h3 class="font-bold text-secondary-800 dark:text-white">BAP & Sinkronisasi Rombel Praktikum</h3>
                     <p class="text-caption text-secondary-500 dark:text-secondary-300">
-                      Sinkronisasi presensi & nilai praktikum ke kelas induk (teori). Presensi ditulis ulang pada BAP
-                      teori tanggal yang sama; nilai dirata-ratakan per komponen.
+                      Sinkronisasi presensi praktikum ke kelas induk (teori). Presensi ditulis ulang pada BAP teori
+                      tanggal yang sama, sedangkan nilai praktikum diinput melalui tombol Input Nilai Rombel.
                     </p>
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
@@ -1776,9 +1703,6 @@ export default function BapPresensi() {
                       <Button onClick={openCreateBapPrakModal} variant="primary">
                         + Sesi BAP Praktikum
                       </Button>
-                      <Button onClick={openNilaiPrakModal} variant="secondary">
-                        Input Nilai Praktikum
-                      </Button>
                     </Show>
                     <A
                       href={`/input-nilai?kelas=${selectedKelasId()}&rombel=${selectedRombelId()}`}
@@ -1789,14 +1713,7 @@ export default function BapPresensi() {
                     <Button onClick={() => setShowPrintModal(true)} variant="accent">
                       Cetak BAP Praktikum
                     </Button>
-                    <Button
-                      onClick={() => handleSyncNilai(selectedRombelId()!)}
-                      loading={syncLoadingNilai()}
-                      variant="accent"
-                    >
-                      Sync Nilai ke Kelas Induk
-                    </Button>
-                    <Show when={auth.hasRole(['admin', 'super_admin'])}>
+                    <Show when={auth.hasRole(['admin', 'super_admin', 'prodi', 'dosen', 'instruktur'])}>
                       <Button
                         onClick={() => {
                           refetchBapPraktikum();
@@ -2971,70 +2888,6 @@ export default function BapPresensi() {
             </Button>
             <Button type="submit" variant="primary" disabled={isSavingPresensiPrak()}>
               {isSavingPresensiPrak() ? 'Menyimpan...' : 'Simpan Presensi Praktikum'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Modal Input Nilai Praktikum */}
-      <Modal
-        isOpen={showNilaiPrakModal()}
-        onClose={() => setShowNilaiPrakModal(false)}
-        title={`Input Nilai Praktikum — ${currentRombel()?.namaGroup || ''}`}
-      >
-        <form onSubmit={handleSaveNilaiPrak} class="flex flex-col gap-4 max-h-[80vh]">
-          <p class="text-caption text-secondary-500 dark:text-secondary-400">
-            Input nilai angka praktikum (skala 0 - 100) untuk seluruh peserta rombel.
-          </p>
-
-          <div class="overflow-y-auto max-h-[400px] border border-secondary-200 dark:border-secondary-700 rounded-xl divide-y divide-secondary-100 dark:divide-secondary-800">
-            <For each={currentRombel()?.mahasiswaList || []}>
-              {(mhsItem) => {
-                const sheet = () => nilaiPrakSheet()[mhsItem.mahasiswaId] || { nilaiAngka: 0, keterangan: '' };
-                return (
-                  <div class="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-caption">
-                    <div>
-                      <div class="font-bold text-secondary-800 dark:text-white">{mhsItem.mahasiswa?.nama}</div>
-                      <div class="text-fine text-secondary-500 dark:text-secondary-300">
-                        NIM: {mhsItem.mahasiswa?.nim}
-                      </div>
-                    </div>
-                    <div class="flex items-center gap-2">
-                      <label class="text-fine text-secondary-500 dark:text-secondary-300">Nilai (0-100):</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step="0.01"
-                        class="w-24 bg-secondary-50 dark:bg-secondary-800 border border-secondary-200 dark:border-secondary-700 rounded-lg px-2.5 py-1.5 text-caption focus:outline-none focus:ring-1 focus:ring-action-focus text-right font-bold text-action"
-                        value={sheet().nilaiAngka}
-                        onInput={(e) => {
-                          const val = parseFloat(e.currentTarget.value) || 0;
-                          setNilaiPrakSheet((prev) => ({
-                            ...prev,
-                            [mhsItem.mahasiswaId]: { ...prev[mhsItem.mahasiswaId], nilaiAngka: val },
-                          }));
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              }}
-            </For>
-            <Show when={(currentRombel()?.mahasiswaList || []).length === 0}>
-              <div class="p-6 text-center text-caption text-secondary-500 dark:text-secondary-300">
-                Belum ada anggota mahasiswa pada Rombel Praktikum ini. Gunakan tombol 'Kelola Anggota' untuk menambah
-                mahasiswa.
-              </div>
-            </Show>
-          </div>
-
-          <div class="flex justify-end gap-2 mt-2 pt-2 border-t border-secondary-100 dark:border-secondary-800">
-            <Button type="button" onClick={() => setShowNilaiPrakModal(false)} variant="secondary">
-              Batal
-            </Button>
-            <Button type="submit" variant="primary" disabled={isSavingNilaiPrak()}>
-              {isSavingNilaiPrak() ? 'Menyimpan...' : 'Simpan Nilai Praktikum'}
             </Button>
           </div>
         </form>

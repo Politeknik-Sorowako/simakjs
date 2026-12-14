@@ -148,6 +148,13 @@ interface ProctorData {
         displayMode?: 'browser' | 'standalone';
         fullscreenSupported: boolean;
         fullscreenCapability?: 'standalone' | 'entered' | 'rejected' | 'absent' | null;
+        kiosk?: {
+          app: string | null;
+          appVersion: string | null;
+          mode: boolean;
+          type: string | null;
+          captureDetected: boolean;
+        } | null;
         label: string;
       } | null;
       lastWebcamSnapshot?: string | null;
@@ -2085,6 +2092,19 @@ export default function CbtLiveProctor() {
     return `${Math.floor(diff / 60)} mnt lalu`;
   };
 
+  const kioskTypeLabel = (type: string | null | undefined): string => {
+    switch (type) {
+      case 'aac':
+        return 'AAC';
+      case 'guided_access':
+        return 'Guided Access';
+      case 'device_owner':
+        return 'Kiosk Perangkat';
+      default:
+        return 'Kiosk';
+    }
+  };
+
   const deviceTooltip = (att: NonNullable<ProctorParticipant['attempt']>) => {
     const info = att.deviceInfo;
     const parts = [
@@ -2093,6 +2113,10 @@ export default function CbtLiveProctor() {
         ? `Browser: ${info.browser.name}${info.browser.version ? ` ${info.browser.version}` : ''}`
         : null,
       info?.model ? `Model: ${info.model}` : null,
+      info?.kiosk?.mode
+        ? `Kiosk: ${kioskTypeLabel(info.kiosk.type)}${info.kiosk.appVersion ? ` v${info.kiosk.appVersion}` : ''}`
+        : null,
+      info?.kiosk?.captureDetected ? 'Tangkapan layar terdeteksi (bahan review)' : null,
       info?.displayMode
         ? `Mode tampilan: ${info.displayMode === 'standalone' ? 'Aplikasi (PWA)' : 'Tab browser'}`
         : null,
@@ -3552,6 +3576,22 @@ export default function CbtLiveProctor() {
                                         title="Dibuka sebagai aplikasi (Add to Home Screen / PWA) tanpa toolbar browser."
                                       >
                                         Mode aplikasi
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.deviceInfo?.kiosk?.mode}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300 text-[10px] font-bold"
+                                        title="Peserta mengerjakan ujian dari aplikasi kiosk SIMAK (Android/iOS)."
+                                      >
+                                        {kioskTypeLabel(att?.deviceInfo?.kiosk?.type)}
+                                      </span>
+                                    </Show>
+                                    <Show when={att?.deviceInfo?.kiosk?.captureDetected}>
+                                      <span
+                                        class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300 text-[10px] font-bold"
+                                        title="Aplikasi kiosk mendeteksi tangkapan layar/recording. Tidak menambah hitungan lock; perlu review pengawas."
+                                      >
+                                        Tangkapan layar
                                       </span>
                                     </Show>
                                   </div>
@@ -5126,6 +5166,24 @@ export default function CbtLiveProctor() {
                           {att?.deviceInfo?.screen
                             ? ` · ${att.deviceInfo.screen.width}×${att.deviceInfo.screen.height}`
                             : ''}
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1 mt-1">
+                          <Show when={att?.deviceInfo?.kiosk?.mode}>
+                            <span
+                              class="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300 text-[10px] font-bold"
+                              title="Peserta mengerjakan ujian dari aplikasi kiosk SIMAK (Android/iOS)."
+                            >
+                              {kioskTypeLabel(att?.deviceInfo?.kiosk?.type)}
+                            </span>
+                          </Show>
+                          <Show when={att?.deviceInfo?.kiosk?.captureDetected}>
+                            <span
+                              class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300 text-[10px] font-bold"
+                              title="Aplikasi kiosk mendeteksi tangkapan layar/recording."
+                            >
+                              Tangkapan layar
+                            </span>
+                          </Show>
                         </div>
                       </div>
                     </div>

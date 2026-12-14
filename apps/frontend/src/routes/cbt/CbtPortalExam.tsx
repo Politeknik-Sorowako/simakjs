@@ -206,6 +206,8 @@ export default function CbtPortalExam() {
   onCleanup(() => setForcedTheme(null));
   const [cameraStream, setCameraStream] = createSignal<MediaStream | null>(null);
   const [isOffline, setIsOffline] = createSignal(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+  // Notifikasi singkat saat aplikasi kiosk mendeteksi tangkapan layar.
+  const [captureNotice, setCaptureNotice] = createSignal(false);
   const [pendingViolationCount, setPendingViolationCount] = createSignal(0);
   const [deviceConflictError, setDeviceConflictError] = createSignal<string | null>(null);
   const CAMERA_PANEL_POS_KEY = 'cbt_camera_panel_pos';
@@ -798,6 +800,8 @@ export default function CbtPortalExam() {
     // sebagai bahan review pengawas. Sengaja TIDAK menambah hitungan lock—
     // perangkat BYOD tidak dapat dicegah sepenuhnya oleh aplikasi.
     const unsubscribeCapture = subscribeCbtCapture(() => {
+      setCaptureNotice(true);
+      window.setTimeout(() => setCaptureNotice(false), 8000);
       void recordViolationLocally(
         'SCREEN_CAPTURE',
         'Terdeteksi tangkapan layar / perekaman layar pada aplikasi kiosk.',
@@ -1014,7 +1018,9 @@ export default function CbtPortalExam() {
           setCameraStream(stream);
         } catch {
           throw new Error(
-            'Kamera web pengawasan wajib diizinkan untuk memulai ujian ini. Mohon berikan izin kamera pada browser Anda.',
+            isCbtKioskApp()
+              ? 'Kamera pengawasan wajib diizinkan. Buka Pengaturan perangkat → Aplikasi → SIMAK CBT Kiosk → Izin → Kamera, aktifkan, lalu muat ulang ujian.'
+              : 'Kamera web pengawasan wajib diizinkan untuk memulai ujian ini. Mohon berikan izin kamera pada browser Anda.',
           );
         }
       }
@@ -2709,6 +2715,13 @@ export default function CbtPortalExam() {
                 ? 'Koneksi terputus (Offline) — Pengawasan proctor tetap aktif dan catatan akan disinkronkan otomatis saat kembali online.'
                 : `Menyinkronkan ${pendingViolationCount()} catatan pengawasan tertunda ke server...`}
             </span>
+          </div>
+        </Show>
+
+        <Show when={captureNotice()}>
+          <div class="sticky top-0 z-40 px-4 py-2 bg-rose-600 text-white text-xs font-semibold flex items-center justify-center gap-2 text-center shadow-sm">
+            <span>⚠️</span>
+            <span>Tangkapan layar terdeteksi dan dilaporkan ke pengawas ruang.</span>
           </div>
         </Show>
 
