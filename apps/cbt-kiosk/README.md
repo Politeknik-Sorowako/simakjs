@@ -37,22 +37,71 @@ sebagai bagian `clientInfo` (`app`, `appVersion`, `kioskMode`, `kioskType`,
 
 ## Setup
 
+### Prasyarat (dipasang di user-space, tanpa sudo)
+
+SDK Android **tidak** memerlukan root:
+
+```bash
+# cmdline-tools modern (jangan pakai /opt/android-sdk/tools milik paket android-sdk lama)
+mkdir -p ~/android-sdk/cmdline-tools
+# unduh "Command line tools only" -> unzip -> rename folder menjadi "latest"
+# https://developer.android.com/studio#command-line-tools-only
+
+# JDK 21 (AGP tidak mendukung Java 27)
+# unduh Temurin 21 -> ekstrak ke ~/.local/java/jdk-21.0.13.1+2
+
+# komponen SDK
+export ANDROID_HOME=$HOME/android-sdk
+export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
+yes | sdkmanager --sdk_root=$ANDROID_HOME --licenses
+sdkmanager --sdk_root=$ANDROID_HOME \
+  "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+```
+
+Di CachyOS/Arch, `lib.properties` cukup diisi manual (lihat bawah). Fish shell otomatis
+memuat `~/.config/fish/conf.d/android-sdk.fish` (ANDROID_HOME, JAVA_HOME 21, PATH).
+
+### Build Android
+
 ```bash
 cd apps/cbt-kiosk
-bun add @capacitor/core @capacitor/cli @capacitor/android @capacitor/ios
-bunx cap add android
+bun install                 # @capacitor/core, cli, android, typescript
+bunx cap sync android
+printf 'sdk.dir=%s\n' "$HOME/android-sdk" > android/local.properties
+cd android
+JAVA_HOME=$HOME/.local/java/jdk-21.0.13.1+2 ./gradlew assembleDebug
+# hasil: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Terakhir diverifikasi: **BUILD SUCCESSFUL**, APK ± 4,6 MB, `compileSdk 37`
+(platform `android-37.0`), `minSdk 26`, `targetSdk 37`.
+
+### Menjalankan di perangkat
+
+```bash
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n id.ac.politekniksorowako.cbtkiosk/.MainActivity
+```
+
+Waydroid juga bisa dipakai (`waydroid session start`, lalu `adb connect`), tetapi
+membutuhkan jaringan container yang aktif dan akses root untuk `waydroid shell`.
+
+Untuk iOS: `bunx cap add ios` + build di macOS/Xcode (tidak dapat dibangun di Linux).
+```bash
+cd apps/cbt-kiosk
+bun add @capacitor/ios
 bunx cap add ios
 bunx cap sync
 ```
 
-> Dependensi Capacitor belum ditambahkan ke lockfile agar CI web tetap ringan.
-> Tambahkan saat fase implementasi native dimulai, lalu commit `bun.lock`.
+> `android/local.properties`, `.gradle/`, dan `build/` sudah di-ignore oleh
+> `android/.gitignore`. Jangan commit `local.properties`.
 
 Konfigurasi server:
 
 ```bash
 # default: https://simak.politekniksorowako.ac.id
-CBT_KIOSK_SERVER_URL=https://staging.politekniksorowako.ac.id bunx cap sync
+CBT_KIOSK_SERVER_URL=https://staging-simak.politekniksorowako.ac.id bunx cap sync
 ```
 
 `appId`: `id.ac.politekniksorowako.cbtkiosk`
