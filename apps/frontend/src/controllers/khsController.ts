@@ -961,6 +961,10 @@ export interface LaporanNilaiSemesterDetailKomponen {
   nama: string;
   bobot: number;
   nilai: number | null;
+  /** `true` bila `nilai` sah dipakai (nilai langsung atau agregasi sub yang lengkap). */
+  isComplete: boolean;
+  /** `true` bila `nilai` berasal dari agregasi sub-komponen (tidak ada nilai langsung). */
+  isAggregated: boolean;
   subKomponen: LaporanNilaiSemesterDetailSub[];
 }
 

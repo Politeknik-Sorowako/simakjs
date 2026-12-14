@@ -1229,6 +1229,10 @@ export default function LaporanNilaiSemester() {
                         ? 'Hanya nilai dari kelas yang sudah dirilis/dikunci yang ditampilkan.'
                         : 'Menampilkan seluruh nilai (termasuk kelas yang belum dirilis).'}
                     </p>
+                    <p class="text-[11px] text-secondary-500 dark:text-secondary-400 mt-0.5">
+                      Nilai komponen dihitung otomatis dari sub-komponen bila nilai langsung belum diisi (total bobot
+                      sub harus 100%). Arahkan kursor ke tanda “–” untuk melihat alasannya.
+                    </p>
                   </div>
 
                   <div class="max-h-[60vh] overflow-auto rounded-xl border border-secondary-200/80 dark:border-secondary-800">
@@ -1339,10 +1343,28 @@ export default function LaporanNilaiSemester() {
                               <For each={detailKomponenDefs()}>
                                 {(komponenDef) => {
                                   const komponen = () => komponenNilai(mhs, komponenDef.key);
+                                  const judul = () => {
+                                    const dasar = `${komponenDef.nama} (${komponenDef.bobot}%)`;
+                                    const data = komponen();
+                                    if (!data) return dasar;
+                                    if (data.nilai !== null) {
+                                      return data.isAggregated
+                                        ? `${dasar}: dihitung otomatis dari sub-komponen.`
+                                        : dasar;
+                                    }
+                                    return data.subKomponen.length > 0
+                                      ? `${dasar}: sub-komponen belum lengkap atau total bobot belum 100%.`
+                                      : `${dasar}: belum ada nilai.`;
+                                  };
                                   return (
                                     <td class="px-2 py-2.5 text-center align-top">
-                                      <span class="block font-bold text-secondary-900 dark:text-white">
+                                      <span class="block font-bold text-secondary-900 dark:text-white" title={judul()}>
                                         {komponen()?.nilai ?? '–'}
+                                        <Show
+                                          when={komponen()?.nilai === null && (komponen()?.subKomponen.length ?? 0) > 0}
+                                        >
+                                          <span class="sr-only"> (sub-komponen belum lengkap)</span>
+                                        </Show>
                                       </span>
                                       <Show when={(komponen()?.subKomponen.length ?? 0) > 0}>
                                         <div class="mt-1 space-y-0.5 border-t border-secondary-100 dark:border-secondary-800 pt-1">

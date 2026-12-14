@@ -20,6 +20,7 @@ import {
   subKomponenNilai,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { computeKomponenScore, resolveAggregationMode } from '../utils/grade-calc';
 import { formatKelasLabel, parseKelasLabel } from '../utils/kelas-label';
 import { isPeriodeStarted, parsePeriodeId } from '../utils/periode-akademik';
 import { buildSemesterMkMaps, resolveSemesterMk } from '../utils/semester-mk';
@@ -248,6 +249,10 @@ export interface LaporanNilaiSemesterDetailKomponen {
   nama: string;
   bobot: number;
   nilai: number | null;
+  /** `true` bila `nilai` sah dipakai (nilai langsung atau agregasi sub yang lengkap). */
+  isComplete: boolean;
+  /** `true` bila `nilai` berasal dari agregasi sub-komponen (tidak ada nilai langsung). */
+  isAggregated: boolean;
   subKomponen: LaporanNilaiSemesterDetailSub[];
 }
 
@@ -1234,6 +1239,7 @@ export class LaporanNilaiSemesterService {
               kelasKuliahId: komponenNilai.kelasKuliahId,
               nama: komponenNilai.nama,
               bobot: komponenNilai.bobot,
+              metodeAgregasi: komponenNilai.metodeAgregasi,
             })
             .from(komponenNilai)
             .where(inArray(komponenNilai.kelasKuliahId, kelasIds))
@@ -1302,16 +1308,46 @@ export class LaporanNilaiSemesterService {
       mahasiswa: rows.map((row) => {
         const direct = directByKrs.get(row.krsId) ?? new Map<number, number>();
         const subGrades = subByKrs.get(row.krsId) ?? new Map<number, number>();
-        const komponen = (komponenByKelas.get(row.kelasKuliahId) ?? []).map((komponen) => ({
-          nama: komponen.nama,
-          bobot: komponen.bobot,
-          nilai: direct.get(komponen.id) ?? null,
-          subKomponen: (subsByKomponen.get(komponen.id) ?? []).map((sub) => ({
+        const komponen = (komponenByKelas.get(row.kelasKuliahId) ?? []).map((komponen) => {
+          const subs = subsByKomponen.get(komponen.id) ?? [];
+          const subKomponen = subs.map((sub) => ({
             nama: sub.nama,
             bobot: sub.bobot,
             nilai: subGrades.get(sub.id) ?? null,
-          })),
-        }));
+          }));
+
+          // Preseden sama dengan KHS (`buildFinalScore`): nilai langsung menang,
+          // selain itu agregasi sub-komponen yang lengkap (bobot 100% / TERTINGGI).
+          const directNilai = direct.get(komponen.id);
+          let nilai: number | null = null;
+          let isComplete = false;
+          let isAggregated = false;
+
+          if (directNilai !== undefined) {
+            nilai = directNilai;
+            isComplete = true;
+          } else if (subs.length > 0) {
+            const result = computeKomponenScore(
+              subGrades,
+              subs.map((sub) => ({ id: sub.id, bobot: sub.bobot })),
+              resolveAggregationMode(komponen.metodeAgregasi),
+            );
+            if (result.complete && result.score !== null) {
+              nilai = result.score;
+              isComplete = true;
+              isAggregated = true;
+            }
+          }
+
+          return {
+            nama: komponen.nama,
+            bobot: komponen.bobot,
+            nilai,
+            isComplete,
+            isAggregated,
+            subKomponen,
+          };
+        });
 
         return {
           nim: row.nim,
