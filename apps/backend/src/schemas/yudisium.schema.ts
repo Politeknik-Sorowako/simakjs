@@ -272,6 +272,7 @@ export const getNilaiMahasiswaYudisiumSchema = {
         nilaiAngka: t.Optional(t.Union([t.String(), t.Null()], { default: '85.5' })),
         nilaiHuruf: t.Optional(t.Union([t.String(), t.Null()], { default: 'A' })),
         nilaiIndeks: t.Optional(t.Union([t.String(), t.Null()], { default: '4.0' })),
+        isWithheld: t.Optional(t.Boolean({ default: false })),
         nilaiKomponen: t.Optional(
           t.Array(
             t.Object({

@@ -256,6 +256,18 @@ describe('Rilis nilai per mahasiswa (is_withheld)', () => {
     expect(bodyDosen.updatedCount).toBe(1);
     expect(bodyDosen.withheld).toBe(true);
 
+    // Respons daftar nilai harus menyertakan isWithheld agar UI mengaktifkan edit baris ditahan.
+    const nilaiRes = await app.handle(
+      new Request(`http://localhost/yudisium/kelas/${kelasId}/nilai`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${dosenToken}` },
+      }),
+    );
+    expect(nilaiRes.status).toBe(200);
+    const nilaiList = (await nilaiRes.json()) as Array<{ krsId: number; isWithheld?: boolean }>;
+    expect(nilaiList.find((n) => n.krsId === krsAId)?.isWithheld).toBe(true);
+    expect(nilaiList.find((n) => n.krsId === krsBId)?.isWithheld).toBe(false);
+
     const okAdmin = await call(adminToken, [krsAId, krsBId], false);
     expect(okAdmin.status).toBe(200);
     const bodyAdmin = (await okAdmin.json()) as { updatedCount: number };
