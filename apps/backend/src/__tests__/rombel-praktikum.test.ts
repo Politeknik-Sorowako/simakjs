@@ -246,12 +246,35 @@ describe('Rombel Praktikum & BAP Praktikum API', () => {
     expect(direct).toHaveLength(0);
   });
 
-  it('harus menolak hapus rombel untuk role dosen (403)', async () => {
+  it('harus mengizinkan dosen pengampu (instruktur rombel) menghapus rombel', async () => {
+    const createRes = await app.handle(
+      new Request('http://localhost/rombel-praktikum', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+        body: JSON.stringify({ kelasKuliahId: kelasId, namaGroup: 'Kelompok Dosen Pengampu', instrukturId: dosenId }),
+      }),
+    );
+    expect(createRes.status).toBe(200);
+    const rombel = await createRes.json();
+
+    const deleteRes = await app.handle(
+      new Request(`http://localhost/rombel-praktikum/${rombel.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${dosenToken}` },
+      }),
+    );
+    expect(deleteRes.status).toBe(200);
+
+    const stillExists = await db.select().from(rombelPraktikum).where(eq(rombelPraktikum.id, rombel.id));
+    expect(stillExists).toHaveLength(0);
+  });
+
+  it('harus menolak hapus rombel oleh dosen yang bukan pengampu (403)', async () => {
     const createRes = await app.handle(
       new Request('http://localhost/rombel-praktikum', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-        body: JSON.stringify({ kelasKuliahId: kelasId, namaGroup: 'Kelompok Dosen' }),
+        body: JSON.stringify({ kelasKuliahId: kelasId, namaGroup: 'Kelompok Dosen Lain' }),
       }),
     );
     expect(createRes.status).toBe(200);
