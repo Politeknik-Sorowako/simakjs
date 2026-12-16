@@ -45,6 +45,37 @@ export class TagihanController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getById({ params, set, getCurrentUser }: AuthContext<any, any>): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (hasRole(user, ['guest'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Guest tidak diizinkan mengakses data tagihan.' };
+    }
+    const id = Number(params?.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      set.status = 400;
+      return { error: 'ID tagihan tidak valid.' };
+    }
+    const row = await TagihanService.getById(id);
+    if (!row) {
+      set.status = 404;
+      return { error: 'Tagihan tidak ditemukan.' };
+    }
+    if (hasRole(user, ['mahasiswa'])) {
+      const myMhsId = await TagihanController.getMahasiswaIdByEmail(user.email);
+      if (!myMhsId || myMhsId !== row.mahasiswaId) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Anda hanya dapat melihat tagihan sendiri.' };
+      }
+    }
+    return { data: row };
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async generate({ body, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {

@@ -13,6 +13,7 @@ import { systemController } from '../../controllers/systemController';
 import { usePagination } from '../../hooks/usePagination';
 import { type ExportColumn, exportToExcel, exportToPDF } from '../../utils/export';
 import { fmtTanggal, formatMahasiswaOption, getTodayString } from '../../utils/format';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -183,18 +184,24 @@ export default function TabVerifikasi() {
         toast.showToast('Tidak ada data untuk diekspor', 'info');
         return;
       }
-      const kopGlobal = await systemController.getKop().catch(() => null);
+      const { kop: kopGlobal } = await loadPrintKop();
       const filename = `Rekap_Verifikasi_SKPI_${getTodayString()}`;
       if (format === 'excel') {
         exportToExcel(data, exportColumns(), filename);
         toast.showToast('Rekap verifikasi SKPI berhasil diekspor (.xlsx)', 'success');
       } else {
-        exportToPDF(data, exportColumns(), filename, 'Rekap Verifikasi SKPI', 'Sistem Informasi Akademik Vokasi', {
-          institusi: kopGlobal?.nama || 'POLITEKNIK SOROWAKO',
-          alamat: kopGlobal?.alamat?.[0],
+        const kopPdf = kopToPdfOptions(kopGlobal, await kopLogoDataUrl(kopGlobal), {
           judulDokumen: 'Rekap Verifikasi SKPI',
           infoLines: [`Diekspor: ${new Date().toLocaleDateString('id-ID')}`, `Jumlah baris: ${data.length}`],
         });
+        exportToPDF(
+          data,
+          exportColumns(),
+          filename,
+          'Rekap Verifikasi SKPI',
+          'Sistem Informasi Akademik Vokasi',
+          kopPdf,
+        );
         toast.showToast('Rekap verifikasi SKPI berhasil diekspor (.pdf)', 'success');
       }
     } catch (e: unknown) {

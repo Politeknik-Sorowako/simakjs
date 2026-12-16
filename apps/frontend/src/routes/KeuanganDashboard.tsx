@@ -23,8 +23,6 @@ export default function KeuanganDashboard() {
   const toast = useToast();
   const auth = useAuth();
   const role = () => auth.user()?.role;
-  // Kop surat global — modal cetak Invoice & Receipt.
-  const [kop] = createResource(() => systemController.getKop().catch(() => null));
 
   const [search, setSearch] = createSignal('');
   const [debouncedSearch, setDebouncedSearch] = createSignal('');
@@ -49,10 +47,6 @@ export default function KeuanganDashboard() {
   const [selectedTagihan, setSelectedTagihan] = createSignal<Tagihan | null>(null);
   const [payNominal, setPayNominal] = createSignal(0);
   const [payNotes, setPayNotes] = createSignal('');
-
-  const [showPrintInvoice, setShowPrintInvoice] = createSignal(false);
-  const [showPrintReceipt, setShowPrintReceipt] = createSignal(false);
-  const [selectedPrintItem, setSelectedPrintItem] = createSignal<Tagihan | null>(null);
 
   const [showEditModal, setShowEditModal] = createSignal(false);
   const [editNominal, setEditNominal] = createSignal(0);
@@ -479,13 +473,11 @@ export default function KeuanganDashboard() {
   };
 
   const handlePrintInvoice = (item: Tagihan) => {
-    setSelectedPrintItem(item);
-    setShowPrintInvoice(true);
+    window.open(`/keuangan/tagihan/${item.id}/cetak?jenis=invoice`, '_blank');
   };
 
   const handlePrintReceipt = (item: Tagihan) => {
-    setSelectedPrintItem(item);
-    setShowPrintReceipt(true);
+    window.open(`/keuangan/tagihan/${item.id}/cetak?jenis=receipt`, '_blank');
   };
 
   const formatRupiah = (num: number) => {
@@ -1271,215 +1263,6 @@ export default function KeuanganDashboard() {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
-        </Show>
-
-        {/* --- CUSTOM PRINT INVOICE MODAL --- */}
-        <Show when={showPrintInvoice()}>
-          <div class="fixed inset-0 bg-secondary-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:p-0 print:bg-white print:static print:z-0">
-            <div class="bg-white rounded-2xl w-full max-w-lg p-6 flex flex-col gap-4 print:shadow-none print:p-0 dark:bg-secondary-900">
-              <div class="flex justify-between items-center border-b pb-2 print:hidden">
-                <h3 class="font-bold text-secondary-800 dark:text-white">Cetak Tagihan Kuliah</h3>
-                <button
-                  onClick={() => setShowPrintInvoice(false)}
-                  class="text-secondary-400 dark:text-secondary-300 hover:text-secondary-600"
-                >
-                  ❌
-                </button>
-              </div>
-              <div class="flex flex-col gap-4 text-secondary-900 dark:text-white" id="print-area-invoice">
-                <div class="flex flex-col gap-1">
-                  <KopSurat kop={kop() ?? KOPI_FALLBACK} />
-                  <h3 class="mt-3 text-center text-caption font-bold text-secondary-550 uppercase tracking-widest">
-                    INVOICE / TAGIHAN BIAYA PENDIDIKAN
-                  </h3>
-                </div>
-                <div class="grid grid-cols-2 gap-4 text-caption font-medium text-secondary-600 mb-2">
-                  <div>
-                    <p>
-                      Nama:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {selectedPrintItem()?.mahasiswa?.nama}
-                      </span>
-                    </p>
-                    <p>
-                      NIM:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {selectedPrintItem()?.mahasiswa?.nim}
-                      </span>
-                    </p>
-                    <p>
-                      Prodi:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {selectedPrintItem()?.mahasiswa?.programStudiId || '-'}
-                      </span>
-                    </p>
-                  </div>
-                  <div class="text-right">
-                    <p>
-                      Periode:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{selectedPrintItem()?.periodeId}</span>
-                    </p>
-                    <p>
-                      Status:{' '}
-                      <span class="text-secondary-900 font-bold uppercase dark:text-white">
-                        {selectedPrintItem()?.status}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-                <table class="w-full text-left text-caption border border-secondary-200 border-collapse dark:border-secondary-700">
-                  <thead>
-                    <tr class="bg-secondary-50 border-b border-secondary-200 dark:bg-secondary-800 dark:border-secondary-700">
-                      <th class="p-2 border-r">Deskripsi Komponen</th>
-                      <th class="p-2 text-right">Jumlah</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr class="border-b">
-                      <td class="p-2 border-r">Uang Kuliah Tunggal (UKT) / SPP Semester</td>
-                      <td class="p-2 text-right font-semibold">{formatRupiah(selectedPrintItem()?.nominal || 0)}</td>
-                    </tr>
-                    <tr class="bg-secondary-50 font-bold dark:bg-secondary-800">
-                      <td class="p-2 border-r text-right">Total Tagihan:</td>
-                      <td class="p-2 text-right text-rose-600">{formatRupiah(selectedPrintItem()?.nominal || 0)}</td>
-                    </tr>
-                    <tr class="font-bold border-t">
-                      <td class="p-2 border-r text-right">Telah Terbayar:</td>
-                      <td class="p-2 text-right text-action">
-                        {formatRupiah(selectedPrintItem()?.nominalTerbayar || 0)}
-                      </td>
-                    </tr>
-                    <tr class="bg-secondary-50 font-bold dark:bg-secondary-800">
-                      <td class="p-2 border-r text-right">Sisa Kewajiban:</td>
-                      <td class="p-2 text-right text-rose-500">
-                        {formatRupiah(
-                          (selectedPrintItem()?.nominal || 0) - (selectedPrintItem()?.nominalTerbayar || 0),
-                        )}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div class="flex justify-end gap-2 mt-4 border-t pt-4 print:hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowPrintInvoice(false)}
-                  class="px-3 py-2 text-caption font-bold text-secondary-500 hover:bg-secondary-50 rounded-xl border border-secondary-200 transition-colors dark:border-secondary-700"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-xl transition-all dark:bg-action-dark dark:hover:bg-action"
-                >
-                  🖨️ Cetak Sekarang
-                </button>
-              </div>
-            </div>
-          </div>
-        </Show>
-
-        {/* --- CUSTOM PRINT RECEIPT MODAL --- */}
-        <Show when={showPrintReceipt()}>
-          <div class="fixed inset-0 bg-secondary-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:p-0 print:bg-white print:static print:z-0">
-            <div class="bg-white rounded-2xl w-full max-w-lg p-6 flex flex-col gap-4 print:shadow-none print:p-0 dark:bg-secondary-900">
-              <div class="flex justify-between items-center border-b pb-2 print:hidden">
-                <h3 class="font-bold text-secondary-800 dark:text-white">Cetak Bukti Pembayaran</h3>
-                <button
-                  onClick={() => setShowPrintReceipt(false)}
-                  class="text-secondary-400 dark:text-secondary-300 hover:text-secondary-600"
-                >
-                  ❌
-                </button>
-              </div>
-              <div class="flex flex-col gap-4 text-secondary-900 dark:text-white" id="print-area-receipt">
-                <div class="flex flex-col gap-1">
-                  <KopSurat kop={kop() ?? KOPI_FALLBACK} />
-                  <h3 class="mt-3 text-center text-caption font-bold text-secondary-550 uppercase tracking-widest">
-                    BUKTI RESMI PEMBAYARAN SPP (RECEIPT)
-                  </h3>
-                </div>
-                <div class="grid grid-cols-2 gap-4 text-caption font-medium text-secondary-600 mb-2">
-                  <div>
-                    <p>
-                      Nama Mahasiswa:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {selectedPrintItem()?.mahasiswa?.nama}
-                      </span>
-                    </p>
-                    <p>
-                      NIM:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {selectedPrintItem()?.mahasiswa?.nim}
-                      </span>
-                    </p>
-                  </div>
-                  <div class="text-right">
-                    <p>
-                      Periode:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{selectedPrintItem()?.periodeId}</span>
-                    </p>
-                    <p>
-                      Tanggal Bayar:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {selectedPrintItem()?.tanggalBayar
-                          ? new Date(selectedPrintItem()?.tanggalBayar!).toLocaleDateString('id-ID')
-                          : '-'}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-                <table class="w-full text-left text-caption border border-secondary-200 border-collapse dark:border-secondary-700">
-                  <thead>
-                    <tr class="bg-secondary-50 border-b border-secondary-200 dark:bg-secondary-800 dark:border-secondary-700">
-                      <th class="p-2 border-r">Rincian Pembayaran</th>
-                      <th class="p-2 text-right">Jumlah Terbayar</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr class="border-b">
-                      <td class="p-2 border-r">Pembayaran Biaya Pendidikan Semester</td>
-                      <td class="p-2 text-right font-semibold text-action">
-                        {formatRupiah(selectedPrintItem()?.nominalTerbayar || 0)}
-                      </td>
-                    </tr>
-                    <tr class="font-bold border-t">
-                      <td class="p-2 border-r text-right">Total Kewajiban Tagihan:</td>
-                      <td class="p-2 text-right">{formatRupiah(selectedPrintItem()?.nominal || 0)}</td>
-                    </tr>
-                    <tr class="bg-secondary-50 font-bold dark:bg-secondary-800">
-                      <td class="p-2 border-r text-right">Status Pembayaran:</td>
-                      <td class="p-2 text-right uppercase text-action">
-                        {selectedPrintItem()?.status === 'lunas' ? 'LUNAS' : 'CICILAN / SEBAGIAN'}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div class="mt-6 text-center text-fine text-secondary-400 dark:text-secondary-300 font-medium">
-                  <p>
-                    Bukti pembayaran ini sah dan dikeluarkan secara otomatis oleh sistem akademik Politeknik Sorowako.
-                  </p>
-                </div>
-              </div>
-              <div class="flex justify-end gap-2 mt-4 border-t pt-4 print:hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowPrintReceipt(false)}
-                  class="px-3 py-2 text-caption font-bold text-secondary-500 hover:bg-secondary-50 rounded-xl border border-secondary-200 transition-colors dark:border-secondary-700"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-xl transition-all dark:bg-action-dark dark:hover:bg-action"
-                >
-                  🖨️ Cetak Bukti
-                </button>
-              </div>
             </div>
           </div>
         </Show>

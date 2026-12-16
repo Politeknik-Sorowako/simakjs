@@ -1,5 +1,4 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
-import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { TtdMassalTable } from '../components/khs/TtdMassalTable';
 import LegacyNilaiImportModal from '../components/LegacyNilaiImportModal';
 import { MainLayout } from '../components/MainLayout';
@@ -20,7 +19,6 @@ import {
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
-import { systemController } from '../controllers/systemController';
 
 export default function Khs() {
   const auth = useAuth();
@@ -29,7 +27,6 @@ export default function Khs() {
   const user = () => auth.user();
   const role = () => user()?.role;
   // Kop surat global — dipakai modal cetak Kartu Ujian, KHS, & Transkrip.
-  const [kop] = createResource(() => systemController.getKop().catch(() => null));
 
   const [activeTab, setActiveTab] = createSignal<'khs' | 'transkrip' | 'konversi' | 'ttd'>('khs');
   const [selectedPeriode, setSelectedPeriode] = createSignal(''); // Dynamic Period selection
@@ -450,9 +447,6 @@ export default function Khs() {
   };
 
   // Printing States
-  const [showPrintUjian, setShowPrintUjian] = createSignal(false);
-  const [showPrintKhs, setShowPrintKhs] = createSignal(false);
-  const [showPrintTranskrip, setShowPrintTranskrip] = createSignal(false);
 
   // Rincian nilai per komponen (read-only, mahasiswa)
   const [showRincianModal, setShowRincianModal] = createSignal(false);
@@ -541,23 +535,6 @@ export default function Khs() {
       setIsAutoSyncing(false);
     }
   };
-
-  // Load exam eligibility for print card
-  const [eligibilityData] = createResource(
-    () => {
-      const mhsId = selectedMhsId();
-      const pId = selectedPeriode();
-      if (!mhsId || !showPrintUjian()) return null;
-      return { mhsId, periodeId: pId };
-    },
-    async ({ mhsId, periodeId }) => {
-      try {
-        return await khsController.getExamEligibility(mhsId, periodeId);
-      } catch {
-        return null;
-      }
-    },
-  );
 
   // Load Mahasiswa profile if logged in as student
   const [mhsProfile] = createResource(
@@ -1237,14 +1214,22 @@ export default function Khs() {
                               </button>
                             </Show>
                             <button
-                              onClick={() => setShowPrintUjian(true)}
+                              onClick={() => {
+                                const mhsId = selectedMhsId();
+                                const per = selectedPeriode();
+                                if (mhsId && per) window.open(`/khs/kartu-ujian/cetak/${mhsId}/${per}`, '_blank');
+                              }}
                               disabled={khsData()?.blocked}
                               class="px-3 py-1.5 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark disabled:opacity-50 active:scale-95 transition-all shadow-accent-100 dark:bg-action-dark dark:hover:bg-action"
                             >
                               Cetak Kartu Ujian
                             </button>
                             <button
-                              onClick={() => setShowPrintKhs(true)}
+                              onClick={() => {
+                                const mhsId = selectedMhsId();
+                                const per = selectedPeriode();
+                                if (mhsId && per) window.open(`/khs/cetak/${mhsId}/${per}`, '_blank');
+                              }}
                               disabled={khsData()?.blocked}
                               class="px-3 py-1.5 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark disabled:opacity-50 active:scale-95 transition-all shadow-accent-100 dark:bg-action-dark dark:hover:bg-action"
                             >
@@ -1469,7 +1454,10 @@ export default function Khs() {
                     <div class="flex justify-between items-center border-b pb-2">
                       <h3 class="font-bold text-secondary-800 dark:text-white">Transkrip Nilai Akademik Kumulatif</h3>
                       <button
-                        onClick={() => setShowPrintTranskrip(true)}
+                        onClick={() => {
+                          const mhsId = selectedMhsId();
+                          if (mhsId) window.open(`/khs/transkrip/cetak/${mhsId}`, '_blank');
+                        }}
                         class="px-3 py-1.5 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark active:scale-95 transition-all shadow-accent-100 dark:bg-action-dark dark:hover:bg-action"
                       >
                         Cetak Transkrip
@@ -1534,348 +1522,6 @@ export default function Khs() {
           </Show>
         </Show>
 
-        {/* PRINTABLE OVERLAY MODALS */}
-        <Show when={showPrintUjian()}>
-          <div class="fixed inset-0 bg-secondary-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:p-0 print:bg-white print:static print:z-0">
-            <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 flex flex-col gap-4 print:shadow-none print:p-0 dark:bg-secondary-900">
-              <div class="flex justify-between items-center border-b pb-2 print:hidden">
-                <h3 class="font-bold text-secondary-800 dark:text-white">Print Preview - Kartu Ujian</h3>
-                <button
-                  onClick={() => setShowPrintUjian(false)}
-                  class="text-secondary-400 dark:text-secondary-300 hover:text-secondary-600"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div class="flex flex-col gap-4 text-secondary-800" id="print-area-ujian">
-                <div class="flex flex-col gap-1">
-                  <KopSurat kop={kop() ?? KOPI_FALLBACK} />
-                  <h3 class="mt-3 text-center text-base font-bold text-secondary-600 uppercase tracking-widest">
-                    KARTU UJIAN MAHASISWA (UTS/UAS)
-                  </h3>
-                  <p class="text-center text-caption text-secondary-400 dark:text-secondary-300">
-                    Periode Akademik: {periodeNama()}
-                  </p>
-                </div>
-
-                <div class="grid grid-cols-2 gap-4 text-caption font-semibold text-secondary-600 mb-2">
-                  <div>
-                    <p>
-                      NIM:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{mhsProfile()?.nim || 'N/A'}</span>
-                    </p>
-                    <p>
-                      Nama:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{mhsProfile()?.nama || 'N/A'}</span>
-                    </p>
-                    <p>
-                      Program Studi:{' '}
-                      <span class="font-bold dark:text-white">
-                        {mhsProfile()?.programStudi?.nama || mhsProfile()?.programStudiId || 'N/A'}
-                      </span>
-                    </p>
-                  </div>
-                  <div class="text-right">
-                    <p>
-                      Semester: <span class="font-bold text-action dark:text-white">{khsData()?.semester ?? '-'}</span>
-                    </p>
-                    <p>
-                      Bimbingan PA:{' '}
-                      <span
-                        class={`font-bold ${eligibilityData()?.bimbingan?.eligible ? 'text-action' : 'text-rose-600'}`}
-                      >
-                        {eligibilityData()?.bimbingan?.eligible ? 'TERPENUHI' : 'BELUM TERPENUHI'}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-
-                <table class="w-full text-left text-caption border border-secondary-200 border-collapse dark:border-secondary-700">
-                  <thead>
-                    <tr class="bg-secondary-50 text-secondary-500 dark:text-secondary-200 font-bold uppercase border-b border-secondary-200 dark:bg-secondary-800 dark:border-secondary-700">
-                      <th class="p-2 border-r">Kode</th>
-                      <th class="p-2 border-r">Mata Kuliah</th>
-                      <th class="p-2 border-r text-center">Kehadiran</th>
-                      <th class="p-2 text-center">Status Kelayakan</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-secondary-200 font-medium text-secondary-700 dark:text-secondary-200">
-                    <For
-                      each={eligibilityData()?.classes}
-                      fallback={
-                        <tr>
-                          <td colspan="4" class="p-4 text-center text-secondary-400 dark:text-secondary-300 italic">
-                            Memuat data kelayakan ujian...
-                          </td>
-                        </tr>
-                      }
-                    >
-                      {(c) => (
-                        <tr>
-                          <td class="p-2 border-r">{c.mataKuliahKode}</td>
-                          <td class="p-2 border-r font-bold text-secondary-800 dark:text-white">
-                            {c.mataKuliahNama} ({c.namaKelas})
-                          </td>
-                          <td class="p-2 border-r text-center">
-                            {c.attendanceRate}% ({c.presentMeetings}/{c.totalMeetings})
-                          </td>
-                          <td class="p-2 text-center">
-                            <span
-                              class={`px-2 py-0.5 rounded text-fine font-bold ${
-                                c.eligible
-                                  ? 'bg-action-50 text-action border border-action-100'
-                                  : 'bg-rose-50 text-rose-600 border border-rose-100'
-                              }`}
-                            >
-                              {c.eligible ? 'LAYAK' : 'TIDAK LAYAK'}
-                            </span>
-                          </td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-
-              <div class="flex justify-end gap-3 mt-4 border-t pt-4 print:hidden">
-                <button
-                  onClick={() => setShowPrintUjian(false)}
-                  class="px-4 py-2 border rounded-xl text-caption font-bold text-secondary-600 hover:bg-secondary-50 active:scale-95 transition-all"
-                >
-                  Tutup
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  class="px-4 py-2 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark active:scale-95 transition-all dark:bg-action-dark dark:hover:bg-action"
-                >
-                  Cetak Sekarang
-                </button>
-              </div>
-            </div>
-          </div>
-        </Show>
-
-        <Show when={showPrintKhs()}>
-          <div class="fixed inset-0 bg-secondary-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:p-0 print:bg-white print:static print:z-0">
-            <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 flex flex-col gap-4 print:shadow-none print:p-0 dark:bg-secondary-900">
-              <div class="flex justify-between items-center border-b pb-2 print:hidden">
-                <h3 class="font-bold text-secondary-800 dark:text-white">Print Preview - KHS</h3>
-                <button
-                  onClick={() => setShowPrintKhs(false)}
-                  class="text-secondary-400 dark:text-secondary-300 hover:text-secondary-600"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div class="flex flex-col gap-4 text-secondary-800" id="print-area-khs">
-                <div class="flex flex-col gap-1">
-                  <KopSurat kop={kop() ?? KOPI_FALLBACK} />
-                  <h3 class="mt-3 text-center text-base font-bold text-secondary-600 uppercase tracking-widest">
-                    KARTU HASIL STUDI (KHS) SEMESTER
-                  </h3>
-                  <p class="text-center text-caption text-secondary-400 dark:text-secondary-300">
-                    Periode Akademik: {periodeNama()}
-                  </p>
-                </div>
-
-                <div class="grid grid-cols-2 gap-4 text-caption font-semibold text-secondary-600 mb-2">
-                  <div>
-                    <p>
-                      NIM:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{mhsProfile()?.nim || 'N/A'}</span>
-                    </p>
-                    <p>
-                      Nama: <span class="font-bold dark:text-white">{mhsProfile()?.nama || 'N/A'}</span>
-                    </p>
-                    <p>
-                      Program Studi:{' '}
-                      <span class="font-bold dark:text-white">
-                        {mhsProfile()?.programStudi?.nama || mhsProfile()?.programStudiId || 'N/A'}
-                      </span>
-                    </p>
-                  </div>
-                  <div class="text-right">
-                    <p>
-                      Semester: <span class="font-bold text-action dark:text-white">{khsData()?.semester ?? '-'}</span>
-                    </p>
-                    <p>
-                      IP Semester:{' '}
-                      <span class="font-bold text-action dark:text-white">
-                        {Number(khsData()?.summary?.ipSemester ?? 0).toFixed(2)}
-                      </span>
-                    </p>
-                    <p>
-                      IP Kumulatif:{' '}
-                      <span class="font-bold text-action dark:text-white">
-                        {Number(khsData()?.summary?.ipk ?? 0).toFixed(2)}
-                      </span>
-                    </p>
-                    <p>
-                      SKS Terkontrak: <span class="font-bold dark:text-white">{khsData()?.summary?.totalSks} SKS</span>
-                    </p>
-                    <p>
-                      Nilai Sikap: <span class="font-bold dark:text-white">{khsData()?.nilaiSikap?.narasi || '-'}</span>
-                    </p>
-                  </div>
-                </div>
-
-                <table class="w-full text-left text-caption border border-secondary-200 border-collapse dark:border-secondary-700">
-                  <thead>
-                    <tr class="bg-secondary-50 text-secondary-500 dark:text-secondary-200 font-bold uppercase border-b border-secondary-200 dark:bg-secondary-800 dark:border-secondary-700">
-                      <th class="p-2 border-r">Kode MK</th>
-                      <th class="p-2 border-r">Nama Mata Kuliah</th>
-                      <th class="p-2 border-r text-center">SKS</th>
-                      <th class="p-2 border-r text-center">Nilai Angka</th>
-                      <th class="p-2 border-r text-center">Nilai Huruf</th>
-                      <th class="p-2 text-center">Nilai Indeks</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-secondary-200 font-medium text-secondary-700 dark:text-secondary-200">
-                    <For each={khsData()?.krsList}>
-                      {(item) => (
-                        <tr>
-                          <td class="p-2 border-r">{item.mataKuliah?.kode}</td>
-                          <td class="p-2 border-r font-bold text-secondary-800 dark:text-white">
-                            {item.mataKuliah?.nama}
-                          </td>
-                          <td class="p-2 border-r text-center">{item.mataKuliah?.sksTotal}</td>
-                          <td class="p-2 border-r text-center">{item.nilaiAngka || '-'}</td>
-                          <td class="p-2 border-r text-center">{item.nilaiHuruf || '-'}</td>
-                          <td class="p-2 text-center">{item.nilaiIndeks || '-'}</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-
-              <div class="flex justify-end gap-3 mt-4 border-t pt-4 print:hidden">
-                <button
-                  onClick={() => setShowPrintKhs(false)}
-                  class="px-4 py-2 border rounded-xl text-caption font-bold text-secondary-600 hover:bg-secondary-50 active:scale-95 transition-all"
-                >
-                  Tutup
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  class="px-4 py-2 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark active:scale-95 transition-all dark:bg-action-dark dark:hover:bg-action"
-                >
-                  Cetak Sekarang
-                </button>
-              </div>
-            </div>
-          </div>
-        </Show>
-
-        <Show when={showPrintTranskrip()}>
-          <div class="fixed inset-0 bg-secondary-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 print:p-0 print:bg-white print:static print:z-0">
-            <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 flex flex-col gap-4 print:shadow-none print:p-0 dark:bg-secondary-900">
-              <div class="flex justify-between items-center border-b pb-2 print:hidden">
-                <h3 class="font-bold text-secondary-800 dark:text-white">Print Preview - Transkrip Akademik</h3>
-                <button
-                  onClick={() => setShowPrintTranskrip(false)}
-                  class="text-secondary-400 dark:text-secondary-300 hover:text-secondary-600"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div class="flex flex-col gap-4 text-secondary-800" id="print-area-transkrip">
-                <div class="flex flex-col gap-1">
-                  <KopSurat kop={kop() ?? KOPI_FALLBACK} />
-                  <h3 class="mt-3 text-center text-base font-bold text-secondary-600 uppercase tracking-widest">
-                    TRANSKRIP NILAI AKADEMIK KUMULATIF
-                  </h3>
-                </div>
-
-                <div class="grid grid-cols-2 gap-4 text-caption font-semibold text-secondary-600 mb-2">
-                  <div>
-                    <p>
-                      NIM:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{mhsProfile()?.nim || 'N/A'}</span>
-                    </p>
-                    <p>
-                      Nama:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">{mhsProfile()?.nama || 'N/A'}</span>
-                    </p>
-                    <p>
-                      Program Studi:{' '}
-                      <span class="font-bold dark:text-white">
-                        {mhsProfile()?.programStudi?.nama || mhsProfile()?.programStudiId || 'N/A'}
-                      </span>
-                    </p>
-                  </div>
-                  <div class="text-right">
-                    <p>
-                      Semester Terakhir:{' '}
-                      <span class="font-bold text-action dark:text-white">{khsData()?.semester ?? '-'}</span>
-                    </p>
-                    <p>
-                      IPK Kumulatif:{' '}
-                      <span class="font-bold text-action dark:text-white">
-                        {Number(transkripData()?.ipk ?? 0).toFixed(2)}
-                      </span>
-                    </p>
-                    <p>
-                      Total SKS Lulus:{' '}
-                      <span class="text-secondary-900 font-bold dark:text-white">
-                        {transkripData()?.totalSksLulus} SKS
-                      </span>
-                    </p>
-                  </div>
-                </div>
-
-                <table class="w-full text-left text-caption border border-secondary-200 border-collapse dark:border-secondary-700">
-                  <thead>
-                    <tr class="bg-secondary-50 text-secondary-500 dark:text-secondary-200 font-bold uppercase border-b border-secondary-200 dark:bg-secondary-800 dark:border-secondary-700">
-                      <th class="p-2 border-r">Semester</th>
-                      <th class="p-2 border-r">Kode MK</th>
-                      <th class="p-2 border-r">Nama Mata Kuliah</th>
-                      <th class="p-2 border-r text-center">SKS</th>
-                      <th class="p-2 border-r text-center">Nilai Angka</th>
-                      <th class="p-2 border-r text-center">Nilai Huruf</th>
-                      <th class="p-2 text-center">Nilai Indeks</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-secondary-200 font-medium text-secondary-700 dark:text-secondary-200">
-                    <For each={transkripData()?.transkripList}>
-                      {(item) => (
-                        <tr>
-                          <td class="p-2 border-r">{item.semester ?? item.periodeId}</td>
-                          <td class="p-2 border-r">{item.mataKuliah?.kode}</td>
-                          <td class="p-2 border-r font-bold text-secondary-800 dark:text-white">
-                            {item.mataKuliah?.nama}
-                          </td>
-                          <td class="p-2 border-r text-center">{item.mataKuliah?.sksTotal}</td>
-                          <td class="p-2 border-r text-center">{item.nilaiAngka || '-'}</td>
-                          <td class="p-2 border-r text-center">{item.nilaiHuruf || '-'}</td>
-                          <td class="p-2 text-center">{item.nilaiIndeks || '-'}</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-
-              <div class="flex justify-end gap-3 mt-4 border-t pt-4 print:hidden">
-                <button
-                  onClick={() => setShowPrintTranskrip(false)}
-                  class="px-4 py-2 border rounded-xl text-caption font-bold text-secondary-600 hover:bg-secondary-50 active:scale-95 transition-all"
-                >
-                  Tutup
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  class="px-4 py-2 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark active:scale-95 transition-all dark:bg-action-dark dark:hover:bg-action"
-                >
-                  Cetak Sekarang
-                </button>
-              </div>
-            </div>
-          </div>
-        </Show>
         {/* --- ADMIN REKAP & KONVERSI MASSAL MODAL --- */}
         <Show when={showBulkRekap()}>
           <div class="fixed inset-0 bg-secondary-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">

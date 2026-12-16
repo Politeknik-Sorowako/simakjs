@@ -14,6 +14,7 @@ import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
 import { exportAoaToExcel } from '../../utils/export';
+import type { CbtReviewData as ReviewData } from './cbt-print-types';
 
 type ScoreExportMode = 'summary' | 'detailed';
 type ScoreExportFormat = 'csv' | 'xlsx';
@@ -196,103 +197,6 @@ interface AcademicTargetItem {
       nama: string;
       bobot: number;
     }>;
-  }>;
-}
-
-interface ReviewData {
-  participant: {
-    id: number;
-    nomorPeserta: string;
-    namaLengkap: string;
-    tipePeserta: string;
-    email: string | null;
-    instansiAtauProdi: string | null;
-  };
-  attempt: {
-    id: number;
-    status: string;
-    startedAt: string;
-    expiresAt: string;
-    submittedAt: string | null;
-    objectiveScore: number;
-    essayScore: number;
-    finalScore: number;
-    rawScore: number;
-    maxScore: number;
-    scaledScore: number;
-    isPassed: boolean;
-    cheatViolationCount: number;
-    ipAddress: string | null;
-    deviceFingerprint: string | null;
-  };
-  exam: {
-    id: number;
-    judul: string;
-    kodeUjian: string;
-    durasiMenit: number;
-    passingGrade: number;
-  };
-  schedule: {
-    id: number;
-    namaSesi: string;
-    ruangan: string | null;
-  };
-  summary: {
-    totalQuestions: number;
-    correctCount: number;
-    incorrectCount: number;
-    unansweredCount: number;
-    doubtfulCount: number;
-  };
-  questions: Array<{
-    urutan: number;
-    questionId: number;
-    tipeSoal: string;
-    tingkatKesulitan: string;
-    pertanyaanMarkdown: string;
-    mediaUrl: string | null;
-    bobot: number;
-    scoringMode: string;
-    passage: {
-      judul: string;
-      kontenMarkdown: string;
-      audioUrl?: string | null;
-    } | null;
-    kunciIsianSingkat: unknown;
-    pedomanPenskoranMarkdown: string | null;
-    options: Array<{
-      id: number;
-      label: string;
-      teksMarkdown: string;
-      mediaUrl: string | null;
-      isCorrect: boolean;
-      scoreWeight: number;
-      isSelected: boolean;
-    }>;
-    studentAnswer: {
-      answerId: number;
-      selectedOptionIds: number[] | null;
-      answerText: string | null;
-      attachmentUrl: string | null;
-      attachments?: Array<{
-        id: string;
-        url: string;
-        fileName: string;
-        mimeType: string;
-        size: number;
-        width?: number | null;
-        height?: number | null;
-        source: string;
-        capturedAt: string;
-        blurScore?: number | null;
-      }>;
-      isDoubtful: boolean;
-      isCorrect: boolean;
-      scoreEarned: number;
-      graderUserId: number | null;
-      graderFeedback: string | null;
-      clientUpdatedAt: string | null;
-    } | null;
   }>;
 }
 
@@ -2838,7 +2742,12 @@ export default function CbtGradingView() {
                 <div class="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => {
+                      const attemptId = reviewData()?.attempt.id;
+                      if (attemptId) {
+                        window.open(`/cbt/grading/${scheduleId}/review/${attemptId}/cetak`, '_blank');
+                      }
+                    }}
                     class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800 hover:bg-secondary-100 text-xs font-semibold text-secondary-700 dark:text-secondary-300 flex items-center gap-1 active:scale-95"
                     title="Cetak lembar jawaban peserta ini"
                   >

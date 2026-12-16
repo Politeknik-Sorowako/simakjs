@@ -9,7 +9,7 @@ import {
 import { prodiController } from '../../controllers/prodiController';
 import { type ExportColumn, exportToExcel, exportToExcelMultipleSheets, exportToPDF } from '../../utils/export';
 import { fmtTanggal, getTodayString } from '../../utils/format';
-import { printSlipKompensasi } from '../../utils/printKompensasi';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -222,17 +222,17 @@ export default function TabRekap(props: TabRekapProps) {
         ...r,
         status: Number(r.sisaKompensasi) > 0 ? 'Belum Lunas' : 'Lunas',
       }));
+      const { kop } = await loadPrintKop();
       exportToPDF(
         rows,
         exportColumns(),
         `Rekap_Kompensasi_${getTodayString()}`,
         'Rekap Kompensasi Mahasiswa',
         'Sistem Informasi Akademik Vokasi',
-        {
-          institusi: 'Politeknik Sorowako',
+        kopToPdfOptions(kop, await kopLogoDataUrl(kop), {
           judulDokumen: 'Rekap Kompensasi Mahasiswa',
           infoLines: [`Dicetak: ${new Date().toLocaleString('id-ID')}`, `Jumlah mahasiswa: ${res.meta.total}`],
-        },
+        }),
       );
       toast.showToast('Rekap kompensasi berhasil diekspor (.pdf)', 'success');
     } catch (e: unknown) {
@@ -283,7 +283,7 @@ export default function TabRekap(props: TabRekapProps) {
   };
 
   const handleCetak = (detail: KompensasiDetailResponse) => {
-    printSlipKompensasi(detail);
+    window.open(`/kompensasi/cetak/${detail.mahasiswa.id}`, '_blank');
   };
 
   const hasData = () => rows().length > 0;

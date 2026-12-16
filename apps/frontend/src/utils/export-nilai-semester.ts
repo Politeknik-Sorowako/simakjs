@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable, { type RowInput } from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import type { LaporanNilaiSemesterKelompok, LaporanNilaiSemesterResponse } from '../controllers/khsController';
+import type { PdfKopOptions } from './export';
 
 const STATUS_LABEL: Record<string, string> = {
   LULUS: 'Lulus',
@@ -52,7 +53,11 @@ function buildInfoSheet(data: LaporanNilaiSemesterResponse, prodiLabel: string) 
  * Matriks nilai per semester mata kuliah dengan header bertingkat (MK → A/H/M, IPS, sebaran huruf).
  * Menggunakan `aoa_to_sheet` + `!merges` karena header tidak bisa dibuat lewat json_to_sheet.
  */
-function buildNilaiSheet(data: LaporanNilaiSemesterResponse, kelompok: LaporanNilaiSemesterKelompok) {
+function buildNilaiSheet(
+  data: LaporanNilaiSemesterResponse,
+  kelompok: LaporanNilaiSemesterKelompok,
+  institusi = 'POLITEKNIK SOROWAKO',
+) {
   const hurufList = data.meta.daftarHuruf.map((h) => h.huruf);
   const mkList = kelompok.mataKuliah;
 
@@ -106,7 +111,7 @@ function buildNilaiSheet(data: LaporanNilaiSemesterResponse, kelompok: LaporanNi
   });
 
   const aoa: Array<Array<string | number | null>> = [
-    ['POLITEKNIK SOROWAKO'],
+    [institusi],
     ['DAFTAR NILAI TEORI DAN PRAKTIK'],
     [`SEMESTER ${data.meta.semesterNama} TAHUN AKADEMIK ${data.meta.tahunAkademik}`],
     identityRow,
@@ -276,6 +281,8 @@ function buildGrafikSheet(data: LaporanNilaiSemesterResponse) {
 export interface NilaiSemesterExportOptions {
   prodiLabel: string;
   filenameBase?: string;
+  /** Kop surat global untuk header Excel (institusi) & PDF (nama, alamat, logo). */
+  kop?: PdfKopOptions;
 }
 
 export function buildNilaiSemesterWorkbook(
@@ -299,7 +306,7 @@ export function buildNilaiSemesterWorkbook(
       name = `${sanitizeSheetName(baseName, 'Nilai').slice(0, 31 - suffixText.length)}${suffixText}`;
     }
     usedSheetNames.add(name);
-    XLSX.utils.book_append_sheet(wb, buildNilaiSheet(data, kelompok), name);
+    XLSX.utils.book_append_sheet(wb, buildNilaiSheet(data, kelompok, options.kop?.institusi), name);
   }
 
   XLSX.utils.book_append_sheet(wb, buildResumeSheet(data), 'Resume');
@@ -331,21 +338,41 @@ export function buildNilaiSemesterPdf(data: LaporanNilaiSemesterResponse, option
   data.kelompok.forEach((kelompok, idx) => {
     if (idx > 0) doc.addPage();
 
-    // Kop laporan per kelompok semester mata kuliah
+    // Kop laporan per kelompok semester mata kuliah (kop surat global bila tersedia)
+    const kopNama = options.kop?.institusi || 'POLITEKNIK SOROWAKO';
+    const kopAlamat = options.kop?.alamat || '';
+    if (options.kop?.logoDataUrl) {
+      try {
+        doc.addImage(options.kop.logoDataUrl, 'PNG', marginX, 5, 15, 15);
+      } catch {
+        /* logo gagal dimuat — lanjutkan tanpa logo */
+      }
+    }
     doc.setFontSize(15);
     doc.setTextColor(29, 29, 31);
-    doc.text('POLITEKNIK SOROWAKO', pageWidth / 2, 14, { align: 'center' });
+    doc.text(kopNama, pageWidth / 2, 12, { align: 'center' });
+    if (kopAlamat) {
+      doc.setFontSize(8);
+      doc.setTextColor(107, 114, 128);
+      doc.text(kopAlamat, pageWidth / 2, 17, { align: 'center' });
+    }
     doc.setFontSize(11);
-    doc.text('DAFTAR NILAI TEORI DAN PRAKTIK', pageWidth / 2, 20, { align: 'center' });
+    doc.setTextColor(29, 29, 31);
+    doc.text('DAFTAR NILAI TEORI DAN PRAKTIK', pageWidth / 2, 22, { align: 'center' });
     doc.setFontSize(10);
-    doc.text(`SEMESTER ${data.meta.semesterNama} TAHUN AKADEMIK ${data.meta.tahunAkademik}`, pageWidth / 2, 25.5, {
+    doc.text(`SEMESTER ${data.meta.semesterNama} TAHUN AKADEMIK ${data.meta.tahunAkademik}`, pageWidth / 2, 27, {
       align: 'center',
     });
     doc.setFontSize(9);
     doc.setTextColor(90, 90, 95);
-    doc.text(`${options.prodiLabel} • ${kelompok.label} • ${kelompok.mahasiswa.length} mahasiswa`, pageWidth / 2, 31, {
-      align: 'center',
-    });
+    doc.text(
+      `${options.prodiLabel} • ${kelompok.label} • ${kelompok.mahasiswa.length} mahasiswa`,
+      pageWidth / 2,
+      31.5,
+      {
+        align: 'center',
+      },
+    );
     doc.setDrawColor(180, 180, 185);
     doc.setLineWidth(0.4);
     doc.line(marginX, 34, pageWidth - marginX, 34);

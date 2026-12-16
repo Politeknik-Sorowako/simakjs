@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { useToast } from '../../contexts/ToastContext';
 import { ExportColumn, exportToCSV, exportToExcel, exportToPDF } from '../../utils/export';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 
 export interface ExportButtonProps {
   data?: () => unknown[];
@@ -50,8 +51,17 @@ export function ExportButtonGroup(props: ExportButtonProps) {
       }
 
       if (format === 'excel') exportToExcel(exportData, props.columns, props.filename);
-      else if (format === 'pdf') exportToPDF(exportData, props.columns, props.filename, props.title, props.subtitle);
-      else if (format === 'csv') exportToCSV(exportData, props.columns, props.filename);
+      else if (format === 'pdf') {
+        const { kop } = await loadPrintKop();
+        exportToPDF(
+          exportData,
+          props.columns,
+          props.filename,
+          props.title,
+          props.subtitle,
+          kopToPdfOptions(kop, await kopLogoDataUrl(kop), { judulDokumen: props.title }),
+        );
+      } else if (format === 'csv') exportToCSV(exportData, props.columns, props.filename);
 
       toast.showToast('Ekspor berhasil diunduh', 'success');
     } catch (err) {

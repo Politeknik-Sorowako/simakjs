@@ -7,6 +7,8 @@ export interface DetailNilaiExportMeta {
   /** ID periode (opsional) untuk nama berkas. */
   periodeId?: string;
   generatedAt?: Date;
+  /** Kop surat global untuk header Excel. */
+  institusi?: string;
 }
 
 function toNumberOrNull(value: string | null | undefined): number | null {
@@ -37,7 +39,7 @@ function buildDaftarNilaiSheet(detail: DetailNilaiMk, meta: DetailNilaiExportMet
       : null;
 
   const aoa: Array<Array<string | number | null>> = [
-    ['POLITEKNIK SOROWAKO'],
+    [meta.institusi || 'POLITEKNIK SOROWAKO'],
     ['DAFTAR NILAI PESERTA KELAS'],
     [`${detail.mataKuliah.kode} — ${detail.mataKuliah.nama} (${detail.mataKuliah.sksTotal} SKS)`],
     [`Program Studi: ${detail.mataKuliah.prodiNama} | Periode: ${meta.periodeLabel}`],
