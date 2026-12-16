@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { presensiController } from '../controllers/presensiController';
 
 export default function LaporanPresensiKelasCetak() {
@@ -25,10 +25,7 @@ export default function LaporanPresensiKelasCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show
-          when={!data.loading && data()}
-          fallback={<div class="py-12 text-center text-sm">Memuat rekap presensi...</div>}
-        >
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="rekap presensi" />}>
           <div class="text-[12px] text-slate-900">
             <div class="mb-3 text-center">
               <h2 class="m-0 text-[16px] font-bold">REKAPITULASI PRESENSI KELAS</h2>

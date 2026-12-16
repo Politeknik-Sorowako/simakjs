@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { khsController } from '../controllers/khsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
 
@@ -28,10 +28,7 @@ export default function TranskripCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show
-          when={!data.loading && data()}
-          fallback={<div class="py-12 text-center text-sm">Memuat transkrip...</div>}
-        >
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="transkrip" />}>
           {(() => {
             const d = data()!;
             const profile = d.profile;

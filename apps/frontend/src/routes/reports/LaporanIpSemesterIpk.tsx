@@ -166,7 +166,7 @@ export default function LaporanIpSemesterIpk() {
       sortBy: sortBy(),
       sortOrder: sortOrder(),
     });
-    window.open(`/laporan/ip-semester-ipk/cetak?${qs.toString()}`, '_blank');
+    window.open(`/laporan/ipk/cetak?${qs.toString()}`, '_blank');
   };
 
   // Grade badge helper

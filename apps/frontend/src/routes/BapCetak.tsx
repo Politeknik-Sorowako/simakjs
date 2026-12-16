@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { kelasKuliahController } from '../controllers/kelasKuliahController';
 import { presensiController } from '../controllers/presensiController';
 
@@ -46,7 +46,7 @@ export default function BapCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show when={!data.loading && data()} fallback={<div class="py-12 text-center text-sm">Memuat BAP...</div>}>
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="BAP" />}>
           <div class="text-[13px] text-black">
             <div class="mb-3 text-center">
               <h2 class="m-0 text-[18px] font-bold">BERITA ACARA PERKULIAHAN (BAP)</h2>

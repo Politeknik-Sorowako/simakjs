@@ -355,7 +355,7 @@ function AppContent() {
             }
           />
           <Route
-            path="/laporan/ip-semester-ipk/cetak"
+            path="/laporan/ipk/cetak"
             element={
               <ProtectedRoute
                 allowedRoles={[

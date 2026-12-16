@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import { createResource, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { MarkdownViewer } from '../components/ui/MarkdownViewer';
 import { bimbinganController } from '../controllers/bimbinganController';
 
@@ -32,10 +32,7 @@ export default function PelanggaranSpCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show
-          when={!data.loading && data()}
-          fallback={<div class="py-12 text-center text-sm">Memuat dokumen SP...</div>}
-        >
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="dokumen SP" />}>
           {(() => {
             const item = data()!;
             const isTertulis = item.jenisSanksi === 4;

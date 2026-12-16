@@ -20,6 +20,7 @@ import {
   shuffleOptionsWithPinned,
 } from '../../utils/cbt-group';
 import { cycleMathScale, initMathScale, mathScale, setMathScale } from '../../utils/cbtMathScale';
+import type { PrintExamPackageData } from './cbt-print-types';
 
 interface CbtScheduleItem {
   id: number;
@@ -511,50 +512,6 @@ export default function CbtManagement() {
   const [showBulkKeyModal, setShowBulkKeyModal] = createSignal(false);
 
   // ==================== STATE CETAK NASKAH SOAL (PBT FALLBACK) ====================
-  interface PrintExamPackageData {
-    exam: {
-      id: number;
-      kodeUjian: string;
-      judul: string;
-      deskripsi?: string | null;
-      durasiMenit: number;
-      passingGrade: number;
-      contextType: string;
-      totalQuestions: number;
-      totalPoints: number;
-      mataKuliahNama?: string | null;
-      ownerNamaSnapshot?: string | null;
-    };
-    questions: Array<{
-      urutan: number;
-      questionId: number;
-      tipeSoal: string;
-      tingkatKesulitan: string;
-      pertanyaanMarkdown: string;
-      mediaUrl?: string | null;
-      bobot: number;
-      scoringMode: string;
-      topicId?: number | null;
-      topicNama?: string | null;
-      passage?: {
-        id?: number;
-        judul?: string | null;
-        kontenMarkdown?: string | null;
-        audioUrl?: string | null;
-      } | null;
-      kunciIsianSingkat?: string[] | string | null;
-      pedomanPenskoranMarkdown?: string | null;
-      options: Array<{
-        id: number;
-        label: string;
-        teksMarkdown: string;
-        mediaUrl?: string | null;
-        isCorrect: boolean;
-        scoreWeight: number;
-      }>;
-    }>;
-  }
-
   const [showPrintModal, setShowPrintModal] = createSignal(false);
   const [printExamData, setPrintExamData] = createSignal<PrintExamPackageData | null>(null);
   const [isLoadingPrintData, setIsLoadingPrintData] = createSignal(false);

@@ -1,6 +1,6 @@
 import { useParams, useSearchParams } from '@solidjs/router';
 import { createResource, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { tagihanController } from '../controllers/tagihanController';
 
 function formatRupiah(num: number): string {
@@ -31,7 +31,7 @@ export default function TagihanCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show when={!data.loading && data()} fallback={<div class="py-12 text-center text-sm">Memuat tagihan...</div>}>
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="tagihan" />}>
           {(() => {
             const item = data()!.data;
             const nama = item.mahasiswa?.nama || '-';

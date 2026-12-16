@@ -1,7 +1,9 @@
 import { useParams, useSearchParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../../components/cetak/PrintShell';
+import KopSurat, { KOPI_FALLBACK } from '../../components/cetak/KopSurat';
+import PrintShell, { PrintStatus } from '../../components/cetak/PrintShell';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
+import { systemController } from '../../controllers/systemController';
 import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import type { PrintExamPackageData } from './cbt-print-types';
 
@@ -40,6 +42,8 @@ function formatQuestionTypeLabel(tipe: string): string {
 export default function CbtExamNaskahCetak() {
   const params = useParams();
   const [searchParams] = useSearchParams();
+  // Kop untuk halaman lanjutan (LJK & kunci jawaban) yang tercetak terpisah.
+  const [kop] = createResource(() => systemController.getKop().catch(() => null));
 
   const mode = () => {
     const m = searchParams.mode;
@@ -85,10 +89,7 @@ export default function CbtExamNaskahCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show
-          when={!data.loading && data()}
-          fallback={<div class="py-12 text-center text-sm">Memuat naskah soal...</div>}
-        >
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="naskah soal" />}>
           {(() => {
             const exam = data()!.exam;
             const qs = questions();
@@ -223,9 +224,9 @@ export default function CbtExamNaskahCetak() {
                                       <strong class="min-w-4">{opt.label}.</strong>
                                       <div class="min-w-0 flex-1">
                                         <div class="flex flex-wrap items-baseline gap-1.5">
-                                          <span class="inline-flex [&_p]:inline [&_p]:m-0">
+                                          <div class="inline-flex [&_p]:inline [&_p]:m-0">
                                             <MarkdownViewer content={opt.teksMarkdown} imagePreset="option" />
-                                          </span>
+                                          </div>
                                           <Show when={isKey}>
                                             <span class="rounded bg-green-100 px-1 text-[10px] font-bold text-green-800">
                                               ✓ KUNCI

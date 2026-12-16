@@ -183,6 +183,60 @@ describe('9. Tagihan (/tagihan)', () => {
     expect(mhsBody.status).toBe('non_aktif');
   });
 
+  it('GET /tagihan/:id mengembalikan detail tagihan dan membatasi mahasiswa ke tagihan sendiri', async () => {
+    const adminToken = await getAuthToken('admin-tagihan@test.com', 'admin');
+    await createTarif(adminToken, '8888', 5000000);
+
+    const generateRes = await app.handle(
+      new Request('http://localhost/tagihan/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ periodeId: '20231' }),
+      }),
+    );
+    expect(generateRes.status).toBe(201);
+
+    const listRes = await app.handle(
+      new Request('http://localhost/tagihan?limit=10', { headers: { Authorization: `Bearer ${adminToken}` } }),
+    );
+    const listBody = (await listRes.json()) as { data: Array<{ id: number }> };
+    const tagihanId = listBody.data[0]?.id;
+    expect(tagihanId).toBeDefined();
+
+    const detailRes = await app.handle(
+      new Request(`http://localhost/tagihan/${tagihanId}`, { headers: { Authorization: `Bearer ${adminToken}` } }),
+    );
+    expect(detailRes.status).toBe(200);
+    const detailBody = (await detailRes.json()) as {
+      data: { id: number; mahasiswa?: { nim: string; programStudiId: number } };
+    };
+    expect(detailBody.data.id).toBe(tagihanId);
+    expect(detailBody.data.mahasiswa?.nim).toBe('88888888');
+    expect(detailBody.data.mahasiswa?.programStudiId).toBe(prodiId);
+
+    // Mahasiswa pemilik tagihan boleh membaca detailnya.
+    const mhsToken = await getAuthToken('mhs-tagihan@test.com', 'mahasiswa');
+    const ownRes = await app.handle(
+      new Request(`http://localhost/tagihan/${tagihanId}`, { headers: { Authorization: `Bearer ${mhsToken}` } }),
+    );
+    expect(ownRes.status).toBe(200);
+
+    // Mahasiswa lain (tanpa record mahasiswa terkait) ditolak.
+    const otherToken = await getAuthToken('mhs-lain@test.com', 'mahasiswa');
+    const otherRes = await app.handle(
+      new Request(`http://localhost/tagihan/${tagihanId}`, { headers: { Authorization: `Bearer ${otherToken}` } }),
+    );
+    expect(otherRes.status).toBe(403);
+
+    const notFoundRes = await app.handle(
+      new Request('http://localhost/tagihan/999999', { headers: { Authorization: `Bearer ${adminToken}` } }),
+    );
+    expect(notFoundRes.status).toBe(404);
+
+    const unauthRes = await app.handle(new Request(`http://localhost/tagihan/${tagihanId}`));
+    expect(unauthRes.status).toBe(401);
+  });
+
   it('mahasiswa non_aktif tidak boleh mengisi KRS', async () => {
     const adminToken = await getAuthToken('admin-tagihan@test.com', 'admin');
 

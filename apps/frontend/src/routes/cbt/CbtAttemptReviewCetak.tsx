@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../../components/cetak/PrintShell';
 import { MarkdownViewer } from '../../components/ui/MarkdownViewer';
 import { API_URL, getAbsoluteStorageUrl } from '../../utils/api';
 import type { CbtReviewData } from './cbt-print-types';
@@ -40,10 +40,7 @@ export default function CbtAttemptReviewCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show
-          when={!data.loading && data()}
-          fallback={<div class="py-12 text-center text-sm">Memuat lembar jawaban...</div>}
-        >
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="lembar jawaban" />}>
           {(() => {
             const d = data()!;
             return (
@@ -79,7 +76,7 @@ export default function CbtAttemptReviewCetak() {
                 <div class="mb-3 grid grid-cols-4 gap-2 text-center">
                   <div class="rounded border border-slate-300 p-2">
                     <div class="text-[10px] text-slate-500">Skor Akhir (Terskalakan)</div>
-                    <div class="text-base font-bold">{d.attempt.scaledScore ?? 0} / 100</div>
+                    <div class="text-base font-bold">{d.attempt.scaledScore ?? 0}</div>
                   </div>
                   <div class="rounded border border-slate-300 p-2">
                     <div class="text-[10px] text-slate-500">Skor Mentah</div>

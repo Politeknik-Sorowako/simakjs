@@ -1,6 +1,6 @@
 import { useSearchParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { useAuth } from '../contexts/AuthContext';
 import { type BkdPertemuanPraktikum, bkdController } from '../controllers/bkdController';
 import {
@@ -42,6 +42,8 @@ export default function BkdBulkCetak() {
     },
   );
 
+  const sectionClass = (index: number) => (index > 0 ? 'print-page-break mt-5' : 'mt-5');
+
   const heading = () => {
     switch (jenis()) {
       case 'presensi':
@@ -71,7 +73,7 @@ export default function BkdBulkCetak() {
     <PrintShell title={heading()} ready={!rekap.loading && Boolean(rekap())} pageSize="A4" backHref="/laporan/bkd">
       <Show
         when={!rekap.error && !rekap.loading && rekap()}
-        fallback={<div class="py-12 text-center text-sm">Memuat data BKD...</div>}
+        fallback={<PrintStatus loading={rekap.loading} label="data BKD" />}
       >
         {(() => {
           const data = rekap()!;
@@ -94,8 +96,8 @@ export default function BkdBulkCetak() {
 
               <Show when={jenis() === 'bap'}>
                 <For each={filterKelasBerBap(data.mengajar)}>
-                  {(mk) => (
-                    <div class="print-page-break mt-5">
+                  {(mk, i) => (
+                    <div class={sectionClass(i())}>
                       <h3 class="m-0 mb-1.5 text-[13px] font-bold">
                         [{mk.mataKuliah.kode}] {mk.mataKuliah.nama} · Kelas {mk.namaKelas}
                       </h3>
@@ -141,10 +143,10 @@ export default function BkdBulkCetak() {
 
               <Show when={jenis() === 'presensi'}>
                 <For each={filterKelasBerpresensi(data.rekapPresensi || [])}>
-                  {(rk) => {
+                  {(rk, i) => {
                     const sesi = pertemuanByKelas.get(rk.kelasId) || [];
                     return (
-                      <div class="print-page-break mt-5">
+                      <div class={sectionClass(i())}>
                         <h3 class="m-0 mb-1.5 text-[13px] font-bold">
                           [{rk.mataKuliah.kode}] {rk.mataKuliah.nama} · Kelas {rk.namaKelas} ({rk.jumlahPertemuan}{' '}
                           pertemuan, {rk.totalMenit} mnt)
@@ -216,8 +218,8 @@ export default function BkdBulkCetak() {
 
               <Show when={jenis() === 'bap-praktikum'}>
                 <For each={filterRombelBerBap(data.mengajarPraktikum || [])}>
-                  {(mk) => (
-                    <div class="print-page-break mt-5">
+                  {(mk, i) => (
+                    <div class={sectionClass(i())}>
                       <h3 class="m-0 mb-1.5 text-[13px] font-bold">
                         [PRAKTIKUM] [{mk.mataKuliah.kode}] {mk.mataKuliah.nama} · Kelas {mk.namaKelas} · Group{' '}
                         {mk.namaGroup}
@@ -262,10 +264,10 @@ export default function BkdBulkCetak() {
 
               <Show when={jenis() === 'presensi-praktikum'}>
                 <For each={filterRombelBerpresensi(data.rekapPresensiPraktikum || [])}>
-                  {(rk) => {
+                  {(rk, i) => {
                     const sesi = pertemuanByRombel.get(rk.rombelId) || [];
                     return (
-                      <div class="print-page-break mt-5">
+                      <div class={sectionClass(i())}>
                         <h3 class="m-0 mb-1.5 text-[13px] font-bold">
                           [PRAKTIKUM] [{rk.mataKuliah.kode}] {rk.mataKuliah.nama} · Kelas {rk.namaKelas} · Group{' '}
                           {rk.namaGroup} ({rk.jumlahPertemuan} pertemuan, {rk.totalMenit} mnt

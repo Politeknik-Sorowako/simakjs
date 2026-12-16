@@ -1,7 +1,18 @@
 import { A } from '@solidjs/router';
-import { createEffect, createResource, createSignal, type JSX, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, type JSX, onCleanup, Show } from 'solid-js';
 import { systemController } from '../../controllers/systemController';
 import KopSurat, { KOPI_FALLBACK } from './KopSurat';
+
+/** Fallback status halaman cetak: masih memuat atau data tidak ditemukan. */
+export function PrintStatus(props: { loading: boolean; label: string }) {
+  return (
+    <div class="py-12 text-center text-sm text-secondary-500">
+      {props.loading
+        ? `Memuat ${props.label}...`
+        : `Data ${props.label} tidak ditemukan. Periksa kembali tautan cetak.`}
+    </div>
+  );
+}
 
 export interface PrintShellProps {
   title: string;
@@ -24,9 +35,10 @@ export default function PrintShell(props: PrintShellProps) {
   const [hasPrinted, setHasPrinted] = createSignal(false);
 
   createEffect(() => {
-    if (!props.ready || props.autoPrint === false || hasPrinted()) return;
+    if (!props.ready || kop.loading || props.autoPrint === false || hasPrinted()) return;
     setHasPrinted(true);
-    setTimeout(() => window.print(), 300);
+    const timer = setTimeout(() => window.print(), 300);
+    onCleanup(() => clearTimeout(timer));
   });
 
   const pageCss = () =>

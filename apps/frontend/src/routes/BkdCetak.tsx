@@ -36,10 +36,6 @@ export default function BkdCetak() {
   const [hasPrinted, setHasPrinted] = createSignal(false);
   // Kop surat global — untuk popup print string & print-area JSX.
   const [kop] = createResource(() => systemController.getKop().catch(() => null));
-  const [kopLogoSrc] = createResource(
-    () => kop(),
-    (k) => (k ? systemController.kopLogoObjectUrl(k) : null),
-  );
 
   const [rekap] = createResource(
     () => {

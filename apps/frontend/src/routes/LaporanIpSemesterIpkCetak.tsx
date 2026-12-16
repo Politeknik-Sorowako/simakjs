@@ -1,6 +1,6 @@
 import { useSearchParams } from '@solidjs/router';
 import { createResource, For, Show } from 'solid-js';
-import PrintShell from '../components/cetak/PrintShell';
+import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { khsController } from '../controllers/khsController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
@@ -51,7 +51,7 @@ export default function LaporanIpSemesterIpkCetak() {
         when={!data.error}
         fallback={<div class="py-12 text-center text-sm text-red-600">{String(data.error)}</div>}
       >
-        <Show when={!data.loading && data()} fallback={<div class="py-12 text-center text-sm">Memuat laporan...</div>}>
+        <Show when={!data.loading && data()} fallback={<PrintStatus loading={data.loading} label="laporan" />}>
           {(() => {
             const d = data()!;
             return (
