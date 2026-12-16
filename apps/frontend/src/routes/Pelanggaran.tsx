@@ -31,6 +31,7 @@ import { systemController } from '../controllers/systemController';
 import { usePagination } from '../hooks/usePagination';
 import { ExportColumn, exportToExcel, exportToPDF } from '../utils/export';
 import { fmtTanggal, formatMahasiswaOption, getTodayString } from '../utils/format';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../utils/print-kop';
 
 export function getStatusPelanggaranSemester(poin: number): StatusPelanggaranSemester {
   if (poin >= 16) return 'Skorsing';
@@ -230,18 +231,20 @@ export default function Pelanggaran() {
     toast.showToast('Data pelanggaran berhasil diekspor (.xlsx)', 'success');
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     const data = visibleViolations();
     if (!data.length) {
       toast.showToast('Tidak ada data pelanggaran untuk diekspor', 'info');
       return;
     }
+    const { kop } = await loadPrintKop();
     exportToPDF(
       data,
       exportColumns,
       `Daftar_Pelanggaran_${getTodayString()}`,
       'DAFTAR TINDAKAN INDISIPLINER MAHASISWA',
       'Politeknik Sorowako - Sistem Informasi Akademik & Kedisiplinan',
+      kopToPdfOptions(kop, await kopLogoDataUrl(kop), { judulDokumen: 'DAFTAR TINDAKAN INDISIPLINER MAHASISWA' }),
     );
     toast.showToast('Dokumen PDF pelanggaran berhasil dibuat (.pdf)', 'success');
   };
@@ -285,18 +288,22 @@ export default function Pelanggaran() {
     toast.showToast('Data mahasiswa kedisiplinan berhasil diekspor (.xlsx)', 'success');
   };
 
-  const handleExportMhsTxlyPDF = () => {
+  const handleExportMhsTxlyPDF = async () => {
     const data = visibleMahasiswaTxly();
     if (!data.length) {
       toast.showToast('Tidak ada data mahasiswa kedisiplinan untuk diekspor', 'info');
       return;
     }
+    const { kop } = await loadPrintKop();
     exportToPDF(
       data,
       exportMhsTxlyColumns,
       `Daftar_Mahasiswa_TXLY_${getTodayString()}`,
       'DAFTAR MAHASISWA & PREDIKAT KEDISIPLINAN TXLY',
       'Politeknik Sorowako - Sistem Informasi Akademik & Kedisiplinan',
+      kopToPdfOptions(kop, await kopLogoDataUrl(kop), {
+        judulDokumen: 'DAFTAR MAHASISWA & PREDIKAT KEDISIPLINAN TXLY',
+      }),
     );
     toast.showToast('Dokumen PDF mahasiswa kedisiplinan berhasil dibuat (.pdf)', 'success');
   };
@@ -326,19 +333,21 @@ export default function Pelanggaran() {
     toast.showToast('Riwayat pelanggaran mahasiswa berhasil diekspor (.xlsx)', 'success');
   };
 
-  const handleExportDetailPDF = () => {
+  const handleExportDetailPDF = async () => {
     const m = selectedMhsDetail();
     const list = mhsViolationsDetail()?.pelanggaranList || [];
     if (!list.length) {
       toast.showToast('Tidak ada riwayat pelanggaran untuk diekspor', 'info');
       return;
     }
+    const { kop } = await loadPrintKop();
     exportToPDF(
       list,
       exportMhsDetailColumns,
       `Riwayat_Pelanggaran_${m?.nim || ''}_${getTodayString()}`,
       `RIWAYAT TINDAKAN INDISIPLINER MAHASISWA: ${m?.nama || ''} (${m?.nim || ''})`,
       `Program Studi: ${m?.prodiNama || '-'} | Predikat TXLY: ${m?.predikat || '-'} | Total Poin: ${m?.totalPoin ?? 0}`,
+      kopToPdfOptions(kop, await kopLogoDataUrl(kop), { judulDokumen: 'RIWAYAT TINDAKAN INDISIPLINER MAHASISWA' }),
     );
     toast.showToast('Dokumen PDF riwayat pelanggaran berhasil dibuat (.pdf)', 'success');
   };
@@ -476,143 +485,7 @@ export default function Pelanggaran() {
   };
 
   const openSpPrint = (item: IPelanggaran) => {
-    const escapeHtml = (value: string) =>
-      value
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-
-    const isTertulis = item.jenisSanksi === 4;
-    const tanggal = new Date(item.tanggal).toLocaleDateString('id-ID', { dateStyle: 'full' });
-
-    // Kop surat global (HTML string) — baris kementerian dipertahankan pada judul.
-    const kg = kop() ?? KOPI_FALLBACK;
-    const kopBlock = `${kg.tampilkanLogo && kopLogoSrc() ? `<img src="${kopLogoSrc()}" alt="" style="height:64px;float:left;margin:0 16px 8px 0;object-fit:contain" />` : ''}
-<p style="text-align:center;margin:0;font-size:16px;font-weight:bold">${escapeHtml(kg.nama)}</p>
-${kg.alamat.map((a) => `<p style="text-align:center;margin:0;font-size:12px">${escapeHtml(a)}</p>`).join('\n')}
-${kg.kontak ? `<p style="text-align:center;margin:0;font-size:12px">${escapeHtml(kg.kontak)}</p>` : ''}
-${kg.website ? `<p style="text-align:center;margin:0;font-size:12px"><a href="${escapeHtml(kg.website)}">${escapeHtml(kg.website)}</a></p>` : ''}
-${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a href="mailto:${escapeHtml(kg.email)}">${escapeHtml(kg.email)}</a></p>` : ''}
-<div style="clear:both;border-bottom:2px solid #000;margin:8px 0 14px"></div>`;
-
-    const namaMahasiswa = escapeHtml(item.namaMahasiswa || '-');
-    const nim = escapeHtml(item.nim || '-');
-    const prodiNama = escapeHtml(item.prodiNama || '-');
-    const jenisPelanggaran = escapeHtml(item.jenisPelanggaran);
-    const pelapor = escapeHtml(item.pelapor || 'Petugas Kedisiplinan');
-    const keteranganHtml = renderMarkdown(item.keterangan);
-    const pasal = item.nomorPasal ? `${escapeHtml(item.nomorPasal)} - ${escapeHtml(item.bunyiPasal || '')}` : '';
-
-    const body = `
- <div id="printable-sp" class="sp-doc">
- ${kopBlock}
- <div class="judul">
- <p style="margin:0 0 4px;font-size:13px;letter-spacing:1px">KEMENTERIAN PENDIDIKAN TINGGI, RISET, DAN TEKNOLOGI</p>
- <h4>SURAT PERINGATAN KEDISIPLINAN ${isTertulis ? 'TERTULIS (SP TERTULIS)' : 'LISAN (SP LISAN)'}</h4>
- <p>Berdasarkan Buku Pedoman Akademik (BPA) Pasal 25, 26, & 28</p>
- </div>
- <div class="identitas">
- <div class="row"><span>Nama Mahasiswa</span><span>: ${namaMahasiswa}</span></div>
- <div class="row"><span>NIM</span><span>: ${nim}</span></div>
- <div class="row"><span>Program Studi</span><span>: ${prodiNama}</span></div>
- </div>
- <p class="isi">
- Dengan ini diberikan peringatan indisipliner kepada mahasiswa bersangkutan atas pelanggaran yang terjadi pada:
- </p>
- <div class="rincian">
- <div class="row"><span>Tanggal Kejadian</span><span>: ${tanggal}</span></div>
- ${pasal ? `<div class="row"><span>Pasal BPA</span><span>: ${pasal}</span></div>` : ''}
- <div class="row"><span>Jenis Pelanggaran</span><span>: ${jenisPelanggaran}</span></div>
- <div class="row">
- <span>Tingkat Sanksi</span>
- <span>: ${
-   isTertulis
-     ? 'Peringatan Tertulis (Degradasi Nilai Mutu Sikap -1.00)'
-     : 'Peringatan Lisan (Degradasi Nilai Mutu Sikap -0.25)'
-}</span>
- </div>
- <div class="row"><span>Dilaporkan Oleh</span><span>: ${pelapor}</span></div>
- <div class="row" style="align-items:start"><span>Keterangan / Kronologi</span><div class="sp-keterangan-content">${keteranganHtml}</div></div>
- </div>
- <p class="catatan">
- Mahasiswa diharapkan mematuhi Buku Pedoman Akademik Politeknik Sorowako. Apabila melakukan pelanggaran
- berulang, akan dikenakan sanksi peringatan tingkat berikutnya hingga pemberhentian (Drop Out).
- </p>
- <div class="ttd">
- <div>
- <span>Mahasiswa Bersangkutan,</span>
- <div>
- <p class="tanda">${item.namaMahasiswa ? escapeHtml(item.namaMahasiswa) : '....................'}</p>
- <p>NIM. ${item.nim ? escapeHtml(item.nim) : '...............'}</p>
- </div>
- </div>
- <div>
- <span>Mengetahui,<br />Dosen Pembimbing Akademik</span>
- <div>
- <p class="tanda">_________________________</p>
- <p>NIP/NIDN Dosen PA</p>
- </div>
- </div>
- <div>
- <span>Menyetujui,<br />Ketua Program Studi</span>
- <div>
- <p class="tanda">_________________________</p>
- <p>Ketua Program Studi</p>
- </div>
- </div>
- </div>
- </div>`;
-
-    const win = window.open('', '_blank', 'width=900,height=1000');
-    if (!win) {
-      toast.showToast('Popup diblokir. Aktifkan popup untuk mencetak.', 'error');
-      return;
-    }
-    win.document.write(`<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="utf-8" />
-<title>Surat Peringatan - ${escapeHtml(item.namaMahasiswa || '')}</title>
-<style>
- @page { size: A4; margin: 18mm; }
- * { box-sizing: border-box; margin: 0; padding: 0; }
- body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; line-height: 1.5; }
- .sp-doc { max-width: 680px; margin: 0 auto; }
- .kop { text-align: center; border-bottom: 2px solid #111; padding-bottom: 8px; margin-bottom: 16px; }
- .kop h2 { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; }
- .kop h3 { font-size: 18px; font-weight: 900; text-transform: uppercase; color: #14532d; }
- .kop p { font-size: 10px; color: #555; }
- .judul { text-align: center; margin: 12px 0; }
- .judul h4 { font-size: 14px; font-weight: 800; text-decoration: underline; text-transform: uppercase; }
- .judul p { font-size: 11px; color: #555; }
- .identitas { margin: 12px 0; padding: 10px; background: #f8f8f8; border: 1px solid #ddd; border-radius: 6px; font-size: 12px; }
- .row { display: grid; grid-template-columns: 200px 1fr; gap: 8px; padding: 2px 0; }
- .row > span:first-child { font-weight: 600; color: #555; }
- .isi { margin: 10px 0; line-height: 1.6; }
- .rincian { padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 12px; }
- .sp-keterangan-content { font-size: 12px; line-height: 1.5; color: #333; }
- .sp-keterangan-content p { margin: 0 0 4px; }
- .sp-keterangan-content ul, .sp-keterangan-content ol { margin: 0 0 6px 18px; padding: 0; }
- .sp-keterangan-content blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid #ccc; color: #555; }
- .catatan { font-size: 11px; color: #555; line-height: 1.6; margin: 10px 0; }
- .ttd { margin-top: 28px; padding-top: 14px; border-top: 1px dashed #999; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; font-size: 12px; }
- .ttd > div { display: flex; flex-direction: column; justify-content: space-between; height: 110px; }
- .tanda { font-weight: 700; text-decoration: underline; }
- .ttd p { font-size: 10px; }
- @media print { .no-print { display: none; } }
-</style>
-</head>
-<body>
- ${body}
- <div class="no-print" style="margin-top:24px; text-align:center;">
- <button onclick="window.print()" style="padding:10px 20px; font-size:14px;">Cetak Dokumen SP</button>
- </div>
- <script>window.onload = function(){ window.print(); };</script>
-</body>
-</html>`);
-    win.document.close();
+    window.open(`/pelanggaran/cetak/${item.mahasiswaId}/${item.id}`, '_blank');
   };
 
   const selectedPasal = () => pasalList()?.find((p) => p.id === pasalId()) || null;
@@ -2758,7 +2631,10 @@ ${kg.email ? `<p style="text-align:center;margin:0;font-size:12px">Email: <a hre
                     <Button
                       type="button"
                       variant="primary"
-                      onClick={() => window.print()}
+                      onClick={() => {
+                        const item = selectedSpItem();
+                        if (item) window.open(`/pelanggaran/cetak/${item.mahasiswaId}/${item.id}`, '_blank');
+                      }}
                       class="flex items-center gap-2 font-bold"
                     >
                       <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

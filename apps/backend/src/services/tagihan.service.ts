@@ -655,6 +655,7 @@ export class TagihanService {
           nama: mahasiswa.nama,
           email: mahasiswa.email,
           status: mahasiswa.status,
+          programStudiId: mahasiswa.programStudiId,
         },
       })
       .from(tagihan)

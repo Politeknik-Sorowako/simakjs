@@ -654,65 +654,8 @@ export default function LaporanPresensiKelas() {
                   <Show when={kelasDetailData()}>
                     <button
                       onClick={() => {
-                        const data = kelasDetailData()!;
-                        const printWin = window.open('', '_blank');
-                        if (!printWin) return;
-                        const html = `
- <!DOCTYPE html>
- <html>
- <head>
- <title>Rekap Presensi Kelas - ${data.kelas?.mataKuliah?.nama || ''}</title>
- <style>
- body { font-family: sans-serif; padding: 20px; color: #333; }
- h2 { text-align: center; margin-bottom: 5px; }
- p { text-align: center; margin-top: 0; font-size: 13px; color: #555; }
- table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 12px; }
- th, td { border: 1px solid #ddd; padding: 6px; text-align: left; }
- th { background-color: #f4f4f4; text-align: center; }
- .center { text-align: center; }
- </style>
- </head>
- <body>
- <h2>REKAPITULASI PRESENSI KELAS</h2>
- <p><strong>${data.kelas?.mataKuliah?.nama || ''}</strong> (${data.kelas?.namaKelas || ''})<br>Total Pertemuan: ${data.totalPertemuan} | Total Peserta: ${data.mahasiswa.length}</p>
- <table>
- <thead>
- <tr>
- <th width="4%">No</th>
- <th width="15%">NIM</th>
- <th>Nama Mahasiswa</th>
- <th width="8%">Hadir</th>
- <th width="8%">Sakit</th>
- <th width="8%">Izin</th>
- <th width="8%">Alpa</th>
- <th width="10%">% Hadir</th>
- </tr>
- </thead>
- <tbody>
- ${(data.mahasiswa || [])
-   .map(
-     (m, idx) => `
- <tr>
- <td class="center">${idx + 1}</td>
- <td class="center">${m.nim}</td>
- <td>${m.nama}</td>
- <td class="center">${m.hadir}</td>
- <td class="center">${m.sakit}</td>
- <td class="center">${m.izin}</td>
- <td class="center">${m.alpa}</td>
- <td class="center"><strong>${m.persentaseHadir}%</strong></td>
- </tr>
- `,
-   )
-   .join('')}
- </tbody>
- </table>
- <script>window.onload = () => { window.print(); };</script>
- </body>
- </html>
- `;
-                        printWin.document.write(html);
-                        printWin.document.close();
+                        const kelasId = detailKelasId();
+                        if (kelasId) window.open(`/laporan/presensi-kelas/cetak/${kelasId}`, '_blank');
                       }}
                       class="px-3 py-1 bg-action hover:bg-action-dark text-white text-caption font-bold rounded-lg"
                     >

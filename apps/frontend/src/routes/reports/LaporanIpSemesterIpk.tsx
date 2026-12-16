@@ -153,130 +153,20 @@ export default function LaporanIpSemesterIpk() {
     return res.data;
   };
 
-  const handlePrint = async () => {
-    try {
-      toast.showToast('Menyiapkan dokumen cetak...', 'info');
-      const allData = await fetchAllForExport();
-      if (!allData || allData.length === 0) {
-        toast.showToast('Tidak ada data untuk dicetak', 'info');
-        return;
-      }
-
-      const selectedPeriodeObj = periodes()?.data?.find((p) => p.id === selectedPeriode());
-      const selectedProdiObj = prodis()?.data?.find((p) => String(p.id) === selectedProdi());
-      const periodeLabel = selectedPeriodeObj ? selectedPeriodeObj.nama : selectedPeriode();
-      const prodiLabel = selectedProdiObj ? selectedProdiObj.nama : 'Semua Program Studi';
-
-      const printWin = window.open('', '_blank');
-      if (!printWin) {
-        toast.showToast('Pop-up terblokir. Izinkan pop-up untuk mencetak.', 'error');
-        return;
-      }
-
-      const rowsHtml = allData
-        .map(
-          (item, idx) => `
-        <tr>
-          <td style="text-align: center;">${idx + 1}</td>
-          <td style="text-align: center; font-family: monospace;">${item.nim}</td>
-          <td>${item.nama}</td>
-          <td>${item.programStudiNama}</td>
-          <td style="text-align: center;">${item.semester}</td>
-          <td style="text-align: center;">${item.sksSemester}</td>
-          <td style="text-align: center; font-weight: bold;">${item.ips.toFixed(2)}</td>
-          <td style="text-align: center;">${item.sksKumulatif}</td>
-          <td style="text-align: center; font-weight: bold;">${item.ipk.toFixed(2)}</td>
-          <td style="text-align: center;">${item.predikat || '-'}</td>
-        </tr>`,
-        )
-        .join('');
-
-      const html = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Laporan Perolehan IP Semester & IPK - ${periodeLabel}</title>
-  <style>
-    @page { size: landscape; margin: 15mm 15mm 15mm 15mm; }
-    body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #1d1d1f; margin: 0; padding: 15px; font-size: 11px; }
-    .kop { text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 15px; }
-    .kop h1 { font-size: 15px; margin: 0; text-transform: uppercase; letter-spacing: 0.5px; }
-    .kop h2 { font-size: 13px; margin: 3px 0; color: #333; }
-    .kop p { font-size: 9px; margin: 0; color: #555; }
-    .meta { margin-bottom: 12px; display: flex; justify-content: space-between; font-size: 11px; }
-    .meta table { border: none; width: auto; font-size: 11px; }
-    .meta td { padding: 2px 8px 2px 0; border: none; }
-    table.data { width: 100%; border-collapse: collapse; font-size: 10px; margin-top: 5px; }
-    table.data th, table.data td { border: 1px solid #777; padding: 4px 6px; }
-    table.data th { background-color: #f2f2f7; text-align: center; font-weight: bold; }
-    .ttd-container { margin-top: 30px; display: flex; justify-content: space-between; page-break-inside: avoid; }
-    .ttd-box { width: 220px; text-align: center; font-size: 11px; }
-    .ttd-space { height: 55px; }
-  </style>
-</head>
-<body>
-  <div class="kop">
-    <h1>POLITEKNIK SOROWAKO</h1>
-    <h2>LAPORAN PEROLEHAN INDEKS PRESTASI (IP) SEMESTER & IPK MAHASISWA</h2>
-    <p>Jl. Sumantri Brojonegoro No. 1 Sorowako, Luwu Timur, Sulawesi Selatan 92984</p>
-  </div>
-  <div class="meta">
-    <table>
-      <tr><td><strong>Periode Semester</strong></td><td>: ${periodeLabel}</td></tr>
-      <tr><td><strong>Program Studi</strong></td><td>: ${prodiLabel}</td></tr>
-      <tr><td><strong>Total Mahasiswa</strong></td><td>: ${allData.length} orang</td></tr>
-    </table>
-    <table>
-      <tr><td><strong>Tanggal Cetak</strong></td><td>: ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</td></tr>
-      <tr><td><strong>Waktu</strong></td><td>: ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WITA</td></tr>
-    </table>
-  </div>
-  <table class="data">
-    <thead>
-      <tr>
-        <th width="3%">No</th>
-        <th width="10%">NIM</th>
-        <th width="24%">Nama Mahasiswa</th>
-        <th width="18%">Program Studi</th>
-        <th width="5%">Smt</th>
-        <th width="6%">SKS Smt</th>
-        <th width="7%">IP Smt</th>
-        <th width="6%">SKS Kum</th>
-        <th width="7%">IPK</th>
-        <th width="14%">Predikat</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rowsHtml}
-    </tbody>
-  </table>
-  <div class="ttd-container">
-    <div class="ttd-box">
-      <p>Mengetahui,<br>Wakil Direktur I Bid. Akademik</p>
-      <div class="ttd-space"></div>
-      <p><strong>( .................................................. )</strong><br>NIP/NIDN. ..................................</p>
-    </div>
-    <div class="ttd-box">
-      <p>Sorowako, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}<br>Ketua Program Studi</p>
-      <div class="ttd-space"></div>
-      <p><strong>( .................................................. )</strong><br>NIP/NIDN. ..................................</p>
-    </div>
-  </div>
-  <script>
-    window.onload = function() {
-      window.print();
-    };
-  </script>
-</body>
-</html>
-`;
-      printWin.document.write(html);
-      printWin.document.close();
-    } catch (err) {
-      console.error('Print failed:', err);
-      toast.showToast('Gagal menyiapkan dokumen cetak', 'error');
+  const handlePrint = () => {
+    if (!selectedPeriode()) {
+      toast.showToast('Pilih periode terlebih dahulu', 'info');
+      return;
     }
+    const qs = new URLSearchParams({
+      periodeId: selectedPeriode(),
+      prodiId: selectedProdi(),
+      angkatan: selectedAngkatan(),
+      search: debouncedSearch(),
+      sortBy: sortBy(),
+      sortOrder: sortOrder(),
+    });
+    window.open(`/laporan/ipk/cetak?${qs.toString()}`, '_blank');
   };
 
   // Grade badge helper

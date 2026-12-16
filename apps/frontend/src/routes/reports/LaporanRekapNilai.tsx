@@ -10,6 +10,7 @@ import { prodiController } from '../../controllers/prodiController';
 import { ExportColumn } from '../../utils/export';
 import { exportDetailNilaiExcel } from '../../utils/export-detail-nilai';
 import { HURUF_MUTU, hurufTone } from '../../utils/huruf-mutu';
+import { loadPrintKop } from '../../utils/print-kop';
 
 function TableLoadingFallback() {
   return (
@@ -93,7 +94,7 @@ export default function LaporanRekapNilai() {
 
   // Tombol unduh mewarisi akses route induk `/laporan/rekap-nilai` — tidak ada
   // gate role tambahan di sini.
-  const handleUnduhDetailExcel = () => {
+  const handleUnduhDetailExcel = async () => {
     const detail = detailData();
     if (!detail) {
       toast.showToast('Detail nilai belum selesai dimuat', 'info');
@@ -101,9 +102,11 @@ export default function LaporanRekapNilai() {
     }
     try {
       const periode = periodes()?.data?.find((p) => p.id === selectedPeriode());
+      const { kop } = await loadPrintKop();
       exportDetailNilaiExcel(detail, {
         periodeLabel: periode?.nama ?? selectedPeriode() ?? 'Aktif',
         periodeId: selectedPeriode() || undefined,
+        institusi: kop.nama,
       });
       toast.showToast('Excel detail nilai berhasil diunduh', 'success');
     } catch (err: unknown) {
@@ -635,62 +638,10 @@ export default function LaporanRekapNilai() {
                           </button>
                           <button
                             onClick={() => {
-                              const printWin = window.open('', '_blank');
-                              if (!printWin) return;
-                              const html = `
- <!DOCTYPE html>
- <html>
- <head>
- <title>Daftar Nilai - ${d.mataKuliah.nama}</title>
- <style>
- body { font-family: sans-serif; padding: 20px; color: #333; }
- h2 { text-align: center; margin-bottom: 5px; }
- p { text-align: center; margin-top: 0; font-size: 13px; color: #555; }
- table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 12px; }
- th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
- th { background-color: #f4f4f4; text-align: center; }
- .center { text-align: center; }
- .ttd { margin-top: 40px; float: right; width: 250px; text-align: center; font-size: 12px; }
- </style>
- </head>
- <body>
- <h2>DAFTAR NILAI KULIAH</h2>
- <p><strong>${d.mataKuliah.nama}</strong> (${d.mataKuliah.kode}) - ${d.mataKuliah.sksTotal} SKS<br>Program Studi: ${d.mataKuliah.prodiNama} | Periode: ${selectedPeriode()}</p>
- <table>
- <thead>
- <tr>
- <th width="5%">No</th>
- <th width="20%">NIM</th>
- <th>Nama Mahasiswa</th>
- <th width="15%">Nilai Angka</th>
- <th width="15%">Nilai Huruf</th>
- </tr>
- </thead>
- <tbody>
- ${(d.peserta || [])
-   .map(
-     (p, idx) => `
- <tr>
- <td class="center">${idx + 1}</td>
- <td class="center">${p.nim}</td>
- <td>${p.nama}</td>
- <td class="center">${p.nilaiAngka || '-'}</td>
- <td class="center"><strong>${p.nilaiHuruf || '-'}</strong></td>
- </tr>
- `,
-   )
-   .join('')}
- </tbody>
- </table>
- <div class="ttd">
- <p>Dosen Pengampu,<br><br><br><br><strong>${(d.dosenPengampu || []).join(', ') || '(...........................)'}</strong></p>
- </div>
- <script>window.onload = () => { window.print(); };</script>
- </body>
- </html>
- `;
-                              printWin.document.write(html);
-                              printWin.document.close();
+                              const mkId = selectedMkDetail()?.mataKuliahId;
+                              if (!mkId) return;
+                              const qs = new URLSearchParams({ periodeId: selectedPeriode(), jenis: 'nilai' });
+                              window.open(`/laporan/rekap-nilai/cetak/${mkId}?${qs.toString()}`, '_blank');
                             }}
                             class="px-4 py-2 text-caption font-bold bg-action text-white hover:bg-action-dark rounded-lg"
                           >
@@ -698,58 +649,10 @@ export default function LaporanRekapNilai() {
                           </button>
                           <button
                             onClick={() => {
-                              const printWin = window.open('', '_blank');
-                              if (!printWin) return;
-                              const html = `
- <!DOCTYPE html>
- <html>
- <head>
- <title>BAP Perkuliahan - ${d.mataKuliah.nama}</title>
- <style>
- body { font-family: sans-serif; padding: 20px; color: #333; }
- h2 { text-align: center; margin-bottom: 5px; }
- p { text-align: center; margin-top: 0; font-size: 13px; color: #555; }
- table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 12px; }
- th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
- th { background-color: #f4f4f4; text-align: center; }
- .center { text-align: center; }
- </style>
- </head>
- <body>
- <h2>BERITA ACARA PERKULIAHAN (BAP)</h2>
- <p><strong>${d.mataKuliah.nama}</strong> (${d.mataKuliah.kode})<br>Dosen: ${(d.dosenPengampu || []).join(', ') || '-'}</p>
- <table>
- <thead>
- <tr>
- <th width="8%">Pertemuan</th>
- <th width="15%">Tanggal</th>
- <th>Materi / Pokok Bahasan</th>
- <th width="15%">Durasi (Menit)</th>
- <th width="20%">Dosen Pengajar</th>
- </tr>
- </thead>
- <tbody>
- ${(d.bapList || [])
-   .map(
-     (b) => `
- <tr>
- <td class="center">${b.pertemuanKe}</td>
- <td class="center">${new Date(b.tanggal).toLocaleDateString('id-ID')}</td>
- <td>${b.materi}</td>
- <td class="center">${b.durasiMenit}</td>
- <td>${b.dosenNama}</td>
- </tr>
- `,
-   )
-   .join('')}
- </tbody>
- </table>
- <script>window.onload = () => { window.print(); };</script>
- </body>
- </html>
- `;
-                              printWin.document.write(html);
-                              printWin.document.close();
+                              const mkId = selectedMkDetail()?.mataKuliahId;
+                              if (!mkId) return;
+                              const qs = new URLSearchParams({ periodeId: selectedPeriode(), jenis: 'bap' });
+                              window.open(`/laporan/rekap-nilai/cetak/${mkId}?${qs.toString()}`, '_blank');
                             }}
                             class="px-4 py-2 text-caption font-bold bg-secondary-700 text-white hover:bg-secondary-800 rounded-lg"
                           >
