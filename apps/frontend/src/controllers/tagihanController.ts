@@ -120,6 +120,10 @@ export const tagihanController = {
     return fetchApi<PaginatedResponse<Tagihan>>(`/tagihan${queryString}`);
   },
 
+  async getById(id: number): Promise<{ data: Tagihan }> {
+    return fetchApi<{ data: Tagihan }>(`/tagihan/${id}`);
+  },
+
   async generate(
     periodeId: string,
     nominal?: number,

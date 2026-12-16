@@ -28,6 +28,7 @@ import { periodeAkademikController } from '../../controllers/periodeAkademikCont
 import { prodiController } from '../../controllers/prodiController';
 import { exportNilaiSemesterExcel, exportNilaiSemesterPdf } from '../../utils/export-nilai-semester';
 import { isPeriodeStarted } from '../../utils/periode-akademik';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 
 type TabKey = 'nilai' | 'resume' | 'rekap' | 'status' | 'grafik';
 
@@ -684,9 +685,11 @@ export default function LaporanNilaiSemester() {
     }
     setExporting(format);
     try {
+      const { kop } = await loadPrintKop();
       const options = {
         prodiLabel: data.meta.programStudi?.[0]?.nama || prodiLabel(),
         filenameBase: `Rekap_Nilai_${data.meta.programStudi?.[0]?.kode || 'PRODI'}_${data.meta.semesterNama}_${data.meta.tahunAkademik.replace('/', '-')}`,
+        kop: kopToPdfOptions(kop, await kopLogoDataUrl(kop)),
       };
       if (format === 'excel') exportNilaiSemesterExcel(data, options);
       else exportNilaiSemesterPdf(data, options);

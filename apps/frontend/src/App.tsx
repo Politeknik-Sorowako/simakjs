@@ -69,6 +69,8 @@ const KelasMahasiswa = lazy(() => import('./routes/KelasMahasiswa'));
 const KeuanganDashboard = lazy(() => import('./routes/KeuanganDashboard'));
 const Khs = lazy(() => import('./routes/Khs'));
 const KhsCetak = lazy(() => import('./routes/KhsCetak'));
+const KartuUjianCetak = lazy(() => import('./routes/KartuUjianCetak'));
+const TranskripCetak = lazy(() => import('./routes/TranskripCetak'));
 const KetidakhadiranKompensasi = lazy(() => import('./routes/KetidakhadiranKompensasi'));
 const KompensasiMahasiswa = lazy(() => import('./routes/KompensasiMahasiswa'));
 const KompensasiManual = lazy(() => import('./routes/KompensasiManual'));
@@ -132,6 +134,17 @@ const CbtGradingView = lazy(() => import('./routes/cbt/CbtGradingView'));
 const CbtManagement = lazy(() => import('./routes/cbt/CbtManagement'));
 const CbtStudentDashboard = lazy(() => import('./routes/cbt/CbtStudentDashboard'));
 const CbtParticipantCardsCetak = lazy(() => import('./routes/cbt/CbtParticipantCardsCetak'));
+const CbtExamNaskahCetak = lazy(() => import('./routes/cbt/CbtExamNaskahCetak'));
+const CbtAttemptReviewCetak = lazy(() => import('./routes/cbt/CbtAttemptReviewCetak'));
+const BapCetak = lazy(() => import('./routes/BapCetak'));
+const BapPraktikumCetak = lazy(() => import('./routes/BapPraktikumCetak'));
+const LaporanPresensiKelasCetak = lazy(() => import('./routes/LaporanPresensiKelasCetak'));
+const LaporanRekapNilaiCetak = lazy(() => import('./routes/LaporanRekapNilaiCetak'));
+const LaporanIpSemesterIpkCetak = lazy(() => import('./routes/LaporanIpSemesterIpkCetak'));
+const SlipKompensasiCetak = lazy(() => import('./routes/SlipKompensasiCetak'));
+const PelanggaranSpCetak = lazy(() => import('./routes/PelanggaranSpCetak'));
+const BkdBulkCetak = lazy(() => import('./routes/BkdBulkCetak'));
+const TagihanCetak = lazy(() => import('./routes/TagihanCetak'));
 
 import { queryClient } from './utils/queryClient';
 
@@ -288,6 +301,133 @@ function AppContent() {
             element={
               <ProtectedRoute>
                 <CbtStudentDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/exams/:examId/cetak"
+            element={
+              <ProtectedRoute>
+                <CbtExamNaskahCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cbt/grading/:scheduleId/review/:attemptId/cetak"
+            element={
+              <ProtectedRoute>
+                <CbtAttemptReviewCetak />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Halaman cetak mandiri (kop global) */}
+          <Route
+            path="/bap/cetak/:kelasId"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'dosen', 'prodi', 'instruktur']}>
+                <BapCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/bap/praktikum/cetak/:rombelId"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'dosen', 'prodi', 'instruktur']}>
+                <BapPraktikumCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/laporan/presensi-kelas/cetak/:kelasId"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'dosen', 'prodi']}>
+                <LaporanPresensiKelasCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/laporan/rekap-nilai/cetak/:mkId"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'prodi', 'dosen']}>
+                <LaporanRekapNilaiCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/laporan/ip-semester-ipk/cetak"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir2',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
+                <LaporanIpSemesterIpkCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/kompensasi/cetak/:mahasiswaId"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'wadir1',
+                  'direktur',
+                ]}
+              >
+                <SlipKompensasiCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/pelanggaran/cetak/:mhsId/:id"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'dosen',
+                  'mahasiswa',
+                  'instruktur',
+                  'prodi',
+                  'kemahasiswaan',
+                  'wadir3',
+                  'wadir1',
+                  'direktur',
+                ]}
+              >
+                <PelanggaranSpCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/keuangan/tagihan/:tagihanId/cetak"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'mahasiswa', 'keuangan']}>
+                <TagihanCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/bkd/bulk/cetak"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'instruktur']}>
+                <BkdBulkCetak />
               </ProtectedRoute>
             }
           />
@@ -682,6 +822,48 @@ function AppContent() {
                 ]}
               >
                 <Khs />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/khs/kartu-ujian/cetak/:mhsId/:periodeId"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'mahasiswa',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
+                <KartuUjianCetak />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/khs/transkrip/cetak/:mhsId"
+            element={
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'dosen',
+                  'mahasiswa',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir3',
+                  'direktur',
+                ]}
+              >
+                <TranskripCetak />
               </ProtectedRoute>
             }
           />

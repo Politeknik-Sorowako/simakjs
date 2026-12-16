@@ -6,6 +6,7 @@ import { presensiController } from '../../controllers/presensiController';
 import { prodiController } from '../../controllers/prodiController';
 import { type ExportColumn, exportToExcel, exportToPDF } from '../../utils/export';
 import { fmtTanggal, getTodayString } from '../../utils/format';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 import { Button } from '../ui/Button';
 import { ImportCsvModal } from '../ui/ImportCsvModal';
 import { Input } from '../ui/Input';
@@ -284,17 +285,17 @@ export default function TabPembayaran(props: TabPembayaranProps) {
     setIsExporting(true);
     try {
       const rows = await fetchAllFiltered();
+      const { kop } = await loadPrintKop();
       exportToPDF(
         rows,
         exportColumns(),
         `Riwayat_Pembayaran_Kompensasi_${getTodayString()}`,
         'Riwayat Pembayaran Kompensasi',
         'Sistem Informasi Akademik Vokasi',
-        {
-          institusi: 'Politeknik Sorowako',
+        kopToPdfOptions(kop, await kopLogoDataUrl(kop), {
           judulDokumen: 'Riwayat Pembayaran Kompensasi',
           infoLines: [`Dicetak: ${new Date().toLocaleString('id-ID')}`, `Jumlah data: ${rows.length} pembayaran`],
-        },
+        }),
       );
       toast.showToast('Riwayat pembayaran berhasil diekspor (.pdf)', 'success');
     } catch (e: unknown) {

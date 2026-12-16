@@ -39,4 +39,6 @@ export const tagihanRoutes = new Elysia({ prefix: '/tagihan' })
   .get('/tarif', TagihanController.getAllTarif, getAllTarifSchema)
   .post('/tarif', TagihanController.createTarif, createTarifSchema)
   .put('/tarif/:id', TagihanController.updateTarif, updateTarifSchema)
-  .delete('/tarif/:id', TagihanController.deleteTarif, deleteTarifSchema);
+  .delete('/tarif/:id', TagihanController.deleteTarif, deleteTarifSchema)
+  // Detail satu tagihan (dipakai halaman cetak invoice/receipt).
+  .get('/:id', TagihanController.getById);

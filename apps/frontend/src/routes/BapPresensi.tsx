@@ -1151,147 +1151,16 @@ export default function BapPresensi() {
   };
 
   const openBapPrintWindow = () => {
-    const kelas = currentKelasPrint();
-    const dosenNama = currentDosenPrint() || '-';
-    const rows = printBapList();
-    const title = kelas?.mataKuliah?.kode
-      ? `[${kelas.mataKuliah.kode}] ${kelas.mataKuliah.nama}`
-      : kelas?.mataKuliah?.nama || '';
-    const kelasLabel = kelas?.namaKelas || '';
-
-    const rowsHtml = rows
-      .map(
-        (bap, i) => `
- <tr>
- <td class="border px-3 py-2 text-center">${i + 1}</td>
- <td class="border px-3 py-2 text-center">${bap.pertemuanKe}</td>
- <td class="border px-3 py-2 text-center">${bap.tanggal}</td>
- <td class="border px-3 py-2">${bap.materi}</td>
- <td class="border px-3 py-2 text-center">${bap.durasiMenit} mnt</td>
- <td class="border px-3 py-2"></td>
- </tr>`,
-      )
-      .join('');
-
-    const html = `<!DOCTYPE html>
-<html>
-<head>
- <meta charset="utf-8" />
- <title>BAP</title>
- <style>
- body { font-family: Arial, Helvetica, sans-serif; color: #000; margin: 24px; }
- h2 { text-align: center; margin: 0 0 8px; font-size: 18px; }
- .sub { text-align: center; font-size: 14px; margin: 2px 0; }
- table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 16px; }
- th, td { border: 1px solid #000; padding: 8px 12px; text-align: left; }
- th { background: #eee; }
- .sign-area { text-align: right; margin-top: 48px; }
- .sign-box { display: inline-block; margin-right: 32px; text-align: center; }
- </style>
-</head>
-<body>
- <h2>BERITA ACARA PERKULIAHAN (BAP)</h2>
- <p class="sub">${title} · Kelas ${kelasLabel}</p>
- <p class="sub">Dosen Pengampu: ${dosenNama}</p>
- <table>
- <thead>
- <tr>
- <th>No</th><th>Pertemuan</th><th>Tanggal</th><th>Materi</th><th>Durasi</th><th>Tanda Tangan</th>
- </tr>
- </thead>
- <tbody>${rowsHtml}</tbody>
- </table>
- <div class="sign-area">
- <div class="sign-box">
- <p style="margin-bottom:56px">(_______________)</p>
- <p>${dosenNama}</p>
- </div>
- </div>
- <script>
- window.onload = function() { window.print(); };
- <\/script>
-</body>
-</html>`;
-
-    const win = window.open('', '_blank', 'width=900,height=700');
-    if (!win) {
-      toast.showToast('Popup diblokir. Aktifkan popup untuk mencetak.', 'error');
-      return;
-    }
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
+    const kelasId = selectedKelasId();
+    if (!kelasId) return;
+    window.open(`/bap/cetak/${kelasId}`, '_blank');
   };
 
   const openBapPrakPrintWindow = () => {
-    const rombel = currentRombel();
-    const rows = printBapPrakList();
-    const rombelLabel = rombel?.namaGroup || '';
-    const instrukturNama = rombel?.instruktur?.nama || 'Instruktur';
-
-    const rowsHtml = rows
-      .map(
-        (bap, i) => `
- <tr>
- <td class="border px-3 py-2 text-center">${i + 1}</td>
- <td class="border px-3 py-2 text-center">${bap.sesiKe}</td>
- <td class="border px-3 py-2 text-center">${bap.tanggal}</td>
- <td class="border px-3 py-2">${bap.tema || '-'}</td>
- <td class="border px-3 py-2">${bap.materi}</td>
- <td class="border px-3 py-2 text-center">${bap.durasiMenit} mnt</td>
- <td class="border px-3 py-2"></td>
- </tr>`,
-      )
-      .join('');
-
-    const html = `<!DOCTYPE html>
-<html>
-<head>
- <meta charset="utf-8" />
- <title>BAP Praktikum</title>
- <style>
- body { font-family: Arial, Helvetica, sans-serif; color: #000; margin: 24px; }
- h2 { text-align: center; margin: 0 0 8px; font-size: 18px; }
- .sub { text-align: center; font-size: 14px; margin: 2px 0; }
- table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 16px; }
- th, td { border: 1px solid #000; padding: 8px 12px; text-align: left; }
- th { background: #eee; }
- .sign-area { text-align: right; margin-top: 48px; }
- .sign-box { display: inline-block; margin-right: 32px; text-align: center; }
- </style>
-</head>
-<body>
- <h2>BERITA ACARA PRAKTIKUM (BAP)</h2>
- <p class="sub">Kelas Praktikum (Rombel): ${rombelLabel}</p>
- <p class="sub">Instruktur: ${instrukturNama}</p>
- <table>
- <thead>
- <tr>
- <th>No</th><th>Sesi</th><th>Tanggal</th><th>Tema</th><th>Materi</th><th>Durasi</th><th>Tanda Tangan</th>
- </tr>
- </thead>
- <tbody>${rowsHtml}</tbody>
- </table>
- <div class="sign-area">
- <div class="sign-box">
- <p style="margin-bottom:56px">(_______________)</p>
- <p>${instrukturNama}</p>
- </div>
- </div>
- <script>
- window.onload = function() { window.print(); };
- <\/script>
-</body>
-</html>`;
-
-    const win = window.open('', '_blank', 'width=900,height=700');
-    if (!win) {
-      toast.showToast('Popup diblokir. Aktifkan popup untuk mencetak.', 'error');
-      return;
-    }
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
+    const rombelId = selectedRombelId();
+    if (!rombelId) return;
+    const kelasId = selectedKelasId();
+    window.open(`/bap/praktikum/cetak/${rombelId}${kelasId ? `?kelasId=${kelasId}` : ''}`, '_blank');
   };
 
   return (

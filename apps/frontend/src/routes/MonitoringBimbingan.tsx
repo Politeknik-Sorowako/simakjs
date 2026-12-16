@@ -1,4 +1,5 @@
 import { createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
+import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -12,10 +13,12 @@ import { bimbinganController, MonitoringBimbinganLengkapItem } from '../controll
 import { dosenController } from '../controllers/dosenController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
+import { systemController } from '../controllers/systemController';
 import { usePagination } from '../hooks/usePagination';
 
 export default function MonitoringBimbingan() {
   const workspace = useWorkspace();
+  const [kop] = createResource(() => systemController.getKop().catch(() => null));
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   const [selectedProdi, setSelectedProdi] = createSignal<number | null>(null);
   const [selectedDosenPa, setSelectedDosenPa] = createSignal<number | null>(null);
@@ -162,10 +165,13 @@ export default function MonitoringBimbingan() {
         </div>
 
         {/* Print Header */}
-        <div class="hidden print:block mb-4 text-center">
-          <h2 class="text-xl font-bold">LAPORAN MONITORING PELAKSANAAN BIMBINGAN MAHASISWA</h2>
-          <p class="text-xs">Periode Akademik: {selectedPeriode() || 'Aktif'}</p>
-          <p class="text-xs">Program Studi: {selectedProdiNama()}</p>
+        <div class="hidden print:block mb-4">
+          <KopSurat kop={kop() ?? KOPI_FALLBACK} />
+          <div class="mt-3 text-center">
+            <h2 class="text-xl font-bold">LAPORAN MONITORING PELAKSANAAN BIMBINGAN MAHASISWA</h2>
+            <p class="text-xs">Periode Akademik: {selectedPeriode() || 'Aktif'}</p>
+            <p class="text-xs">Program Studi: {selectedProdiNama()}</p>
+          </div>
         </div>
 
         {/* Filters */}

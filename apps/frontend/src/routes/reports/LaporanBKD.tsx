@@ -26,6 +26,7 @@ import {
 import { exportBkdRekapCSV, exportBkdRekapExcel } from '../../utils/bkd-export';
 import { hitungRekapPerTanggal, hitungRincianSesi } from '../../utils/bkd-helpers';
 import { type ExportColumn, exportToCSV, exportToExcel, exportToPDF } from '../../utils/export';
+import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 
 const PRESENSI_STATUS: {
   key: keyof { hadir: number; sakit: number; izin: number; alpa: number };
@@ -327,14 +328,22 @@ export default function LaporanBKD() {
     }
   };
 
-  const handleTablePdf = () => {
+  const handleTablePdf = async () => {
     const data = exportRows();
     if (data.length === 0) {
       toast.showToast('Tidak ada data untuk diekspor', 'info');
       return;
     }
     try {
-      exportToPDF(data, columns, 'BKD', 'Laporan BKD / Beban Dosen');
+      const { kop } = await loadPrintKop();
+      exportToPDF(
+        data,
+        columns,
+        'BKD',
+        'Laporan BKD / Beban Dosen',
+        undefined,
+        kopToPdfOptions(kop, await kopLogoDataUrl(kop), { judulDokumen: 'Laporan BKD / Beban Dosen' }),
+      );
       toast.showToast('Ekspor berhasil diunduh', 'success');
     } catch {
       toast.showToast('Gagal mengunduh data ekspor', 'error');

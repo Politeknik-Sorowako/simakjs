@@ -2838,7 +2838,12 @@ export default function CbtGradingView() {
                 <div class="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => {
+                      const attemptId = reviewData()?.attempt.id;
+                      if (attemptId) {
+                        window.open(`/cbt/grading/${scheduleId}/review/${attemptId}/cetak`, '_blank');
+                      }
+                    }}
                     class="px-3 py-1.5 rounded-full border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800 hover:bg-secondary-100 text-xs font-semibold text-secondary-700 dark:text-secondary-300 flex items-center gap-1 active:scale-95"
                     title="Cetak lembar jawaban peserta ini"
                   >

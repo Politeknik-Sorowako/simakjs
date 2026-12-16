@@ -10,7 +10,6 @@ import {
   Show,
   Suspense,
 } from 'solid-js';
-import logoImg from '../assets/logo.png';
 import KomposisiBobotPanel from '../components/input-nilai/KomposisiBobotPanel';
 import SubNilaiPopup from '../components/input-nilai/SubNilaiPopup';
 import LegacyNilaiImportModal from '../components/LegacyNilaiImportModal';
@@ -37,7 +36,6 @@ import { periodeAkademikController } from '../controllers/periodeAkademikControl
 import { type Prodi, prodiController } from '../controllers/prodiController';
 import { rombelPraktikumController } from '../controllers/rombelPraktikumController';
 import { rpsController } from '../controllers/rpsController';
-import { systemController } from '../controllers/systemController';
 import { isHeaderRow } from '../utils/csv';
 import {
   type ExportColumn,
@@ -46,11 +44,9 @@ import {
   exportToExcelMultipleSheets,
   exportToPDF,
 } from '../utils/export';
+import { kopLogoDataUrl, loadPrintKop } from '../utils/print-kop';
 
 type ImportTemplate = 'akhir' | 'komponen' | 'sub';
-
-// A2: cache data URL logo institusi agar tidak dibaca ulang setiap ekspor PDF.
-let pdfLogoCache: string | null = null;
 
 export default function InputNilai() {
   const auth = useAuth();
@@ -1319,35 +1315,6 @@ export default function InputNilai() {
     }
   };
 
-  // Muat logo institusi sebagai data URL untuk kop PDF
-  const loadPdfLogoDataUrl = (): Promise<string | null> => {
-    if (pdfLogoCache !== null) return Promise.resolve(pdfLogoCache);
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth;
-          canvas.height = img.naturalHeight;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(null);
-            return;
-          }
-          ctx.drawImage(img, 0, 0);
-          const dataUrl = canvas.toDataURL('image/png');
-          pdfLogoCache = dataUrl;
-          resolve(dataUrl);
-        } catch {
-          resolve(null);
-        }
-      };
-      img.onerror = () => resolve(null);
-      img.src = logoImg;
-    });
-  };
-
   const handleExportPDF = async () => {
     const kelasId = selectedKelasId();
     if (!kelasId) return;
@@ -1355,8 +1322,8 @@ export default function InputNilai() {
     try {
       const data = (await khsController.getNilaiMahasiswa(kelasId)) || [];
       const kelas = selectedClassDetails();
-      const logoDataUrl = await loadPdfLogoDataUrl();
-      const kopGlobal = await systemController.getKop().catch(() => null);
+      const { kop } = await loadPrintKop();
+      const logoDataUrl = await kopLogoDataUrl(kop);
       const periode = kelas?.periodeId || selectedPeriodeId() || '-';
       const pengampu = (kelas?.dosenPengajarKelas || [])
         .map((d) => d.dosen?.nama)
@@ -1371,8 +1338,8 @@ export default function InputNilai() {
         undefined,
         {
           logoDataUrl: logoDataUrl ?? undefined,
-          institusi: kopGlobal?.nama || 'POLITEKNIK SOROWAKO',
-          alamat: kopGlobal?.alamat?.[0] || 'Program Pendidikan Vokasi',
+          institusi: kop.nama,
+          alamat: kop.alamat.join(' · ') || 'Program Pendidikan Vokasi',
           judulDokumen: 'DAFTAR NILAI UJIAN',
           infoLines: [
             `Mata Kuliah: ${kelas?.mataKuliah?.nama || '-'} (${kelas?.mataKuliah?.kode || '-'})`,

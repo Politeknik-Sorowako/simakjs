@@ -1,8 +1,9 @@
 import { useParams } from '@solidjs/router';
-import { createEffect, createMemo, createResource, createSignal, For, Show } from 'solid-js';
-import logoPoliteknik from '../../assets/logo.png';
+import { createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import { CbtDialogModal, createCbtDialog } from '../../components/cbt/CbtDialogModal';
+import KopSurat, { KOPI_FALLBACK } from '../../components/cetak/KopSurat';
 import { Button } from '../../components/ui/Button';
+import { systemController } from '../../controllers/systemController';
 import { API_URL } from '../../utils/api';
 
 export interface ParticipantCardItem {
@@ -42,6 +43,7 @@ export default function CbtParticipantCardsCetak() {
   const params = useParams();
   const scheduleId = () => Number(params.scheduleId);
   const cbtDialog = createCbtDialog();
+  const [kop] = createResource(() => systemController.getKop().catch(() => null));
 
   const [searchQuery, setSearchQuery] = createSignal('');
   const [filterMode, setFilterMode] = createSignal<'ALL' | 'NON_SIMAK' | 'WITH_PIN'>('ALL');
@@ -391,21 +393,16 @@ export default function CbtParticipantCardsCetak() {
                   <div class="print-card-item relative p-4 rounded-2xl bg-white dark:bg-secondary-800/80 border-2 border-dashed border-secondary-300 dark:border-secondary-700 print:border-slate-800 flex flex-col justify-between shadow-xs print:shadow-none print:p-3.5 print:bg-white print:text-black">
                     {/* Header Kartu */}
                     <div>
-                      <div class="flex items-center justify-between border-b border-secondary-200 dark:border-secondary-700 print:border-slate-800 pb-2 gap-2">
-                        <div class="flex items-center gap-2">
-                          <img src={logoPoliteknik} alt="Logo" class="w-8 h-8 object-contain print:invert-0" />
-                          <div>
-                            <div class="text-[9px] font-bold tracking-wider uppercase text-secondary-500 print:text-slate-600 leading-tight">
-                              Politeknik Sorowako • SIMAK CBT
-                            </div>
-                            <div class="text-xs font-bold text-secondary-900 dark:text-white print:text-black leading-tight">
-                              KARTU PESERTA UJIAN CBT
-                            </div>
+                      <div class="border-b border-secondary-200 dark:border-secondary-700 print:border-slate-800 pb-2">
+                        <KopSurat kop={kop() ?? KOPI_FALLBACK} compact />
+                        <div class="mt-1 flex items-center justify-between gap-2">
+                          <div class="text-[9px] font-bold uppercase tracking-wider text-secondary-500 print:text-slate-600 leading-tight">
+                            SIMAK CBT • KARTU PESERTA UJIAN CBT
                           </div>
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-action/10 text-action print:border print:border-slate-400 print:text-black">
+                            {p.participantType}
+                          </span>
                         </div>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-action/10 text-action print:border print:border-slate-400 print:text-black">
-                          {p.participantType}
-                        </span>
                       </div>
 
                       {/* Informasi Sesi & Ujian */}
