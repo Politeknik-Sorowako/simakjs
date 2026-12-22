@@ -6,6 +6,7 @@ import {
   bulkDeleteKompensasiBayarSchema,
   deleteKompensasiBayarSchema,
   getByBapSchema,
+  getKompensasiBayarConfigSchema,
   getKompensasiMahasiswaDetailSchema,
   getKompensasiStatsSchema,
   getLampiranBerkasSchema,
@@ -40,6 +41,7 @@ export const presensiRoutes = new Elysia({ prefix: '/presensi' })
   .get('/rekap-kelas-list', PresensiController.getRekapKelasList, getRekapKelasListSchema)
   .get('/rekap-mahasiswa-list', PresensiController.getRekapMahasiswaList, getRekapMahasiswaListSchema)
   .get('/kompensasi/mahasiswa/:mahasiswaId', PresensiController.getKompensasiDetail, getKompensasiMahasiswaDetailSchema)
+  .get('/kompensasi/bayar/config', PresensiController.getKompensasiBayarConfig, getKompensasiBayarConfigSchema)
   .post('/kompensasi/bayar', PresensiController.bayarKompensasi, bayarKompensasiSchema)
   .get('/kompensasi/bayar', PresensiController.getRiwayatPembayaran, getRiwayatPembayaranSchema)
   .post('/kompensasi/bayar/import', PresensiController.importKompensasiBayar, importKompensasiBayarSchema)

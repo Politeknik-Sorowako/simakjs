@@ -92,6 +92,21 @@ export default function TabPembayaran(props: TabPembayaranProps) {
   });
 
   const [prodis] = createResource(() => prodiController.getAll(undefined, 1, 100));
+  const [bayarConfig] = createResource(() => presensiController.getKompensasiBayarConfig());
+  const maksHarian = () => bayarConfig()?.maksHarianMenit ?? 480;
+  const izinkanLebihHarian = () => bayarConfig()?.izinkanLebihHarian ?? false;
+  const overDailyLimit = () => {
+    if (izinkanLebihHarian()) return false;
+    const edit = editingPay();
+    if (edit && form().tanggal === edit.tanggal && form().jumlahMenit <= edit.jumlahMenit) return false;
+    return form().jumlahMenit > maksHarian();
+  };
+  const importDescription = () =>
+    `Format kolom: nim, tanggal (YYYY-MM-DD), jumlah_menit, keterangan. ${
+      izinkanLebihHarian()
+        ? `Pembayaran melebihi ${maksHarian()} menit/hari saat ini DIIZINKAN sesuai Pengaturan Sistem.`
+        : `Total pembayaran per mahasiswa per tanggal dibatasi maks ${maksHarian()} menit/hari (dapat dilonggarkan di /konfigurasi/parameter).`
+    }`;
 
   const [data, { refetch }] = createResource(
     () => ({
@@ -566,6 +581,7 @@ export default function TabPembayaran(props: TabPembayaranProps) {
               onChange={(v) => setForm((f) => ({ ...f, mahasiswaId: Number(v) }))}
               placeholder="Ketik NIM / nama untuk mencari..."
               onSearch={setMhsSearch}
+              disabled={editingPay() !== null}
             />
           </FilterField>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -576,6 +592,25 @@ export default function TabPembayaran(props: TabPembayaranProps) {
                 value={form().jumlahMenit}
                 onInput={(e) => setForm((f) => ({ ...f, jumlahMenit: parseInt(e.currentTarget.value) || 0 }))}
               />
+              <Show
+                when={izinkanLebihHarian()}
+                fallback={
+                  <p class="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400">
+                    Maksimal total {maksHarian()} menit/hari per mahasiswa (atur di{' '}
+                    <span class="font-mono">/konfigurasi/parameter</span>).
+                  </p>
+                }
+              >
+                <p class="mt-1 text-[11px] text-success-600 dark:text-success-400">
+                  Opsi global aktif: pembayaran melebihi {maksHarian()} menit/hari diizinkan.
+                </p>
+              </Show>
+              <Show when={overDailyLimit()}>
+                <p class="mt-1 text-[11px] font-semibold text-warning-600 dark:text-warning-400">
+                  Jumlah menit melebihi batas harian {maksHarian()} menit/hari. Penyimpanan akan ditolak kecuali opsi
+                  global diaktifkan.
+                </p>
+              </Show>
             </FilterField>
             <FilterField label="Tanggal Pembayaran">
               <Input
@@ -654,6 +689,12 @@ export default function TabPembayaran(props: TabPembayaranProps) {
         title="Pembayaran Kompensasi"
         importUrl="/presensi/kompensasi/bayar/import"
         templateHeaders={['nim', 'tanggal', 'jumlah_menit', 'keterangan']}
+        customTemplateRows={[
+          ['nim', 'tanggal', 'jumlah_menit', 'keterangan'],
+          ['202301001', '2026-06-27', '480', 'Selesai kompensasi lab'],
+          ['202301002', '2026-06-27', '240', 'Selesai kompensasi perpustakaan'],
+        ]}
+        description={importDescription()}
         onSuccess={refetch}
       />
     </div>
