@@ -23,11 +23,15 @@ describe('Pembayaran Kompensasi — Opsi Global Batas Harian', () => {
   let prodiToken: string;
   let kemahasiswaanToken: string;
   let keuanganToken: string;
+  let wadir3Token: string;
   let mhsToken: string;
   let prodiId: number;
+  let otherProdiId: number;
   let mhsId: number;
+  let otherMhsId: number;
   let mhsNim: string;
   let mhs2Nim: string;
+  let otherMhsNim: string;
 
   beforeEach(async () => {
     await clearDatabase();
@@ -41,6 +45,7 @@ describe('Pembayaran Kompensasi — Opsi Global Batas Harian', () => {
     prodiToken = await getAuthToken('prodi_komp_bayar@test.com', 'prodi');
     kemahasiswaanToken = await getAuthToken('kmh_komp_bayar@test.com', 'kemahasiswaan');
     keuanganToken = await getAuthToken('keu_komp_bayar@test.com', 'keuangan');
+    wadir3Token = await getAuthToken('wadir3_komp_bayar@test.com', 'wadir3');
     mhsToken = await getAuthToken('mhs_komp_bayar@test.com', 'mahasiswa');
 
     const [prodi] = await db
@@ -53,6 +58,16 @@ describe('Pembayaran Kompensasi — Opsi Global Batas Harian', () => {
       .returning();
     prodiId = prodi.id;
 
+    const [otherProdi] = await db
+      .insert(programStudi)
+      .values({
+        kode: 'TMJ',
+        nama: 'Teknik Multimedia & Jaringan',
+        jenjang: 'D4',
+      })
+      .returning();
+    otherProdiId = otherProdi.id;
+
     const [prodiUser] = await db.select().from(users).where(eq(users.email, 'prodi_komp_bayar@test.com'));
     if (prodiUser) {
       await db.insert(userProdiScopes).values({ userId: prodiUser.id, programStudiId: prodiId }).onConflictDoNothing();
@@ -60,6 +75,7 @@ describe('Pembayaran Kompensasi — Opsi Global Batas Harian', () => {
 
     mhsNim = '20261001';
     mhs2Nim = '20261002';
+    otherMhsNim = '20262001';
     const [mhs] = await db
       .insert(mahasiswa)
       .values({
@@ -79,6 +95,18 @@ describe('Pembayaran Kompensasi — Opsi Global Batas Harian', () => {
       programStudiId: prodiId,
       jenisKelamin: 'P',
     });
+
+    const [otherMhs] = await db
+      .insert(mahasiswa)
+      .values({
+        nim: otherMhsNim,
+        nama: 'Mahasiswa Prodi Lain',
+        email: 'mhs_bayar_other@test.com',
+        programStudiId: otherProdiId,
+        jenisKelamin: 'L',
+      })
+      .returning();
+    otherMhsId = otherMhs.id;
   });
 
   afterAll(async () => {
@@ -444,6 +472,154 @@ describe('Pembayaran Kompensasi — Opsi Global Batas Harian', () => {
         }),
       );
       expect(moveDate.status).toBe(400);
+    });
+
+    it('mengizinkan role keuangan dan wadir3 melakukan POST dan PUT > 480 menit saat toggle aktif', async () => {
+      for (const item of [
+        { name: 'keuangan', token: keuanganToken, date: '2026-09-22' },
+        { name: 'wadir3', token: wadir3Token, date: '2026-09-23' },
+      ]) {
+        const postRes = await app.handle(
+          new Request('http://localhost/presensi/kompensasi/bayar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${item.token}` },
+            body: JSON.stringify({
+              mahasiswaId: mhsId,
+              jumlahMenit: 600,
+              tanggal: item.date,
+              keterangan: `POST ${item.name}`,
+            }),
+          }),
+        );
+        expect(postRes.status).toBe(201);
+        const created = (await postRes.json()) as { id: number };
+
+        const putRes = await app.handle(
+          new Request(`http://localhost/presensi/kompensasi/bayar/${created.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${item.token}` },
+            body: JSON.stringify({ jumlahMenit: 720, keterangan: `PUT ${item.name}` }),
+          }),
+        );
+        expect(putRes.status).toBe(200);
+      }
+    });
+  });
+
+  describe('keamanan prodi scope & validasi tanggal kalender', () => {
+    it('menolak role prodi (403) pada POST/PUT mahasiswa prodi lain dan menolak baris luar scope saat impor CSV', async () => {
+      // Seed pembayaran pada mahasiswa prodi lain oleh admin
+      const seedRes = await app.handle(
+        new Request('http://localhost/presensi/kompensasi/bayar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            mahasiswaId: otherMhsId,
+            jumlahMenit: 120,
+            tanggal: '2026-09-25',
+            keterangan: 'Seed prodi lain',
+          }),
+        }),
+      );
+      expect(seedRes.status).toBe(201);
+      const seeded = (await seedRes.json()) as { id: number };
+
+      // POST luar scope -> 403
+      const postOutOfScope = await app.handle(
+        new Request('http://localhost/presensi/kompensasi/bayar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${prodiToken}` },
+          body: JSON.stringify({
+            mahasiswaId: otherMhsId,
+            jumlahMenit: 60,
+            tanggal: '2026-09-26',
+            keterangan: 'Coba luar scope',
+          }),
+        }),
+      );
+      expect(postOutOfScope.status).toBe(403);
+
+      // PUT luar scope -> 403 (bukan 400)
+      const putOutOfScope = await app.handle(
+        new Request(`http://localhost/presensi/kompensasi/bayar/${seeded.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${prodiToken}` },
+          body: JSON.stringify({ keterangan: 'Ubah luar scope' }),
+        }),
+      );
+      expect(putOutOfScope.status).toBe(403);
+
+      // Impor CSV campuran dalam scope & luar scope oleh role prodi
+      const csv = [
+        'nim,tanggal,jumlah_menit,keterangan',
+        `${mhsNim},2026-09-27,120,Dalam scope`,
+        `${otherMhsNim},2026-09-27,120,Luar scope`,
+      ].join('\n');
+      const importRes = await app.handle(makeCsvRequest(csv, prodiToken));
+      expect(importRes.status).toBe(200);
+      const importBody = (await importRes.json()) as {
+        successCount: number;
+        errors: Array<{ line: number; error: string }>;
+      };
+      expect(importBody.successCount).toBe(1);
+      expect(importBody.errors).toHaveLength(1);
+      expect(importBody.errors[0].line).toBe(3);
+      expect(importBody.errors[0].error).toContain('di luar lingkup prodi');
+    });
+
+    it('menolak tanggal kalender tidak valid (mis. 2026-02-31) pada POST, PUT, dan impor CSV', async () => {
+      const postInvalid = await app.handle(
+        new Request('http://localhost/presensi/kompensasi/bayar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            mahasiswaId: mhsId,
+            jumlahMenit: 60,
+            tanggal: '2026-02-31',
+            keterangan: 'Tanggal tidak valid',
+          }),
+        }),
+      );
+      expect(postInvalid.status).toBe(400);
+      const postInvalidBody = (await postInvalid.json()) as { error: string };
+      expect(postInvalidBody.error).toContain('Format tanggal pembayaran tidak valid');
+
+      const validRes = await app.handle(
+        new Request('http://localhost/presensi/kompensasi/bayar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            mahasiswaId: mhsId,
+            jumlahMenit: 60,
+            tanggal: '2026-02-28',
+            keterangan: 'Tanggal valid',
+          }),
+        }),
+      );
+      expect(validRes.status).toBe(201);
+      const valid = (await validRes.json()) as { id: number };
+
+      const putInvalid = await app.handle(
+        new Request(`http://localhost/presensi/kompensasi/bayar/${valid.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({ tanggal: '2026-02-31' }),
+        }),
+      );
+      expect(putInvalid.status).toBe(400);
+      const putInvalidBody = (await putInvalid.json()) as { error: string };
+      expect(putInvalidBody.error).toContain('Format tanggal pembayaran tidak valid');
+
+      const csv = ['nim,tanggal,jumlah_menit,keterangan', `${mhsNim},2026-02-31,60,Tanggal invalid`].join('\n');
+      const importInvalid = await app.handle(makeCsvRequest(csv, adminToken));
+      expect(importInvalid.status).toBe(200);
+      const importInvalidBody = (await importInvalid.json()) as {
+        successCount: number;
+        errors: Array<{ line: number; error: string }>;
+      };
+      expect(importInvalidBody.successCount).toBe(0);
+      expect(importInvalidBody.errors).toHaveLength(1);
+      expect(importInvalidBody.errors[0].error).toContain('tidak valid');
     });
   });
 });

@@ -103,7 +103,12 @@ export default function LaporanKompensasi() {
   const [bayarConfig] = createResource(() => presensiController.getKompensasiBayarConfig());
   const maksHarian = () => bayarConfig()?.maksHarianMenit ?? 480;
   const izinkanLebihHarian = () => bayarConfig()?.izinkanLebihHarian ?? false;
-  const overDailyLimit = () => !izinkanLebihHarian() && jumlahMenit() > maksHarian();
+  const overDailyLimit = () => {
+    if (izinkanLebihHarian()) return false;
+    const edit = editingPay();
+    if (edit && tanggal() === edit.tanggal && jumlahMenit() <= edit.jumlahMenit) return false;
+    return jumlahMenit() > maksHarian();
+  };
   const importDescription = () =>
     `Format kolom: nim, tanggal (YYYY-MM-DD), jumlah_menit, keterangan. ${
       izinkanLebihHarian()

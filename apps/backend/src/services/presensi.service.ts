@@ -37,6 +37,13 @@ export function getSuratUploadDir(): string {
   return process.env.SURAT_UPLOAD_DIR || SURAT_UPLOAD_DIR;
 }
 
+export function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export class PresensiService {
   static async getMahasiswaByEmail(email: string) {
     const [mhs] = await db.select().from(mahasiswa).where(eq(mahasiswa.email, email)).limit(1);
@@ -1022,7 +1029,7 @@ export class PresensiService {
     if (!Number.isInteger(data.jumlahMenit) || data.jumlahMenit <= 0) {
       throw new Error('Jumlah menit pembayaran harus berupa angka bulat positif.');
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.tanggal)) {
+    if (!isValidCalendarDate(data.tanggal)) {
       throw new Error('Format tanggal pembayaran tidak valid (harus YYYY-MM-DD).');
     }
     const { maksHarianMenit, izinkanLebihHarian } = await this.getKompensasiBayarConfig();
@@ -1053,7 +1060,7 @@ export class PresensiService {
     if (data.jumlahMenit !== undefined && (!Number.isInteger(data.jumlahMenit) || data.jumlahMenit <= 0)) {
       throw new Error('Jumlah menit pembayaran harus berupa angka bulat positif.');
     }
-    if (data.tanggal !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(data.tanggal)) {
+    if (data.tanggal !== undefined && !isValidCalendarDate(data.tanggal)) {
       throw new Error('Format tanggal pembayaran tidak valid (harus YYYY-MM-DD).');
     }
     const { maksHarianMenit, izinkanLebihHarian } = await this.getKompensasiBayarConfig();

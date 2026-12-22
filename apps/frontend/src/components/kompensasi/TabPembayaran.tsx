@@ -95,7 +95,12 @@ export default function TabPembayaran(props: TabPembayaranProps) {
   const [bayarConfig] = createResource(() => presensiController.getKompensasiBayarConfig());
   const maksHarian = () => bayarConfig()?.maksHarianMenit ?? 480;
   const izinkanLebihHarian = () => bayarConfig()?.izinkanLebihHarian ?? false;
-  const overDailyLimit = () => !izinkanLebihHarian() && form().jumlahMenit > maksHarian();
+  const overDailyLimit = () => {
+    if (izinkanLebihHarian()) return false;
+    const edit = editingPay();
+    if (edit && form().tanggal === edit.tanggal && form().jumlahMenit <= edit.jumlahMenit) return false;
+    return form().jumlahMenit > maksHarian();
+  };
   const importDescription = () =>
     `Format kolom: nim, tanggal (YYYY-MM-DD), jumlah_menit, keterangan. ${
       izinkanLebihHarian()
@@ -576,6 +581,7 @@ export default function TabPembayaran(props: TabPembayaranProps) {
               onChange={(v) => setForm((f) => ({ ...f, mahasiswaId: Number(v) }))}
               placeholder="Ketik NIM / nama untuk mencari..."
               onSearch={setMhsSearch}
+              disabled={editingPay() !== null}
             />
           </FilterField>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">

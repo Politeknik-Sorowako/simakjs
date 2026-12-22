@@ -348,11 +348,11 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan', 'keuangan', 'wadir3'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Kemahasiswaan, Keuangan, atau Wadir 3.' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'keuangan', 'wadir3'])) {
       try {
         await ProdiScopeService.assertMahasiswaInScope(user, [Number(body.mahasiswaId)]);
       } catch (err: unknown) {
@@ -381,13 +381,13 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan', 'keuangan', 'wadir3'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Kemahasiswaan, Keuangan, atau Wadir 3.' };
     }
     try {
       const id = parseInt(params.id);
-      if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'keuangan', 'wadir3'])) {
         const [pay] = await db
           .select({ mahasiswaId: kompensasiBayar.mahasiswaId })
           .from(kompensasiBayar)
@@ -396,7 +396,12 @@ export class PresensiController {
           set.status = 404;
           return { error: 'Data penyelesaian kompensasi tidak ditemukan.' };
         }
-        await ProdiScopeService.assertMahasiswaInScope(user, [pay.mahasiswaId]);
+        try {
+          await ProdiScopeService.assertMahasiswaInScope(user, [pay.mahasiswaId]);
+        } catch (err: unknown) {
+          set.status = 403;
+          return { error: err instanceof Error ? err.message : 'Akses ditolak.' };
+        }
       }
       const updated = await PresensiService.updateKompensasiBayar(id, body);
       if (!updated) {
@@ -417,9 +422,9 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'keuangan', 'kemahasiswaan'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'keuangan', 'kemahasiswaan', 'wadir3'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Keuangan, atau Kemahasiswaan.' };
+      return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Keuangan, Kemahasiswaan, atau Wadir 3.' };
     }
 
     const formData = await request.formData();
@@ -430,8 +435,11 @@ export class PresensiController {
       return { error: 'File CSV tidak ditemukan.' };
     }
 
+    const unrestricted = hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'keuangan', 'wadir3']);
+    const allowedProdiIds = unrestricted ? null : await ProdiScopeService.getEffectiveProdiScopeIds(user);
+
     const text = await file.text();
-    return await CsvImportService.importKompensasiBayar(text, mode, user.id);
+    return await CsvImportService.importKompensasiBayar(text, mode, user.id, allowedProdiIds);
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -443,7 +451,17 @@ export class PresensiController {
         return { error: 'Silakan login terlebih dahulu' };
       }
       if (
-        !hasRole(user, ['admin', 'super_admin', 'prodi', 'kaprodi', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])
+        !hasRole(user, [
+          'admin',
+          'super_admin',
+          'prodi',
+          'kaprodi',
+          'kemahasiswaan',
+          'keuangan',
+          'wadir3',
+          'wadir1',
+          'direktur',
+        ])
       ) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
@@ -460,7 +478,7 @@ export class PresensiController {
         sortBy: typeof q.sortBy === 'string' ? q.sortBy : undefined,
         sortOrder: typeof q.sortOrder === 'string' ? q.sortOrder : undefined,
       };
-      if (hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3', 'wadir1', 'direktur'])) {
+      if (hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'keuangan', 'wadir3', 'wadir1', 'direktur'])) {
         params.prodiIds = params.prodiId ? [params.prodiId] : undefined;
       } else {
         const scoped = (await ProdiScopeService.getUserAccessibleProdiIds(user)) || undefined;
@@ -481,12 +499,12 @@ export class PresensiController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!hasRole(user, ['admin', 'super_admin', 'prodi'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan', 'wadir3'])) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+        return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Kemahasiswaan, atau Wadir 3.' };
       }
       const id = parseInt(params.id);
-      if (!hasRole(user, ['admin', 'super_admin'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3'])) {
         const [pay] = await db
           .select({ mahasiswaId: kompensasiBayar.mahasiswaId })
           .from(kompensasiBayar)
@@ -495,7 +513,12 @@ export class PresensiController {
           set.status = 404;
           return { error: 'Data pembayaran kompensasi tidak ditemukan.' };
         }
-        await ProdiScopeService.assertMahasiswaInScope(user, [pay.mahasiswaId]);
+        try {
+          await ProdiScopeService.assertMahasiswaInScope(user, [pay.mahasiswaId]);
+        } catch (err: unknown) {
+          set.status = 403;
+          return { error: err instanceof Error ? err.message : 'Akses ditolak.' };
+        }
       }
       const deleted = await PresensiService.deleteKompensasiBayar(id);
       if (!deleted) {
@@ -517,22 +540,27 @@ export class PresensiController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!hasRole(user, ['admin', 'super_admin', 'prodi'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'kemahasiswaan', 'wadir3'])) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin/Admin Prodi.' };
+        return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Kemahasiswaan, atau Wadir 3.' };
       }
       const ids = Array.isArray(body.ids) ? (body.ids as unknown[]).map(Number) : [];
-      if (!hasRole(user, ['admin', 'super_admin'])) {
+      if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan', 'wadir3'])) {
         const validIds = ids.filter((n) => Number.isFinite(n) && n > 0);
         if (validIds.length > 0) {
           const pays = await db
             .select({ mahasiswaId: kompensasiBayar.mahasiswaId })
             .from(kompensasiBayar)
             .where(inArray(kompensasiBayar.id, validIds));
-          await ProdiScopeService.assertMahasiswaInScope(
-            user,
-            pays.map((p) => p.mahasiswaId),
-          );
+          try {
+            await ProdiScopeService.assertMahasiswaInScope(
+              user,
+              pays.map((p) => p.mahasiswaId),
+            );
+          } catch (err: unknown) {
+            set.status = 403;
+            return { error: err instanceof Error ? err.message : 'Akses ditolak.' };
+          }
         }
       }
       const deleted = await PresensiService.bulkDeleteKompensasiBayar(ids);
