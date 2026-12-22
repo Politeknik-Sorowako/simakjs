@@ -27,6 +27,22 @@ export const saveBulkPresensiSchema = {
   },
 };
 
+export const getKompensasiBayarConfigSchema = {
+  detail: {
+    tags: ['Kompensasi'],
+    summary: 'Konfigurasi Batas Harian Pembayaran Kompensasi',
+    description: 'Mengambil batas durasi harian pembayaran kompensasi dan status opsi pelonggaran batas harian.',
+  },
+  response: {
+    200: t.Object({
+      maksHarianMenit: t.Integer(),
+      izinkanLebihHarian: t.Boolean(),
+    }),
+    401: t.Object({ error: t.String() }),
+    403: t.Object({ error: t.String() }),
+  },
+};
+
 export const bayarKompensasiBody = t.Object({
   mahasiswaId: t.Integer(),
   jumlahMenit: t.Integer({ default: 60 }),
@@ -45,6 +61,9 @@ export const bayarKompensasiSchema = {
     200: t.Object({
       message: t.String({ default: 'Pembayaran kompensasi berhasil dicatat' }),
     }),
+    400: t.Object({ error: t.String() }),
+    401: t.Object({ error: t.String() }),
+    403: t.Object({ error: t.String() }),
   },
 };
 

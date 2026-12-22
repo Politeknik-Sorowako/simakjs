@@ -60,6 +60,10 @@ export default function TabRekap(props: TabRekapProps) {
   });
 
   const [prodis] = createResource(() => prodiController.getAll(undefined, 1, 100));
+  const [bayarConfig] = createResource(() => presensiController.getKompensasiBayarConfig());
+  const maksHarian = () => bayarConfig()?.maksHarianMenit ?? 480;
+  const izinkanLebihHarian = () => bayarConfig()?.izinkanLebihHarian ?? false;
+  const overDailyLimit = () => !izinkanLebihHarian() && payJumlah() > maksHarian();
 
   const [stats] = createResource(() => presensiController.getKompensasiStats());
 
@@ -539,6 +543,25 @@ export default function TabRekap(props: TabRekapProps) {
               value={payJumlah()}
               onInput={(e) => setPayJumlah(parseInt(e.currentTarget.value) || 0)}
             />
+            <Show
+              when={izinkanLebihHarian()}
+              fallback={
+                <p class="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400">
+                  Maksimal total {maksHarian()} menit/hari per mahasiswa (atur di{' '}
+                  <span class="font-mono">/konfigurasi/parameter</span>).
+                </p>
+              }
+            >
+              <p class="mt-1 text-[11px] text-success-600 dark:text-success-400">
+                Opsi global aktif: pembayaran melebihi {maksHarian()} menit/hari diizinkan.
+              </p>
+            </Show>
+            <Show when={overDailyLimit()}>
+              <p class="mt-1 text-[11px] font-semibold text-warning-600 dark:text-warning-400">
+                Jumlah menit melebihi batas harian {maksHarian()} menit/hari. Penyimpanan akan ditolak kecuali opsi
+                global diaktifkan.
+              </p>
+            </Show>
           </FilterField>
           <FilterField label="Tanggal Pembayaran">
             <Input type="date" value={payTanggal()} onInput={(e) => setPayTanggal(e.currentTarget.value)} />

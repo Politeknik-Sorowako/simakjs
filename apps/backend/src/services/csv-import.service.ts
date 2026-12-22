@@ -25,6 +25,7 @@ import { parseNamaGelar } from '../utils/nama-gelar';
 import { formatPeriodeName, isPeriodeStarted } from '../utils/periode-akademik';
 import { JENIS_FULL_DAY, JENIS_KOMPEN, type JenisKompen } from './kompensasi-manual.service';
 import { PelanggaranService, resolvePeriodeIdFromTanggal } from './pelanggaran.service';
+import { PresensiService } from './presensi.service';
 import { SystemParameterService } from './system-parameter.service';
 import { YudisiumService } from './yudisium.service';
 
@@ -1481,8 +1482,8 @@ export class CsvImportService {
         continue;
       }
 
-      const jumlahMenit = parseInt(jumlahRaw);
-      if (isNaN(jumlahMenit) || jumlahMenit <= 0) {
+      const jumlahMenit = /^\d+$/.test(jumlahRaw) ? Number.parseInt(jumlahRaw, 10) : Number.NaN;
+      if (!Number.isInteger(jumlahMenit) || jumlahMenit <= 0) {
         result.errors.push({ line: lineNum, error: 'Jumlah menit harus berupa angka positif.' });
         continue;
       }
@@ -1516,12 +1517,12 @@ export class CsvImportService {
           }
         }
 
-        await db.insert(kompensasiBayar).values({
+        await PresensiService.bayarKompensasi({
           mahasiswaId: mhs.id,
           jumlahMenit,
           tanggal: tanggalVal,
           keterangan: keteranganVal,
-          petugasId: userId ?? null,
+          petugasId: userId ?? undefined,
         });
         result.successCount++;
       } catch (err: unknown) {

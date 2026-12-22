@@ -981,6 +981,37 @@ export class PresensiService {
     };
   }
 
+  static async getKompensasiBayarConfig(): Promise<{
+    maksHarianMenit: number;
+    izinkanLebihHarian: boolean;
+  }> {
+    const [maksRaw, izinkanLebihHarian] = await Promise.all([
+      SystemParameterService.getNumber('DURASI_HARIAN_MENIT'),
+      SystemParameterService.isKompensasiBayarOverDailyAllowed(),
+    ]);
+    return {
+      maksHarianMenit: maksRaw > 0 ? maksRaw : 480,
+      izinkanLebihHarian,
+    };
+  }
+
+  static async hitungTotalBayarHariIni(
+    mahasiswaId: number,
+    tanggal: string,
+    excludeId?: number,
+    executor: { select: typeof db.select } = db,
+  ): Promise<number> {
+    const conditions = [eq(kompensasiBayar.mahasiswaId, mahasiswaId), eq(kompensasiBayar.tanggal, tanggal)];
+    if (excludeId !== undefined) {
+      conditions.push(ne(kompensasiBayar.id, excludeId));
+    }
+    const [row] = await executor
+      .select({ total: sql<number>`COALESCE(SUM(${kompensasiBayar.jumlahMenit}), 0)` })
+      .from(kompensasiBayar)
+      .where(and(...conditions));
+    return Number(row?.total || 0);
+  }
+
   static async bayarKompensasi(data: {
     mahasiswaId: number;
     jumlahMenit: number;
@@ -988,8 +1019,27 @@ export class PresensiService {
     keterangan: string;
     petugasId?: number;
   }) {
-    const [newPayment] = await db.insert(kompensasiBayar).values(data).returning();
-    return newPayment;
+    if (!Number.isInteger(data.jumlahMenit) || data.jumlahMenit <= 0) {
+      throw new Error('Jumlah menit pembayaran harus berupa angka bulat positif.');
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.tanggal)) {
+      throw new Error('Format tanggal pembayaran tidak valid (harus YYYY-MM-DD).');
+    }
+    const { maksHarianMenit, izinkanLebihHarian } = await this.getKompensasiBayarConfig();
+    return await db.transaction(async (tx) => {
+      if (!izinkanLebihHarian) {
+        const lockKey = `kompen_bayar_${data.mahasiswaId}_${data.tanggal}`;
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+        const totalHariIni = await this.hitungTotalBayarHariIni(data.mahasiswaId, data.tanggal, undefined, tx);
+        if (totalHariIni + data.jumlahMenit > maksHarianMenit) {
+          throw new Error(
+            `Total pembayaran kompensasi pada tanggal ${data.tanggal} sudah mencapai ${totalHariIni} menit. Tidak dapat menambah ${data.jumlahMenit} menit (maks ${maksHarianMenit} menit/hari).`,
+          );
+        }
+      }
+      const [newPayment] = await tx.insert(kompensasiBayar).values(data).returning();
+      return newPayment;
+    });
   }
 
   static async updateKompensasiBayar(
@@ -1000,8 +1050,43 @@ export class PresensiService {
       keterangan: string;
     }>,
   ) {
-    const [updated] = await db.update(kompensasiBayar).set(data).where(eq(kompensasiBayar.id, id)).returning();
-    return updated || null;
+    if (data.jumlahMenit !== undefined && (!Number.isInteger(data.jumlahMenit) || data.jumlahMenit <= 0)) {
+      throw new Error('Jumlah menit pembayaran harus berupa angka bulat positif.');
+    }
+    if (data.tanggal !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(data.tanggal)) {
+      throw new Error('Format tanggal pembayaran tidak valid (harus YYYY-MM-DD).');
+    }
+    const { maksHarianMenit, izinkanLebihHarian } = await this.getKompensasiBayarConfig();
+    return await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(kompensasiBayar).where(eq(kompensasiBayar.id, id));
+      if (!existing) {
+        return null;
+      }
+      const targetTanggal = data.tanggal ?? existing.tanggal;
+      const targetJumlah = data.jumlahMenit ?? existing.jumlahMenit;
+      if (!izinkanLebihHarian) {
+        const lockKeys = [
+          ...new Set([
+            `kompen_bayar_${existing.mahasiswaId}_${existing.tanggal}`,
+            `kompen_bayar_${existing.mahasiswaId}_${targetTanggal}`,
+          ]),
+        ].sort();
+        for (const lockKey of lockKeys) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+        }
+        const isNonIncreasingSameDate = targetTanggal === existing.tanggal && targetJumlah <= existing.jumlahMenit;
+        if (!isNonIncreasingSameDate) {
+          const totalHariIni = await this.hitungTotalBayarHariIni(existing.mahasiswaId, targetTanggal, id, tx);
+          if (totalHariIni + targetJumlah > maksHarianMenit) {
+            throw new Error(
+              `Total pembayaran kompensasi pada tanggal ${targetTanggal} akan menjadi ${totalHariIni + targetJumlah} menit, melebihi batas ${maksHarianMenit} menit/hari.`,
+            );
+          }
+        }
+      }
+      const [updated] = await tx.update(kompensasiBayar).set(data).where(eq(kompensasiBayar.id, id)).returning();
+      return updated || null;
+    });
   }
 
   static async getRiwayatPembayaran(params: {

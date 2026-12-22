@@ -316,6 +316,32 @@ export class PresensiController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getKompensasiBayarConfig({ set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (
+      !hasRole(user, [
+        'admin',
+        'super_admin',
+        'prodi',
+        'kaprodi',
+        'kemahasiswaan',
+        'keuangan',
+        'wadir3',
+        'wadir1',
+        'direktur',
+      ])
+    ) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+    return await PresensiService.getKompensasiBayarConfig();
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async bayarKompensasi({ body, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {
@@ -327,15 +353,25 @@ export class PresensiController {
       return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, atau Kemahasiswaan.' };
     }
     if (!hasRole(user, ['admin', 'super_admin', 'kemahasiswaan'])) {
-      await ProdiScopeService.assertMahasiswaInScope(user, [Number(body.mahasiswaId)]);
+      try {
+        await ProdiScopeService.assertMahasiswaInScope(user, [Number(body.mahasiswaId)]);
+      } catch (err: unknown) {
+        set.status = 403;
+        return { error: err instanceof Error ? err.message : 'Akses ditolak.' };
+      }
     }
     const payload = {
       ...body,
       petugasId: user.id,
     };
-    const newPayment = await PresensiService.bayarKompensasi(payload);
-    set.status = 201;
-    return newPayment;
+    try {
+      const newPayment = await PresensiService.bayarKompensasi(payload);
+      set.status = 201;
+      return newPayment;
+    } catch (err: unknown) {
+      set.status = 400;
+      return { error: err instanceof Error ? err.message : 'Gagal menyimpan pembayaran kompensasi' };
+    }
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -381,7 +417,7 @@ export class PresensiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi', 'keuangan', 'kemahasiswaan'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'prodi', 'keuangan', 'kemahasiswaan'])) {
       set.status = 403;
       return { error: 'Akses ditolak. Hanya Admin, Admin Prodi, Keuangan, atau Kemahasiswaan.' };
     }
