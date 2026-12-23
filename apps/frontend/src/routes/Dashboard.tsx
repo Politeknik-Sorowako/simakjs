@@ -16,6 +16,7 @@ import { periodeAkademikController } from '../controllers/periodeAkademikControl
 import { presensiController } from '../controllers/presensiController';
 import { prodiController } from '../controllers/prodiController';
 import { tagihanController } from '../controllers/tagihanController';
+import { computeWeightedAverage, type WeightedEntry } from '../utils/grade-math';
 
 // ─── Helpers ────────────────────────────────────────────────────────
 function formatRupiah(num: number) {
@@ -577,28 +578,27 @@ function MahasiswaWidgets() {
     }
     const sortedPIds = Array.from(grouped.keys()).sort();
     let cumSks = 0;
-    let cumPoints = 0;
+    const cumEntries: WeightedEntry[] = [];
     const result: TranskripSemesterSummary[] = [];
 
     for (const pId of sortedPIds) {
       const items = grouped.get(pId) || [];
       let semSks = 0;
-      let semPoints = 0;
+      const semEntries: WeightedEntry[] = [];
       let semNum: number | null = null;
       for (const item of items) {
         if (item.semester && !semNum) semNum = item.semester;
         if (item.useInGpa === false) continue;
         const sks = item.mataKuliah?.sksTotal || 0;
-        const idx = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
-        if (idx !== null) {
+        if (item.nilaiIndeks !== null && item.nilaiIndeks !== undefined && item.nilaiIndeks !== '') {
           semSks += sks;
-          semPoints += idx * sks;
+          semEntries.push({ value: item.nilaiIndeks, weight: sks });
           cumSks += sks;
-          cumPoints += idx * sks;
+          cumEntries.push({ value: item.nilaiIndeks, weight: sks });
         }
       }
-      const ips = semSks > 0 ? parseFloat((semPoints / semSks).toFixed(2)) : 0;
-      const ipk = cumSks > 0 ? parseFloat((cumPoints / cumSks).toFixed(2)) : 0;
+      const ips = semSks > 0 ? computeWeightedAverage(semEntries, semSks, 2) : 0;
+      const ipk = cumSks > 0 ? computeWeightedAverage(cumEntries, cumSks, 2) : 0;
       result.push({
         periodeId: pId,
         namaPeriode: pId,

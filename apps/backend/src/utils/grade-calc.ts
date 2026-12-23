@@ -1,3 +1,5 @@
+import { computeWeightedScore, roundHalfUp, type WeightedEntry } from './decimal-math';
+
 export interface KomponenDef {
   id: number;
   bobot: number;
@@ -70,8 +72,8 @@ export function isScoreInEnvelope(score: number, envelope: NilaiEnvelope): boole
   return Number.isFinite(score) && score >= envelope.min && score <= envelope.max;
 }
 
-function round2(value: number): number {
-  return parseFloat(value.toFixed(2));
+export function round2(value: number | string): number {
+  return roundHalfUp(value, 2);
 }
 
 /**
@@ -101,7 +103,7 @@ export function computeKomponenScore(
     return toHighestResult(highest);
   }
 
-  let total = 0;
+  const entries: WeightedEntry[] = [];
   let weight = 0;
   let missing = 0;
 
@@ -112,7 +114,7 @@ export function computeKomponenScore(
       if (def.bobot > 0) missing += 1;
       continue;
     }
-    total += value * (def.bobot / 100);
+    entries.push({ value, weight: def.bobot });
     weight += def.bobot;
   }
 
@@ -120,7 +122,7 @@ export function computeKomponenScore(
   if (weight === 0) {
     return { score: null, complete: false };
   }
-  return { score: round2(total), complete };
+  return { score: computeWeightedScore(entries, 100, 2), complete };
 }
 
 /** Bungkus nilai tertinggi (bila ada) menjadi hasil agregasi yang lengkap. */
@@ -140,7 +142,7 @@ export function buildFinalScore(
   directGrades: Map<number, number>,
   subGrades: Map<number, number>,
 ): FinalScoreResult {
-  let finalScore = 0;
+  const entries: WeightedEntry[] = [];
   let registeredWeight = 0;
   let isComplete = true;
 
@@ -173,12 +175,12 @@ export function buildFinalScore(
       continue;
     }
 
-    finalScore += score * (comp.bobot / 100);
+    entries.push({ value: score, weight: comp.bobot });
     registeredWeight += comp.bobot;
   }
 
   return {
-    finalScore: round2(finalScore),
+    finalScore: entries.length > 0 ? computeWeightedScore(entries, 100, 2) : 0,
     registeredWeight,
     isComplete: isComplete && registeredWeight === 100,
   };

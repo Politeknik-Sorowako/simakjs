@@ -18,6 +18,14 @@ import {
 } from '../models/schema';
 import { db } from '../utils/db';
 import {
+  addRational,
+  computeAverage,
+  divRational,
+  roundHalfUp,
+  roundRationalHalfUp,
+  toRational,
+} from '../utils/decimal-math';
+import {
   buildFinalScore,
   computeKomponenScore,
   type KomponenDef,
@@ -945,7 +953,7 @@ export class YudisiumService {
           throw new Error('KRS mahasiswa tidak ditemukan pada kelas ini.');
         }
 
-        const score = parseFloat(Number(item.nilai).toFixed(2));
+        const score = roundHalfUp(item.nilai, 2);
         const conversion = resolveGradeFromRules(activeRules, score);
 
         // Nilai akhir manual tidak menghapus nilai komponen/sub di bawahnya (hierarki non-destruktif).
@@ -1004,7 +1012,13 @@ export class YudisiumService {
 
     const min = parseFloat(String(rule.nilaiMin));
     const max = parseFloat(String(rule.nilaiMax));
-    const midpoint = Number.isFinite(min) && Number.isFinite(max) ? parseFloat(((min + max) / 2).toFixed(2)) : 0;
+    const midpoint =
+      Number.isFinite(min) && Number.isFinite(max)
+        ? roundRationalHalfUp(
+            divRational(addRational(toRational(rule.nilaiMin), toRational(rule.nilaiMax)), { num: 2n, den: 1n }),
+            2,
+          )
+        : 0;
     const indeks = parseFloat(String(rule.bobotIndeks));
 
     const [updatedKrs] = await db
@@ -1175,19 +1189,17 @@ export class YudisiumService {
 
             if (relevantKomponen.length === 0) continue;
 
-            let totalScore = 0;
-            let count = 0;
+            const scores: number[] = [];
             for (const komp of relevantKomponen) {
               const score = gradeMap.get(komp.id);
               if (score !== undefined) {
-                totalScore += score;
-                count++;
+                scores.push(score);
               }
             }
 
-            if (count === 0) continue;
+            if (scores.length === 0) continue;
 
-            const nilaiCpmk = parseFloat((totalScore / count).toFixed(2));
+            const nilaiCpmk = computeAverage(scores, 2);
 
             await tx.insert(capaianCpmk).values({
               mahasiswaId: krsItem.mahasiswaId,

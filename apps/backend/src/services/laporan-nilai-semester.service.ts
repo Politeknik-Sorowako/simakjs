@@ -20,6 +20,17 @@ import {
   subKomponenNilai,
 } from '../models/schema';
 import { db } from '../utils/db';
+import {
+  addRational,
+  computeAverage,
+  divRational,
+  mulRational,
+  roundHalfUp,
+  roundRatioHalfUp,
+  roundRationalHalfUp,
+  toRational,
+  ZERO_RATIONAL,
+} from '../utils/decimal-math';
 import { computeKomponenScore, resolveAggregationMode } from '../utils/grade-calc';
 import { formatKelasLabel, parseKelasLabel } from '../utils/kelas-label';
 import { isNilaiReleased } from '../utils/nilai-release';
@@ -181,8 +192,8 @@ function toNumber(value: string | number | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
+function round2(value: number | string): number {
+  return roundHalfUp(value, 2);
 }
 
 function resolveJenisMk(sksTatapMuka: number | null, sksPraktek: number | null): JenisMataKuliah {
@@ -624,11 +635,11 @@ export class LaporanNilaiSemesterService {
       )
       .groupBy(krs.mahasiswaId);
 
-    const kumulatifMap = new Map<number, { sks: number; mutu: number }>();
+    const kumulatifMap = new Map<number, { sks: number; mutuRaw: string }>();
     for (const row of kumulatifRows) {
       kumulatifMap.set(row.mahasiswaId, {
         sks: Number.parseInt(row.totalSks, 10) || 0,
-        mutu: Number.parseFloat(row.totalMutu) || 0,
+        mutuRaw: String(row.totalMutu ?? '0'),
       });
     }
 
@@ -789,13 +800,17 @@ export class LaporanNilaiSemesterService {
       // `isApproved && useInGpa` masuk penyebut SKS, sedangkan pembilang
       // mutu hanya diisi attempt yang sudah punya `nilaiIndeks`.
       let sksSemester = 0;
-      let mutuSemester = 0;
+      let mutuSemesterRat = ZERO_RATIONAL;
       for (const row of allRows) {
         if (!row.isApproved || !row.useInGpa) continue;
         if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) continue;
         sksSemester += row.sksTotal;
-        const indeks = toNumber(row.nilaiIndeks);
-        if (indeks !== null) mutuSemester += indeks * row.sksTotal;
+        if (row.nilaiIndeks !== null && row.nilaiIndeks !== undefined && row.nilaiIndeks !== '') {
+          mutuSemesterRat = addRational(
+            mutuSemesterRat,
+            mulRational(toRational(row.nilaiIndeks), toRational(row.sksTotal)),
+          );
+        }
       }
 
       let jumlahMkGagal = 0;
@@ -848,9 +863,9 @@ export class LaporanNilaiSemesterService {
         if (hurufGagal.has(huruf)) jumlahMkGagal++;
       }
 
-      const ips = sksSemester > 0 ? round2(mutuSemester / sksSemester) : 0;
-      const kumulatif = kumulatifMap.get(student.id) ?? { sks: 0, mutu: 0 };
-      const ipk = kumulatif.sks > 0 ? round2(kumulatif.mutu / kumulatif.sks) : 0;
+      const ips = sksSemester > 0 ? roundRationalHalfUp(divRational(mutuSemesterRat, toRational(sksSemester)), 2) : 0;
+      const kumulatif = kumulatifMap.get(student.id) ?? { sks: 0, mutuRaw: '0' };
+      const ipk = kumulatif.sks > 0 ? roundRatioHalfUp(kumulatif.mutuRaw, kumulatif.sks, 2) : 0;
 
       let predikat = '-';
       for (const p of predikats) {
@@ -1055,7 +1070,12 @@ export class LaporanNilaiSemesterService {
       // Hanya mahasiswa yang benar-benar punya nilai masuk distribusi IPS.
       const denganNilai = groupStudents.filter((s) => s.jumlahMkNilai > 0);
       const rataIps =
-        denganNilai.length > 0 ? round2(denganNilai.reduce((sum, s) => sum + s.ips, 0) / denganNilai.length) : 0;
+        denganNilai.length > 0
+          ? computeAverage(
+              denganNilai.map((s) => s.ips),
+              2,
+            )
+          : 0;
 
       const buckets = IPS_BUCKETS.map((bucket) => ({
         label: bucket.label,
@@ -1102,8 +1122,20 @@ export class LaporanNilaiSemesterService {
     const countStatus = (status: StatusSemesterNilai) => students.filter((s) => s.statusSemester === status).length;
 
     const totalMahasiswa = students.length;
-    const rataRataIps = totalMahasiswa > 0 ? round2(students.reduce((sum, s) => sum + s.ips, 0) / totalMahasiswa) : 0;
-    const rataRataIpk = totalMahasiswa > 0 ? round2(students.reduce((sum, s) => sum + s.ipk, 0) / totalMahasiswa) : 0;
+    const rataRataIps =
+      totalMahasiswa > 0
+        ? computeAverage(
+            students.map((s) => s.ips),
+            2,
+          )
+        : 0;
+    const rataRataIpk =
+      totalMahasiswa > 0
+        ? computeAverage(
+            students.map((s) => s.ipk),
+            2,
+          )
+        : 0;
 
     const sebaranTotal = daftarHuruf.map((h) => ({
       huruf: h.huruf,
@@ -1150,11 +1182,11 @@ export class LaporanNilaiSemesterService {
         })),
         trenIps: trenRows.map((row) => {
           const sks = Number.parseInt(row.totalSks, 10) || 0;
-          const mutu = Number.parseFloat(row.totalMutu) || 0;
+          const mutuRaw = String(row.totalMutu ?? '0');
           return {
             periodeId: row.periodeId,
             periodeNama: periodeNameMap.get(row.periodeId) ?? row.periodeId,
-            ips: sks > 0 ? round2(mutu / sks) : 0,
+            ips: sks > 0 ? roundRatioHalfUp(mutuRaw, sks, 2) : 0,
             sks,
           };
         }),

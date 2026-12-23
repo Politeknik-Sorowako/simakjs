@@ -44,6 +44,7 @@ import {
   exportToExcelMultipleSheets,
   exportToPDF,
 } from '../utils/export';
+import { computeWeightedScore, formatHalfUp, roundHalfUp, type WeightedEntry } from '../utils/grade-math';
 import { kopLogoDataUrl, loadPrintKop } from '../utils/print-kop';
 
 type ImportTemplate = 'akhir' | 'komponen' | 'sub';
@@ -742,7 +743,7 @@ export default function InputNilai() {
 
     // Hitung agregat sub → sinkronkan ke nilai level komponen (L1).
     const subs = subsByKomponen().get(komponenId) ?? [];
-    let total = 0;
+    const entries: WeightedEntry[] = [];
     let weight = 0;
     let missing = 0;
     for (const sub of subs) {
@@ -752,11 +753,11 @@ export default function InputNilai() {
         missing += 1;
         continue;
       }
-      total += n * (Number(sub.bobot) / 100);
+      entries.push({ value: n, weight: Number(sub.bobot) });
       weight += Number(sub.bobot);
     }
     const complete = missing === 0 && weight === 100;
-    const autoValue = complete ? total.toFixed(2) : '0';
+    const autoValue = complete ? formatHalfUp(computeWeightedScore(entries, 100, 2), 2) : '0';
     const l1Key = `${krsId}_${komponenId}`;
     setInputGrades((prev) => ({ ...prev, [l1Key]: autoValue }));
     setDirtyKeys((prev) => {
@@ -912,7 +913,7 @@ export default function InputNilai() {
 
     const subs = subsByKomponen().get(komponenId) || [];
     if (subs.length > 0) {
-      let total = 0;
+      const entries: WeightedEntry[] = [];
       let weight = 0;
       let missing = 0;
       for (const sub of subs) {
@@ -921,11 +922,11 @@ export default function InputNilai() {
           missing += 1;
           continue;
         }
-        total += grade * (Number(sub.bobot) / 100);
+        entries.push({ value: grade, weight: Number(sub.bobot) });
         weight += Number(sub.bobot);
       }
       if (missing === 0 && weight === 100) {
-        return { score: parseFloat(total.toFixed(2)), complete: true };
+        return { score: computeWeightedScore(entries, 100, 2), complete: true };
       }
     }
 
@@ -940,18 +941,18 @@ export default function InputNilai() {
     const list = validComponents();
     if (!list || list.length === 0) return null;
 
-    let totalScore = 0;
+    const entries: WeightedEntry[] = [];
     let totalBobot = 0;
     for (const c of list) {
       const result = getDynamicKomponenScore(stud.krsId, c.id, c.bobot, grades, subGrades);
       if (!result.complete || result.score === null) return null;
-      totalScore += result.score * (c.bobot / 100);
+      entries.push({ value: result.score, weight: c.bobot });
       totalBobot += c.bobot;
     }
 
     if (totalBobot !== 100) return null;
 
-    const finalScore = parseFloat(totalScore.toFixed(2));
+    const finalScore = computeWeightedScore(entries, 100, 2);
 
     let huruf = 'E';
     const rules = konversiRules();
@@ -1016,7 +1017,7 @@ export default function InputNilai() {
     if (l1) return toNum(l1.nilai);
     const subs = subsByKomponen().get(komponenId) || [];
     if (subs.length === 0) return null;
-    let total = 0;
+    const entries: WeightedEntry[] = [];
     let weight = 0;
     let missing = 0;
     for (const sub of subs) {
@@ -1026,10 +1027,10 @@ export default function InputNilai() {
         missing += 1;
         continue;
       }
-      total += n * (Number(sub.bobot) / 100);
+      entries.push({ value: n, weight: Number(sub.bobot) });
       weight += Number(sub.bobot);
     }
-    if (missing === 0 && weight === 100) return parseFloat(total.toFixed(2));
+    if (missing === 0 && weight === 100) return computeWeightedScore(entries, 100, 2);
     return null;
   };
 
@@ -1377,7 +1378,7 @@ export default function InputNilai() {
       const live = getDynamicFinalGrade(stud, snap.grades, snap.subGrades);
       const liveScore = live?.score ?? null;
       const stored = toNum(stud.nilaiAngka);
-      const delta = liveScore !== null && stored !== null ? parseFloat((liveScore - stored).toFixed(2)) : null;
+      const delta = liveScore !== null && stored !== null ? roundHalfUp(liveScore - stored, 2) : null;
       return {
         krsId: stud.krsId,
         nim: stud.nim,
