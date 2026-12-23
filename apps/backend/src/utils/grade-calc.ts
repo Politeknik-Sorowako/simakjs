@@ -1,3 +1,13 @@
+import {
+  compareRational,
+  computeWeightedScore,
+  type Rational,
+  roundHalfUp,
+  roundRationalHalfUp,
+  toRational,
+  type WeightedEntry,
+} from './decimal-math';
+
 export interface KomponenDef {
   id: number;
   bobot: number;
@@ -70,8 +80,8 @@ export function isScoreInEnvelope(score: number, envelope: NilaiEnvelope): boole
   return Number.isFinite(score) && score >= envelope.min && score <= envelope.max;
 }
 
-function round2(value: number): number {
-  return parseFloat(value.toFixed(2));
+export function round2(value: number | string): number {
+  return roundHalfUp(value, 2);
 }
 
 /**
@@ -83,7 +93,7 @@ function round2(value: number): number {
  *   diabaikan dan komponen dianggap lengkap bila minimal satu sub terisi.
  */
 export function computeKomponenScore(
-  subGrades: Map<number, number>,
+  subGrades: ReadonlyMap<number, number | string>,
   subDefs: SubKomponenDef[],
   mode: AggregationMode = 'BOBOT',
 ): KomponenScoreResult {
@@ -92,16 +102,17 @@ export function computeKomponenScore(
   }
 
   if (resolveAggregationMode(mode) === 'TERTINGGI') {
-    let highest: number | null = null;
+    let highest: Rational | null = null;
     for (const def of subDefs) {
       const value = subGrades.get(def.id);
       if (value === undefined) continue;
-      if (highest === null || value > highest) highest = value;
+      const rat = toRational(value);
+      if (highest === null || compareRational(rat, highest) > 0) highest = rat;
     }
     return toHighestResult(highest);
   }
 
-  let total = 0;
+  const entries: WeightedEntry[] = [];
   let weight = 0;
   let missing = 0;
 
@@ -112,7 +123,7 @@ export function computeKomponenScore(
       if (def.bobot > 0) missing += 1;
       continue;
     }
-    total += value * (def.bobot / 100);
+    entries.push({ value, weight: def.bobot });
     weight += def.bobot;
   }
 
@@ -120,13 +131,13 @@ export function computeKomponenScore(
   if (weight === 0) {
     return { score: null, complete: false };
   }
-  return { score: round2(total), complete };
+  return { score: computeWeightedScore(entries, 100, 2), complete };
 }
 
 /** Bungkus nilai tertinggi (bila ada) menjadi hasil agregasi yang lengkap. */
-function toHighestResult(highest: number | null): KomponenScoreResult {
+function toHighestResult(highest: Rational | null): KomponenScoreResult {
   if (highest === null) return { score: null, complete: false };
-  return { score: round2(highest), complete: true };
+  return { score: roundRationalHalfUp(highest, 2), complete: true };
 }
 
 /**
@@ -137,16 +148,16 @@ function toHighestResult(highest: number | null): KomponenScoreResult {
 export function buildFinalScore(
   components: KomponenDef[],
   subDefsByKomponen: Map<number, SubKomponenDef[]>,
-  directGrades: Map<number, number>,
-  subGrades: Map<number, number>,
+  directGrades: ReadonlyMap<number, number | string>,
+  subGrades: ReadonlyMap<number, number | string>,
 ): FinalScoreResult {
-  let finalScore = 0;
+  const entries: WeightedEntry[] = [];
   let registeredWeight = 0;
   let isComplete = true;
 
   for (const comp of components) {
     const subs = subDefsByKomponen.get(comp.id) ?? [];
-    let score: number | null = null;
+    let score: number | string | null = null;
     let complete = false;
 
     const direct = directGrades.get(comp.id);
@@ -173,12 +184,12 @@ export function buildFinalScore(
       continue;
     }
 
-    finalScore += score * (comp.bobot / 100);
+    entries.push({ value: score, weight: comp.bobot });
     registeredWeight += comp.bobot;
   }
 
   return {
-    finalScore: round2(finalScore),
+    finalScore: entries.length > 0 ? computeWeightedScore(entries, 100, 2) : 0,
     registeredWeight,
     isComplete: isComplete && registeredWeight === 100,
   };

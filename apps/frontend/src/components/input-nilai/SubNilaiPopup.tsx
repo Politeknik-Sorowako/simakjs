@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { KomponenNilai, NilaiMahasiswa, SubKomponenNilai } from '../../controllers/khsController';
+import { computeWeightedScore, type WeightedEntry } from '../../utils/grade-math';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
@@ -44,7 +45,7 @@ export default function SubNilaiPopup(props: SubNilaiPopupProps) {
   const hasInvalid = createMemo(() => validSubs().some((sub) => isInvalid(values()[sub.id])));
 
   const aggregate = createMemo(() => {
-    let total = 0;
+    const entries: WeightedEntry[] = [];
     let weight = 0;
     let missing = 0;
     for (const sub of validSubs()) {
@@ -53,12 +54,12 @@ export default function SubNilaiPopup(props: SubNilaiPopupProps) {
         missing += 1;
         continue;
       }
-      total += n * (Number(sub.bobot) / 100);
+      entries.push({ value: n, weight: Number(sub.bobot) });
       weight += Number(sub.bobot);
     }
     const complete = missing === 0 && weight === 100;
     return {
-      score: complete ? parseFloat(total.toFixed(2)) : null,
+      score: complete ? computeWeightedScore(entries, 100, 2) : null,
       complete,
       filled: validSubs().length - missing,
       total: validSubs().length,

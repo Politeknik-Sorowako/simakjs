@@ -22,6 +22,20 @@ import {
 } from '../models/schema';
 import { db } from '../utils/db';
 import {
+  addRational,
+  computeAverage,
+  computeWeightedAverage,
+  divRational,
+  isValidNumericValue,
+  mulRational,
+  roundHalfUp,
+  roundRatioHalfUp,
+  roundRationalHalfUp,
+  toRational,
+  type WeightedEntry,
+  ZERO_RATIONAL,
+} from '../utils/decimal-math';
+import {
   computeKomponenScore,
   type KonversiRule,
   resolveAggregationMode,
@@ -146,8 +160,8 @@ export class KhsService {
       .from(nilaiSubKomponenMahasiswa)
       .where(eq(nilaiSubKomponenMahasiswa.krsId, krsRecord.id));
 
-    const directGrades = new Map(directRows.map((g) => [g.komponenNilaiId, parseFloat(g.nilai)]));
-    const subGrades = new Map(subRows.map((g) => [g.subKomponenNilaiId, parseFloat(g.nilai)]));
+    const directGrades = new Map(directRows.map((g) => [g.komponenNilaiId, g.nilai]));
+    const subGrades = new Map(subRows.map((g) => [g.subKomponenNilaiId, g.nilai]));
 
     const komponen = components.map((c) => {
       // Jika diakses mahasiswa dan nilai belum dirilis (draft), sembunyikan nilai komponen
@@ -161,13 +175,14 @@ export class KhsService {
         const direct = directGrades.get(c.id);
         if (direct !== undefined) {
           // Selaras buildFinalScore: override langsung menang atas agregasi sub.
-          nilai = direct;
+          nilai = roundHalfUp(direct, 2);
         } else {
           const result = computeKomponenScore(subGrades, subs, resolveAggregationMode(c.metodeAgregasi));
           nilai = result.complete && result.score !== null ? result.score : null;
         }
       } else {
-        nilai = directGrades.get(c.id) ?? null;
+        const direct = directGrades.get(c.id);
+        nilai = direct !== undefined ? roundHalfUp(direct, 2) : null;
       }
       return { nama: c.nama, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi, nilai };
     });
@@ -227,19 +242,18 @@ export class KhsService {
 
     // Calculate Semester Stats (pakai hanya attempt yang dihitung ke GPA, `useInGpa`, dan tidak dimask).
     let totalSks = 0;
-    let weightedPoints = 0;
+    const semEntries: WeightedEntry[] = [];
 
     for (const item of krsList) {
       if (!item.useInGpa) continue;
       const sks = item.mataKuliah.sksTotal;
-      const index = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
-      if (index !== null) {
+      if (isValidNumericValue(item.nilaiIndeks)) {
         totalSks += sks;
-        weightedPoints += index * sks;
+        semEntries.push({ value: item.nilaiIndeks, weight: sks });
       }
     }
 
-    const ipSemester = totalSks > 0 ? parseFloat((weightedPoints / totalSks).toFixed(2)) : 0.0;
+    const ipSemester = totalSks > 0 ? computeWeightedAverage(semEntries, totalSks, 2) : 0.0;
 
     // Calculate Cumulative GPA (IPK) — hanya attempt yang `useInGpa=true`.
     // Untuk mahasiswa, hanya kelas yang sudah berstatus final (isLocked=true) yang dihitung ke IPK.
@@ -257,21 +271,20 @@ export class KhsService {
       .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(krs.isApproved, true), isNotNull(krs.nilaiIndeks)));
 
     let totalSksKumulatif = 0;
-    let weightedPointsKumulatif = 0;
+    const kumEntries: WeightedEntry[] = [];
 
     for (const item of allApprovedKrs) {
       if (!item.useInGpa) continue;
       // Jangan masukkan draft kelas atau rilis yang ditahan ke IPK mahasiswa
       if (isMahasiswaRole && !isNilaiReleased(item.isLocked, item.isWithheld)) continue;
       const sks = item.sksTotal;
-      const index = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
-      if (index !== null) {
+      if (isValidNumericValue(item.nilaiIndeks)) {
         totalSksKumulatif += sks;
-        weightedPointsKumulatif += index * sks;
+        kumEntries.push({ value: item.nilaiIndeks, weight: sks });
       }
     }
 
-    const ipk = totalSksKumulatif > 0 ? parseFloat((weightedPointsKumulatif / totalSksKumulatif).toFixed(2)) : 0.0;
+    const ipk = totalSksKumulatif > 0 ? computeWeightedAverage(kumEntries, totalSksKumulatif, 2) : 0.0;
 
     // Tandai attempt sebagai mengulang bila MK yang sama pernah diambil di periode lebih baru.
     const laterAttempt = new Set<number>();
@@ -336,19 +349,18 @@ export class KhsService {
 
     // IPK hanya menghitung attempt yang `useInGpa=true`.
     let totalSks = 0;
-    let weightedPoints = 0;
+    const gpaEntries: WeightedEntry[] = [];
 
     for (const item of filteredList) {
       if (!item.useInGpa) continue;
       const sks = item.mataKuliah.sksTotal;
-      const index = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
-      if (index !== null) {
+      if (isValidNumericValue(item.nilaiIndeks)) {
         totalSks += sks;
-        weightedPoints += index * sks;
+        gpaEntries.push({ value: item.nilaiIndeks, weight: sks });
       }
     }
 
-    const ipk = totalSks > 0 ? parseFloat((weightedPoints / totalSks).toFixed(2)) : 0.0;
+    const ipk = totalSks > 0 ? computeWeightedAverage(gpaEntries, totalSks, 2) : 0.0;
 
     // Get dynamic predikat
     let predikatKelulusan = '-';
@@ -437,7 +449,7 @@ export class KhsService {
     }
 
     let runningCumulativeSks = 0;
-    let runningCumulativeWeightedPoints = 0;
+    let runningCumulativeWeightedPoints = ZERO_RATIONAL;
     const riwayatSemester: Array<{
       periodeId: string;
       namaPeriode: string;
@@ -451,24 +463,25 @@ export class KhsService {
     for (const pId of uniquePeriodeIds) {
       const itemsInPeriod = filteredList.filter((item) => item.periodeId === pId);
       let sksSemester = 0;
-      let weightedPointsSemester = 0;
+      let weightedPointsSemester = ZERO_RATIONAL;
 
       for (const item of itemsInPeriod) {
         if (!item.useInGpa) continue;
         const sks = item.mataKuliah.sksTotal;
-        const index = item.nilaiIndeks ? parseFloat(item.nilaiIndeks) : null;
-        if (index !== null) {
+        if (isValidNumericValue(item.nilaiIndeks)) {
+          const pts = mulRational(toRational(item.nilaiIndeks), toRational(sks));
           sksSemester += sks;
-          weightedPointsSemester += index * sks;
+          weightedPointsSemester = addRational(weightedPointsSemester, pts);
           runningCumulativeSks += sks;
-          runningCumulativeWeightedPoints += index * sks;
+          runningCumulativeWeightedPoints = addRational(runningCumulativeWeightedPoints, pts);
         }
       }
 
-      const ips = sksSemester > 0 ? parseFloat((weightedPointsSemester / sksSemester).toFixed(2)) : 0.0;
+      const ips =
+        sksSemester > 0 ? roundRationalHalfUp(divRational(weightedPointsSemester, toRational(sksSemester)), 2) : 0.0;
       const currentCumulativeIpk =
         runningCumulativeSks > 0
-          ? parseFloat((runningCumulativeWeightedPoints / runningCumulativeSks).toFixed(2))
+          ? roundRationalHalfUp(divRational(runningCumulativeWeightedPoints, toRational(runningCumulativeSks)), 2)
           : 0.0;
 
       riwayatSemester.push({
@@ -866,20 +879,20 @@ export class KhsService {
     });
 
     let totalSks = 0;
-    let totalBobot = 0;
+    const rekapEntries: WeightedEntry[] = [];
     for (const r of krsList) {
-      if (r.nilaiIndeks && r.sks) {
+      if (isValidNumericValue(r.nilaiIndeks) && r.sks) {
         totalSks += r.sks;
-        totalBobot += parseFloat(r.nilaiIndeks) * r.sks;
+        rekapEntries.push({ value: r.nilaiIndeks, weight: r.sks });
       }
     }
-    const ip = totalSks > 0 ? totalBobot / totalSks : 0;
+    const ip = totalSks > 0 ? computeWeightedAverage(rekapEntries, totalSks, 2) : 0;
 
     return {
       mahasiswa: { id: mhs.id, nim: mhs.nim, nama: mhs.nama, prodi: mhs.programStudi?.nama || '' },
       periode: periodeId ? { id: periodeId } : null,
       mataKuliah: krsList,
-      summary: { totalSks, ip: Math.round(ip * 100) / 100, totalMk: krsList.length },
+      summary: { totalSks, ip, totalMk: krsList.length },
     };
   }
 
@@ -912,7 +925,7 @@ export class KhsService {
       prodiId: p.prodiId,
       prodiNama: p.prodiNama,
       totalMahasiswa: Number(p.totalMahasiswa),
-      rataIP: Math.round(Number(p.avgIp) * 100) / 100,
+      rataIP: roundHalfUp(String(p.avgIp ?? 0), 2),
     }));
 
     return { periode: periodeId ? { id: periodeId } : null, prodi: result };
@@ -1558,11 +1571,11 @@ export class KhsService {
       .where(and(inArray(krs.mahasiswaId, studentIds), eq(kelasKuliah.periodeId, periodeId), eq(krs.isApproved, true)))
       .groupBy(krs.mahasiswaId);
 
-    const semMap = new Map<number, { sks: number; mutu: number }>();
+    const semMap = new Map<number, { sks: number; mutuRaw: string }>();
     for (const r of semesterKrsData) {
       semMap.set(r.mahasiswaId, {
         sks: parseInt(r.totalSks, 10) || 0,
-        mutu: parseFloat(r.weightedPoints) || 0,
+        mutuRaw: String(r.weightedPoints ?? '0'),
       });
     }
 
@@ -1590,11 +1603,11 @@ export class KhsService {
       )
       .groupBy(krs.mahasiswaId);
 
-    const kumMap = new Map<number, { sks: number; mutu: number }>();
+    const kumMap = new Map<number, { sks: number; mutuRaw: string }>();
     for (const r of kumulatifKrsData) {
       kumMap.set(r.mahasiswaId, {
         sks: parseInt(r.totalSksKum, 10) || 0,
-        mutu: parseFloat(r.weightedPointsKum) || 0,
+        mutuRaw: String(r.weightedPointsKum ?? '0'),
       });
     }
 
@@ -1604,11 +1617,11 @@ export class KhsService {
 
     // 6. Satukan dan hitung IPS & IPK tiap mahasiswa
     const resolvedData = baseStudents.map((s) => {
-      const sem = semMap.get(s.id) || { sks: 0, mutu: 0 };
-      const kum = kumMap.get(s.id) || { sks: 0, mutu: 0 };
+      const sem = semMap.get(s.id) || { sks: 0, mutuRaw: '0' };
+      const kum = kumMap.get(s.id) || { sks: 0, mutuRaw: '0' };
 
-      const ips = sem.sks > 0 ? parseFloat((sem.mutu / sem.sks).toFixed(2)) : 0.0;
-      const ipk = kum.sks > 0 ? parseFloat((kum.mutu / kum.sks).toFixed(2)) : 0.0;
+      const ips = sem.sks > 0 ? roundRatioHalfUp(sem.mutuRaw, sem.sks, 2) : 0.0;
+      const ipk = kum.sks > 0 ? roundRatioHalfUp(kum.mutuRaw, kum.sks, 2) : 0.0;
 
       let predikat = '-';
       for (const p of predikats) {
@@ -1657,8 +1670,6 @@ export class KhsService {
 
     // 8. Statistik summary
     const totalMahasiswa = resolvedData.length;
-    let sumIps = 0;
-    let sumIpk = 0;
     let maxIpk = 0;
     let minIpk = totalMahasiswa > 0 ? resolvedData[0].ipk : 0;
     let sangatMemuaskan = 0;
@@ -1667,8 +1678,6 @@ export class KhsService {
     let kurang = 0;
 
     for (const d of resolvedData) {
-      sumIps += d.ips;
-      sumIpk += d.ipk;
       if (d.ipk > maxIpk) maxIpk = d.ipk;
       if (d.ipk < minIpk) minIpk = d.ipk;
 
@@ -1678,8 +1687,20 @@ export class KhsService {
       else kurang++;
     }
 
-    const rataRataIps = totalMahasiswa > 0 ? parseFloat((sumIps / totalMahasiswa).toFixed(2)) : 0;
-    const rataRataIpk = totalMahasiswa > 0 ? parseFloat((sumIpk / totalMahasiswa).toFixed(2)) : 0;
+    const rataRataIps =
+      totalMahasiswa > 0
+        ? computeAverage(
+            resolvedData.map((d) => d.ips),
+            2,
+          )
+        : 0;
+    const rataRataIpk =
+      totalMahasiswa > 0
+        ? computeAverage(
+            resolvedData.map((d) => d.ipk),
+            2,
+          )
+        : 0;
 
     // 9. Paginasi
     const total = resolvedData.length;

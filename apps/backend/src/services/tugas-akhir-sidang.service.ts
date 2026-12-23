@@ -16,8 +16,113 @@ import {
   users,
 } from '../models/schema';
 import { db } from '../utils/db';
+import {
+  addRational,
+  divRational,
+  formatAverageHalfUp,
+  formatHalfUp,
+  formatRationalHalfUp,
+  mulRational,
+  toRational,
+  ZERO_RATIONAL,
+} from '../utils/decimal-math';
 import { hasRole } from '../utils/role';
 import type { UserPayload } from '../utils/types';
+
+export interface RubrikKriteriaRef {
+  id: number;
+  kategori: string;
+  bobot: number;
+}
+
+export interface NilaiDetailInputItem {
+  kriteriaId: number;
+  nilai: number | string;
+}
+
+const TA_WEIGHT_A = { num: 30n, den: 100n };
+const TA_WEIGHT_B = { num: 35n, den: 100n };
+const TA_WEIGHT_C = { num: 35n, den: 100n };
+const TEN_RATIONAL = { num: 10n, den: 1n };
+
+/**
+ * Menghitung nilai total satu penguji TA menggunakan aritmetika rasional BigInt eksak
+ * dengan pembulatan Round Half Up ke 2 desimal (selaras dengan Excel ROUND).
+ */
+export function computePengujiNilaiTotal(
+  nilaiList: NilaiDetailInputItem[],
+  kriteriaMap: Map<number, RubrikKriteriaRef>,
+): string {
+  const hasCategories = Array.from(kriteriaMap.values()).some(
+    (k) => k.kategori === 'pembimbingan' || k.kategori === 'alat_mesin' || k.kategori === 'laporan',
+  );
+
+  if (hasCategories) {
+    let sumA = ZERO_RATIONAL;
+    let bobotA = ZERO_RATIONAL;
+    let sumB = ZERO_RATIONAL;
+    let bobotB = ZERO_RATIONAL;
+    let sumC = ZERO_RATIONAL;
+    let bobotC = ZERO_RATIONAL;
+
+    for (const item of nilaiList) {
+      const krit = kriteriaMap.get(item.kriteriaId);
+      if (!krit) continue;
+      const val = toRational(item.nilai);
+      const weight = toRational(Number(krit.bobot) || 0);
+      const weighted = mulRational(val, weight);
+
+      if (krit.kategori === 'pembimbingan') {
+        sumA = addRational(sumA, weighted);
+        bobotA = addRational(bobotA, weight);
+      } else if (krit.kategori === 'alat_mesin') {
+        sumB = addRational(sumB, weighted);
+        bobotB = addRational(bobotB, weight);
+      } else if (krit.kategori === 'laporan') {
+        sumC = addRational(sumC, weighted);
+        bobotC = addRational(bobotC, weight);
+      }
+    }
+
+    const normA = bobotA.num > 0n ? divRational(sumA, bobotA) : ZERO_RATIONAL;
+    const normB = bobotB.num > 0n ? divRational(sumB, bobotB) : ZERO_RATIONAL;
+    const normC = bobotC.num > 0n ? divRational(sumC, bobotC) : ZERO_RATIONAL;
+
+    // Formula resmi: 30% A + 35% B + 35% C
+    let calculated = ZERO_RATIONAL;
+    if (bobotA.num > 0n && (bobotB.num > 0n || bobotC.num > 0n)) {
+      calculated = addRational(
+        addRational(mulRational(TA_WEIGHT_A, normA), mulRational(TA_WEIGHT_B, normB)),
+        mulRational(TA_WEIGHT_C, normC),
+      );
+    } else if (bobotB.num > 0n || bobotC.num > 0n) {
+      // Jika murni penguji (hanya menilai alat & naskah laporan 50:50 dari bobot 70%)
+      const sumWeightBC = addRational(
+        bobotB.num > 0n ? TA_WEIGHT_B : ZERO_RATIONAL,
+        bobotC.num > 0n ? TA_WEIGHT_C : ZERO_RATIONAL,
+      );
+      if (sumWeightBC.num > 0n) {
+        const numBC = addRational(mulRational(TA_WEIGHT_B, normB), mulRational(TA_WEIGHT_C, normC));
+        calculated = divRational(numBC, sumWeightBC);
+      }
+    } else if (bobotA.num > 0n) {
+      calculated = normA;
+    }
+
+    return formatRationalHalfUp(calculated, 2);
+  }
+
+  // Fallback rubrik proporsional sederhana
+  let sumNilai = ZERO_RATIONAL;
+  let totalBobot = ZERO_RATIONAL;
+  for (const item of nilaiList) {
+    const krit = kriteriaMap.get(item.kriteriaId);
+    const weight = toRational(krit ? Number(krit.bobot) || 1 : 1);
+    sumNilai = addRational(sumNilai, mulRational(toRational(item.nilai), weight));
+    totalBobot = addRational(totalBobot, weight);
+  }
+  return totalBobot.num > 0n ? formatRationalHalfUp(divRational(sumNilai, totalBobot), 2) : '0.00';
+}
 
 export interface DaftarSidangInput {
   jenisSidang: 'proposal' | 'kemajuan' | 'akhir';
@@ -637,70 +742,8 @@ export class TugasAkhirSidangService {
         }
       }
 
-      // 2. Hitung nilai total penguji berbobot
-      // Cek apakah rubrik memiliki kategori pembimbingan / alat / laporan
-      const hasCategories = Array.from(kriteriaMap.values()).some(
-        (k) => k.kategori === 'pembimbingan' || k.kategori === 'alat_mesin' || k.kategori === 'laporan',
-      );
-
-      let avgNilai = '0.00';
-      if (hasCategories) {
-        // Hitung Subtotal A, B, C berbobot
-        let subtotalA = 0;
-        let bobotA = 0;
-        let subtotalB = 0;
-        let bobotB = 0;
-        let subtotalC = 0;
-        let bobotC = 0;
-
-        for (const item of input.nilaiList) {
-          const krit = kriteriaMap.get(item.kriteriaId);
-          if (!krit) continue;
-          const val = Number(item.nilai);
-          const weight = Number(krit.bobot) || 0;
-
-          if (krit.kategori === 'pembimbingan') {
-            subtotalA += (val * weight) / 100;
-            bobotA += weight;
-          } else if (krit.kategori === 'alat_mesin') {
-            subtotalB += (val * weight) / 100;
-            bobotB += weight;
-          } else if (krit.kategori === 'laporan') {
-            subtotalC += (val * weight) / 100;
-            bobotC += weight;
-          }
-        }
-
-        // Normalisasi jika bobot terisi
-        const normA = bobotA > 0 ? (subtotalA / bobotA) * 100 : 0;
-        const normB = bobotB > 0 ? (subtotalB / bobotB) * 100 : 0;
-        const normC = bobotC > 0 ? (subtotalC / bobotC) * 100 : 0;
-
-        // Formula resmi: 30% A + 35% B + 35% C
-        let calculated = 0;
-        if (bobotA > 0 && (bobotB > 0 || bobotC > 0)) {
-          calculated = 0.3 * normA + 0.35 * normB + 0.35 * normC;
-        } else if (bobotB > 0 || bobotC > 0) {
-          // Jika murni penguji (hanya menilai alat & naskah laporan 50:50 dari bobot 70%)
-          const sumWeightBC = (bobotB > 0 ? 0.35 : 0) + (bobotC > 0 ? 0.35 : 0);
-          calculated = sumWeightBC > 0 ? (0.35 * normB + 0.35 * normC) / sumWeightBC : 0;
-        } else if (bobotA > 0) {
-          calculated = normA;
-        }
-
-        avgNilai = calculated.toFixed(2);
-      } else {
-        // Fallback rubrik proporsional sederhana
-        let sumNilai = 0;
-        let totalBobot = 0;
-        for (const item of input.nilaiList) {
-          const krit = kriteriaMap.get(item.kriteriaId);
-          const weight = krit ? Number(krit.bobot) || 1 : 1;
-          sumNilai += Number(item.nilai) * weight;
-          totalBobot += weight;
-        }
-        avgNilai = totalBobot > 0 ? (sumNilai / totalBobot).toFixed(2) : '0.00';
-      }
+      // 2. Hitung nilai total penguji berbobot secara eksak (Round Half Up)
+      const avgNilai = computePengujiNilaiTotal(input.nilaiList, kriteriaMap);
 
       await tx
         .update(tugasAkhirPenguji)
@@ -746,16 +789,14 @@ export class TugasAkhirSidangService {
       // Ambil seluruh nilai penguji
       const pengujiRows = await tx.select().from(tugasAkhirPenguji).where(eq(tugasAkhirPenguji.sidangId, sidangId));
 
-      let totalNilai = 0;
-      let count = 0;
+      const nilaiTotals: string[] = [];
       for (const p of pengujiRows) {
         if (p.nilaiTotal) {
-          totalNilai += Number(p.nilaiTotal);
-          count++;
+          nilaiTotals.push(String(p.nilaiTotal));
         }
       }
 
-      const finalAngka = count > 0 ? (totalNilai / count).toFixed(2) : '0.00';
+      const finalAngka = formatAverageHalfUp(nilaiTotals, 2);
       const num = Number(finalAngka);
       const { huruf } = TugasAkhirSidangService.konversiNilaiBpa(num);
 
@@ -908,8 +949,8 @@ export class TugasAkhirSidangService {
       jenisSidang: sidang.jenisSidang === 'proposal' ? 'Seminar Proposal' : 'Sidang Akhir',
       tanggalSidang: sidang.tanggalSidang || '-',
       ruangan: sidang.ruangan || '-',
-      nilaiAkhir: nilaiAkhirNum.toFixed(2), // Skala 0 - 10
-      nilaiAkhirSkala100: (nilaiAkhirNum * 10).toFixed(2), // Skala 0 - 100
+      nilaiAkhir: formatHalfUp(sidang.nilaiAkhirAngka || 0, 2), // Skala 0 - 10
+      nilaiAkhirSkala100: formatRationalHalfUp(mulRational(toRational(sidang.nilaiAkhirAngka || 0), TEN_RATIONAL), 2), // Skala 0 - 100
       hurufMutu: sidang.nilaiAkhirHuruf || mutuBpa.huruf,
       indeksMutu: mutuBpa.indeks.toFixed(2),
       statusHasil: (sidang.statusHasil || '').replace(/_/g, ' ').toUpperCase(),
@@ -1240,8 +1281,11 @@ export class TugasAkhirSidangService {
           pembimbing1: pembimbing.p1 || '-',
           pembimbing2: pembimbing.p2 || '-',
           dewanPenguji: penguji || '-',
-          nilaiAkhir: nilaiAkhirNum > 0 ? nilaiAkhirNum.toFixed(2) : '-',
-          nilaiAkhirSkala100: nilaiAkhirNum > 0 ? (nilaiAkhirNum * 10).toFixed(2) : '-',
+          nilaiAkhir: nilaiAkhirNum > 0 ? formatHalfUp(s.nilaiAkhirAngka || 0, 2) : '-',
+          nilaiAkhirSkala100:
+            nilaiAkhirNum > 0
+              ? formatRationalHalfUp(mulRational(toRational(s.nilaiAkhirAngka || 0), TEN_RATIONAL), 2)
+              : '-',
           hurufMutu: s.nilaiAkhirHuruf || (nilaiAkhirNum > 0 ? mutuBpa.huruf : '-'),
           indeksMutu: nilaiAkhirNum > 0 ? mutuBpa.indeks.toFixed(2) : '-',
           statusHasil: (s.statusHasil || '').replace(/_/g, ' ').toUpperCase(),
