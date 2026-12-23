@@ -44,10 +44,7 @@ function TableLoadingFallback() {
 export default function LaporanRekapNilai() {
   const auth = useAuth();
   const toast = useToast();
-  const canRecalcPrecision = () => {
-    const r = auth.user()?.role;
-    return r === 'super_admin' || r === 'admin' || r === 'prodi' || r === 'kaprodi';
-  };
+  const canRecalcPrecision = () => auth.hasRole(['super_admin', 'admin', 'prodi', 'kaprodi']);
   const [showRecalcModal, setShowRecalcModal] = createSignal(false);
 
   const [page, setPage] = createSignal(1);

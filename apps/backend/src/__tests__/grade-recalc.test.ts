@@ -319,7 +319,7 @@ describe('Precision Recalculation API (Preview -> Apply -> History/Acknowledge)'
     expect(data.summary.totalAudited).toBe(3);
     expect(data.summary.precisionFloatCount).toBe(2);
     expect(data.summary.overrideCount).toBe(1);
-    expect(data.summary.hurufChangedCount).toBe(2);
+    expect(data.summary.hurufChangedCount).toBe(1);
 
     const floatItem = data.items.find((i) => i.krsId === krsFloatId);
     expect(floatItem?.kategori).toBe('PRESISI_FLOAT');
@@ -484,6 +484,16 @@ describe('Precision Recalculation API (Preview -> Apply -> History/Acknowledge)'
     );
     const histBody2 = (await hist2.json()) as { latest: { acknowledgedByCurrentUser: boolean } };
     expect(histBody2.latest.acknowledgedByCurrentUser).toBe(true);
+
+    // Format recalcLogId non-UUID harus ditolak bersih dengan 400
+    const badAck = await app.handle(
+      new Request(`http://localhost/yudisium/kelas/${kelasTiId}/recalc-ack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dosenToken}` },
+        body: JSON.stringify({ recalcLogId: 'bukan-uuid-valid' }),
+      }),
+    );
+    expect(badAck.status).toBe(400);
 
     const auditEntries = await db
       .select()

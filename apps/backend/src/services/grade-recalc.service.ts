@@ -42,6 +42,7 @@ import { AuditService } from './audit.service';
 import { NotificationService } from './notification.service';
 
 const CHUNK_SIZE = 500;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type RecalcDiffCategory = 'PRESISI_FLOAT' | 'NON_PRESISI_OVERRIDE';
 
@@ -110,6 +111,7 @@ export interface RecalcApplyResponse {
   hurufChangedCount: number;
   skippedCount: number;
   notifiedDosenCount: number;
+  notifiedUserIds: number[];
   logs: RecalcApplyLogSummary[];
 }
 
@@ -545,11 +547,14 @@ export class GradeRecalcService {
         const kategori: RecalcDiffCategory =
           storedAngka === legacyAngka && legacyAngka !== calc.finalScore ? 'PRESISI_FLOAT' : 'NON_PRESISI_OVERRIDE';
 
-        if (kategori === 'PRESISI_FLOAT') precisionFloatCount++;
-        else overrideCount++;
-        if (berubahHuruf) hurufChangedCount++;
-        if (row.isLocked) lockedCount++;
-        else unlockedCount++;
+        if (kategori === 'PRESISI_FLOAT') {
+          precisionFloatCount++;
+          if (berubahHuruf) hurufChangedCount++;
+          if (row.isLocked) lockedCount++;
+          else unlockedCount++;
+        } else {
+          overrideCount++;
+        }
 
         const dosenList = ctx.dosenByKelas.get(row.kelasKuliahId) ?? [];
         items.push({
@@ -873,6 +878,7 @@ export class GradeRecalcService {
       hurufChangedCount: totalHurufChanged,
       skippedCount,
       notifiedDosenCount: notifiedUserIdsTotal.size,
+      notifiedUserIds: [...notifiedUserIdsTotal],
       logs,
     };
   }
@@ -957,6 +963,10 @@ export class GradeRecalcService {
     recalcLogId: string,
     actor: UserPayload,
   ): Promise<{ alreadyAcknowledged: boolean; recalcLogId: string }> {
+    if (!UUID_RE.test(recalcLogId)) {
+      throw new Error('Format recalcLogId tidak valid.');
+    }
+
     const [target] = await db
       .select({ id: auditLogs.id })
       .from(auditLogs)

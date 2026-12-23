@@ -10,7 +10,7 @@ export interface RecalcNoticeBannerProps {
   pendingFloatDiffCount: number;
   pendingHurufChangeCount: number;
   history: KelasRecalcLatestLog | null;
-  autoOpenDetail?: boolean;
+  targetRecalcLogId?: string;
   onOpenRecalcModal: () => void;
   onAcknowledged: () => void;
 }
@@ -33,12 +33,14 @@ export default function RecalcNoticeBanner(props: RecalcNoticeBannerProps) {
   const toast = useToast();
   const [showDetailModal, setShowDetailModal] = createSignal(false);
   const [acking, setAcking] = createSignal(false);
-  const [didAutoOpen, setDidAutoOpen] = createSignal(false);
+  const [openedLogId, setOpenedLogId] = createSignal<string | null>(null);
 
   createEffect(() => {
-    if (props.autoOpenDetail && props.history && !didAutoOpen()) {
+    const targetId = props.targetRecalcLogId;
+    const h = props.history;
+    if (targetId && h && h.id === targetId && openedLogId() !== h.id) {
       setShowDetailModal(true);
-      setDidAutoOpen(true);
+      setOpenedLogId(h.id);
     }
   });
 

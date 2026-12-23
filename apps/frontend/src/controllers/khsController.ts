@@ -717,15 +717,28 @@ export const khsController = {
   async applyPrecisionRecalc(
     payload: {
       krsIds: number[];
+      batches?: number[][];
       allowLocked: boolean;
       reason: string;
       notifyDosen: boolean;
     },
     onProgress?: (done: number, total: number) => void,
   ): Promise<RecalcApplyResponse> {
-    const uniqueIds = [...new Set(payload.krsIds)];
     const chunkSize = 50;
-    const total = uniqueIds.length;
+    const batches: number[][] = [];
+    if (payload.batches && payload.batches.length > 0) {
+      for (const b of payload.batches) {
+        const clean = [...new Set(b)];
+        if (clean.length > 0) batches.push(clean);
+      }
+    } else {
+      const uniqueIds = [...new Set(payload.krsIds)];
+      for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+        batches.push(uniqueIds.slice(i, i + chunkSize));
+      }
+    }
+
+    const total = batches.reduce((acc, b) => acc + b.length, 0);
     let done = 0;
 
     const aggregated: RecalcApplyResponse = {
@@ -735,12 +748,13 @@ export const khsController = {
       hurufChangedCount: 0,
       skippedCount: 0,
       notifiedDosenCount: 0,
+      notifiedUserIds: [],
       logs: [],
     };
     const seenKelas = new Set<number>();
+    const seenNotified = new Set<number>();
 
-    for (let i = 0; i < total; i += chunkSize) {
-      const chunk = uniqueIds.slice(i, i + chunkSize);
+    for (const chunk of batches) {
       const res = await fetchApi<RecalcApplyResponse>('/yudisium/nilai/recalc-apply', {
         method: 'POST',
         body: JSON.stringify({
@@ -754,15 +768,23 @@ export const khsController = {
       aggregated.updatedCount += res.updatedCount;
       aggregated.hurufChangedCount += res.hurufChangedCount;
       aggregated.skippedCount += res.skippedCount;
-      aggregated.notifiedDosenCount = Math.max(aggregated.notifiedDosenCount, res.notifiedDosenCount);
+      if (Array.isArray(res.notifiedUserIds)) {
+        for (const uid of res.notifiedUserIds) seenNotified.add(uid);
+      } else {
+        aggregated.notifiedDosenCount += res.notifiedDosenCount;
+      }
       for (const l of res.logs) {
         seenKelas.add(l.kelasKuliahId);
         aggregated.logs.push(l);
       }
-      done = Math.min(total, i + chunk.length);
+      done = Math.min(total, done + chunk.length);
       onProgress?.(done, total);
     }
 
+    if (seenNotified.size > 0) {
+      aggregated.notifiedDosenCount = seenNotified.size;
+      aggregated.notifiedUserIds = [...seenNotified];
+    }
     aggregated.kelasCount = seenKelas.size;
     return aggregated;
   },
@@ -1158,6 +1180,7 @@ export interface RecalcApplyResponse {
   hurufChangedCount: number;
   skippedCount: number;
   notifiedDosenCount: number;
+  notifiedUserIds?: number[];
   logs: RecalcApplyLogSummary[];
 }
 

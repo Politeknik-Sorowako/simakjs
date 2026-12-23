@@ -65,7 +65,7 @@ export default function RecalcNilaiModal(props: RecalcNilaiModalProps) {
 
   const isSingleKelas = () => Boolean(props.kelasKuliahId);
 
-  const loadPreview = async (targetPeriode?: string, targetProdi?: number | null) => {
+  const loadPreview = async (targetPeriode?: string, targetProdi?: number | null, preserveResult = false) => {
     const kelasId = props.kelasKuliahId ?? undefined;
     const pId = targetPeriode ?? periodeId();
     const prId = targetProdi !== undefined ? targetProdi : prodiId();
@@ -75,7 +75,7 @@ export default function RecalcNilaiModal(props: RecalcNilaiModalProps) {
     }
     setLoading(true);
     setErrorMsg(null);
-    setApplyResult(null);
+    if (!preserveResult) setApplyResult(null);
     try {
       const res = await khsController.previewPrecisionRecalc({
         kelasKuliahId: kelasId,
@@ -142,7 +142,7 @@ export default function RecalcNilaiModal(props: RecalcNilaiModalProps) {
     const items = preview()?.items ?? [];
     const mode = filterMode();
     if (mode === 'precision') return items.filter((i) => i.kategori === 'PRESISI_FLOAT');
-    if (mode === 'huruf') return items.filter((i) => i.berubahHuruf);
+    if (mode === 'huruf') return items.filter((i) => i.kategori === 'PRESISI_FLOAT' && i.berubahHuruf);
     return items;
   });
 
@@ -272,9 +272,33 @@ export default function RecalcNilaiModal(props: RecalcNilaiModalProps) {
     setProgressTotal(targets.length);
     setErrorMsg(null);
     try {
+      // Kelompokkan per kelasKuliahId agar satu kelas tidak pernah terpecah lintas request
+      // (menjaga audit log, riwayat terbaru, dan notifikasi dosen tetap utuh per kelas).
+      const byKelas = new Map<number, number[]>();
+      for (const item of targets) {
+        const list = byKelas.get(item.kelasKuliahId) ?? [];
+        list.push(item.krsId);
+        byKelas.set(item.kelasKuliahId, list);
+      }
+      const batches: number[][] = [];
+      let currentBatch: number[] = [];
+      for (const classIds of byKelas.values()) {
+        if (currentBatch.length > 0 && currentBatch.length + classIds.length > 50) {
+          batches.push(currentBatch);
+          currentBatch = [];
+        }
+        currentBatch.push(...classIds);
+        if (currentBatch.length >= 50) {
+          batches.push(currentBatch);
+          currentBatch = [];
+        }
+      }
+      if (currentBatch.length > 0) batches.push(currentBatch);
+
       const result = await khsController.applyPrecisionRecalc(
         {
           krsIds: targets.map((t) => t.krsId),
+          batches,
           allowLocked: includeLocked(),
           reason: reason().trim(),
           notifyDosen: notifyDosen(),
@@ -290,7 +314,7 @@ export default function RecalcNilaiModal(props: RecalcNilaiModalProps) {
         'success',
       );
       props.onApplied?.(result);
-      await loadPreview();
+      await loadPreview(undefined, undefined, true);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Gagal menerapkan hitung ulang nilai.';
       setErrorMsg(msg);

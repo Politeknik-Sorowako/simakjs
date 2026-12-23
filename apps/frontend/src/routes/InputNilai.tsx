@@ -253,10 +253,7 @@ export default function InputNilai() {
   const [studentsGradesLoading, setStudentsGradesLoading] = createSignal(false);
 
   // Recalc presisi Round Half Up (preview -> apply -> notice/acknowledge dosen)
-  const canRecalcPrecision = () => {
-    const r = role();
-    return r === 'super_admin' || r === 'admin' || r === 'prodi' || r === 'kaprodi';
-  };
+  const canRecalcPrecision = () => auth.hasRole(['super_admin', 'admin', 'prodi', 'kaprodi']);
   const [recalcModalOpen, setRecalcModalOpen] = createSignal(false);
   const [recalcModalKelasId, setRecalcModalKelasId] = createSignal<number | null>(null);
   const [kelasRecalcHistory, setKelasRecalcHistory] = createSignal<KelasRecalcLatestLog | null>(null);
@@ -2507,7 +2504,9 @@ export default function InputNilai() {
                       pendingFloatDiffCount={pendingPrecisionSummary().count}
                       pendingHurufChangeCount={pendingPrecisionSummary().hurufChanged}
                       history={kelasRecalcHistory()}
-                      autoOpenDetail={Boolean(searchParams.recalcLogId)}
+                      targetRecalcLogId={
+                        typeof searchParams.recalcLogId === 'string' ? searchParams.recalcLogId : undefined
+                      }
                       onOpenRecalcModal={() => {
                         setRecalcModalKelasId(kelasId());
                         setRecalcModalOpen(true);
