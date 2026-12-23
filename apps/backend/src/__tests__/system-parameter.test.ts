@@ -24,3 +24,34 @@ describe('SystemParameterService — Toggle Blocking KHS & KRS', () => {
     expect(await SystemParameterService.isKrsBlockEnabled()).toBe(false);
   });
 });
+
+describe('SystemParameterService — IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', () => {
+  it('default bernilai false bertipe boolean dan helper membaca nilainya', async () => {
+    const defaults = SystemParameterService.defaults();
+    expect(defaults.IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN.value).toBe('false');
+    expect(defaults.IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN.type).toBe('boolean');
+
+    await SystemParameterService.set('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', 'true');
+    expect(await SystemParameterService.isKompensasiBayarOverDailyAllowed()).toBe(true);
+
+    await SystemParameterService.set('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', 'false');
+    expect(await SystemParameterService.isKompensasiBayarOverDailyAllowed()).toBe(false);
+  });
+
+  it('validateParamValue hanya menerima true/false untuk IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', () => {
+    expect(SystemParameterService.validateParamValue('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', 'true')).toEqual({
+      ok: true,
+      value: 'true',
+    });
+    expect(SystemParameterService.validateParamValue('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', 'false')).toEqual({
+      ok: true,
+      value: 'false',
+    });
+    expect(SystemParameterService.validateParamValue('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', '  TRUE ')).toEqual({
+      ok: true,
+      value: 'true',
+    });
+    const invalid = SystemParameterService.validateParamValue('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', 'yes');
+    expect(invalid.ok).toBe(false);
+  });
+});

@@ -100,6 +100,21 @@ export default function LaporanKompensasi() {
   );
 
   const [prodis] = createResource(() => prodiController.getAll(undefined, 1, 100));
+  const [bayarConfig] = createResource(() => presensiController.getKompensasiBayarConfig());
+  const maksHarian = () => bayarConfig()?.maksHarianMenit ?? 480;
+  const izinkanLebihHarian = () => bayarConfig()?.izinkanLebihHarian ?? false;
+  const overDailyLimit = () => {
+    if (izinkanLebihHarian()) return false;
+    const edit = editingPay();
+    if (edit && tanggal() === edit.tanggal && jumlahMenit() <= edit.jumlahMenit) return false;
+    return jumlahMenit() > maksHarian();
+  };
+  const importDescription = () =>
+    `Format kolom: nim, tanggal (YYYY-MM-DD), jumlah_menit, keterangan. ${
+      izinkanLebihHarian()
+        ? `Pembayaran melebihi ${maksHarian()} menit/hari saat ini DIIZINKAN sesuai Pengaturan Sistem.`
+        : `Total pembayaran per mahasiswa per tanggal dibatasi maks ${maksHarian()} menit/hari (dapat dilonggarkan di /konfigurasi/parameter).`
+    }`;
 
   const totalPages = () => laporan()?.meta?.totalPages || 1;
   const filteredCount = () => laporan()?.meta?.total || 0;
@@ -693,14 +708,35 @@ export default function LaporanKompensasi() {
         title={editingPay() ? 'Edit Penyelesaian Jam Kompensasi' : 'Input Penyelesaian Jam Kompensasi'}
       >
         <form onSubmit={handleSavePayment} class="flex flex-col gap-4">
-          <Input
-            type="number"
-            label="Jumlah Pengurangan (Menit)"
-            min="10"
-            value={jumlahMenit()}
-            onInput={(e) => setJumlahMenit(parseInt(e.currentTarget.value) || 60)}
-            required
-          />
+          <div>
+            <Input
+              type="number"
+              label="Jumlah Pengurangan (Menit)"
+              min="10"
+              value={jumlahMenit()}
+              onInput={(e) => setJumlahMenit(parseInt(e.currentTarget.value) || 60)}
+              required
+            />
+            <Show
+              when={izinkanLebihHarian()}
+              fallback={
+                <p class="mt-1 text-[11px] text-secondary-500 dark:text-secondary-400">
+                  Maksimal total {maksHarian()} menit/hari per mahasiswa (atur di{' '}
+                  <span class="font-mono">/konfigurasi/parameter</span>).
+                </p>
+              }
+            >
+              <p class="mt-1 text-[11px] text-success-600 dark:text-success-400">
+                Opsi global aktif: pembayaran melebihi {maksHarian()} menit/hari diizinkan.
+              </p>
+            </Show>
+            <Show when={overDailyLimit()}>
+              <p class="mt-1 text-[11px] font-semibold text-warning-600 dark:text-warning-400">
+                Jumlah menit melebihi batas harian {maksHarian()} menit/hari. Penyimpanan akan ditolak kecuali opsi
+                global diaktifkan.
+              </p>
+            </Show>
+          </div>
           <Input
             type="date"
             label="Tanggal Kegiatan"
@@ -743,6 +779,7 @@ export default function LaporanKompensasi() {
           ['202301001', '2026-06-27', '480', 'Selesai kompensasi lab'],
           ['202301002', '2026-06-27', '240', 'Selesai kompensasi taman kampus'],
         ]}
+        description={importDescription()}
         onSuccess={refetchLaporan}
       />
     </MainLayout>

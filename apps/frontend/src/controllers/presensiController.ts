@@ -147,6 +147,11 @@ export interface KompensasiStatsResponse {
   top10: KompensasiLaporanItem[];
 }
 
+export interface KompensasiBayarConfig {
+  maksHarianMenit: number;
+  izinkanLebihHarian: boolean;
+}
+
 export interface PaymentItem {
   id: number;
   mahasiswaId: number;
@@ -547,6 +552,10 @@ export const presensiController = {
 
   async getKompensasiDetail(mahasiswaId: number): Promise<KompensasiDetailResponse> {
     return fetchApi<KompensasiDetailResponse>(`/presensi/kompensasi/mahasiswa/${mahasiswaId}`);
+  },
+
+  async getKompensasiBayarConfig(): Promise<KompensasiBayarConfig> {
+    return fetchApi<KompensasiBayarConfig>('/presensi/kompensasi/bayar/config');
   },
 
   async bayarKompensasi(data: {

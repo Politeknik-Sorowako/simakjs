@@ -25,6 +25,7 @@ import { parseNamaGelar } from '../utils/nama-gelar';
 import { formatPeriodeName, isPeriodeStarted } from '../utils/periode-akademik';
 import { JENIS_FULL_DAY, JENIS_KOMPEN, type JenisKompen } from './kompensasi-manual.service';
 import { PelanggaranService, resolvePeriodeIdFromTanggal } from './pelanggaran.service';
+import { isValidCalendarDate, PresensiService } from './presensi.service';
 import { SystemParameterService } from './system-parameter.service';
 import { YudisiumService } from './yudisium.service';
 
@@ -1435,7 +1436,12 @@ export class CsvImportService {
     return result;
   }
 
-  static async importKompensasiBayar(csvText: string, mode: string = 'skip', userId?: number): Promise<ImportResult> {
+  static async importKompensasiBayar(
+    csvText: string,
+    mode: string = 'skip',
+    userId?: number,
+    allowedProdiIds?: number[] | null,
+  ): Promise<ImportResult> {
     const rows = this.parseCsvLines(csvText);
     if (rows.length <= 1) {
       return {
@@ -1476,21 +1482,36 @@ export class CsvImportService {
         continue;
       }
 
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggalVal)) {
+      if (!isValidCalendarDate(tanggalVal)) {
         result.errors.push({ line: lineNum, error: `Format tanggal "${tanggalVal}" tidak valid (harus YYYY-MM-DD).` });
         continue;
       }
 
-      const jumlahMenit = parseInt(jumlahRaw);
-      if (isNaN(jumlahMenit) || jumlahMenit <= 0) {
+      const jumlahMenit = /^\d+$/.test(jumlahRaw) ? Number.parseInt(jumlahRaw, 10) : Number.NaN;
+      if (!Number.isInteger(jumlahMenit) || jumlahMenit <= 0) {
         result.errors.push({ line: lineNum, error: 'Jumlah menit harus berupa angka positif.' });
         continue;
       }
 
       try {
-        const [mhs] = await db.select({ id: mahasiswa.id }).from(mahasiswa).where(eq(mahasiswa.nim, nimVal)).limit(1);
+        const [mhs] = await db
+          .select({ id: mahasiswa.id, programStudiId: mahasiswa.programStudiId })
+          .from(mahasiswa)
+          .where(eq(mahasiswa.nim, nimVal))
+          .limit(1);
         if (!mhs) {
           result.errors.push({ line: lineNum, error: `Mahasiswa dengan NIM "${nimVal}" tidak ditemukan.` });
+          continue;
+        }
+        if (
+          allowedProdiIds !== null &&
+          allowedProdiIds !== undefined &&
+          !allowedProdiIds.includes(mhs.programStudiId ?? -1)
+        ) {
+          result.errors.push({
+            line: lineNum,
+            error: `Akses ditolak. Mahasiswa dengan NIM "${nimVal}" berada di luar lingkup prodi Anda.`,
+          });
           continue;
         }
 
@@ -1516,12 +1537,12 @@ export class CsvImportService {
           }
         }
 
-        await db.insert(kompensasiBayar).values({
+        await PresensiService.bayarKompensasi({
           mahasiswaId: mhs.id,
           jumlahMenit,
           tanggal: tanggalVal,
           keterangan: keteranganVal,
-          petugasId: userId ?? null,
+          petugasId: userId ?? undefined,
         });
         result.successCount++;
       } catch (err: unknown) {

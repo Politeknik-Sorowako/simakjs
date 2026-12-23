@@ -138,6 +138,7 @@ function TabParameter() {
 
   const khsBlockEnabled = () => boolValue('BLOCK_KHS_JIKA_TANGGUNGAN', 'true');
   const krsBlockEnabled = () => boolValue('BLOCK_KRS_JIKA_TANGGUNGAN', 'false');
+  const allowBayarOverDaily = () => boolValue('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', 'false');
   const registrationEnabled = () => boolValue('REGISTRATION_ENABLED', 'true');
   const loginTurnstileEnabled = () => boolValue('LOGIN_TURNSTILE_ENABLED', 'false');
   const cbtLoginTurnstileEnabled = () => boolValue('CBT_LOGIN_TURNSTILE_ENABLED', 'false');
@@ -330,6 +331,23 @@ function TabParameter() {
           onToggle={(val) => setField('BLOCK_KRS_JIKA_TANGGUNGAN', val)}
           onSave={() => saveBoolParam('BLOCK_KRS_JIKA_TANGGUNGAN', 'Pemblokiran KRS', krsBlockEnabled)}
         />
+        <ToggleCard
+          title="Pembayaran Kompensasi Melebihi Batas Harian"
+          parameterKey="IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN"
+          description="Jika aktif, petugas pengelola pembayaran (Super Admin, Admin, Prodi, Kemahasiswaan, Keuangan) diizinkan menginput, mengubah, atau mengimpor pembayaran kompensasi melebihi batas durasi harian (DURASI_HARIAN_MENIT, default 480 menit/hari). Jika nonaktif, total pembayaran per mahasiswa per hari dibatasi maksimal sesuai DURASI_HARIAN_MENIT."
+          enabled={allowBayarOverDaily()}
+          saving={savingKey() === 'IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN'}
+          onToggle={(val) => setField('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN', val)}
+          onSave={() =>
+            saveBoolParam(
+              'IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN',
+              'Batas Harian Pembayaran Kompensasi',
+              allowBayarOverDaily,
+            )
+          }
+          trueLabel="Ya — Izinkan (> batas harian)"
+          falseLabel="Tidak — Batasi maks harian"
+        />
       </div>
 
       {/* Durasi Sesi Login (Idle Timeout) */}
@@ -520,6 +538,7 @@ function TabParameter() {
               p.key !== 'REGISTRATION_ENABLED' &&
               p.key !== 'BLOCK_KHS_JIKA_TANGGUNGAN' &&
               p.key !== 'BLOCK_KRS_JIKA_TANGGUNGAN' &&
+              p.key !== 'IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN' &&
               p.key !== 'SESSION_DURATION_MINUTES' &&
               p.key !== 'SESSION_EPOCH' &&
               p.key !== 'SP_NOTIF_ADMIN_ENABLED' &&

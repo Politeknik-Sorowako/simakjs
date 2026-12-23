@@ -56,6 +56,12 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     type: 'boolean',
     description: 'Kunci kartu ujian jika ada tanggungan kompensasi',
   },
+  IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN: {
+    value: 'false',
+    type: 'boolean',
+    description:
+      'Izinkan petugas menginput, mengubah, atau mengimpor pembayaran kompensasi melebihi batas durasi harian (DURASI_HARIAN_MENIT, default 480 menit/hari)',
+  },
   KRS_MANDIRI_ENABLED: {
     value: 'true',
     type: 'boolean',
@@ -541,6 +547,16 @@ export class SystemParameterService {
     return raw === 'true' || raw === '1';
   }
 
+  /**
+   * Izinkan input/edit/impor pembayaran kompensasi melebihi DURASI_HARIAN_MENIT per hari.
+   * Fail-close ke `false` (default dibatasi maks DURASI_HARIAN_MENIT per hari).
+   */
+  static async isKompensasiBayarOverDailyAllowed(): Promise<boolean> {
+    const raw = await SystemParameterService.getRaw('IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN');
+    if (raw === null || raw === '') return false;
+    return raw === 'true' || raw === '1';
+  }
+
   static async getAll() {
     return await db.select().from(systemSettings).orderBy(systemSettings.key);
   }
@@ -647,6 +663,12 @@ export class SystemParameterService {
         return { ok: false, error: 'FEEDER_WRITE_GUARD harus bernilai true atau false' };
       }
       return { ok: false, error: 'FEEDER_AUTO_APPROVE_KRS harus bernilai true atau false' };
+    }
+    if (key === 'IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'true') return { ok: true, value: 'true' };
+      if (normalized === 'false') return { ok: true, value: 'false' };
+      return { ok: false, error: 'IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN harus bernilai true atau false' };
     }
     return { ok: true, value };
   }
