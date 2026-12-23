@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
-import { mahasiswa } from '../models/schema';
+import { kelasKuliah, mahasiswa, mataKuliah } from '../models/schema';
 import { CsvImportService } from '../services/csv-import.service';
+import { GradeRecalcService } from '../services/grade-recalc.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { YudisiumService } from '../services/yudisium.service';
 import { db } from '../utils/db';
 import { guardKelasScope } from '../utils/dosen-scope';
@@ -474,6 +476,238 @@ export class YudisiumController {
     } catch (e: unknown) {
       set.status = 500;
       return { error: e instanceof Error ? e.message : 'Gagal mengimpor nilai legacy.' };
+    }
+  }
+
+  private static async getKelasProgramStudiId(kelasKuliahId: number): Promise<number | null> {
+    const [row] = await db
+      .select({ programStudiId: mataKuliah.programStudiId })
+      .from(kelasKuliah)
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(eq(kelasKuliah.id, kelasKuliahId))
+      .limit(1);
+    return row?.programStudiId ?? null;
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async previewPrecisionRecalc({ query, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+
+    const q = (query ?? {}) as { periodeId?: string; prodiId?: string | number; kelasKuliahId?: string | number };
+    const periodeId = q.periodeId ? String(q.periodeId).trim() : undefined;
+    const prodiId = q.prodiId !== undefined && q.prodiId !== '' ? Number(q.prodiId) : undefined;
+    const kelasId = q.kelasKuliahId !== undefined && q.kelasKuliahId !== '' ? Number(q.kelasKuliahId) : undefined;
+
+    if (prodiId !== undefined && !Number.isInteger(prodiId)) {
+      set.status = 400;
+      return { error: 'Parameter prodiId tidak valid.' };
+    }
+    if (kelasId !== undefined && !Number.isInteger(kelasId)) {
+      set.status = 400;
+      return { error: 'Parameter kelasKuliahId tidak valid.' };
+    }
+
+    let scopedProdiIds: number[] | null = null;
+
+    if (hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
+      const allowed = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (kelasId !== undefined) {
+        const kelasProdiId = await YudisiumController.getKelasProgramStudiId(kelasId);
+        if (kelasProdiId === null) {
+          set.status = 404;
+          return { error: 'Kelas kuliah tidak ditemukan.' };
+        }
+        if (allowed !== null && !allowed.includes(kelasProdiId)) {
+          set.status = 403;
+          return { error: 'Akses ditolak: kelas berada di luar cakupan program studi Anda.' };
+        }
+        scopedProdiIds = allowed;
+      } else {
+        if (!periodeId) {
+          set.status = 400;
+          return { error: 'Parameter periodeId atau kelasKuliahId wajib diisi.' };
+        }
+        if (prodiId !== undefined) {
+          if (allowed !== null && !allowed.includes(prodiId)) {
+            set.status = 403;
+            return { error: 'Akses ditolak: program studi berada di luar cakupan Anda.' };
+          }
+          scopedProdiIds = [prodiId];
+        } else {
+          scopedProdiIds = allowed;
+        }
+      }
+    } else if (hasRole(user, ['dosen', 'instruktur'])) {
+      if (kelasId === undefined) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Dosen hanya dapat melakukan preview pada kelas ampuannya.' };
+      }
+      const scopeError = await guardKelasScope(user, kelasId);
+      if (scopeError) {
+        set.status = 403;
+        return { error: scopeError };
+      }
+    } else {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    try {
+      return await GradeRecalcService.previewPrecisionRecalc({
+        periodeId,
+        prodiIds: scopedProdiIds,
+        kelasKuliahId: kelasId,
+      });
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat preview hitung ulang nilai.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async applyPrecisionRecalc({ body, request, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Hanya Admin atau Pengelola Prodi yang dapat menerapkan hitung ulang nilai.' };
+    }
+
+    const payload = (body ?? {}) as {
+      krsIds?: number[];
+      allowLocked?: boolean;
+      reason?: string;
+      notifyDosen?: boolean;
+    };
+
+    try {
+      const allowedProdiIds = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      const ipAddress =
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || null;
+      const userAgent = request.headers.get('user-agent') || null;
+
+      return await GradeRecalcService.applyPrecisionRecalc({
+        krsIds: Array.isArray(payload.krsIds) ? payload.krsIds : [],
+        allowLocked: Boolean(payload.allowLocked),
+        reason: typeof payload.reason === 'string' ? payload.reason : '',
+        notifyDosen: payload.notifyDosen !== false,
+        actor: user,
+        allowedProdiIds,
+        ipAddress,
+        userAgent,
+      });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Gagal menerapkan hitung ulang nilai.';
+      set.status = msg.toLowerCase().includes('akses ditolak') ? 403 : 400;
+      return { error: msg };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getKelasRecalcHistory({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'dosen', 'instruktur'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const kelasKuliahId = parseInt(params.kelasKuliahId, 10);
+    if (Number.isNaN(kelasKuliahId)) {
+      set.status = 400;
+      return { error: 'ID Kelas tidak valid.' };
+    }
+
+    if (hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
+      const allowed = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (allowed !== null) {
+        const kelasProdiId = await YudisiumController.getKelasProgramStudiId(kelasKuliahId);
+        if (kelasProdiId === null) {
+          set.status = 404;
+          return { error: 'Kelas kuliah tidak ditemukan.' };
+        }
+        if (!allowed.includes(kelasProdiId)) {
+          set.status = 403;
+          return { error: 'Akses ditolak: kelas berada di luar cakupan program studi Anda.' };
+        }
+      }
+    } else {
+      const scopeError = await guardKelasScope(user, kelasKuliahId);
+      if (scopeError) {
+        set.status = 403;
+        return { error: scopeError };
+      }
+    }
+
+    try {
+      return await GradeRecalcService.getLatestRecalcHistoryForKelas(kelasKuliahId, user.id);
+    } catch (e: unknown) {
+      set.status = 500;
+      return { error: e instanceof Error ? e.message : 'Gagal memuat riwayat hitung ulang nilai.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async acknowledgeKelasRecalc({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'dosen', 'instruktur'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const kelasKuliahId = parseInt(params.kelasKuliahId, 10);
+    if (Number.isNaN(kelasKuliahId)) {
+      set.status = 400;
+      return { error: 'ID Kelas tidak valid.' };
+    }
+
+    if (hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
+      const allowed = await ProdiScopeService.getUserAccessibleProdiIds(user);
+      if (allowed !== null) {
+        const kelasProdiId = await YudisiumController.getKelasProgramStudiId(kelasKuliahId);
+        if (kelasProdiId === null) {
+          set.status = 404;
+          return { error: 'Kelas kuliah tidak ditemukan.' };
+        }
+        if (!allowed.includes(kelasProdiId)) {
+          set.status = 403;
+          return { error: 'Akses ditolak: kelas berada di luar cakupan program studi Anda.' };
+        }
+      }
+    } else {
+      const scopeError = await guardKelasScope(user, kelasKuliahId);
+      if (scopeError) {
+        set.status = 403;
+        return { error: scopeError };
+      }
+    }
+
+    const payload = (body ?? {}) as { recalcLogId?: string };
+    const recalcLogId = typeof payload.recalcLogId === 'string' ? payload.recalcLogId.trim() : '';
+    if (!recalcLogId) {
+      set.status = 400;
+      return { error: 'Parameter recalcLogId wajib diisi.' };
+    }
+
+    try {
+      return await GradeRecalcService.acknowledgeRecalc(kelasKuliahId, recalcLogId, user);
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal menandai tinjauan hitung ulang.' };
     }
   }
 }

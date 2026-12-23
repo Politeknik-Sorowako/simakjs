@@ -702,6 +702,110 @@ export const khsController = {
     });
   },
 
+  async previewPrecisionRecalc(params: {
+    periodeId?: string;
+    prodiId?: number;
+    kelasKuliahId?: number;
+  }): Promise<RecalcPreviewResponse> {
+    const query = new URLSearchParams();
+    if (params.periodeId) query.set('periodeId', params.periodeId);
+    if (params.prodiId) query.set('prodiId', String(params.prodiId));
+    if (params.kelasKuliahId) query.set('kelasKuliahId', String(params.kelasKuliahId));
+    return fetchApi<RecalcPreviewResponse>(`/yudisium/nilai/recalc-preview?${query.toString()}`);
+  },
+
+  async applyPrecisionRecalc(
+    payload: {
+      krsIds: number[];
+      batches?: number[][];
+      allowLocked: boolean;
+      reason: string;
+      notifyDosen: boolean;
+    },
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<RecalcApplyResponse> {
+    const chunkSize = 50;
+    const batches: number[][] = [];
+    if (payload.batches && payload.batches.length > 0) {
+      for (const b of payload.batches) {
+        const clean = [...new Set(b)];
+        if (clean.length > 0) batches.push(clean);
+      }
+    } else {
+      const uniqueIds = [...new Set(payload.krsIds)];
+      for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+        batches.push(uniqueIds.slice(i, i + chunkSize));
+      }
+    }
+
+    const total = batches.reduce((acc, b) => acc + b.length, 0);
+    let done = 0;
+
+    const aggregated: RecalcApplyResponse = {
+      batchId: '',
+      updatedCount: 0,
+      kelasCount: 0,
+      hurufChangedCount: 0,
+      skippedCount: 0,
+      notifiedDosenCount: 0,
+      notifiedUserIds: [],
+      logs: [],
+    };
+    const seenKelas = new Set<number>();
+    const seenNotified = new Set<number>();
+
+    for (const chunk of batches) {
+      const res = await fetchApi<RecalcApplyResponse>('/yudisium/nilai/recalc-apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          krsIds: chunk,
+          allowLocked: payload.allowLocked,
+          reason: payload.reason,
+          notifyDosen: payload.notifyDosen,
+        }),
+      });
+      if (!aggregated.batchId) aggregated.batchId = res.batchId;
+      aggregated.updatedCount += res.updatedCount;
+      aggregated.hurufChangedCount += res.hurufChangedCount;
+      aggregated.skippedCount += res.skippedCount;
+      if (Array.isArray(res.notifiedUserIds)) {
+        for (const uid of res.notifiedUserIds) seenNotified.add(uid);
+      } else {
+        aggregated.notifiedDosenCount += res.notifiedDosenCount;
+      }
+      for (const l of res.logs) {
+        seenKelas.add(l.kelasKuliahId);
+        aggregated.logs.push(l);
+      }
+      done = Math.min(total, done + chunk.length);
+      onProgress?.(done, total);
+    }
+
+    if (seenNotified.size > 0) {
+      aggregated.notifiedDosenCount = seenNotified.size;
+      aggregated.notifiedUserIds = [...seenNotified];
+    }
+    aggregated.kelasCount = seenKelas.size;
+    return aggregated;
+  },
+
+  async getKelasRecalcHistory(kelasKuliahId: number): Promise<KelasRecalcHistoryResponse> {
+    return fetchApi<KelasRecalcHistoryResponse>(`/yudisium/kelas/${kelasKuliahId}/recalc-history`);
+  },
+
+  async acknowledgeKelasRecalc(
+    kelasKuliahId: number,
+    recalcLogId: string,
+  ): Promise<{ alreadyAcknowledged: boolean; recalcLogId: string }> {
+    return fetchApi<{ alreadyAcknowledged: boolean; recalcLogId: string }>(
+      `/yudisium/kelas/${kelasKuliahId}/recalc-ack`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ recalcLogId }),
+      },
+    );
+  },
+
   async getExamEligibility(
     mhsId: number,
     periodeId: string,
@@ -1007,4 +1111,99 @@ export interface LaporanNilaiSemesterDetailMkResponse {
     dosen: string[];
   };
   mahasiswa: LaporanNilaiSemesterDetailMahasiswa[];
+}
+
+export type RecalcDiffCategory = 'PRESISI_FLOAT' | 'NON_PRESISI_OVERRIDE';
+
+export interface RecalcPreviewItem {
+  krsId: number;
+  kelasKuliahId: number;
+  periodeId: string;
+  programStudiId: number;
+  prodiKode: string;
+  prodiNama: string;
+  kodeMk: string;
+  namaMk: string;
+  namaKelas: string;
+  isLocked: boolean;
+  dosenPengampu: string[];
+  nim: string;
+  namaMahasiswa: string;
+  nilaiLama: string;
+  nilaiBaru: string;
+  selisih: string;
+  hurufLama: string;
+  hurufBaru: string;
+  berubahHuruf: boolean;
+  indeksBaru: string;
+  kategori: RecalcDiffCategory;
+}
+
+export interface RecalcPreviewSummary {
+  totalAudited: number;
+  totalDiff: number;
+  precisionFloatCount: number;
+  overrideCount: number;
+  hurufChangedCount: number;
+  lockedCount: number;
+  unlockedCount: number;
+}
+
+export interface RecalcPreviewResponse {
+  summary: RecalcPreviewSummary;
+  items: RecalcPreviewItem[];
+}
+
+export interface RecalcChangeRecord {
+  krsId: number;
+  nim: string;
+  namaMahasiswa: string;
+  nilaiLama: string;
+  nilaiBaru: string;
+  selisih: string;
+  hurufLama: string;
+  hurufBaru: string;
+  berubahHuruf: boolean;
+}
+
+export interface RecalcApplyLogSummary {
+  kelasKuliahId: number;
+  auditLogId: string | null;
+  updatedCount: number;
+  hurufChangedCount: number;
+}
+
+export interface RecalcApplyResponse {
+  batchId: string;
+  updatedCount: number;
+  kelasCount: number;
+  hurufChangedCount: number;
+  skippedCount: number;
+  notifiedDosenCount: number;
+  notifiedUserIds?: number[];
+  logs: RecalcApplyLogSummary[];
+}
+
+export interface RecalcAcknowledgement {
+  userId: number;
+  userName: string;
+  acknowledgedAt: string;
+}
+
+export interface KelasRecalcLatestLog {
+  id: string;
+  timestamp: string;
+  actorName: string;
+  actorRole: string;
+  reason: string;
+  allowLocked: boolean;
+  totalUpdated: number;
+  hurufChangedCount: number;
+  changes: RecalcChangeRecord[];
+  acknowledgedByCurrentUser: boolean;
+  acknowledgements: RecalcAcknowledgement[];
+}
+
+export interface KelasRecalcHistoryResponse {
+  latest: KelasRecalcLatestLog | null;
 }

@@ -2,7 +2,10 @@ import { Elysia } from 'elysia';
 import { YudisiumController } from '../controllers/yudisium.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import {
+  acknowledgeKelasRecalcSchema,
+  applyPrecisionRecalcSchema,
   getAllYudisiumSchema,
+  getKelasRecalcHistorySchema,
   getKomponenYudisiumSchema,
   getNilaiMahasiswaYudisiumSchema,
   getSubKomponenYudisiumSchema,
@@ -10,6 +13,7 @@ import {
   getYudisiumStatsSchema,
   importNilaiLegacySchema,
   lockKelasYudisiumSchema,
+  previewPrecisionRecalcSchema,
   saveKomponenYudisiumSchema,
   saveNilaiAkhirYudisiumSchema,
   saveNilaiMahasiswaYudisiumSchema,
@@ -41,4 +45,10 @@ export const yudisiumRoutes = new Elysia({ prefix: '/yudisium' })
   .post('/import-nilai-legacy', YudisiumController.importNilaiLegacy, importNilaiLegacySchema)
   .post('/kelas/:kelasKuliahId/lock', YudisiumController.lockKelas, lockKelasYudisiumSchema)
   .post('/kelas/:kelasKuliahId/withhold', YudisiumController.setNilaiWithheld, setNilaiWithheldYudisiumSchema)
-  .post('/kelas/:kelasKuliahId/unlock', YudisiumController.unlockKelas, unlockKelasYudisiumSchema);
+  .post('/kelas/:kelasKuliahId/unlock', YudisiumController.unlockKelas, unlockKelasYudisiumSchema)
+
+  // Precision recalculation (Preview -> Apply -> History/Acknowledge)
+  .get('/nilai/recalc-preview', YudisiumController.previewPrecisionRecalc, previewPrecisionRecalcSchema)
+  .post('/nilai/recalc-apply', YudisiumController.applyPrecisionRecalc, applyPrecisionRecalcSchema)
+  .get('/kelas/:kelasKuliahId/recalc-history', YudisiumController.getKelasRecalcHistory, getKelasRecalcHistorySchema)
+  .post('/kelas/:kelasKuliahId/recalc-ack', YudisiumController.acknowledgeKelasRecalc, acknowledgeKelasRecalcSchema);

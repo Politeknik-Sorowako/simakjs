@@ -488,3 +488,57 @@ export const saveNilaiAkhirYudisiumSchema = {
     ),
   },
 };
+
+export const previewPrecisionRecalcSchema = {
+  detail: {
+    tags: ['Yudisium & Komponen Nilai'],
+    summary: 'Preview Hitung Ulang Presisi Nilai (Dry-Run)',
+    description:
+      'Menghitung ulang nilai akhir secara read-only menggunakan aritmetika eksak Round Half Up dan mengklasifikasikan PRESISI_FLOAT vs NON_PRESISI_OVERRIDE.',
+  },
+  query: t.Object({
+    periodeId: t.Optional(t.String({ maxLength: 10 })),
+    prodiId: t.Optional(t.Numeric()),
+    kelasKuliahId: t.Optional(t.Numeric()),
+  }),
+};
+
+export const applyPrecisionRecalcSchema = {
+  detail: {
+    tags: ['Yudisium & Komponen Nilai'],
+    summary: 'Terapkan Hitung Ulang Presisi Nilai',
+    description:
+      'Menerapkan koreksi PRESISI_FLOAT yang terverifikasi di server untuk Admin/Pengelola Prodi, mencatat audit log, dan mengirim notifikasi ke dosen pengampu.',
+  },
+  body: t.Object({
+    krsIds: t.Array(t.Integer({ minimum: 1 }), { minItems: 1, maxItems: 500 }),
+    allowLocked: t.Optional(t.Boolean({ default: false })),
+    reason: t.Optional(t.String({ maxLength: 500 })),
+    notifyDosen: t.Optional(t.Boolean({ default: true })),
+  }),
+};
+
+export const getKelasRecalcHistorySchema = {
+  detail: {
+    tags: ['Yudisium & Komponen Nilai'],
+    summary: 'Riwayat Hitung Ulang Presisi Kelas',
+    description: 'Mengambil log hitung ulang presisi terbaru pada suatu kelas beserta status tinjauan (acknowledge).',
+  },
+  params: t.Object({
+    kelasKuliahId: t.Numeric(),
+  }),
+};
+
+export const acknowledgeKelasRecalcSchema = {
+  detail: {
+    tags: ['Yudisium & Komponen Nilai'],
+    summary: 'Tandai Tinjauan Hitung Ulang Presisi Selesai',
+    description: 'Mencatat audit log RECALC_ACK secara idempoten untuk dosen pengampu atau pengelola.',
+  },
+  params: t.Object({
+    kelasKuliahId: t.Numeric(),
+  }),
+  body: t.Object({
+    recalcLogId: t.String({ minLength: 10, maxLength: 64 }),
+  }),
+};
