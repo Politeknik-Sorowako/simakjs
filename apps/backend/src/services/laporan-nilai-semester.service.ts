@@ -24,6 +24,7 @@ import {
   addRational,
   computeAverage,
   divRational,
+  isValidNumericValue,
   mulRational,
   roundHalfUp,
   roundRatioHalfUp,
@@ -190,10 +191,6 @@ function toNumber(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined || value === '') return null;
   const parsed = typeof value === 'number' ? value : Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function round2(value: number | string): number {
-  return roundHalfUp(value, 2);
 }
 
 function resolveJenisMk(sksTatapMuka: number | null, sksPraktek: number | null): JenisMataKuliah {
@@ -805,7 +802,7 @@ export class LaporanNilaiSemesterService {
         if (!row.isApproved || !row.useInGpa) continue;
         if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) continue;
         sksSemester += row.sksTotal;
-        if (row.nilaiIndeks !== null && row.nilaiIndeks !== undefined && row.nilaiIndeks !== '') {
+        if (isValidNumericValue(row.nilaiIndeks)) {
           mutuSemesterRat = addRational(
             mutuSemesterRat,
             mulRational(toRational(row.nilaiIndeks), toRational(row.sksTotal)),
@@ -1305,16 +1302,16 @@ export class LaporanNilaiSemesterService {
         ? await db.select().from(nilaiSubKomponenMahasiswa).where(inArray(nilaiSubKomponenMahasiswa.krsId, krsIds))
         : [];
 
-    const directByKrs = new Map<number, Map<number, number>>();
+    const directByKrs = new Map<number, Map<number, string>>();
     for (const row of nilaiKomponenRows) {
-      const map = directByKrs.get(row.krsId) ?? new Map<number, number>();
-      map.set(row.komponenNilaiId, Number.parseFloat(row.nilai));
+      const map = directByKrs.get(row.krsId) ?? new Map<number, string>();
+      map.set(row.komponenNilaiId, row.nilai);
       directByKrs.set(row.krsId, map);
     }
-    const subByKrs = new Map<number, Map<number, number>>();
+    const subByKrs = new Map<number, Map<number, string>>();
     for (const row of nilaiSubRows) {
-      const map = subByKrs.get(row.krsId) ?? new Map<number, number>();
-      map.set(row.subKomponenNilaiId, Number.parseFloat(row.nilai));
+      const map = subByKrs.get(row.krsId) ?? new Map<number, string>();
+      map.set(row.subKomponenNilaiId, row.nilai);
       subByKrs.set(row.krsId, map);
     }
 
@@ -1341,15 +1338,18 @@ export class LaporanNilaiSemesterService {
         dosen: [...dosenNames].sort((a, b) => a.localeCompare(b)),
       },
       mahasiswa: rows.map((row) => {
-        const direct = directByKrs.get(row.krsId) ?? new Map<number, number>();
-        const subGrades = subByKrs.get(row.krsId) ?? new Map<number, number>();
+        const direct = directByKrs.get(row.krsId) ?? new Map<number, string>();
+        const subGrades = subByKrs.get(row.krsId) ?? new Map<number, string>();
         const komponen = (komponenByKelas.get(row.kelasKuliahId) ?? []).map((komponen) => {
           const subs = subsByKomponen.get(komponen.id) ?? [];
-          const subKomponen = subs.map((sub) => ({
-            nama: sub.nama,
-            bobot: sub.bobot,
-            nilai: subGrades.get(sub.id) ?? null,
-          }));
+          const subKomponen = subs.map((sub) => {
+            const rawSub = subGrades.get(sub.id);
+            return {
+              nama: sub.nama,
+              bobot: sub.bobot,
+              nilai: rawSub !== undefined ? roundHalfUp(rawSub, 2) : null,
+            };
+          });
 
           // Preseden sama dengan KHS (`buildFinalScore`): nilai langsung menang,
           // selain itu agregasi sub-komponen yang lengkap (bobot 100% / TERTINGGI).
@@ -1359,7 +1359,7 @@ export class LaporanNilaiSemesterService {
           let isAggregated = false;
 
           if (directNilai !== undefined) {
-            nilai = directNilai;
+            nilai = roundHalfUp(directNilai, 2);
             isComplete = true;
           } else if (subs.length > 0) {
             const result = computeKomponenScore(

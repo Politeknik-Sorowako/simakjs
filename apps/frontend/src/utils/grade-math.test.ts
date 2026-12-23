@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  compareRational,
   computeAverage,
   computeWeightedAverage,
   computeWeightedScore,
   formatAverageHalfUp,
   formatHalfUp,
+  formatRationalHalfUp,
+  isValidNumericValue,
   roundHalfUp,
   roundRatioHalfUp,
+  toRational,
 } from './grade-math';
 
 describe('grade-math (frontend parity with backend decimal-math)', () => {
@@ -52,5 +56,21 @@ describe('grade-math (frontend parity with backend decimal-math)', () => {
     ).toBe(3.78);
     expect(computeAverage([8.27, 8.28], 2)).toBe(8.28);
     expect(formatAverageHalfUp(['8.27', '8.28'], 2)).toBe('8.28');
+  });
+
+  it('isValidNumericValue, compareRational, dan guard decimals non-finite', () => {
+    expect(isValidNumericValue('8.20')).toBe(true);
+    expect(isValidNumericValue('8,275')).toBe(true);
+    expect(isValidNumericValue('0.00')).toBe(true);
+    expect(isValidNumericValue(0)).toBe(true);
+    expect(isValidNumericValue('   ')).toBe(false);
+    expect(isValidNumericValue('')).toBe(false);
+    expect(isValidNumericValue('abc')).toBe(false);
+    expect(isValidNumericValue(null)).toBe(false);
+    expect(isValidNumericValue(undefined)).toBe(false);
+    expect(isValidNumericValue(Number.NaN)).toBe(false);
+    expect(isValidNumericValue(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(compareRational(toRational('9.50'), toRational('10.00'))).toBe(-1);
+    expect(formatRationalHalfUp(toRational('8.275'), Number.NaN)).toBe('8.28');
   });
 });

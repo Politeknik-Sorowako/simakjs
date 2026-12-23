@@ -16,7 +16,7 @@ import { periodeAkademikController } from '../controllers/periodeAkademikControl
 import { presensiController } from '../controllers/presensiController';
 import { prodiController } from '../controllers/prodiController';
 import { tagihanController } from '../controllers/tagihanController';
-import { computeWeightedAverage, type WeightedEntry } from '../utils/grade-math';
+import { computeWeightedAverage, isValidNumericValue, type WeightedEntry } from '../utils/grade-math';
 
 // ─── Helpers ────────────────────────────────────────────────────────
 function formatRupiah(num: number) {
@@ -590,7 +590,7 @@ function MahasiswaWidgets() {
         if (item.semester && !semNum) semNum = item.semester;
         if (item.useInGpa === false) continue;
         const sks = item.mataKuliah?.sksTotal || 0;
-        if (item.nilaiIndeks !== null && item.nilaiIndeks !== undefined && item.nilaiIndeks !== '') {
+        if (isValidNumericValue(item.nilaiIndeks)) {
           semSks += sks;
           semEntries.push({ value: item.nilaiIndeks, weight: sks });
           cumSks += sks;

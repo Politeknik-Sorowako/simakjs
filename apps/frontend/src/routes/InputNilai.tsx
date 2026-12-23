@@ -859,10 +859,10 @@ export default function InputNilai() {
     const l1Key = `${krsId}_${komponenId}`;
     const direct = parseGradeInput(inputGrades()[l1Key]);
     const isAuto = autoAggKeys().has(l1Key);
-    if (direct !== null && isAuto) return `Σ ${direct.toFixed(2)}`;
-    if (direct !== null) return `override ${direct.toFixed(2)}`;
+    if (direct !== null && isAuto) return `Σ ${formatHalfUp(direct, 2)}`;
+    if (direct !== null) return `override ${formatHalfUp(direct, 2)}`;
     const result = getDynamicKomponenScore(krsId, komponenId, 0);
-    if (result.complete && result.score !== null) return `Σ ${result.score.toFixed(2)}`;
+    if (result.complete && result.score !== null) return `Σ ${formatHalfUp(result.score, 2)}`;
     return '–';
   };
 
@@ -872,7 +872,7 @@ export default function InputNilai() {
     const grades = { ...inputGrades() };
     delete grades[`${krsId}_${komponenId}`];
     const result = getDynamicKomponenScore(krsId, komponenId, 0, grades, inputSubGrades());
-    return result.complete && result.score !== null ? result.score.toFixed(2) : '';
+    return result.complete && result.score !== null ? formatHalfUp(result.score, 2) : '';
   };
 
   // Kembalikan L1 ke nilai otomatis (agregat sub) setelah override.

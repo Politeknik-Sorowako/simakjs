@@ -108,13 +108,32 @@ export function divRational(a: Rational, b: Rational): Rational {
   return normalizeRational(a.num * b.den, a.den * b.num);
 }
 
+export function isValidNumericValue(value: number | string | null | undefined): value is number | string {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  const cleaned = value.trim().replace(',', '.');
+  return cleaned !== '' && DECIMAL_RE.test(cleaned);
+}
+
+export function compareRational(a: Rational, b: Rational): number {
+  const na = normalizeRational(a.num, a.den);
+  const nb = normalizeRational(b.num, b.den);
+  const lhs = na.num * nb.den;
+  const rhs = nb.num * na.den;
+  return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
+}
+
 /**
  * Membulatkan bilangan rasional eksak ke string desimal tetap dengan aturan
  * **Round Half Up (half away from zero)** — selaras dengan fungsi `ROUND(x, d)` Excel.
  */
 export function formatRationalHalfUp(r: Rational, decimals = 2): string {
   const norm = normalizeRational(r.num, r.den);
-  const d = Math.max(0, Math.floor(decimals));
+  const d = Number.isFinite(decimals) ? Math.max(0, Math.floor(decimals)) : 2;
   if (norm.num === 0n) {
     return d === 0 ? '0' : `0.${'0'.repeat(d)}`;
   }

@@ -26,6 +26,7 @@ import {
   computeAverage,
   computeWeightedAverage,
   divRational,
+  isValidNumericValue,
   mulRational,
   roundHalfUp,
   roundRatioHalfUp,
@@ -159,8 +160,8 @@ export class KhsService {
       .from(nilaiSubKomponenMahasiswa)
       .where(eq(nilaiSubKomponenMahasiswa.krsId, krsRecord.id));
 
-    const directGrades = new Map(directRows.map((g) => [g.komponenNilaiId, parseFloat(g.nilai)]));
-    const subGrades = new Map(subRows.map((g) => [g.subKomponenNilaiId, parseFloat(g.nilai)]));
+    const directGrades = new Map(directRows.map((g) => [g.komponenNilaiId, g.nilai]));
+    const subGrades = new Map(subRows.map((g) => [g.subKomponenNilaiId, g.nilai]));
 
     const komponen = components.map((c) => {
       // Jika diakses mahasiswa dan nilai belum dirilis (draft), sembunyikan nilai komponen
@@ -174,13 +175,14 @@ export class KhsService {
         const direct = directGrades.get(c.id);
         if (direct !== undefined) {
           // Selaras buildFinalScore: override langsung menang atas agregasi sub.
-          nilai = direct;
+          nilai = roundHalfUp(direct, 2);
         } else {
           const result = computeKomponenScore(subGrades, subs, resolveAggregationMode(c.metodeAgregasi));
           nilai = result.complete && result.score !== null ? result.score : null;
         }
       } else {
-        nilai = directGrades.get(c.id) ?? null;
+        const direct = directGrades.get(c.id);
+        nilai = direct !== undefined ? roundHalfUp(direct, 2) : null;
       }
       return { nama: c.nama, bobot: c.bobot, metodeAgregasi: c.metodeAgregasi, nilai };
     });
@@ -245,7 +247,7 @@ export class KhsService {
     for (const item of krsList) {
       if (!item.useInGpa) continue;
       const sks = item.mataKuliah.sksTotal;
-      if (item.nilaiIndeks !== null && item.nilaiIndeks !== undefined && item.nilaiIndeks !== '') {
+      if (isValidNumericValue(item.nilaiIndeks)) {
         totalSks += sks;
         semEntries.push({ value: item.nilaiIndeks, weight: sks });
       }
@@ -276,7 +278,7 @@ export class KhsService {
       // Jangan masukkan draft kelas atau rilis yang ditahan ke IPK mahasiswa
       if (isMahasiswaRole && !isNilaiReleased(item.isLocked, item.isWithheld)) continue;
       const sks = item.sksTotal;
-      if (item.nilaiIndeks !== null && item.nilaiIndeks !== undefined && item.nilaiIndeks !== '') {
+      if (isValidNumericValue(item.nilaiIndeks)) {
         totalSksKumulatif += sks;
         kumEntries.push({ value: item.nilaiIndeks, weight: sks });
       }
@@ -352,7 +354,7 @@ export class KhsService {
     for (const item of filteredList) {
       if (!item.useInGpa) continue;
       const sks = item.mataKuliah.sksTotal;
-      if (item.nilaiIndeks !== null && item.nilaiIndeks !== undefined && item.nilaiIndeks !== '') {
+      if (isValidNumericValue(item.nilaiIndeks)) {
         totalSks += sks;
         gpaEntries.push({ value: item.nilaiIndeks, weight: sks });
       }
@@ -466,7 +468,7 @@ export class KhsService {
       for (const item of itemsInPeriod) {
         if (!item.useInGpa) continue;
         const sks = item.mataKuliah.sksTotal;
-        if (item.nilaiIndeks !== null && item.nilaiIndeks !== undefined && item.nilaiIndeks !== '') {
+        if (isValidNumericValue(item.nilaiIndeks)) {
           const pts = mulRational(toRational(item.nilaiIndeks), toRational(sks));
           sksSemester += sks;
           weightedPointsSemester = addRational(weightedPointsSemester, pts);
@@ -879,7 +881,7 @@ export class KhsService {
     let totalSks = 0;
     const rekapEntries: WeightedEntry[] = [];
     for (const r of krsList) {
-      if (r.nilaiIndeks && r.sks) {
+      if (isValidNumericValue(r.nilaiIndeks) && r.sks) {
         totalSks += r.sks;
         rekapEntries.push({ value: r.nilaiIndeks, weight: r.sks });
       }

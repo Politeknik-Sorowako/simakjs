@@ -50,11 +50,14 @@ import {
   buildFinalScore,
   type KomponenDef,
   type KonversiRule,
+  resolveAggregationMode,
   resolveGradeFromRules,
   type SubKomponenDef,
 } from '../utils/grade-calc';
 
 const CHUNK_SIZE = 500;
+
+type DiffCategory = 'PRESISI_FLOAT' | 'NON_PRESISI_OVERRIDE';
 
 interface CliOptions {
   allPeriods: boolean;
@@ -64,6 +67,7 @@ interface CliOptions {
 
 interface DiffRow {
   sumber: 'KRS' | 'TA_SIDANG' | 'TA_PENGUJI';
+  kategori: DiffCategory;
   periodeId: string;
   prodiKode: string;
   kodeMk: string;
@@ -77,6 +81,136 @@ interface DiffRow {
   hurufLama: string;
   hurufBaru: string;
   berubahHuruf: boolean;
+}
+
+function formatSignedDiff(nilaiBaru: number | string, nilaiLama: number | string): string {
+  const diff = subRational(toRational(nilaiBaru), toRational(nilaiLama));
+  const formatted = formatRationalHalfUp(diff, 2);
+  if (diff.num > 0n && formatted !== '0.00') {
+    return `+${formatted}`;
+  }
+  return formatted;
+}
+
+function legacyRound2(value: number): number {
+  return Number.parseFloat(value.toFixed(2));
+}
+
+function computeLegacyFloatKomponenScore(
+  subGrades: ReadonlyMap<number, number | string>,
+  subDefs: SubKomponenDef[],
+  mode: string | null | undefined,
+): { score: number | null; complete: boolean } {
+  if (subDefs.length === 0) return { score: null, complete: false };
+  if (resolveAggregationMode(mode) === 'TERTINGGI') {
+    let highest: number | null = null;
+    for (const def of subDefs) {
+      const raw = subGrades.get(def.id);
+      if (raw === undefined) continue;
+      const num = Number.parseFloat(String(raw));
+      if (highest === null || num > highest) highest = num;
+    }
+    if (highest === null) return { score: null, complete: false };
+    return { score: legacyRound2(highest), complete: true };
+  }
+
+  let total = 0;
+  let weight = 0;
+  let missing = 0;
+  for (const def of subDefs) {
+    const raw = subGrades.get(def.id);
+    if (raw === undefined) {
+      if (def.bobot > 0) missing += 1;
+      continue;
+    }
+    total += Number.parseFloat(String(raw)) * (def.bobot / 100);
+    weight += def.bobot;
+  }
+  if (weight === 0) return { score: null, complete: false };
+  return { score: legacyRound2(total), complete: missing === 0 && weight === 100 };
+}
+
+function computeLegacyFloatFinalScore(
+  components: KomponenDef[],
+  subDefsByKomponen: Map<number, SubKomponenDef[]>,
+  directGrades: ReadonlyMap<number, number | string>,
+  subGrades: ReadonlyMap<number, number | string>,
+): number {
+  let finalScore = 0;
+  for (const comp of components) {
+    const subs = subDefsByKomponen.get(comp.id) ?? [];
+    const direct = directGrades.get(comp.id);
+    let score: number | null = null;
+    let complete = false;
+
+    if (direct !== undefined) {
+      score = Number.parseFloat(String(direct));
+      complete = true;
+    } else if (subs.length > 0) {
+      const subResult = computeLegacyFloatKomponenScore(subGrades, subs, comp.metodeAgregasi);
+      score = subResult.score;
+      complete = subResult.complete;
+    }
+
+    if (!complete || score === null) continue;
+    finalScore += score * (comp.bobot / 100);
+  }
+  return legacyRound2(finalScore);
+}
+
+function computeLegacyFloatPengujiTotal(
+  nilaiList: Array<{ kriteriaId: number; nilai: number | string }>,
+  kriteriaMap: Map<number, RubrikKriteriaRef>,
+): string {
+  const hasCategories = Array.from(kriteriaMap.values()).some(
+    (k) => k.kategori === 'pembimbingan' || k.kategori === 'alat_mesin' || k.kategori === 'laporan',
+  );
+  if (hasCategories) {
+    let subtotalA = 0;
+    let bobotA = 0;
+    let subtotalB = 0;
+    let bobotB = 0;
+    let subtotalC = 0;
+    let bobotC = 0;
+    for (const item of nilaiList) {
+      const krit = kriteriaMap.get(item.kriteriaId);
+      if (!krit) continue;
+      const val = Number(item.nilai);
+      const weight = Number(krit.bobot) || 0;
+      if (krit.kategori === 'pembimbingan') {
+        subtotalA += (val * weight) / 100;
+        bobotA += weight;
+      } else if (krit.kategori === 'alat_mesin') {
+        subtotalB += (val * weight) / 100;
+        bobotB += weight;
+      } else if (krit.kategori === 'laporan') {
+        subtotalC += (val * weight) / 100;
+        bobotC += weight;
+      }
+    }
+    const normA = bobotA > 0 ? (subtotalA / bobotA) * 100 : 0;
+    const normB = bobotB > 0 ? (subtotalB / bobotB) * 100 : 0;
+    const normC = bobotC > 0 ? (subtotalC / bobotC) * 100 : 0;
+    let calculated = 0;
+    if (bobotA > 0 && (bobotB > 0 || bobotC > 0)) {
+      calculated = 0.3 * normA + 0.35 * normB + 0.35 * normC;
+    } else if (bobotB > 0 || bobotC > 0) {
+      const sumWeightBC = (bobotB > 0 ? 0.35 : 0) + (bobotC > 0 ? 0.35 : 0);
+      calculated = sumWeightBC > 0 ? (0.35 * normB + 0.35 * normC) / sumWeightBC : 0;
+    } else if (bobotA > 0) {
+      calculated = normA;
+    }
+    return calculated.toFixed(2);
+  }
+  let sumNilai = 0;
+  let totalBobot = 0;
+  for (const item of nilaiList) {
+    const krit = kriteriaMap.get(item.kriteriaId);
+    const weight = krit ? Number(krit.bobot) || 1 : 1;
+    sumNilai += Number(item.nilai) * weight;
+    totalBobot += weight;
+  }
+  return totalBobot > 0 ? (sumNilai / totalBobot).toFixed(2) : '0.00';
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -133,6 +267,7 @@ function escapeCsvCell(value: string | number | boolean): string {
 function toCsv(rows: DiffRow[]): string {
   const headers: Array<keyof DiffRow> = [
     'sumber',
+    'kategori',
     'periodeId',
     'prodiKode',
     'kodeMk',
@@ -248,7 +383,7 @@ async function auditKrs(targetPeriodes: string[] | null): Promise<{ audited: num
     }
   }
 
-  const directByKrs = new Map<number, Map<number, number>>();
+  const directByKrs = new Map<number, Map<number, string>>();
   for (const chunk of chunkArray(krsIds, CHUNK_SIZE)) {
     const directRows = await db
       .select({
@@ -259,13 +394,13 @@ async function auditKrs(targetPeriodes: string[] | null): Promise<{ audited: num
       .from(nilaiKomponenMahasiswa)
       .where(inArray(nilaiKomponenMahasiswa.krsId, chunk));
     for (const g of directRows) {
-      const map = directByKrs.get(g.krsId) ?? new Map<number, number>();
-      map.set(g.komponenNilaiId, Number(g.nilai));
+      const map = directByKrs.get(g.krsId) ?? new Map<number, string>();
+      map.set(g.komponenNilaiId, g.nilai);
       directByKrs.set(g.krsId, map);
     }
   }
 
-  const subByKrs = new Map<number, Map<number, number>>();
+  const subByKrs = new Map<number, Map<number, string>>();
   for (const chunk of chunkArray(krsIds, CHUNK_SIZE)) {
     const subRows = await db
       .select({
@@ -276,8 +411,8 @@ async function auditKrs(targetPeriodes: string[] | null): Promise<{ audited: num
       .from(nilaiSubKomponenMahasiswa)
       .where(inArray(nilaiSubKomponenMahasiswa.krsId, chunk));
     for (const g of subRows) {
-      const map = subByKrs.get(g.krsId) ?? new Map<number, number>();
-      map.set(g.subKomponenNilaiId, Number(g.nilai));
+      const map = subByKrs.get(g.krsId) ?? new Map<number, string>();
+      map.set(g.subKomponenNilaiId, g.nilai);
       subByKrs.set(g.krsId, map);
     }
   }
@@ -290,22 +425,25 @@ async function auditKrs(targetPeriodes: string[] | null): Promise<{ audited: num
     const comps = compByKelas.get(row.kelasKuliahId) ?? [];
     if (comps.length === 0) continue;
 
-    const directGrades = directByKrs.get(row.krsId) ?? new Map<number, number>();
-    const subGrades = subByKrs.get(row.krsId) ?? new Map<number, number>();
+    const directGrades = directByKrs.get(row.krsId) ?? new Map<number, string>();
+    const subGrades = subByKrs.get(row.krsId) ?? new Map<number, string>();
     const calc = buildFinalScore(comps, subDefsByKomponen, directGrades, subGrades);
 
     if (!calc.isComplete || calc.registeredWeight !== 100) continue;
     audited++;
 
     const storedAngka = roundHalfUp(row.nilaiAngka, 2);
+    const legacyAngka = computeLegacyFloatFinalScore(comps, subDefsByKomponen, directGrades, subGrades);
     const newConversion = resolveGradeFromRules(activeRules, calc.finalScore);
     const hurufLama = (row.nilaiHuruf ?? '').trim();
     const berubahHuruf = hurufLama !== '' && hurufLama !== newConversion.huruf;
 
     if (calc.finalScore !== storedAngka || berubahHuruf) {
-      const selisih = formatRationalHalfUp(subRational(toRational(calc.finalScore), toRational(storedAngka)), 2);
+      const kategori: DiffCategory =
+        storedAngka === legacyAngka && legacyAngka !== calc.finalScore ? 'PRESISI_FLOAT' : 'NON_PRESISI_OVERRIDE';
       diffs.push({
         sumber: 'KRS',
+        kategori,
         periodeId: row.periodeId,
         prodiKode: row.prodiKode,
         kodeMk: row.kodeMk,
@@ -315,7 +453,7 @@ async function auditKrs(targetPeriodes: string[] | null): Promise<{ audited: num
         isLocked: row.isLocked,
         nilaiLama: formatHalfUp(storedAngka, 2),
         nilaiBaru: formatHalfUp(calc.finalScore, 2),
-        selisih,
+        selisih: formatSignedDiff(calc.finalScore, storedAngka),
         hurufLama: hurufLama || '-',
         hurufBaru: newConversion.huruf,
         berubahHuruf,
@@ -421,24 +559,28 @@ async function auditTugasAkhir(targetPeriodes: string[] | null): Promise<{ audit
 
     audited++;
     const recomputedTotals: string[] = [];
+    const legacyTotals: string[] = [];
 
     for (const p of pengujiList) {
       const details = detailByPenguji.get(p.id) ?? [];
       if (details.length > 0) {
         const newPengujiTotal = computePengujiNilaiTotal(details, kriteriaMap);
+        const legacyPengujiTotal = computeLegacyFloatPengujiTotal(details, kriteriaMap);
         recomputedTotals.push(newPengujiTotal);
+        legacyTotals.push(legacyPengujiTotal);
 
         if (p.nilaiTotal !== null) {
           const oldPengujiStr = formatHalfUp(p.nilaiTotal, 2);
           if (oldPengujiStr !== newPengujiTotal) {
             const oldMutu = TugasAkhirSidangService.konversiNilaiBpa(Number(oldPengujiStr));
             const newMutu = TugasAkhirSidangService.konversiNilaiBpa(Number(newPengujiTotal));
-            const selisih = formatRationalHalfUp(
-              subRational(toRational(newPengujiTotal), toRational(oldPengujiStr)),
-              2,
-            );
+            const kategori: DiffCategory =
+              oldPengujiStr === legacyPengujiTotal && legacyPengujiTotal !== newPengujiTotal
+                ? 'PRESISI_FLOAT'
+                : 'NON_PRESISI_OVERRIDE';
             diffs.push({
               sumber: 'TA_PENGUJI',
+              kategori,
               periodeId: s.periodeId,
               prodiKode: s.prodiKode,
               kodeMk: s.kodeTa,
@@ -448,7 +590,7 @@ async function auditTugasAkhir(targetPeriodes: string[] | null): Promise<{ audit
               isLocked: s.status === 'selesai',
               nilaiLama: oldPengujiStr,
               nilaiBaru: newPengujiTotal,
-              selisih,
+              selisih: formatSignedDiff(newPengujiTotal, oldPengujiStr),
               hurufLama: oldMutu.huruf,
               hurufBaru: newMutu.huruf,
               berubahHuruf: oldMutu.huruf !== newMutu.huruf,
@@ -457,6 +599,7 @@ async function auditTugasAkhir(targetPeriodes: string[] | null): Promise<{ audit
         }
       } else if (p.nilaiTotal !== null) {
         recomputedTotals.push(String(p.nilaiTotal));
+        legacyTotals.push(String(p.nilaiTotal));
       }
     }
 
@@ -464,14 +607,17 @@ async function auditTugasAkhir(targetPeriodes: string[] | null): Promise<{ audit
 
     const oldSidangStr = formatHalfUp(s.nilaiAkhirAngka, 2);
     const newSidangStr = formatAverageHalfUp(recomputedTotals, 2);
+    const legacySidangStr = (legacyTotals.reduce((acc, v) => acc + Number(v), 0) / legacyTotals.length).toFixed(2);
     const oldHuruf = (s.nilaiAkhirHuruf ?? TugasAkhirSidangService.konversiNilaiBpa(Number(oldSidangStr)).huruf).trim();
     const newHuruf = TugasAkhirSidangService.konversiNilaiBpa(Number(newSidangStr)).huruf;
     const berubahHuruf = oldHuruf !== newHuruf;
 
     if (oldSidangStr !== newSidangStr || berubahHuruf) {
-      const selisih = formatRationalHalfUp(subRational(toRational(newSidangStr), toRational(oldSidangStr)), 2);
+      const kategori: DiffCategory =
+        oldSidangStr === legacySidangStr && legacySidangStr !== newSidangStr ? 'PRESISI_FLOAT' : 'NON_PRESISI_OVERRIDE';
       diffs.push({
         sumber: 'TA_SIDANG',
+        kategori,
         periodeId: s.periodeId,
         prodiKode: s.prodiKode,
         kodeMk: s.kodeTa,
@@ -481,7 +627,7 @@ async function auditTugasAkhir(targetPeriodes: string[] | null): Promise<{ audit
         isLocked: s.status === 'selesai',
         nilaiLama: oldSidangStr,
         nilaiBaru: newSidangStr,
-        selisih,
+        selisih: formatSignedDiff(newSidangStr, oldSidangStr),
         hurufLama: oldHuruf,
         hurufBaru: newHuruf,
         berubahHuruf,
@@ -498,6 +644,8 @@ function printReport(
   taResult: { audited: number; diffs: DiffRow[] },
 ) {
   const allDiffs = [...krsResult.diffs, ...taResult.diffs];
+  const floatDiffCount = allDiffs.filter((d) => d.kategori === 'PRESISI_FLOAT').length;
+  const overrideDiffCount = allDiffs.length - floatDiffCount;
   const berubahHurufCount = allDiffs.filter((d) => d.berubahHuruf).length;
   const lockedCount = allDiffs.filter((d) => d.isLocked).length;
   const unlockedCount = allDiffs.length - lockedCount;
@@ -511,9 +659,11 @@ function printReport(
   console.log(`Sidang TA diaudit    : ${taResult.audited} sidang`);
   console.log(`TA berbeda           : ${taResult.diffs.length} baris (sidang + penguji)`);
   console.log(`Total perbedaan      : ${allDiffs.length} baris`);
-  console.log(`  - Berubah huruf    : ${berubahHurufCount} baris`);
-  console.log(`  - Terkunci/Selesai : ${lockedCount} baris`);
-  console.log(`  - Belum terkunci   : ${unlockedCount} baris\n`);
+  console.log(`  - Presisi Float IEEE 754 : ${floatDiffCount} baris`);
+  console.log(`  - Non-Presisi / Override : ${overrideDiffCount} baris`);
+  console.log(`  - Berubah huruf          : ${berubahHurufCount} baris`);
+  console.log(`  - Terkunci/Selesai       : ${lockedCount} baris`);
+  console.log(`  - Belum terkunci         : ${unlockedCount} baris\n`);
 
   if (allDiffs.length === 0) {
     console.log('Tidak ditemukan selisih antara nilai tersimpan dan perhitungan eksak Round Half Up.');
@@ -540,7 +690,7 @@ function printReport(
     const lockTag = d.isLocked ? 'LOCKED' : 'OPEN';
     const hurufTag = d.berubahHuruf ? ` [HURUF: ${d.hurufLama} -> ${d.hurufBaru}]` : ` (${d.hurufLama})`;
     console.log(
-      `  [${d.sumber}] ${d.periodeId} ${d.prodiKode}:${d.kodeMk} ${d.namaKelas} | ${d.nim} ${d.namaMahasiswa} | ${d.nilaiLama} -> ${d.nilaiBaru} (${d.selisih})${hurufTag} | ${lockTag}`,
+      `  [${d.sumber}] [${d.kategori}] ${d.periodeId} ${d.prodiKode}:${d.kodeMk} ${d.namaKelas} | ${d.nim} ${d.namaMahasiswa} | ${d.nilaiLama} -> ${d.nilaiBaru} (${d.selisih})${hurufTag} | ${lockTag}`,
     );
   }
   if (allDiffs.length > previewLimit) {

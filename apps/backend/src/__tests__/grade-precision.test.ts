@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'bun:test';
 import { computePengujiNilaiTotal, type RubrikKriteriaRef } from '../services/tugas-akhir-sidang.service';
 import {
+  compareRational,
   computeAverage,
   computeWeightedAverage,
   computeWeightedScore,
   formatAverageHalfUp,
   formatHalfUp,
+  formatRationalHalfUp,
+  isValidNumericValue,
   roundHalfUp,
   roundRatioHalfUp,
+  toRational,
 } from '../utils/decimal-math';
 import { buildFinalScore, computeKomponenScore } from '../utils/grade-calc';
 
@@ -193,5 +197,63 @@ describe('Exact Decimal Math — Round Half Up (Excel ROUND parity)', () => {
         umumMap,
       ),
     ).toBe('8.28');
+  });
+
+  it('isValidNumericValue memvalidasi angka & string numerik secara ketat', () => {
+    expect(isValidNumericValue('8.20')).toBe(true);
+    expect(isValidNumericValue('8,275')).toBe(true);
+    expect(isValidNumericValue('0.00')).toBe(true);
+    expect(isValidNumericValue(0)).toBe(true);
+    expect(isValidNumericValue('   ')).toBe(false);
+    expect(isValidNumericValue('')).toBe(false);
+    expect(isValidNumericValue('abc')).toBe(false);
+    expect(isValidNumericValue(null)).toBe(false);
+    expect(isValidNumericValue(undefined)).toBe(false);
+    expect(isValidNumericValue(Number.NaN)).toBe(false);
+    expect(isValidNumericValue(Number.POSITIVE_INFINITY)).toBe(false);
+  });
+
+  it('formatRationalHalfUp aman terhadap decimals non-finite (NaN/Infinity)', () => {
+    expect(formatRationalHalfUp(toRational('8.275'), Number.NaN)).toBe('8.28');
+    expect(formatRationalHalfUp(toRational('8.275'), Number.POSITIVE_INFINITY)).toBe('8.28');
+    expect(compareRational(toRational('9.50'), toRational('10.00'))).toBe(-1);
+  });
+
+  it('computeKomponenScore & buildFinalScore menerima Map<number, string> termasuk TERTINGGI', () => {
+    const subDefs = [
+      { id: 1, bobot: 50 },
+      { id: 2, bobot: 50 },
+    ];
+    // '9.50' vs '10.00' — tidak boleh perbandingan leksikografis ('9.50' > '10.00')
+    const highest = computeKomponenScore(
+      new Map<number, string>([
+        [1, '9.50'],
+        [2, '10.00'],
+      ]),
+      subDefs,
+      'TERTINGGI',
+    );
+    expect(highest.complete).toBe(true);
+    expect(highest.score).toBe(10);
+
+    const components = [
+      { id: 1, bobot: 70 },
+      { id: 2, bobot: 5 },
+      { id: 3, bobot: 10 },
+      { id: 4, bobot: 15 },
+    ];
+    const result = buildFinalScore(
+      components,
+      new Map(),
+      new Map<number, string>([
+        [1, '8.20'],
+        [2, '8.50'],
+        [3, '9.40'],
+        [4, '7.80'],
+      ]),
+      new Map<number, string>(),
+    );
+    expect(result.isComplete).toBe(true);
+    expect(result.finalScore).toBe(8.28);
   });
 });
