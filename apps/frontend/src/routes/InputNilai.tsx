@@ -11,6 +11,8 @@ import {
   Suspense,
 } from 'solid-js';
 import KomposisiBobotPanel from '../components/input-nilai/KomposisiBobotPanel';
+import RecalcNilaiModal from '../components/input-nilai/RecalcNilaiModal';
+import RecalcNoticeBanner from '../components/input-nilai/RecalcNoticeBanner';
 import SubNilaiPopup from '../components/input-nilai/SubNilaiPopup';
 import LegacyNilaiImportModal from '../components/LegacyNilaiImportModal';
 import { MainLayout } from '../components/MainLayout';
@@ -26,10 +28,12 @@ import { useToast } from '../contexts/ToastContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { type KelasKuliah, kelasKuliahController } from '../controllers/kelasKuliahController';
 import {
+  type KelasRecalcLatestLog,
   type KomponenNilai,
   khsController,
   type MetodeAgregasiKomponen,
   type NilaiMahasiswa,
+  type RecalcChangeRecord,
   type SubKomponenNilai,
 } from '../controllers/khsController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
@@ -247,6 +251,68 @@ export default function InputNilai() {
   // lewat Suspense global di App.tsx. Pembaruan terjadi in-place pada tabel.
   const [studentsGrades, setStudentsGrades] = createSignal<NilaiMahasiswa[]>([]);
   const [studentsGradesLoading, setStudentsGradesLoading] = createSignal(false);
+
+  // Recalc presisi Round Half Up (preview -> apply -> notice/acknowledge dosen)
+  const canRecalcPrecision = () => {
+    const r = role();
+    return r === 'super_admin' || r === 'admin' || r === 'prodi' || r === 'kaprodi';
+  };
+  const [recalcModalOpen, setRecalcModalOpen] = createSignal(false);
+  const [recalcModalKelasId, setRecalcModalKelasId] = createSignal<number | null>(null);
+  const [kelasRecalcHistory, setKelasRecalcHistory] = createSignal<KelasRecalcLatestLog | null>(null);
+
+  const fetchKelasRecalcHistory = async (kelasId: number | null) => {
+    if (!kelasId) {
+      setKelasRecalcHistory(null);
+      return;
+    }
+    try {
+      const res = await khsController.getKelasRecalcHistory(kelasId);
+      setKelasRecalcHistory(res.latest);
+    } catch {
+      setKelasRecalcHistory(null);
+    }
+  };
+
+  createEffect(() => {
+    const kelasId = selectedKelasId();
+    if (!kelasId) {
+      setKelasRecalcHistory(null);
+      return;
+    }
+    void fetchKelasRecalcHistory(kelasId);
+  });
+
+  const pendingPrecisionSummary = createMemo(() => {
+    if (dirtyCount() > 0) return { count: 0, hurufChanged: 0 };
+    const list = studentsGrades() || [];
+    let count = 0;
+    let hurufChanged = 0;
+    for (const stud of list) {
+      const stored = toNum(stud.nilaiAngka);
+      if (stored === null) continue;
+      const live = getDynamicFinalGrade(stud);
+      if (!live) continue;
+      const diff = Math.abs(roundHalfUp(live.score - stored, 2));
+      if (live.score !== stored && diff > 0 && diff <= 0.011) {
+        count++;
+        if (stud.nilaiHuruf && stud.nilaiHuruf.trim() !== live.huruf) {
+          hurufChanged++;
+        }
+      }
+    }
+    return { count, hurufChanged };
+  });
+
+  const recentRecalcChangeByKrs = createMemo(() => {
+    const map = new Map<number, RecalcChangeRecord>();
+    const latest = kelasRecalcHistory();
+    if (!latest) return map;
+    for (const ch of latest.changes) {
+      map.set(ch.krsId, ch);
+    }
+    return map;
+  });
 
   const fetchStudentsGrades = async (silent = false) => {
     const kelasId = selectedKelasId();
@@ -2059,11 +2125,25 @@ export default function InputNilai() {
     <MainLayout>
       <div class="flex flex-col gap-6 pb-28">
         {/* Header */}
-        <div class="bg-white p-6 rounded-2xl border border-secondary-100 dark:bg-secondary-900 dark:border-secondary-800">
-          <h1 class="text-2xl font-extrabold text-secondary-800 tracking-tight dark:text-white">Input Nilai Kelas</h1>
-          <p class="text-sm text-secondary-500">
-            Kelola komposisi komponen nilai dan input nilai mahasiswa per kelas kuliah
-          </p>
+        <div class="bg-white p-6 rounded-2xl border border-secondary-100 dark:bg-secondary-900 dark:border-secondary-800 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-extrabold text-secondary-800 tracking-tight dark:text-white">Input Nilai Kelas</h1>
+            <p class="text-sm text-secondary-500">
+              Kelola komposisi komponen nilai dan input nilai mahasiswa per kelas kuliah
+            </p>
+          </div>
+          <Show when={canRecalcPrecision()}>
+            <button
+              type="button"
+              onClick={() => {
+                setRecalcModalKelasId(null);
+                setRecalcModalOpen(true);
+              }}
+              class="px-4 py-2 rounded-full border border-[#e0e0e0] bg-[#fafafc] hover:bg-secondary-100 text-[#1d1d1f] text-xs font-semibold active:scale-95 transition-all flex items-center gap-1.5 dark:bg-secondary-800 dark:border-secondary-700 dark:text-white dark:hover:bg-secondary-700"
+            >
+              <span>↻ Hitung Ulang Nilai</span>
+            </button>
+          </Show>
         </div>
 
         {/* Class Selection Card */}
@@ -2417,6 +2497,24 @@ export default function InputNilai() {
                       )}
                     </For>
                   </div>
+                </Show>
+
+                <Show when={selectedKelasId()}>
+                  {(kelasId) => (
+                    <RecalcNoticeBanner
+                      kelasKuliahId={kelasId()}
+                      canExecute={canRecalcPrecision()}
+                      pendingFloatDiffCount={pendingPrecisionSummary().count}
+                      pendingHurufChangeCount={pendingPrecisionSummary().hurufChanged}
+                      history={kelasRecalcHistory()}
+                      autoOpenDetail={Boolean(searchParams.recalcLogId)}
+                      onOpenRecalcModal={() => {
+                        setRecalcModalKelasId(kelasId());
+                        setRecalcModalOpen(true);
+                      }}
+                      onAcknowledged={() => void fetchKelasRecalcHistory(kelasId())}
+                    />
+                  )}
                 </Show>
 
                 <Show
@@ -2775,20 +2873,32 @@ export default function InputNilai() {
                               )}
                             </For>
                             <td class="p-3 text-center font-extrabold text-secondary-800 dark:text-white sticky right-0 bg-white dark:bg-secondary-900">
-                              <Show
-                                when={getDynamicFinalGrade(stud)}
-                                fallback={
-                                  <Show when={stud.nilaiAngka} fallback="-">
-                                    {stud.nilaiAngka} ({stud.nilaiHuruf})
-                                  </Show>
-                                }
-                              >
-                                {(res) => (
-                                  <span>
-                                    {res().score} ({res().huruf})
-                                  </span>
-                                )}
-                              </Show>
+                              <div class="flex flex-col items-center gap-0.5">
+                                <Show
+                                  when={getDynamicFinalGrade(stud)}
+                                  fallback={
+                                    <Show when={stud.nilaiAngka} fallback="-">
+                                      {stud.nilaiAngka} ({stud.nilaiHuruf})
+                                    </Show>
+                                  }
+                                >
+                                  {(res) => (
+                                    <span>
+                                      {res().score} ({res().huruf})
+                                    </span>
+                                  )}
+                                </Show>
+                                <Show when={recentRecalcChangeByKrs().get(stud.krsId)}>
+                                  {(ch) => (
+                                    <span
+                                      class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-action-50 text-action text-[9px] font-mono font-semibold dark:bg-brand-950/50 dark:text-brand-300"
+                                      title={`Dihitung ulang presisi Round Half Up (${ch().selisih})${ch().berubahHuruf ? ` • Huruf: ${ch().hurufLama} → ${ch().hurufBaru}` : ''}`}
+                                    >
+                                      ↻ {ch().nilaiLama} → {ch().nilaiBaru}
+                                    </span>
+                                  )}
+                                </Show>
+                              </div>
                             </td>
                           </tr>
                         )}
@@ -3257,6 +3367,27 @@ export default function InputNilai() {
         show={showLegacyImport()}
         onClose={() => setShowLegacyImport(false)}
         onSuccess={() => refetchStudentsGrades()}
+      />
+
+      <RecalcNilaiModal
+        show={recalcModalOpen()}
+        onClose={() => setRecalcModalOpen(false)}
+        readOnly={!canRecalcPrecision()}
+        initialPeriodeId={selectedPeriodeId()}
+        initialProdiId={filterProdiId()}
+        kelasKuliahId={recalcModalKelasId()}
+        kelasLabel={
+          recalcModalKelasId() && selectedClassDetails()
+            ? `${selectedClassDetails()?.mataKuliah?.kode || ''} ${selectedClassDetails()?.namaKelas || ''}`.trim()
+            : undefined
+        }
+        periodes={(periodes() || []).map((p: { id: string; nama: string; aktif?: boolean }) => p)}
+        prodis={(prodis() || []).map((p: Prodi) => ({ id: p.id, nama: p.nama }))}
+        onApplied={() => {
+          refetchStudentsGrades();
+          const kelasId = selectedKelasId();
+          if (kelasId) void fetchKelasRecalcHistory(kelasId);
+        }}
       />
 
       {/* Popup input nilai sub-komponen per mahasiswa */}

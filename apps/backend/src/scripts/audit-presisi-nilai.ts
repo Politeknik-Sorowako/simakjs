@@ -33,31 +33,28 @@ import {
   tugasAkhirSidang,
 } from '../models/schema';
 import {
+  computeLegacyFloatFinalScore,
+  formatSignedDiff,
+  type RecalcDiffCategory,
+} from '../services/grade-recalc.service';
+import {
   computePengujiNilaiTotal,
   type RubrikKriteriaRef,
   TugasAkhirSidangService,
 } from '../services/tugas-akhir-sidang.service';
 import { db } from '../utils/db';
-import {
-  formatAverageHalfUp,
-  formatHalfUp,
-  formatRationalHalfUp,
-  roundHalfUp,
-  subRational,
-  toRational,
-} from '../utils/decimal-math';
+import { formatAverageHalfUp, formatHalfUp, roundHalfUp } from '../utils/decimal-math';
 import {
   buildFinalScore,
   type KomponenDef,
   type KonversiRule,
-  resolveAggregationMode,
   resolveGradeFromRules,
   type SubKomponenDef,
 } from '../utils/grade-calc';
 
 const CHUNK_SIZE = 500;
 
-type DiffCategory = 'PRESISI_FLOAT' | 'NON_PRESISI_OVERRIDE';
+type DiffCategory = RecalcDiffCategory;
 
 interface CliOptions {
   allPeriods: boolean;
@@ -81,81 +78,6 @@ interface DiffRow {
   hurufLama: string;
   hurufBaru: string;
   berubahHuruf: boolean;
-}
-
-function formatSignedDiff(nilaiBaru: number | string, nilaiLama: number | string): string {
-  const diff = subRational(toRational(nilaiBaru), toRational(nilaiLama));
-  const formatted = formatRationalHalfUp(diff, 2);
-  if (diff.num > 0n && formatted !== '0.00') {
-    return `+${formatted}`;
-  }
-  return formatted;
-}
-
-function legacyRound2(value: number): number {
-  return Number.parseFloat(value.toFixed(2));
-}
-
-function computeLegacyFloatKomponenScore(
-  subGrades: ReadonlyMap<number, number | string>,
-  subDefs: SubKomponenDef[],
-  mode: string | null | undefined,
-): { score: number | null; complete: boolean } {
-  if (subDefs.length === 0) return { score: null, complete: false };
-  if (resolveAggregationMode(mode) === 'TERTINGGI') {
-    let highest: number | null = null;
-    for (const def of subDefs) {
-      const raw = subGrades.get(def.id);
-      if (raw === undefined) continue;
-      const num = Number.parseFloat(String(raw));
-      if (highest === null || num > highest) highest = num;
-    }
-    if (highest === null) return { score: null, complete: false };
-    return { score: legacyRound2(highest), complete: true };
-  }
-
-  let total = 0;
-  let weight = 0;
-  let missing = 0;
-  for (const def of subDefs) {
-    const raw = subGrades.get(def.id);
-    if (raw === undefined) {
-      if (def.bobot > 0) missing += 1;
-      continue;
-    }
-    total += Number.parseFloat(String(raw)) * (def.bobot / 100);
-    weight += def.bobot;
-  }
-  if (weight === 0) return { score: null, complete: false };
-  return { score: legacyRound2(total), complete: missing === 0 && weight === 100 };
-}
-
-function computeLegacyFloatFinalScore(
-  components: KomponenDef[],
-  subDefsByKomponen: Map<number, SubKomponenDef[]>,
-  directGrades: ReadonlyMap<number, number | string>,
-  subGrades: ReadonlyMap<number, number | string>,
-): number {
-  let finalScore = 0;
-  for (const comp of components) {
-    const subs = subDefsByKomponen.get(comp.id) ?? [];
-    const direct = directGrades.get(comp.id);
-    let score: number | null = null;
-    let complete = false;
-
-    if (direct !== undefined) {
-      score = Number.parseFloat(String(direct));
-      complete = true;
-    } else if (subs.length > 0) {
-      const subResult = computeLegacyFloatKomponenScore(subGrades, subs, comp.metodeAgregasi);
-      score = subResult.score;
-      complete = subResult.complete;
-    }
-
-    if (!complete || score === null) continue;
-    finalScore += score * (comp.bobot / 100);
-  }
-  return legacyRound2(finalScore);
 }
 
 function computeLegacyFloatPengujiTotal(

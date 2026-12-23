@@ -1,4 +1,5 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
+import RecalcNilaiModal from '../../components/input-nilai/RecalcNilaiModal';
 import { MainLayout } from '../../components/MainLayout';
 import { ExportButtonGroup } from '../../components/reports/ExportButton';
 import { useAuth } from '../../contexts/AuthContext';
@@ -43,6 +44,11 @@ function TableLoadingFallback() {
 export default function LaporanRekapNilai() {
   const auth = useAuth();
   const toast = useToast();
+  const canRecalcPrecision = () => {
+    const r = auth.user()?.role;
+    return r === 'super_admin' || r === 'admin' || r === 'prodi' || r === 'kaprodi';
+  };
+  const [showRecalcModal, setShowRecalcModal] = createSignal(false);
 
   const [page, setPage] = createSignal(1);
   const [limit, setLimit] = createSignal(20);
@@ -136,7 +142,7 @@ export default function LaporanRekapNilai() {
     },
   );
 
-  const [matriksNilai] = createResource(
+  const [matriksNilai, { refetch: refetchMatriks }] = createResource(
     () => ({
       periodeId: selectedPeriode(),
       prodiId: selectedProdi(),
@@ -215,17 +221,28 @@ export default function LaporanRekapNilai() {
               Rekapitulasi sebaran nilai mata kuliah (A s.d. E) dan evaluasi akademik per semester
             </p>
           </div>
-          <Suspense fallback={null}>
-            <Show when={(matriksNilai()?.data?.length || 0) > 0}>
-              <ExportButtonGroup
-                data={() => (matriksNilai()?.data || []) as unknown as Record<string, unknown>[]}
-                columns={matriksColumns}
-                filename={`Matriks_Nilai_MK_${selectedPeriode()}`}
-                title="Matriks Sebaran Nilai Mata Kuliah (A - E)"
-                subtitle={`Periode: ${selectedPeriode()}`}
-              />
+          <div class="flex flex-wrap items-center gap-2">
+            <Show when={canRecalcPrecision()}>
+              <button
+                type="button"
+                onClick={() => setShowRecalcModal(true)}
+                class="px-4 py-2 rounded-full border border-[#e0e0e0] bg-[#fafafc] hover:bg-secondary-100 text-[#1d1d1f] text-xs font-semibold active:scale-95 transition-all flex items-center gap-1.5 dark:bg-secondary-800 dark:border-secondary-700 dark:text-white dark:hover:bg-secondary-700"
+              >
+                <span>↻ Hitung Ulang Nilai</span>
+              </button>
             </Show>
-          </Suspense>
+            <Suspense fallback={null}>
+              <Show when={(matriksNilai()?.data?.length || 0) > 0}>
+                <ExportButtonGroup
+                  data={() => (matriksNilai()?.data || []) as unknown as Record<string, unknown>[]}
+                  columns={matriksColumns}
+                  filename={`Matriks_Nilai_MK_${selectedPeriode()}`}
+                  title="Matriks Sebaran Nilai Mata Kuliah (A - E)"
+                  subtitle={`Periode: ${selectedPeriode()}`}
+                />
+              </Show>
+            </Suspense>
+          </div>
         </div>
 
         {/* Filter */}
@@ -728,6 +745,16 @@ export default function LaporanRekapNilai() {
           </div>
         </Show>
       </div>
+
+      <RecalcNilaiModal
+        show={showRecalcModal()}
+        onClose={() => setShowRecalcModal(false)}
+        initialPeriodeId={selectedPeriode()}
+        initialProdiId={selectedProdi() ? Number(selectedProdi()) : null}
+        periodes={(periodes()?.data || []).map((p) => ({ id: p.id, nama: p.nama, aktif: p.aktif }))}
+        prodis={(prodis()?.data || []).map((p) => ({ id: p.id, nama: p.nama }))}
+        onApplied={() => void refetchMatriks()}
+      />
     </MainLayout>
   );
 }
