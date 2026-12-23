@@ -280,27 +280,6 @@ export default function InputNilai() {
     void fetchKelasRecalcHistory(kelasId);
   });
 
-  const pendingPrecisionSummary = createMemo(() => {
-    if (dirtyCount() > 0) return { count: 0, hurufChanged: 0 };
-    const list = studentsGrades() || [];
-    let count = 0;
-    let hurufChanged = 0;
-    for (const stud of list) {
-      const stored = toNum(stud.nilaiAngka);
-      if (stored === null) continue;
-      const live = getDynamicFinalGrade(stud);
-      if (!live) continue;
-      const diff = Math.abs(roundHalfUp(live.score - stored, 2));
-      if (live.score !== stored && diff > 0 && diff <= 0.011) {
-        count++;
-        if (stud.nilaiHuruf && stud.nilaiHuruf.trim() !== live.huruf) {
-          hurufChanged++;
-        }
-      }
-    }
-    return { count, hurufChanged };
-  });
-
   const recentRecalcChangeByKrs = createMemo(() => {
     const map = new Map<number, RecalcChangeRecord>();
     const latest = kelasRecalcHistory();
@@ -1073,6 +1052,27 @@ export default function InputNilai() {
     const n = Number(String(v).replace(',', '.'));
     return Number.isFinite(n) ? n : null;
   };
+
+  const pendingPrecisionSummary = createMemo(() => {
+    if (dirtyCount() > 0) return { count: 0, hurufChanged: 0 };
+    const list = studentsGrades() || [];
+    let count = 0;
+    let hurufChanged = 0;
+    for (const stud of list) {
+      const stored = toNum(stud.nilaiAngka);
+      if (stored === null) continue;
+      const live = getDynamicFinalGrade(stud);
+      if (!live) continue;
+      const diff = Math.abs(roundHalfUp(live.score - stored, 2));
+      if (live.score !== stored && diff > 0 && diff <= 0.011) {
+        count++;
+        if (stud.nilaiHuruf && stud.nilaiHuruf.trim() !== live.huruf) {
+          hurufChanged++;
+        }
+      }
+    }
+    return { count, hurufChanged };
+  });
 
   // Nilai tersimpan level-1: override langsung menang, fallback agregasi sub tersimpan.
   const storedKomponenScore = (stud: NilaiMahasiswa, komponenId: number): number | null => {
