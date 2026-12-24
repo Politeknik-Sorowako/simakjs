@@ -1150,7 +1150,21 @@ function AppContent() {
           <Route
             path="/laporan/peringatan"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'prodi', 'dosen', 'instruktur']}>
+              <ProtectedRoute
+                allowedRoles={[
+                  'admin',
+                  'super_admin',
+                  'prodi',
+                  'kaprodi',
+                  'kemahasiswaan',
+                  'wadir1',
+                  'wadir2',
+                  'wadir3',
+                  'direktur',
+                  'dosen',
+                  'instruktur',
+                ]}
+              >
                 <LaporanPeringatan />
               </ProtectedRoute>
             }

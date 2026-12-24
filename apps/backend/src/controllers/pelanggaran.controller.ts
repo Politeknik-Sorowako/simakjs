@@ -126,10 +126,12 @@ export class PelanggaranController {
         'admin',
         'dosen',
         'prodi',
+        'kaprodi',
         'instruktur',
         'super_admin',
         'kemahasiswaan',
         'wadir3',
+        'wadir2',
         'wadir1',
         'direktur',
       ])
@@ -139,10 +141,14 @@ export class PelanggaranController {
     }
 
     try {
-      const page = query?.page ? parseInt(query.page) : undefined;
-      const limit = query?.limit ? parseInt(query.limit) : undefined;
+      const parsedPage = query?.page ? Number.parseInt(query.page, 10) : Number.NaN;
+      const parsedLimit = query?.limit ? Number.parseInt(query.limit, 10) : Number.NaN;
+      const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : undefined;
+      const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : undefined;
       const search = query?.search;
-      const prodiId = query?.prodiId ? parseInt(query.prodiId) : undefined;
+      const rawProdi = query?.prodiId ?? query?.programStudiId;
+      const parsedProdi = rawProdi ? Number.parseInt(rawProdi, 10) : Number.NaN;
+      const prodiId = Number.isInteger(parsedProdi) && parsedProdi > 0 ? parsedProdi : undefined;
       const periodeId = query?.periodeId;
 
       return await PelanggaranService.getAllPelanggaran(page, limit, search, prodiId, periodeId);
@@ -225,10 +231,12 @@ export class PelanggaranController {
         'admin',
         'dosen',
         'prodi',
+        'kaprodi',
         'instruktur',
         'super_admin',
         'kemahasiswaan',
         'wadir3',
+        'wadir2',
         'wadir1',
         'direktur',
       ])
@@ -238,7 +246,9 @@ export class PelanggaranController {
     }
 
     try {
-      const prodiId = query?.programStudiId ? parseInt(query.programStudiId) : undefined;
+      const rawProdi = query?.prodiId ?? query?.programStudiId;
+      const parsedProdi = rawProdi ? Number.parseInt(rawProdi, 10) : Number.NaN;
+      const prodiId = Number.isInteger(parsedProdi) && parsedProdi > 0 ? parsedProdi : undefined;
       const periodeId = query?.periodeId;
       return await PelanggaranService.getRekapPasalTop10(prodiId, periodeId);
     } catch (err: unknown) {
