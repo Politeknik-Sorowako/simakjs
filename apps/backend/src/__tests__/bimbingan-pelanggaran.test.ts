@@ -1120,6 +1120,16 @@ ${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan vali
         }),
       );
       expect(kaprodiRekapRes.status).toBe(200);
+
+      // 6. Paginasi negatif diabaikan secara aman (tidak memicu error DB)
+      const negativePagingRes = await app.handle(
+        new Request(`http://localhost/pelanggaran?prodiId=${prodiB.id}&page=-1&limit=-10`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(negativePagingRes.status).toBe(200);
+      const negativePagingData = await negativePagingRes.json();
+      expect(Array.isArray(negativePagingData) ? negativePagingData.length : negativePagingData.data.length).toBe(1);
     });
   });
 });

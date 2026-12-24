@@ -173,19 +173,16 @@ export default function LaporanPeringatan() {
     return Array.isArray(res) ? res : res.data || [];
   };
 
-  const columns: ExportColumn[] = [
-    { header: 'Tanggal', accessor: (r: Record<string, unknown>) => formatTanggalIndo(String(r.tanggal || '')) },
-    { header: 'NIM', accessor: 'nim' },
-    { header: 'Mahasiswa', accessor: 'namaMahasiswa' },
-    { header: 'Program Studi', accessor: (r: Record<string, unknown>) => String(r.prodiNama || '-') },
-    { header: 'Jenis Pelanggaran', accessor: 'jenisPelanggaran' },
-    {
-      header: 'Pasal',
-      accessor: (r: Record<string, unknown>) => formatNomorPasal(r.nomorPasal ? String(r.nomorPasal) : null) || '-',
-    },
-    { header: 'Bobot Poin', accessor: 'bobotPoin' },
-    { header: 'Pelapor', accessor: 'pelapor' },
-    { header: 'Keterangan', accessor: 'keterangan' },
+  const columns: ExportColumn<Pelanggaran>[] = [
+    { header: 'Tanggal', accessor: (r) => formatTanggalIndo(r.tanggal || '') },
+    { header: 'NIM', accessor: (r) => r.nim || '-' },
+    { header: 'Mahasiswa', accessor: (r) => r.namaMahasiswa || '-' },
+    { header: 'Program Studi', accessor: (r) => r.prodiNama || '-' },
+    { header: 'Jenis Pelanggaran', accessor: (r) => r.jenisPelanggaran },
+    { header: 'Pasal', accessor: (r) => formatNomorPasal(r.nomorPasal) || '-' },
+    { header: 'Bobot Poin', accessor: (r) => r.jenisSanksi ?? r.bobotPoin ?? 0 },
+    { header: 'Pelapor', accessor: (r) => r.pelapor || '-' },
+    { header: 'Keterangan', accessor: (r) => r.keterangan },
   ];
 
   const exportFilename = () => {
@@ -228,9 +225,15 @@ export default function LaporanPeringatan() {
                   setPage(1);
                 }}
               >
-                <option value="">Semua Program Studi</option>
+                <option value="" selected={selectedProdi() === ''}>
+                  Semua Program Studi
+                </option>
                 <For each={prodis()?.data || []}>
-                  {(pr) => <option value={String(pr.id)}>{pr.jenjang ? `${pr.nama} (${pr.jenjang})` : pr.nama}</option>}
+                  {(pr) => (
+                    <option value={String(pr.id)} selected={selectedProdi() === String(pr.id)}>
+                      {pr.jenjang ? `${pr.nama} (${pr.jenjang})` : pr.nama}
+                    </option>
+                  )}
                 </For>
               </select>
             </div>
@@ -246,10 +249,12 @@ export default function LaporanPeringatan() {
                   setPage(1);
                 }}
               >
-                <option value="">Semua Periode</option>
+                <option value="" selected={selectedPeriode() === ''}>
+                  Semua Periode
+                </option>
                 <For each={periodes()?.data || []}>
                   {(p) => (
-                    <option value={p.id}>
+                    <option value={p.id} selected={selectedPeriode() === p.id}>
                       {p.nama} {p.aktif ? '(Aktif)' : ''}
                     </option>
                   )}
@@ -433,18 +438,7 @@ export default function LaporanPeringatan() {
                       </tr>
                     }
                   >
-                    {(item: {
-                      tanggal: string;
-                      nim?: string;
-                      namaMahasiswa?: string;
-                      prodiNama?: string | null;
-                      jenisPelanggaran: string;
-                      nomorPasal?: string | null;
-                      bobotPoin?: number;
-                      jenisSanksi?: number;
-                      pelapor?: string | null;
-                      keterangan: string;
-                    }) => (
+                    {(item: Pelanggaran) => (
                       <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
                         <td class="py-3 px-5 whitespace-nowrap">{formatTanggalIndo(item.tanggal)}</td>
                         <td class="py-3 px-5">

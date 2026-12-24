@@ -141,8 +141,10 @@ export class PelanggaranController {
     }
 
     try {
-      const page = query?.page ? parseInt(query.page) : undefined;
-      const limit = query?.limit ? parseInt(query.limit) : undefined;
+      const parsedPage = query?.page ? Number.parseInt(query.page, 10) : Number.NaN;
+      const parsedLimit = query?.limit ? Number.parseInt(query.limit, 10) : Number.NaN;
+      const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : undefined;
+      const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : undefined;
       const search = query?.search;
       const rawProdi = query?.prodiId ?? query?.programStudiId;
       const parsedProdi = rawProdi ? Number.parseInt(rawProdi, 10) : Number.NaN;
