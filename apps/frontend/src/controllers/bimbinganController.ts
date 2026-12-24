@@ -443,7 +443,7 @@ export const bimbinganController = {
   }): Promise<
     | {
         data: Pelanggaran[];
-        pagination: { total: number; page: number; totalPages: number; limit: number };
+        pagination: { total: number; totalPoin?: number; page: number; totalPages: number; limit: number };
       }
     | Pelanggaran[]
   > {

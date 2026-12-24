@@ -48,6 +48,14 @@ interface SelectedPasalFilter {
   isManual: boolean;
 }
 
+function formatChartSliceLabel(p: RekapPasalItem): string {
+  if (p.nomorPasal === 'N/A') {
+    const text = p.bunyiPasal?.trim() || 'Tanpa Pasal';
+    return text.length > 28 ? `${text.slice(0, 28)}…` : text;
+  }
+  return formatNomorPasal(p.nomorPasal);
+}
+
 function buildPasalFilterFromSlice(p: RekapPasalItem): SelectedPasalFilter {
   if (p.nomorPasal === 'Lainnya') {
     return {
@@ -250,11 +258,12 @@ export default function LaporanPeringatan() {
           ...pasalFilterParams(),
         });
         if (Array.isArray(res)) {
-          return { data: res, pagination: { total: res.length, page: 1, totalPages: 1 } };
+          const totalPoin = res.reduce((acc, r) => acc + (r.jenisSanksi ?? r.bobotPoin ?? 0), 0);
+          return { data: res, pagination: { total: res.length, totalPoin, page: 1, totalPages: 1 } };
         }
         return res;
       } catch {
-        return { data: [], pagination: { total: 0, page: 1, totalPages: 1 } };
+        return { data: [], pagination: { total: 0, totalPoin: 0, page: 1, totalPages: 1 } };
       }
     },
   );
@@ -281,7 +290,7 @@ export default function LaporanPeringatan() {
     }
     return {
       total: riwayatData()?.pagination.total ?? 0,
-      totalPoin: 0,
+      totalPoin: riwayatData()?.pagination.totalPoin ?? 0,
       subtitle: `Filter: ${active.label}`,
     };
   };
@@ -496,7 +505,7 @@ export default function LaporanPeringatan() {
                 Agregasi Top 10 Pasal Pelanggaran (Terbanyak)
               </h3>
               <PieChart
-                labels={rekapPasal()?.perPasal.map((p) => formatNomorPasal(p.nomorPasal)) || []}
+                labels={rekapPasal()?.perPasal.map((p) => formatChartSliceLabel(p)) || []}
                 data={rekapPasal()?.perPasal.map((p) => p.jumlah) || []}
                 backgroundColors={PIE_CHART_COLORS}
                 height={260}
@@ -533,24 +542,23 @@ export default function LaporanPeringatan() {
                           const isDimmed = () => selectedSliceIndex() !== null && !isSelected();
                           return (
                             <tr
-                              tabIndex={0}
-                              role="button"
-                              aria-pressed={isSelected()}
                               onClick={() => handleToggleSlice(idx())}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  handleToggleSlice(idx());
-                                }
-                              }}
-                              class={`border-b border-secondary-50 dark:border-secondary-800/60 cursor-pointer transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-action ${
+                              class={`border-b border-secondary-50 dark:border-secondary-800/60 cursor-pointer transition-all ${
                                 isSelected()
                                   ? 'bg-action/10 dark:bg-action/20 ring-1 ring-inset ring-action/40'
                                   : 'hover:bg-secondary-50/70 dark:hover:bg-secondary-800/50'
                               } ${isDimmed() ? 'opacity-60 hover:opacity-100' : ''}`}
                             >
                               <td class="py-2 px-2 font-semibold text-secondary-800 dark:text-white">
-                                <div class="flex items-start gap-2">
+                                <button
+                                  type="button"
+                                  aria-pressed={isSelected()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleSlice(idx());
+                                  }}
+                                  class="flex items-start gap-2 text-left w-full rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                                >
                                   <span
                                     class="mt-1.5 h-2.5 w-2.5 rounded-full shrink-0"
                                     style={{ background: PIE_CHART_COLORS[idx() % PIE_CHART_COLORS.length] }}
@@ -562,7 +570,7 @@ export default function LaporanPeringatan() {
                                       : ''}
                                     {p.bunyiPasal}
                                   </span>
-                                </div>
+                                </button>
                               </td>
                               <td class="py-2 px-2 text-center font-bold">{p.jumlah}</td>
                               <td class="py-2 px-2 text-center font-bold text-rose-600">{p.totalPoin}</td>

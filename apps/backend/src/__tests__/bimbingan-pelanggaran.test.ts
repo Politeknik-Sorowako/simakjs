@@ -1193,7 +1193,13 @@ ${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan vali
       expect(rekapRes.status).toBe(200);
       const rekap = (await rekapRes.json()) as {
         total: number;
-        perPasal: Array<{ pasalId: number | null; nomorPasal: string; jenisPelanggaran: string; jumlah: number }>;
+        perPasal: Array<{
+          pasalId: number | null;
+          nomorPasal: string;
+          jenisPelanggaran: string;
+          jumlah: number;
+          totalPoin: number;
+        }>;
       };
       expect(rekap.perPasal.length).toBe(11);
       const lainnyaSlice = rekap.perPasal[10];
@@ -1226,7 +1232,7 @@ ${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan vali
       expect(manualData[0].pasalId).toBeNull();
       expect(manualData[0].jenisPelanggaran).toBe('Pelanggaran Manual Uji');
 
-      // 3. Filter segmen Lainnya (excludeTop10=true) — cocok 1:1 dengan rekap.perPasal[10].jumlah
+      // 3. Filter segmen Lainnya (excludeTop10=true) — cocok 1:1 dengan rekap.perPasal[10].jumlah & totalPoin
       const lainnyaRes = await app.handle(
         new Request(
           `http://localhost/pelanggaran?prodiId=${prodiId}&periodeId=${periodeId}&excludeTop10=true&page=1&limit=50`,
@@ -1236,9 +1242,10 @@ ${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan vali
       expect(lainnyaRes.status).toBe(200);
       const lainnyaData = (await lainnyaRes.json()) as {
         data: Array<{ pasalId: number | null; jenisPelanggaran: string }>;
-        pagination: { total: number };
+        pagination: { total: number; totalPoin: number };
       };
       expect(lainnyaData.pagination.total).toBe(lainnyaSlice.jumlah);
+      expect(lainnyaData.pagination.totalPoin).toBe(lainnyaSlice.totalPoin);
       expect(lainnyaData.data.length).toBe(lainnyaSlice.jumlah);
       const lainnyaJenis = new Set(lainnyaData.data.map((r) => r.jenisPelanggaran));
       expect(lainnyaJenis.has('Aturan uji chart 11')).toBe(true);

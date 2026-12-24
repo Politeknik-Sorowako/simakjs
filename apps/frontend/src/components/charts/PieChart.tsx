@@ -43,17 +43,24 @@ function applyColorOpacity(color: string, alpha: number): string {
 
 export function PieChart(props: PieChartProps) {
   let canvasRef: HTMLCanvasElement | undefined;
-  let chart: Chart | undefined;
+  let chart: Chart<'doughnut'> | undefined;
+  let observer: MutationObserver | undefined;
+
+  onCleanup(() => {
+    observer?.disconnect();
+    observer = undefined;
+    chart?.destroy();
+    chart = undefined;
+  });
 
   createEffect(() => {
     if (!canvasRef) return;
     const ctx = canvasRef.getContext('2d');
     if (!ctx) return;
 
-    chart?.destroy();
-
     const isDark = document.documentElement.classList.contains('dark');
     const textColor = isDark ? '#94a3b8' : '#64748b';
+    const borderColor = isDark ? '#1e293b' : '#ffffff';
     const activeIdx = typeof props.selectedIndex === 'number' && props.selectedIndex >= 0 ? props.selectedIndex : null;
     const basePalette = props.backgroundColors || PIE_CHART_COLORS;
     const resolvedColors = props.data.map((_, i) => {
@@ -62,74 +69,105 @@ export function PieChart(props: PieChartProps) {
     });
     const resolvedOffsets = props.data.map((_, i) => (activeIdx === i ? 14 : 0));
     const resolvedBorders = props.data.map((_, i) => (activeIdx === i ? 3 : 2));
+    const cutout = props.donut === false ? 0 : '55%';
+    const padding = activeIdx !== null ? 8 : 0;
+    const labels = [...props.labels];
+    const values = [...props.data];
+    const titleText = props.title;
 
-    chart = new Chart(ctx, {
-      type: 'doughnut',
-      data: {
-        labels: props.labels,
-        datasets: [
-          {
-            data: props.data,
-            backgroundColor: resolvedColors,
-            offset: resolvedOffsets,
-            borderWidth: resolvedBorders,
-            borderColor: isDark ? '#1e293b' : '#ffffff',
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        cutout: props.donut === false ? 0 : '55%',
-        layout: {
-          padding: activeIdx !== null ? 8 : 0,
+    if (!chart) {
+      chart = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels,
+          datasets: [
+            {
+              data: values,
+              backgroundColor: resolvedColors,
+              offset: resolvedOffsets,
+              borderWidth: resolvedBorders,
+              borderColor,
+            },
+          ],
         },
-        plugins: {
-          legend: {
-            position: 'bottom',
-            labels: { color: textColor, font: { size: 11 }, padding: 12 },
-            onClick: props.onSliceClick
-              ? (_e, legendItem) => {
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout,
+          layout: { padding },
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { color: textColor, font: { size: 11 }, padding: 12 },
+              onClick: (e, legendItem, legend) => {
+                if (props.onSliceClick) {
                   if (typeof legendItem.index === 'number') {
-                    props.onSliceClick?.(legendItem.index);
+                    props.onSliceClick(legendItem.index);
                   }
+                  return;
                 }
+                Chart.overrides.doughnut.plugins.legend.onClick.call(legend, e, legendItem, legend);
+              },
+            },
+            title: titleText
+              ? { display: true, text: titleText, color: textColor, font: { size: 13, weight: 'bold' } }
               : undefined,
           },
-          title: props.title
-            ? { display: true, text: props.title, color: textColor, font: { size: 13, weight: 'bold' } }
-            : undefined,
+          onClick: (_event, elements) => {
+            if (!props.onSliceClick || elements.length === 0) return;
+            props.onSliceClick(elements[0].index);
+          },
+          onHover: (event, elements) => {
+            const target = event.native?.target as HTMLCanvasElement | undefined;
+            if (target) target.style.cursor = elements.length > 0 && props.onSliceClick ? 'pointer' : 'default';
+          },
         },
-        onClick: props.onSliceClick
-          ? (_event, elements) => {
-              if (elements.length === 0) return;
-              props.onSliceClick?.(elements[0].index);
-            }
-          : undefined,
-        onHover: (event, elements) => {
-          const target = event.native?.target as HTMLCanvasElement | undefined;
-          if (target) target.style.cursor = elements.length > 0 && props.onSliceClick ? 'pointer' : 'default';
-        },
-      },
-    });
+      });
 
-    // Observer for theme changes
-    const observer = new MutationObserver(() => {
-      if (!chart) return;
-      const dark = document.documentElement.classList.contains('dark');
-      chart.options.plugins!.legend!.labels!.color = dark ? '#94a3b8' : '#64748b';
-      if (chart.options.plugins!.title) {
-        (chart.options.plugins!.title as Record<string, unknown>).color = dark ? '#94a3b8' : '#64748b';
+      observer = new MutationObserver(() => {
+        if (!chart) return;
+        const dark = document.documentElement.classList.contains('dark');
+        const nextText = dark ? '#94a3b8' : '#64748b';
+        const nextBorder = dark ? '#1e293b' : '#ffffff';
+        if (chart.options.plugins?.legend?.labels) {
+          chart.options.plugins.legend.labels.color = nextText;
+        }
+        if (chart.options.plugins?.title) {
+          (chart.options.plugins.title as Record<string, unknown>).color = nextText;
+        }
+        if (chart.data.datasets[0]) {
+          chart.data.datasets[0].borderColor = nextBorder;
+        }
+        chart.update();
+      });
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+      return;
+    }
+
+    chart.data.labels = labels;
+    const ds = chart.data.datasets[0];
+    if (ds) {
+      ds.data = values;
+      ds.backgroundColor = resolvedColors;
+      ds.offset = resolvedOffsets;
+      ds.borderWidth = resolvedBorders;
+      ds.borderColor = borderColor;
+    }
+    chart.options.cutout = cutout;
+    chart.options.layout = { padding };
+    if (chart.options.plugins?.legend?.labels) {
+      chart.options.plugins.legend.labels.color = textColor;
+    }
+    if (chart.options.plugins?.title) {
+      if (titleText) {
+        chart.options.plugins.title.display = true;
+        chart.options.plugins.title.text = titleText;
+        (chart.options.plugins.title as Record<string, unknown>).color = textColor;
+      } else {
+        chart.options.plugins.title.display = false;
       }
-      chart.update();
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-
-    onCleanup(() => {
-      observer.disconnect();
-      chart?.destroy();
-      chart = undefined;
-    });
+    }
+    chart.update();
   });
 
   return (

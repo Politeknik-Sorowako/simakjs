@@ -677,8 +677,11 @@ export class PelanggaranService {
     if (page && limit) {
       const offset = (page - 1) * limit;
       const rows = await baseQuery.limit(limit).offset(offset);
-      const [{ countVal }] = await db
-        .select({ countVal: count(pelanggaran.id) })
+      const [{ countVal, sumPoinVal }] = await db
+        .select({
+          countVal: count(pelanggaran.id),
+          sumPoinVal: sql<number>`COALESCE(SUM(COALESCE(${pelanggaran.jenisSanksi}, 1)), 0)`,
+        })
         .from(pelanggaran)
         .innerJoin(mahasiswa, eq(pelanggaran.mahasiswaId, mahasiswa.id))
         .where(conditions.length > 0 ? and(...conditions) : undefined);
@@ -687,6 +690,7 @@ export class PelanggaranService {
         data: rows.map((item) => ({ ...item, bobotPoin: Number(item.bobotPoin) })),
         pagination: {
           total: Number(countVal),
+          totalPoin: Number(sumPoinVal),
           page,
           limit,
           totalPages: Math.ceil(Number(countVal) / limit),
