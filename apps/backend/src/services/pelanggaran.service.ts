@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, inArray, or, SQL, sql, sum } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, not, or, SQL, sql, sum } from 'drizzle-orm';
 import {
   dosen,
   mahasiswa,
@@ -571,13 +571,77 @@ export class PelanggaranService {
     };
   }
 
-  static async getAllPelanggaran(page?: number, limit?: number, search?: string, prodiId?: number, periodeId?: string) {
-    const conditions = [];
-    if (prodiId) conditions.push(eq(mahasiswa.programStudiId, prodiId));
-    if (periodeId && periodeId.trim()) conditions.push(eq(pelanggaran.periodeId, periodeId.trim()));
+  static async getAllPelanggaran(
+    page?: number,
+    limit?: number,
+    search?: string,
+    prodiId?: number,
+    periodeId?: string,
+    pasalFilter?: {
+      pasalId?: number;
+      tanpaPasal?: boolean;
+      jenisPelanggaran?: string;
+      excludeTop10?: boolean;
+    },
+  ) {
+    const scopeConditions: SQL[] = [];
+    if (prodiId) scopeConditions.push(eq(mahasiswa.programStudiId, prodiId));
+    if (periodeId && periodeId.trim()) scopeConditions.push(eq(pelanggaran.periodeId, periodeId.trim()));
+
+    const conditions: SQL[] = [...scopeConditions];
     if (search && search.trim()) {
       const s = `%${search.trim()}%`;
-      conditions.push(or(ilike(mahasiswa.nama, s), ilike(mahasiswa.nim, s), ilike(pelanggaran.jenisPelanggaran, s)));
+      conditions.push(or(ilike(mahasiswa.nama, s), ilike(mahasiswa.nim, s), ilike(pelanggaran.jenisPelanggaran, s))!);
+    }
+
+    if (pasalFilter?.excludeTop10) {
+      const top10Groups = await db
+        .select({
+          pasalId: pelanggaran.pasalId,
+          jenisPelanggaran: pelanggaran.jenisPelanggaran,
+        })
+        .from(pelanggaran)
+        .innerJoin(mahasiswa, eq(pelanggaran.mahasiswaId, mahasiswa.id))
+        .leftJoin(pasalPelanggaran, eq(pelanggaran.pasalId, pasalPelanggaran.id))
+        .where(scopeConditions.length > 0 ? and(...scopeConditions) : undefined)
+        .groupBy(
+          pelanggaran.pasalId,
+          pasalPelanggaran.nomorPasal,
+          pasalPelanggaran.bunyiPasal,
+          pelanggaran.jenisPelanggaran,
+        )
+        .orderBy(
+          desc(count(pelanggaran.id)),
+          desc(sql<number>`COALESCE(SUM(COALESCE(${pelanggaran.jenisSanksi}, 1)), 0)`),
+          asc(sql<string>`COALESCE(${pasalPelanggaran.nomorPasal}, 'ZZZ')`),
+          asc(pelanggaran.jenisPelanggaran),
+        )
+        .limit(10);
+
+      if (top10Groups.length > 0) {
+        const groupPredicates = top10Groups.map((g) =>
+          g.pasalId !== null
+            ? and(
+                isNotNull(pelanggaran.pasalId),
+                eq(pelanggaran.pasalId, g.pasalId),
+                eq(pelanggaran.jenisPelanggaran, g.jenisPelanggaran),
+              )!
+            : and(isNull(pelanggaran.pasalId), eq(pelanggaran.jenisPelanggaran, g.jenisPelanggaran))!,
+        );
+        conditions.push(not(or(...groupPredicates)!));
+      }
+    } else if (pasalFilter?.pasalId) {
+      conditions.push(eq(pelanggaran.pasalId, pasalFilter.pasalId));
+      if (pasalFilter.jenisPelanggaran) {
+        conditions.push(eq(pelanggaran.jenisPelanggaran, pasalFilter.jenisPelanggaran));
+      }
+    } else if (pasalFilter?.tanpaPasal) {
+      conditions.push(isNull(pelanggaran.pasalId));
+      if (pasalFilter.jenisPelanggaran) {
+        conditions.push(eq(pelanggaran.jenisPelanggaran, pasalFilter.jenisPelanggaran));
+      }
+    } else if (pasalFilter?.jenisPelanggaran) {
+      conditions.push(eq(pelanggaran.jenisPelanggaran, pasalFilter.jenisPelanggaran));
     }
 
     const baseQuery = db
@@ -613,8 +677,11 @@ export class PelanggaranService {
     if (page && limit) {
       const offset = (page - 1) * limit;
       const rows = await baseQuery.limit(limit).offset(offset);
-      const [{ countVal }] = await db
-        .select({ countVal: count(pelanggaran.id) })
+      const [{ countVal, sumPoinVal }] = await db
+        .select({
+          countVal: count(pelanggaran.id),
+          sumPoinVal: sql<number>`COALESCE(SUM(COALESCE(${pelanggaran.jenisSanksi}, 1)), 0)`,
+        })
         .from(pelanggaran)
         .innerJoin(mahasiswa, eq(pelanggaran.mahasiswaId, mahasiswa.id))
         .where(conditions.length > 0 ? and(...conditions) : undefined);
@@ -623,6 +690,7 @@ export class PelanggaranService {
         data: rows.map((item) => ({ ...item, bobotPoin: Number(item.bobotPoin) })),
         pagination: {
           total: Number(countVal),
+          totalPoin: Number(sumPoinVal),
           page,
           limit,
           totalPages: Math.ceil(Number(countVal) / limit),
@@ -662,7 +730,12 @@ export class PelanggaranService {
         pasalPelanggaran.bunyiPasal,
         pelanggaran.jenisPelanggaran,
       )
-      .orderBy(desc(count(pelanggaran.id)));
+      .orderBy(
+        desc(count(pelanggaran.id)),
+        desc(sql<number>`COALESCE(SUM(COALESCE(${pelanggaran.jenisSanksi}, 1)), 0)`),
+        asc(sql<string>`COALESCE(${pasalPelanggaran.nomorPasal}, 'ZZZ')`),
+        asc(pelanggaran.jenisPelanggaran),
+      );
 
     const totalPelanggaran = rows.reduce((acc, r) => acc + Number(r.jumlah), 0);
     const totalPoin = rows.reduce((acc, r) => acc + Number(r.totalPoin), 0);

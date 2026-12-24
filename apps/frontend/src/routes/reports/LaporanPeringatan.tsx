@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, onCleanup, Show, Suspense } from 'solid-js';
-import { PieChart, StatCard } from '../../components/charts';
+import { PIE_CHART_COLORS, PieChart, StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
 import { ExportButtonGroup } from '../../components/reports/ExportButton';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
@@ -27,6 +27,67 @@ function formatTanggalIndo(tanggal: string): string {
   }
   const parsed = new Date(tanggal);
   return Number.isNaN(parsed.getTime()) ? tanggal : parsed.toLocaleDateString('id-ID');
+}
+
+interface RekapPasalItem {
+  pasalId: number | null;
+  nomorPasal: string;
+  bunyiPasal: string;
+  jenisPelanggaran: string;
+  jumlah: number;
+  totalPoin: number;
+}
+
+interface SelectedPasalFilter {
+  key: string;
+  label: string;
+  bunyiPasal: string;
+  pasalId: number | null;
+  jenisPelanggaran: string;
+  isLainnya: boolean;
+  isManual: boolean;
+}
+
+function formatChartSliceLabel(p: RekapPasalItem): string {
+  if (p.nomorPasal === 'N/A') {
+    const text = p.bunyiPasal?.trim() || 'Tanpa Pasal';
+    return text.length > 28 ? `${text.slice(0, 28)}…` : text;
+  }
+  return formatNomorPasal(p.nomorPasal);
+}
+
+function buildPasalFilterFromSlice(p: RekapPasalItem): SelectedPasalFilter {
+  if (p.nomorPasal === 'Lainnya') {
+    return {
+      key: 'lainnya',
+      label: 'Lainnya',
+      bunyiPasal: p.bunyiPasal,
+      pasalId: null,
+      jenisPelanggaran: p.jenisPelanggaran,
+      isLainnya: true,
+      isManual: false,
+    };
+  }
+  if (p.pasalId === null) {
+    return {
+      key: `manual:${p.jenisPelanggaran}`,
+      label: p.bunyiPasal || 'Tanpa Pasal',
+      bunyiPasal: p.bunyiPasal,
+      pasalId: null,
+      jenisPelanggaran: p.jenisPelanggaran,
+      isLainnya: false,
+      isManual: true,
+    };
+  }
+  return {
+    key: `pasal:${p.pasalId}:${p.jenisPelanggaran}`,
+    label: formatNomorPasal(p.nomorPasal),
+    bunyiPasal: p.bunyiPasal,
+    pasalId: p.pasalId,
+    jenisPelanggaran: p.jenisPelanggaran,
+    isLainnya: false,
+    isManual: false,
+  };
 }
 
 function TableLoadingFallback() {
@@ -67,6 +128,7 @@ export default function LaporanPeringatan() {
     workspace.activeProdiId() ? String(workspace.activeProdiId()) : '',
   );
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
+  const [selectedPasal, setSelectedPasal] = createSignal<SelectedPasalFilter | null>(null);
   let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(searchDebounceTimer));
 
@@ -113,14 +175,26 @@ export default function LaporanPeringatan() {
     return periodes()?.data?.find((p) => p.id === id)?.nama || id;
   };
 
-  const hasActiveResettableFilter = () => Boolean(selectedProdi() || search().trim());
+  const hasActiveResettableFilter = () => Boolean(selectedProdi() || search().trim() || selectedPasal());
 
   const handleResetFilter = () => {
     clearTimeout(searchDebounceTimer);
     setSelectedProdi('');
+    setSelectedPasal(null);
     setSearch('');
     setDebouncedSearch('');
     setPage(1);
+  };
+
+  const pasalFilterParams = () => {
+    const active = selectedPasal();
+    if (!active) return {};
+    if (active.isLainnya) return { excludeTop10: true };
+    if (active.isManual) return { tanpaPasal: true, jenisPelanggaran: active.jenisPelanggaran };
+    return {
+      pasalId: active.pasalId ?? undefined,
+      jenisPelanggaran: active.jenisPelanggaran,
+    };
   };
 
   const [rekapPasal] = createResource(
@@ -137,6 +211,33 @@ export default function LaporanPeringatan() {
     },
   );
 
+  const selectedSliceIndex = () => {
+    const active = selectedPasal();
+    if (!active) return null;
+    const list = rekapPasal()?.perPasal || [];
+    const idx = list.findIndex((p) => buildPasalFilterFromSlice(p).key === active.key);
+    return idx >= 0 ? idx : null;
+  };
+
+  createEffect(() => {
+    const active = selectedPasal();
+    if (!active?.isLainnya || rekapPasal.loading) return;
+    const hasLainnya = (rekapPasal()?.perPasal || []).some((p) => p.nomorPasal === 'Lainnya');
+    if (!hasLainnya) setSelectedPasal(null);
+  });
+
+  const handleToggleSlice = (index: number) => {
+    const item = rekapPasal()?.perPasal?.[index];
+    if (!item) return;
+    const next = buildPasalFilterFromSlice(item);
+    if (selectedPasal()?.key === next.key) {
+      setSelectedPasal(null);
+    } else {
+      setSelectedPasal(next);
+    }
+    setPage(1);
+  };
+
   const [riwayatData] = createResource(
     () => ({
       page: page(),
@@ -144,6 +245,7 @@ export default function LaporanPeringatan() {
       search: debouncedSearch(),
       prodiId: selectedProdi(),
       periode: selectedPeriode(),
+      pasalKey: selectedPasal()?.key ?? '',
     }),
     async (params) => {
       try {
@@ -153,22 +255,52 @@ export default function LaporanPeringatan() {
           search: params.search,
           prodiId: params.prodiId ? Number(params.prodiId) : undefined,
           periodeId: params.periode || undefined,
+          ...pasalFilterParams(),
         });
         if (Array.isArray(res)) {
-          return { data: res, pagination: { total: res.length, page: 1, totalPages: 1 } };
+          const totalPoin = res.reduce((acc, r) => acc + (r.jenisSanksi ?? r.bobotPoin ?? 0), 0);
+          return { data: res, pagination: { total: res.length, totalPoin, page: 1, totalPages: 1 } };
         }
         return res;
       } catch {
-        return { data: [], pagination: { total: 0, page: 1, totalPages: 1 } };
+        return { data: [], pagination: { total: 0, totalPoin: 0, page: 1, totalPages: 1 } };
       }
     },
   );
+
+  const displayedStats = () => {
+    const active = selectedPasal();
+    if (!active) {
+      return {
+        total: rekapPasal()?.total,
+        totalPoin: rekapPasal()?.totalPoin,
+        subtitle: undefined as string | undefined,
+      };
+    }
+    const idx = selectedSliceIndex();
+    if (idx !== null) {
+      const slice = rekapPasal()?.perPasal?.[idx];
+      if (slice) {
+        return {
+          total: slice.jumlah,
+          totalPoin: slice.totalPoin,
+          subtitle: `Filter: ${active.label}`,
+        };
+      }
+    }
+    return {
+      total: riwayatData()?.pagination.total ?? 0,
+      totalPoin: riwayatData()?.pagination.totalPoin ?? 0,
+      subtitle: `Filter: ${active.label}`,
+    };
+  };
 
   const fetchAllForExport = async (): Promise<Pelanggaran[]> => {
     const res = await bimbinganController.getAllPelanggaran({
       search: debouncedSearch() || undefined,
       prodiId: selectedProdi() ? Number(selectedProdi()) : undefined,
       periodeId: selectedPeriode() || undefined,
+      ...pasalFilterParams(),
     });
     return Array.isArray(res) ? res : res.data || [];
   };
@@ -188,7 +320,14 @@ export default function LaporanPeringatan() {
   const exportFilename = () => {
     const prodiSlug = selectedProdi() ? `prodi_${selectedProdi()}` : 'semua_prodi';
     const periodeSlug = selectedPeriode() || 'semua_periode';
-    return `Laporan_Peringatan_${prodiSlug}_${periodeSlug}`;
+    const pasal = selectedPasal();
+    const pasalSlug = pasal
+      ? `_${pasal.label
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '')}`
+      : '';
+    return `Laporan_Peringatan_${prodiSlug}_${periodeSlug}${pasalSlug}`;
   };
 
   return (
@@ -206,7 +345,7 @@ export default function LaporanPeringatan() {
             columns={columns}
             filename={exportFilename()}
             title="Laporan Peringatan & Kedisiplinan Mahasiswa"
-            subtitle={`Periode: ${activePeriodeLabel()} | Prodi: ${activeProdiLabel()} | Total: ${rekapPasal()?.total || 0} pelanggaran`}
+            subtitle={`Periode: ${activePeriodeLabel()} | Prodi: ${activeProdiLabel()}${selectedPasal() ? ` | Pasal: ${selectedPasal()!.label}` : ''} | Total: ${displayedStats().total ?? 0} pelanggaran`}
           />
         </div>
 
@@ -263,13 +402,31 @@ export default function LaporanPeringatan() {
             </div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-secondary-100 dark:border-secondary-800">
-            <div class="text-caption text-secondary-500 dark:text-secondary-400">
-              Menampilkan data: <strong class="text-action dark:text-brand-400">{activeProdiLabel()}</strong>
-              <span class="mx-1.5 text-secondary-300 dark:text-secondary-600">•</span>
-              <Show when={selectedPeriode()} fallback={<span>Akumulasi seluruh periode</span>}>
-                <span>
-                  Periode <strong class="text-action dark:text-brand-400">{activePeriodeLabel()}</strong>
-                </span>
+            <div class="flex flex-wrap items-center gap-2 text-caption text-secondary-500 dark:text-secondary-400">
+              <span>
+                Menampilkan data: <strong class="text-action dark:text-brand-400">{activeProdiLabel()}</strong>
+                <span class="mx-1.5 text-secondary-300 dark:text-secondary-600">•</span>
+                <Show when={selectedPeriode()} fallback={<span>Akumulasi seluruh periode</span>}>
+                  <span>
+                    Periode <strong class="text-action dark:text-brand-400">{activePeriodeLabel()}</strong>
+                  </span>
+                </Show>
+              </span>
+              <Show when={selectedPasal()}>
+                {(pasal) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPasal(null);
+                      setPage(1);
+                    }}
+                    class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-action text-white hover:bg-action-hover active:scale-95 transition-all"
+                    title="Hapus filter pasal dari grafik"
+                  >
+                    <span>Filter Grafik: {pasal().label}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
               </Show>
             </div>
             <Show when={hasActiveResettableFilter()}>
@@ -288,7 +445,8 @@ export default function LaporanPeringatan() {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <StatCard
             title="Total Pelanggaran"
-            value={rekapPasal()?.total ?? '...'}
+            value={displayedStats().total ?? '...'}
+            subtitle={displayedStats().subtitle}
             color="rose"
             icon={
               <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -303,7 +461,8 @@ export default function LaporanPeringatan() {
           />
           <StatCard
             title="Total Poin"
-            value={rekapPasal()?.totalPoin ?? '...'}
+            value={displayedStats().totalPoin ?? '...'}
+            subtitle={displayedStats().subtitle}
             color="yellow"
             icon={
               <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -318,7 +477,11 @@ export default function LaporanPeringatan() {
           />
           <StatCard
             title="Rata-rata Poin"
-            value={rekapPasal()?.total ? (rekapPasal()!.totalPoin / rekapPasal()!.total).toFixed(1) : '0'}
+            value={
+              displayedStats().total
+                ? ((displayedStats().totalPoin ?? 0) / (displayedStats().total || 1)).toFixed(1)
+                : '0'
+            }
             subtitle="per pelanggaran"
             color="brand"
             icon={
@@ -342,42 +505,78 @@ export default function LaporanPeringatan() {
                 Agregasi Top 10 Pasal Pelanggaran (Terbanyak)
               </h3>
               <PieChart
-                labels={rekapPasal()?.perPasal.map((p) => formatNomorPasal(p.nomorPasal)) || []}
+                labels={rekapPasal()?.perPasal.map((p) => formatChartSliceLabel(p)) || []}
                 data={rekapPasal()?.perPasal.map((p) => p.jumlah) || []}
+                backgroundColors={PIE_CHART_COLORS}
                 height={260}
                 donut
+                onSliceClick={handleToggleSlice}
+                selectedIndex={selectedSliceIndex()}
               />
+              <p class="mt-2 text-xs text-center text-secondary-500 dark:text-secondary-400">
+                Klik potongan grafik, legenda, atau baris tabel untuk memfilter riwayat pelanggaran.
+              </p>
             </div>
             <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 p-5 rounded-2xl flex flex-col justify-between">
               <div>
                 <h3 class="text-section font-bold text-secondary-800 dark:text-white mb-3">Detail Agregasi Pasal</h3>
                 <div class="overflow-x-auto max-h-[260px] overflow-y-auto">
                   <table class="w-full text-left text-table">
-                    <thead class="sticky top-0 bg-white dark:bg-secondary-900">
+                    <thead class="sticky top-0 bg-white dark:bg-secondary-900 z-10">
                       <tr class="border-b border-secondary-100 dark:border-secondary-800">
-                        <th class="py-2 font-semibold text-secondary-400 dark:text-secondary-300">Pasal / Jenis</th>
-                        <th class="py-2 text-center font-semibold text-secondary-400 dark:text-secondary-300">
+                        <th class="py-2 px-2 font-semibold text-secondary-400 dark:text-secondary-300">
+                          Pasal / Jenis
+                        </th>
+                        <th class="py-2 px-2 text-center font-semibold text-secondary-400 dark:text-secondary-300">
                           Jumlah
                         </th>
-                        <th class="py-2 text-center font-semibold text-secondary-400 dark:text-secondary-300">
+                        <th class="py-2 px-2 text-center font-semibold text-secondary-400 dark:text-secondary-300">
                           Total Poin
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       <For each={rekapPasal()?.perPasal || []}>
-                        {(p) => (
-                          <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
-                            <td class="py-2 font-semibold text-secondary-800 dark:text-white">
-                              {p.nomorPasal !== 'Lainnya' && p.nomorPasal !== 'N/A'
-                                ? `${formatNomorPasal(p.nomorPasal)}: `
-                                : ''}
-                              {p.bunyiPasal}
-                            </td>
-                            <td class="py-2 text-center font-bold">{p.jumlah}</td>
-                            <td class="py-2 text-center font-bold text-rose-600">{p.totalPoin}</td>
-                          </tr>
-                        )}
+                        {(p, idx) => {
+                          const isSelected = () => selectedSliceIndex() === idx();
+                          const isDimmed = () => selectedSliceIndex() !== null && !isSelected();
+                          return (
+                            <tr
+                              onClick={() => handleToggleSlice(idx())}
+                              class={`border-b border-secondary-50 dark:border-secondary-800/60 cursor-pointer transition-all ${
+                                isSelected()
+                                  ? 'bg-action/10 dark:bg-action/20 ring-1 ring-inset ring-action/40'
+                                  : 'hover:bg-secondary-50/70 dark:hover:bg-secondary-800/50'
+                              } ${isDimmed() ? 'opacity-60 hover:opacity-100' : ''}`}
+                            >
+                              <td class="py-2 px-2 font-semibold text-secondary-800 dark:text-white">
+                                <button
+                                  type="button"
+                                  aria-pressed={isSelected()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleSlice(idx());
+                                  }}
+                                  class="flex items-start gap-2 text-left w-full rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                                >
+                                  <span
+                                    class="mt-1.5 h-2.5 w-2.5 rounded-full shrink-0"
+                                    style={{ background: PIE_CHART_COLORS[idx() % PIE_CHART_COLORS.length] }}
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {p.nomorPasal !== 'Lainnya' && p.nomorPasal !== 'N/A'
+                                      ? `${formatNomorPasal(p.nomorPasal)}: `
+                                      : ''}
+                                    {p.bunyiPasal}
+                                  </span>
+                                </button>
+                              </td>
+                              <td class="py-2 px-2 text-center font-bold">{p.jumlah}</td>
+                              <td class="py-2 px-2 text-center font-bold text-rose-600">{p.totalPoin}</td>
+                            </tr>
+                          );
+                        }}
                       </For>
                     </tbody>
                   </table>
@@ -390,7 +589,24 @@ export default function LaporanPeringatan() {
         {/* Table Riwayat with Search & Pagination */}
         <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
           <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <h3 class="text-section font-bold text-secondary-800 dark:text-white">Riwayat Pelanggaran Detail</h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-section font-bold text-secondary-800 dark:text-white">Riwayat Pelanggaran Detail</h3>
+              <Show when={selectedPasal()}>
+                {(pasal) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPasal(null);
+                      setPage(1);
+                    }}
+                    class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-action/10 text-action dark:bg-action/20 dark:text-brand-300 border border-action/30 hover:bg-action/20 active:scale-95 transition-all"
+                  >
+                    <span>{pasal().label}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
+              </Show>
+            </div>
             <div class="flex items-center gap-2 w-full sm:w-auto">
               <select
                 class="px-3 py-1.5 text-caption border border-secondary-200 rounded-lg dark:bg-secondary-800 dark:border-secondary-700 dark:text-white font-medium"

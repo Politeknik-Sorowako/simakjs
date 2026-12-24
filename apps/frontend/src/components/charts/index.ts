@@ -1,4 +1,4 @@
 export { BarChart } from './BarChart';
 export { LineChart } from './LineChart';
-export { PieChart } from './PieChart';
+export { PIE_CHART_COLORS, PieChart } from './PieChart';
 export { StatCard } from './StatCard';
