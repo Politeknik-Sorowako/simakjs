@@ -129,6 +129,7 @@ export const getAllPelanggaranSchema = {
     limit: t.Optional(t.String()),
     search: t.Optional(t.String()),
     prodiId: t.Optional(t.String()),
+    programStudiId: t.Optional(t.String()),
     periodeId: t.Optional(t.String()),
   }),
   response: {
@@ -213,6 +214,7 @@ export const getRekapPasalSchema = {
   },
   query: t.Object({
     programStudiId: t.Optional(t.String()),
+    prodiId: t.Optional(t.String()),
     periodeId: t.Optional(t.String()),
   }),
   response: {

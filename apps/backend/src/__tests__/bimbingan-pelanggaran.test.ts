@@ -1004,5 +1004,122 @@ ${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan vali
       expect(filtered.topPelanggar[0].mahasiswaId).toBe(mhsId);
       expect(filtered.topPelanggar[0].prodiNama).toBe('Teknik Informatika');
     });
+
+    it('harus dapat memfilter daftar pelanggaran dan rekap pasal berdasarkan programStudiId / prodiId', async () => {
+      await db.insert(periodeAkademik).values({
+        id: '20241',
+        nama: 'Ganjil 2024/2025',
+        aktif: false,
+      });
+
+      const [prodiB] = await db
+        .insert(programStudi)
+        .values({ kode: `TI_PB_${Date.now()}`, nama: 'Teknik Mesin Filter', jenjang: 'D3' })
+        .returning();
+      const [mhsB] = await db
+        .insert(mahasiswa)
+        .values({
+          nim: '20200066',
+          nama: 'Mhs Filter Prodi B',
+          email: 'mhspb@test.com',
+          programStudiId: prodiB.id,
+          status: 'aktif',
+          namaIbuKandung: 'Ibu Test',
+          nik: '1234567890123666',
+          jenisKelamin: 'L',
+          tanggalLahir: '2000-01-01',
+        })
+        .returning();
+
+      await db.insert(pelanggaran).values([
+        {
+          mahasiswaId: mhsId,
+          tanggal: '2023-09-01',
+          jenisPelanggaran: 'Pelanggaran Prodi A 20231',
+          keterangan: 'k1',
+          jenisSanksi: 1,
+          periodeId: '20231',
+        },
+        {
+          mahasiswaId: mhsId,
+          tanggal: '2024-09-01',
+          jenisPelanggaran: 'Pelanggaran Prodi A 20241',
+          keterangan: 'k2',
+          jenisSanksi: 4,
+          periodeId: '20241',
+        },
+        {
+          mahasiswaId: mhsB.id,
+          tanggal: '2023-09-02',
+          jenisPelanggaran: 'Pelanggaran Prodi B 20231',
+          keterangan: 'k3',
+          jenisSanksi: 4,
+          periodeId: '20231',
+        },
+      ]);
+
+      // 1. GET /pelanggaran dengan prodiId + periodeId
+      const listProdiBRes = await app.handle(
+        new Request(`http://localhost/pelanggaran?prodiId=${prodiB.id}&periodeId=20231`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(listProdiBRes.status).toBe(200);
+      const listProdiB = await listProdiBRes.json();
+      const rowsB = Array.isArray(listProdiB) ? listProdiB : listProdiB.data;
+      expect(rowsB.length).toBe(1);
+      expect(rowsB[0].mahasiswaId).toBe(mhsB.id);
+      expect(rowsB[0].prodiNama).toBe('Teknik Mesin Filter');
+
+      // 2. GET /pelanggaran dengan alias programStudiId
+      const listAliasRes = await app.handle(
+        new Request(`http://localhost/pelanggaran?programStudiId=${prodiId}&periodeId=20241`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(listAliasRes.status).toBe(200);
+      const listAlias = await listAliasRes.json();
+      const rowsAlias = Array.isArray(listAlias) ? listAlias : listAlias.data;
+      expect(rowsAlias.length).toBe(1);
+      expect(rowsAlias[0].jenisPelanggaran).toBe('Pelanggaran Prodi A 20241');
+
+      // 3. GET /pelanggaran/rekap-pasal dengan programStudiId + periodeId
+      const rekapProdiARes = await app.handle(
+        new Request(`http://localhost/pelanggaran/rekap-pasal?programStudiId=${prodiId}&periodeId=20231`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(rekapProdiARes.status).toBe(200);
+      const rekapProdiA = (await rekapProdiARes.json()) as { total: number; totalPoin: number; perPasal: unknown[] };
+      expect(rekapProdiA.total).toBe(1);
+      expect(rekapProdiA.totalPoin).toBe(1);
+      expect(rekapProdiA.perPasal.length).toBe(1);
+
+      // 4. GET /pelanggaran/rekap-pasal dengan alias prodiId
+      const rekapAliasRes = await app.handle(
+        new Request(`http://localhost/pelanggaran/rekap-pasal?prodiId=${prodiB.id}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(rekapAliasRes.status).toBe(200);
+      const rekapAlias = (await rekapAliasRes.json()) as { total: number; totalPoin: number };
+      expect(rekapAlias.total).toBe(1);
+      expect(rekapAlias.totalPoin).toBe(4);
+
+      // 5. Role kaprodi diizinkan mengakses kedua endpoint
+      const kaprodiToken = await getAuthToken('kaprodi_filter@test.com', 'kaprodi');
+      const kaprodiListRes = await app.handle(
+        new Request(`http://localhost/pelanggaran?prodiId=${prodiB.id}`, {
+          headers: { Authorization: `Bearer ${kaprodiToken}` },
+        }),
+      );
+      expect(kaprodiListRes.status).toBe(200);
+      const kaprodiRekapRes = await app.handle(
+        new Request(`http://localhost/pelanggaran/rekap-pasal?programStudiId=${prodiB.id}`, {
+          headers: { Authorization: `Bearer ${kaprodiToken}` },
+        }),
+      );
+      expect(kaprodiRekapRes.status).toBe(200);
+    });
   });
 });

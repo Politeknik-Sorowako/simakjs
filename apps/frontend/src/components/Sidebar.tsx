@@ -1459,7 +1459,7 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Presensi Kelas
                   </A>
                 </Show>
-                <Show when={isAdmin() || isProdi() || isDosen() || isInstruktur()}>
+                <Show when={isPimpinanAkademik() || isDosen() || isInstruktur()}>
                   <A
                     href="/laporan/peringatan"
                     onClick={() => props.onClose()}

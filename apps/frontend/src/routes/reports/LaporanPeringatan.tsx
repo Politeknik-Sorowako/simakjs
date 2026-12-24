@@ -1,10 +1,33 @@
-import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
+import { createEffect, createResource, createSignal, For, on, onCleanup, Show, Suspense } from 'solid-js';
 import { PieChart, StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
 import { ExportButtonGroup } from '../../components/reports/ExportButton';
-import { bimbinganController } from '../../controllers/bimbinganController';
+import { useWorkspace } from '../../contexts/WorkspaceContext';
+import { bimbinganController, type Pelanggaran } from '../../controllers/bimbinganController';
 import { periodeAkademikController } from '../../controllers/periodeAkademikController';
+import { prodiController } from '../../controllers/prodiController';
 import { ExportColumn } from '../../utils/export';
+
+function formatNomorPasal(nomorPasal?: string | null): string {
+  const trimmed = nomorPasal?.trim();
+  if (!trimmed) return '';
+  if (trimmed === 'Lainnya' || trimmed === 'N/A' || /^pasal\b/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `Pasal ${trimmed}`;
+}
+
+function formatTanggalIndo(tanggal: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(tanggal);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    return new Date(year, month - 1, day).toLocaleDateString('id-ID');
+  }
+  const parsed = new Date(tanggal);
+  return Number.isNaN(parsed.getTime()) ? tanggal : parsed.toLocaleDateString('id-ID');
+}
 
 function TableLoadingFallback() {
   return (
@@ -35,10 +58,14 @@ function TableLoadingFallback() {
 }
 
 export default function LaporanPeringatan() {
+  const workspace = useWorkspace();
   const [page, setPage] = createSignal(1);
   const [search, setSearch] = createSignal('');
   const [debouncedSearch, setDebouncedSearch] = createSignal('');
   const [limit, setLimit] = createSignal(20);
+  const [selectedProdi, setSelectedProdi] = createSignal<string>(
+    workspace.activeProdiId() ? String(workspace.activeProdiId()) : '',
+  );
   const [selectedPeriode, setSelectedPeriode] = createSignal('');
   let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(searchDebounceTimer));
@@ -50,7 +77,19 @@ export default function LaporanPeringatan() {
     searchDebounceTimer = setTimeout(() => setDebouncedSearch(value), 350);
   };
 
+  createEffect(
+    on(
+      () => workspace.activeProdiId(),
+      (wsId) => {
+        setSelectedProdi(wsId ? String(wsId) : '');
+        setPage(1);
+      },
+      { defer: true },
+    ),
+  );
+
   const [periodes] = createResource(() => periodeAkademikController.getAll('', 1, 100));
+  const [prodis] = createResource(() => prodiController.getAll('', 1, 100));
 
   createEffect(() => {
     const list = periodes()?.data;
@@ -60,11 +99,38 @@ export default function LaporanPeringatan() {
     }
   });
 
+  const activeProdiLabel = () => {
+    const id = selectedProdi();
+    if (!id) return 'Semua Program Studi';
+    const matched = prodis()?.data?.find((p) => String(p.id) === id);
+    if (!matched) return `Prodi #${id}`;
+    return matched.jenjang ? `${matched.nama} (${matched.jenjang})` : matched.nama;
+  };
+
+  const activePeriodeLabel = () => {
+    const id = selectedPeriode();
+    if (!id) return 'Semua Periode';
+    return periodes()?.data?.find((p) => p.id === id)?.nama || id;
+  };
+
+  const hasActiveResettableFilter = () => Boolean(selectedProdi() || search().trim());
+
+  const handleResetFilter = () => {
+    clearTimeout(searchDebounceTimer);
+    setSelectedProdi('');
+    setSearch('');
+    setDebouncedSearch('');
+    setPage(1);
+  };
+
   const [rekapPasal] = createResource(
-    () => selectedPeriode(),
-    async (periodeId) => {
+    () => ({ prodiId: selectedProdi(), periodeId: selectedPeriode() }),
+    async (params) => {
       try {
-        return await bimbinganController.getRekapPasal(undefined, periodeId || undefined);
+        return await bimbinganController.getRekapPasal(
+          params.prodiId ? Number(params.prodiId) : undefined,
+          params.periodeId || undefined,
+        );
       } catch {
         return { total: 0, totalPoin: 0, perPasal: [] };
       }
@@ -72,13 +138,20 @@ export default function LaporanPeringatan() {
   );
 
   const [riwayatData] = createResource(
-    () => ({ page: page(), limit: limit(), search: debouncedSearch(), periode: selectedPeriode() }),
+    () => ({
+      page: page(),
+      limit: limit(),
+      search: debouncedSearch(),
+      prodiId: selectedProdi(),
+      periode: selectedPeriode(),
+    }),
     async (params) => {
       try {
         const res = await bimbinganController.getAllPelanggaran({
           page: params.page,
           limit: params.limit,
           search: params.search,
+          prodiId: params.prodiId ? Number(params.prodiId) : undefined,
           periodeId: params.periode || undefined,
         });
         if (Array.isArray(res)) {
@@ -91,16 +164,35 @@ export default function LaporanPeringatan() {
     },
   );
 
+  const fetchAllForExport = async (): Promise<Pelanggaran[]> => {
+    const res = await bimbinganController.getAllPelanggaran({
+      search: debouncedSearch() || undefined,
+      prodiId: selectedProdi() ? Number(selectedProdi()) : undefined,
+      periodeId: selectedPeriode() || undefined,
+    });
+    return Array.isArray(res) ? res : res.data || [];
+  };
+
   const columns: ExportColumn[] = [
-    { header: 'Tanggal', accessor: 'tanggal' },
+    { header: 'Tanggal', accessor: (r: Record<string, unknown>) => formatTanggalIndo(String(r.tanggal || '')) },
     { header: 'NIM', accessor: 'nim' },
     { header: 'Mahasiswa', accessor: 'namaMahasiswa' },
+    { header: 'Program Studi', accessor: (r: Record<string, unknown>) => String(r.prodiNama || '-') },
     { header: 'Jenis Pelanggaran', accessor: 'jenisPelanggaran' },
-    { header: 'Pasal', accessor: (r: Record<string, unknown>) => `${r.nomorPasal || '-'}` },
+    {
+      header: 'Pasal',
+      accessor: (r: Record<string, unknown>) => formatNomorPasal(r.nomorPasal ? String(r.nomorPasal) : null) || '-',
+    },
     { header: 'Bobot Poin', accessor: 'bobotPoin' },
     { header: 'Pelapor', accessor: 'pelapor' },
     { header: 'Keterangan', accessor: 'keterangan' },
   ];
+
+  const exportFilename = () => {
+    const prodiSlug = selectedProdi() ? `prodi_${selectedProdi()}` : 'semua_prodi';
+    const periodeSlug = selectedPeriode() || 'semua_periode';
+    return `Laporan_Peringatan_${prodiSlug}_${periodeSlug}`;
+  };
 
   return (
     <MainLayout>
@@ -113,46 +205,76 @@ export default function LaporanPeringatan() {
             </p>
           </div>
           <ExportButtonGroup
-            data={() => riwayatData()?.data || []}
+            onFetchAll={fetchAllForExport}
             columns={columns}
-            filename="Laporan_Peringatan"
+            filename={exportFilename()}
             title="Laporan Peringatan & Kedisiplinan Mahasiswa"
-            subtitle={`Total: ${rekapPasal()?.total || 0} pelanggaran`}
+            subtitle={`Periode: ${activePeriodeLabel()} | Prodi: ${activeProdiLabel()} | Total: ${rekapPasal()?.total || 0} pelanggaran`}
           />
         </div>
 
-        {/* Filter Periode */}
-        <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 p-5 rounded-2xl flex flex-col sm:flex-row gap-4 items-center justify-between">
-          <div class="w-full sm:w-72">
-            <label class="block text-caption font-semibold text-secondary-500 dark:text-secondary-300 uppercase tracking-wider mb-1">
-              Periode Semester
-            </label>
-            <select
-              class="w-full px-3 py-2 text-base bg-secondary-50 border border-secondary-200 rounded-lg dark:bg-secondary-800 dark:border-secondary-700 dark:text-white font-medium"
-              value={selectedPeriode()}
-              onChange={(e) => {
-                setSelectedPeriode(e.currentTarget.value);
-                setPage(1);
-              }}
-            >
-              <option value="">Semua Periode</option>
-              <For each={periodes()?.data || []}>
-                {(p) => (
-                  <option value={p.id}>
-                    {p.nama} {p.aktif ? '(Aktif)' : ''}
-                  </option>
-                )}
-              </For>
-            </select>
+        {/* Filter Program Studi & Periode */}
+        <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 p-5 rounded-2xl flex flex-col gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-caption font-semibold text-secondary-500 dark:text-secondary-300 uppercase tracking-wider mb-1">
+                Program Studi
+              </label>
+              <select
+                class="w-full px-3 py-2 text-base bg-secondary-50 border border-secondary-200 rounded-lg dark:bg-secondary-800 dark:border-secondary-700 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-action"
+                value={selectedProdi()}
+                onChange={(e) => {
+                  setSelectedProdi(e.currentTarget.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">Semua Program Studi</option>
+                <For each={prodis()?.data || []}>
+                  {(pr) => <option value={String(pr.id)}>{pr.jenjang ? `${pr.nama} (${pr.jenjang})` : pr.nama}</option>}
+                </For>
+              </select>
+            </div>
+            <div>
+              <label class="block text-caption font-semibold text-secondary-500 dark:text-secondary-300 uppercase tracking-wider mb-1">
+                Periode Semester
+              </label>
+              <select
+                class="w-full px-3 py-2 text-base bg-secondary-50 border border-secondary-200 rounded-lg dark:bg-secondary-800 dark:border-secondary-700 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-action"
+                value={selectedPeriode()}
+                onChange={(e) => {
+                  setSelectedPeriode(e.currentTarget.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">Semua Periode</option>
+                <For each={periodes()?.data || []}>
+                  {(p) => (
+                    <option value={p.id}>
+                      {p.nama} {p.aktif ? '(Aktif)' : ''}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </div>
           </div>
-          <div class="text-caption text-secondary-500 dark:text-secondary-400">
-            <Show when={selectedPeriode()} fallback={<span>Menampilkan akumulasi seluruh periode</span>}>
-              <span>
-                Menampilkan data periode:{' '}
-                <strong class="text-action dark:text-brand-400">
-                  {periodes()?.data?.find((p) => p.id === selectedPeriode())?.nama || selectedPeriode()}
-                </strong>
-              </span>
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-secondary-100 dark:border-secondary-800">
+            <div class="text-caption text-secondary-500 dark:text-secondary-400">
+              Menampilkan data: <strong class="text-action dark:text-brand-400">{activeProdiLabel()}</strong>
+              <span class="mx-1.5 text-secondary-300 dark:text-secondary-600">•</span>
+              <Show when={selectedPeriode()} fallback={<span>Akumulasi seluruh periode</span>}>
+                <span>
+                  Periode <strong class="text-action dark:text-brand-400">{activePeriodeLabel()}</strong>
+                </span>
+              </Show>
+            </div>
+            <Show when={hasActiveResettableFilter()}>
+              <button
+                type="button"
+                onClick={handleResetFilter}
+                class="px-3.5 py-1.5 rounded-full text-caption font-semibold border border-secondary-200 dark:border-secondary-700 bg-secondary-50 dark:bg-secondary-800 text-secondary-700 dark:text-secondary-200 hover:bg-secondary-100 dark:hover:bg-secondary-700 active:scale-95 transition-all"
+              >
+                Reset Filter
+              </button>
             </Show>
           </div>
         </div>
@@ -215,11 +337,7 @@ export default function LaporanPeringatan() {
                 Agregasi Top 10 Pasal Pelanggaran (Terbanyak)
               </h3>
               <PieChart
-                labels={
-                  rekapPasal()?.perPasal.map((p) =>
-                    p.nomorPasal !== 'Lainnya' && p.nomorPasal !== 'N/A' ? `Pasal ${p.nomorPasal}` : p.nomorPasal,
-                  ) || []
-                }
+                labels={rekapPasal()?.perPasal.map((p) => formatNomorPasal(p.nomorPasal)) || []}
                 data={rekapPasal()?.perPasal.map((p) => p.jumlah) || []}
                 height={260}
                 donut
@@ -246,7 +364,9 @@ export default function LaporanPeringatan() {
                         {(p) => (
                           <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
                             <td class="py-2 font-semibold text-secondary-800 dark:text-white">
-                              {p.nomorPasal !== 'Lainnya' && p.nomorPasal !== 'N/A' ? `Pasal ${p.nomorPasal}: ` : ''}
+                              {p.nomorPasal !== 'Lainnya' && p.nomorPasal !== 'N/A'
+                                ? `${formatNomorPasal(p.nomorPasal)}: `
+                                : ''}
                               {p.bunyiPasal}
                             </td>
                             <td class="py-2 text-center font-bold">{p.jumlah}</td>
@@ -317,6 +437,7 @@ export default function LaporanPeringatan() {
                       tanggal: string;
                       nim?: string;
                       namaMahasiswa?: string;
+                      prodiNama?: string | null;
                       jenisPelanggaran: string;
                       nomorPasal?: string | null;
                       bobotPoin?: number;
@@ -325,18 +446,21 @@ export default function LaporanPeringatan() {
                       keterangan: string;
                     }) => (
                       <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
-                        <td class="py-3 px-5 whitespace-nowrap">
-                          {new Date(item.tanggal).toLocaleDateString('id-ID')}
-                        </td>
+                        <td class="py-3 px-5 whitespace-nowrap">{formatTanggalIndo(item.tanggal)}</td>
                         <td class="py-3 px-5">
                           <div class="font-bold text-secondary-800 dark:text-white">{item.namaMahasiswa || '-'}</div>
-                          <div class="text-caption text-secondary-500 dark:text-secondary-300">{item.nim}</div>
+                          <div class="text-caption text-secondary-500 dark:text-secondary-300">
+                            {item.nim || '-'}
+                            <Show when={item.prodiNama}>
+                              <span> • {item.prodiNama}</span>
+                            </Show>
+                          </div>
                         </td>
                         <td class="py-3 px-5 font-semibold text-secondary-800 dark:text-white">
                           <div>{item.jenisPelanggaran}</div>
                           <Show when={item.nomorPasal}>
                             <span class="inline-block text-caption text-action dark:text-brand-400 font-normal">
-                              Pasal {item.nomorPasal}
+                              {formatNomorPasal(item.nomorPasal)}
                             </span>
                           </Show>
                         </td>
