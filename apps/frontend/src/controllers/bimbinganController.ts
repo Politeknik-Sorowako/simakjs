@@ -143,7 +143,7 @@ export interface Pelanggaran {
   nim?: string;
   namaMahasiswa?: string;
   foto?: string | null;
-  prodiNama?: string;
+  prodiNama?: string | null;
   programStudiId?: number;
   jenjang?: string;
   dosenPaId?: number | null;
