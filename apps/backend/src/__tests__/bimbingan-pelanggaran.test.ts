@@ -4,6 +4,7 @@ import { app } from '../app';
 import {
   dosen,
   mahasiswa,
+  pasalPelanggaran,
   pelanggaran,
   pengajuanCuti,
   periodeAkademik,
@@ -1130,6 +1131,125 @@ ${'Uraian kronologi tambahan yang sangat rinci dan panjang untuk memastikan vali
       expect(negativePagingRes.status).toBe(200);
       const negativePagingData = await negativePagingRes.json();
       expect(Array.isArray(negativePagingData) ? negativePagingData.length : negativePagingData.data.length).toBe(1);
+    });
+
+    it('harus dapat memfilter GET /pelanggaran berdasarkan pasalId, pelanggaran manual tanpa pasal (tanpaPasal), dan segmen Lainnya (excludeTop10)', async () => {
+      // Seed 11 pasal berbeda + 1 pelanggaran manual tanpa pasal
+      const insertedPasals = await db
+        .insert(pasalPelanggaran)
+        .values(
+          Array.from({ length: 11 }, (_, idx) => ({
+            nomorPasal: `Pasal 90.${String(idx + 1).padStart(2, '0')}`,
+            bunyiPasal: `Aturan uji chart ${idx + 1}`,
+            jenisSanksi: idx === 0 ? 4 : 1,
+          })),
+        )
+        .returning();
+
+      const rowsToInsert: Array<typeof pelanggaran.$inferInsert> = [];
+      // Pasal 0..9 mendapat count menurun (11..2 -> masuk Top 10)
+      for (let i = 0; i < 10; i++) {
+        const countForPasal = 11 - i;
+        for (let c = 0; c < countForPasal; c++) {
+          rowsToInsert.push({
+            mahasiswaId: mhsId,
+            tanggal: '2023-10-01',
+            jenisPelanggaran: `Aturan uji chart ${i + 1}`,
+            keterangan: `ket ${i}-${c}`,
+            pasalId: insertedPasals[i].id,
+            jenisSanksi: i === 0 ? 4 : 1,
+            periodeId,
+          });
+        }
+      }
+      // Pasal ke-11 (index 10): 1 kasus -> masuk 'Lainnya'
+      rowsToInsert.push({
+        mahasiswaId: mhsId,
+        tanggal: '2023-10-02',
+        jenisPelanggaran: 'Aturan uji chart 11',
+        keterangan: 'ket lainnya pasal',
+        pasalId: insertedPasals[10].id,
+        jenisSanksi: 1,
+        periodeId,
+      });
+      // Pelanggaran manual tanpa pasal: 1 kasus -> juga masuk 'Lainnya' (total Lainnya = 2)
+      rowsToInsert.push({
+        mahasiswaId: mhsId,
+        tanggal: '2023-10-03',
+        jenisPelanggaran: 'Pelanggaran Manual Uji',
+        keterangan: 'tanpa pasal',
+        pasalId: null,
+        jenisSanksi: 1,
+        periodeId,
+      });
+
+      await db.insert(pelanggaran).values(rowsToInsert);
+
+      const rekapRes = await app.handle(
+        new Request(`http://localhost/pelanggaran/rekap-pasal?programStudiId=${prodiId}&periodeId=${periodeId}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(rekapRes.status).toBe(200);
+      const rekap = (await rekapRes.json()) as {
+        total: number;
+        perPasal: Array<{
+          pasalId: number | null;
+          nomorPasal: string;
+          jenisPelanggaran: string;
+          jumlah: number;
+          totalPoin: number;
+        }>;
+      };
+      expect(rekap.perPasal.length).toBe(11);
+      const lainnyaSlice = rekap.perPasal[10];
+      expect(lainnyaSlice.nomorPasal).toBe('Lainnya');
+      expect(lainnyaSlice.jumlah).toBe(2);
+
+      // 1. Filter berdasarkan pasalId + jenisPelanggaran
+      const targetSlice = rekap.perPasal[0];
+      const byPasalRes = await app.handle(
+        new Request(
+          `http://localhost/pelanggaran?prodiId=${prodiId}&periodeId=${periodeId}&pasalId=${targetSlice.pasalId}&jenisPelanggaran=${encodeURIComponent(targetSlice.jenisPelanggaran)}`,
+          { headers: { Authorization: `Bearer ${adminToken}` } },
+        ),
+      );
+      expect(byPasalRes.status).toBe(200);
+      const byPasalData = (await byPasalRes.json()) as Array<{ pasalId: number }>;
+      expect(byPasalData.length).toBe(targetSlice.jumlah);
+      expect(byPasalData.every((r) => r.pasalId === targetSlice.pasalId)).toBe(true);
+
+      // 2. Filter pelanggaran manual tanpa pasal (tanpaPasal=true + jenisPelanggaran)
+      const manualRes = await app.handle(
+        new Request(
+          `http://localhost/pelanggaran?prodiId=${prodiId}&periodeId=${periodeId}&tanpaPasal=true&jenisPelanggaran=${encodeURIComponent('Pelanggaran Manual Uji')}`,
+          { headers: { Authorization: `Bearer ${adminToken}` } },
+        ),
+      );
+      expect(manualRes.status).toBe(200);
+      const manualData = (await manualRes.json()) as Array<{ pasalId: number | null; jenisPelanggaran: string }>;
+      expect(manualData.length).toBe(1);
+      expect(manualData[0].pasalId).toBeNull();
+      expect(manualData[0].jenisPelanggaran).toBe('Pelanggaran Manual Uji');
+
+      // 3. Filter segmen Lainnya (excludeTop10=true) — cocok 1:1 dengan rekap.perPasal[10].jumlah & totalPoin
+      const lainnyaRes = await app.handle(
+        new Request(
+          `http://localhost/pelanggaran?prodiId=${prodiId}&periodeId=${periodeId}&excludeTop10=true&page=1&limit=50`,
+          { headers: { Authorization: `Bearer ${adminToken}` } },
+        ),
+      );
+      expect(lainnyaRes.status).toBe(200);
+      const lainnyaData = (await lainnyaRes.json()) as {
+        data: Array<{ pasalId: number | null; jenisPelanggaran: string }>;
+        pagination: { total: number; totalPoin: number };
+      };
+      expect(lainnyaData.pagination.total).toBe(lainnyaSlice.jumlah);
+      expect(lainnyaData.pagination.totalPoin).toBe(lainnyaSlice.totalPoin);
+      expect(lainnyaData.data.length).toBe(lainnyaSlice.jumlah);
+      const lainnyaJenis = new Set(lainnyaData.data.map((r) => r.jenisPelanggaran));
+      expect(lainnyaJenis.has('Aturan uji chart 11')).toBe(true);
+      expect(lainnyaJenis.has('Pelanggaran Manual Uji')).toBe(true);
     });
   });
 });
