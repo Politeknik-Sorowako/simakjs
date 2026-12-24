@@ -131,6 +131,10 @@ export const getAllPelanggaranSchema = {
     prodiId: t.Optional(t.String()),
     programStudiId: t.Optional(t.String()),
     periodeId: t.Optional(t.String()),
+    pasalId: t.Optional(t.String()),
+    tanpaPasal: t.Optional(t.String()),
+    jenisPelanggaran: t.Optional(t.String()),
+    excludeTop10: t.Optional(t.String()),
   }),
   response: {
     200: t.Any(),

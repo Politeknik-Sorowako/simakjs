@@ -436,6 +436,10 @@ export const bimbinganController = {
     search?: string;
     prodiId?: number;
     periodeId?: string;
+    pasalId?: number;
+    tanpaPasal?: boolean;
+    jenisPelanggaran?: string;
+    excludeTop10?: boolean;
   }): Promise<
     | {
         data: Pelanggaran[];
@@ -449,6 +453,10 @@ export const bimbinganController = {
     if (params?.search) searchParams.append('search', params.search);
     if (params?.prodiId) searchParams.append('prodiId', String(params.prodiId));
     if (params?.periodeId) searchParams.append('periodeId', params.periodeId);
+    if (params?.pasalId) searchParams.append('pasalId', String(params.pasalId));
+    if (params?.tanpaPasal) searchParams.append('tanpaPasal', 'true');
+    if (params?.jenisPelanggaran) searchParams.append('jenisPelanggaran', params.jenisPelanggaran);
+    if (params?.excludeTop10) searchParams.append('excludeTop10', 'true');
     const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
     return fetchApi<any>(`/pelanggaran${qs}`);

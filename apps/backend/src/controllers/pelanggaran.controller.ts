@@ -150,8 +150,20 @@ export class PelanggaranController {
       const parsedProdi = rawProdi ? Number.parseInt(rawProdi, 10) : Number.NaN;
       const prodiId = Number.isInteger(parsedProdi) && parsedProdi > 0 ? parsedProdi : undefined;
       const periodeId = query?.periodeId;
+      const parsedPasalId = query?.pasalId ? Number.parseInt(query.pasalId, 10) : Number.NaN;
+      const pasalId = Number.isInteger(parsedPasalId) && parsedPasalId > 0 ? parsedPasalId : undefined;
+      const tanpaPasal = query?.tanpaPasal === 'true' || query?.tanpaPasal === '1';
+      const jenisPelanggaran =
+        typeof query?.jenisPelanggaran === 'string' && query.jenisPelanggaran.trim().length > 0
+          ? query.jenisPelanggaran
+          : undefined;
+      const excludeTop10 = query?.excludeTop10 === 'true' || query?.excludeTop10 === '1';
+      const pasalFilter =
+        pasalId || tanpaPasal || jenisPelanggaran || excludeTop10
+          ? { pasalId, tanpaPasal, jenisPelanggaran, excludeTop10 }
+          : undefined;
 
-      return await PelanggaranService.getAllPelanggaran(page, limit, search, prodiId, periodeId);
+      return await PelanggaranService.getAllPelanggaran(page, limit, search, prodiId, periodeId, pasalFilter);
     } catch (err: unknown) {
       console.error('[PelanggaranController.getAll]', err);
       set.status = 400;
