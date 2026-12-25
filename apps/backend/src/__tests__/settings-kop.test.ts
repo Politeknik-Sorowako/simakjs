@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { app } from '../app';
+import { dosen } from '../models/schema';
 import { SystemParameterService } from '../services/system-parameter.service';
+import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
 /** Magic bytes PNG valid (8 byte) + dummy isi. */
@@ -169,18 +171,29 @@ describe('Pengaturan — Kop surat global', () => {
     });
     expect(deny.status).toBe(403);
 
+    const [dsnWadir] = await db
+      .insert(dosen)
+      .values({
+        nip: 'ISTC-31',
+        nuptk: '4433221100998877',
+        nama: 'Dosen 1',
+        gelarBelakang: 'S.T., M.Kom.',
+        email: 'dosen1-nuptk@test.com',
+      })
+      .returning();
+
     const payload = {
       wadir1: {
-        dosenId: 10,
+        dosenId: dsnWadir.id,
         nama: 'Dr. Andi Wijaya, S.T., M.T.',
-        nip: '197901012008121001',
+        nuptk: '197901012008121001',
         jabatan: 'Wakil Direktur I Bidang Akademik',
       },
       kaprodiByProdi: {
         '7': {
           dosenId: 21,
           nama: 'Ir. Siti Rahma, M.Kom.',
-          nip: '198505052012122002',
+          nuptk: '198505052012122002',
           jabatan: 'Ketua Program Studi Teknik Informatika',
         },
       },
@@ -190,10 +203,33 @@ describe('Pengaturan — Kop surat global', () => {
 
     const check = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
     expect(check.status).toBe(200);
-    const saved = check.data.data as typeof payload;
+    const saved = check.data.data as {
+      wadir1: { dosenId: number | null; nama: string; nuptk: string; nip: string; jabatan: string };
+      kaprodiByProdi: Record<string, { dosenId: number | null; nama: string; nuptk: string; nip: string }>;
+    };
     expect(saved.wadir1.nama).toBe('Dr. Andi Wijaya, S.T., M.T.');
+    expect(saved.wadir1.nuptk).toBe('197901012008121001');
     expect(saved.wadir1.nip).toBe('197901012008121001');
     expect(saved.kaprodiByProdi['7'].nama).toBe('Ir. Siti Rahma, M.Kom.');
-    expect(saved.kaprodiByProdi['7'].nip).toBe('198505052012122002');
+    expect(saved.kaprodiByProdi['7'].nuptk).toBe('198505052012122002');
+
+    // Simulasikan data legacy di mana nip tersimpan kode internal ISTC-31 -> auto-resolve dosen.nuptk
+    await SystemParameterService.set(
+      'pejabat_akademik_global',
+      JSON.stringify({
+        wadir1: {
+          dosenId: dsnWadir.id,
+          nama: 'Dosen 1, S.T., M.Kom.',
+          nip: 'ISTC-31',
+          jabatan: 'Wakil Direktur I Bidang Akademik',
+        },
+        kaprodiByProdi: {},
+      }),
+    );
+    const legacyCheck = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
+    expect(legacyCheck.status).toBe(200);
+    const legacySaved = legacyCheck.data.data as typeof saved;
+    expect(legacySaved.wadir1.nuptk).toBe('4433221100998877');
+    expect(legacySaved.wadir1.nip).toBe('4433221100998877');
   });
 });

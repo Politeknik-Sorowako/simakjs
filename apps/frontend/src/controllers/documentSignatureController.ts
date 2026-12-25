@@ -10,6 +10,7 @@ export interface ApprovalTrackingStep {
   label: string;
   nama: string | null;
   jabatan: string | null;
+  nuptk?: string | null;
   nip: string | null;
   approvedAtWITA: string | null;
   status: 'APPROVED' | 'PENDING' | 'REVOKED';
@@ -41,11 +42,13 @@ export interface KhsApprovalDetail {
   approvalStatus: KhsApprovalStatus;
   kaprodiNama: string | null;
   kaprodiJabatan: string | null;
+  kaprodiNuptk?: string | null;
   kaprodiNip: string | null;
   kaprodiApprovedAt: string | null;
   kaprodiApprovedAtWITA: string | null;
   wadir1Nama: string | null;
   wadir1Jabatan: string | null;
+  wadir1Nuptk?: string | null;
   wadir1Nip: string | null;
   wadir1ApprovedAt: string | null;
   wadir1ApprovedAtWITA: string | null;
@@ -88,8 +91,8 @@ export interface SealedKhsSnapshotResult {
   kop: KopSurat;
   kopLogoDataUrl: string | null;
   pejabatFallback?: {
-    kaprodi?: { nama: string; jabatan: string; nip: string | null };
-    wadir1?: { nama: string; jabatan: string; nip: string | null };
+    kaprodi?: { nama: string; jabatan: string; nuptk?: string | null; nip: string | null };
+    wadir1?: { nama: string; jabatan: string; nuptk?: string | null; nip: string | null };
   };
 }
 

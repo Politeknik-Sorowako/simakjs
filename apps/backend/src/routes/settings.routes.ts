@@ -27,6 +27,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
           wadir1: t.Object({
             dosenId: t.Union([t.Number(), t.Null()]),
             nama: t.String(),
+            nuptk: t.String(),
             nip: t.String(),
             jabatan: t.String(),
           }),
@@ -35,6 +36,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
             t.Object({
               dosenId: t.Union([t.Number(), t.Null()]),
               nama: t.String(),
+              nuptk: t.String(),
               nip: t.String(),
               jabatan: t.String(),
             }),
@@ -55,6 +57,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
         t.Object({
           dosenId: t.Optional(t.Union([t.Number(), t.Null()])),
           nama: t.Optional(t.String({ maxLength: 200 })),
+          nuptk: t.Optional(t.String({ maxLength: 50 })),
           nip: t.Optional(t.String({ maxLength: 50 })),
           jabatan: t.Optional(t.String({ maxLength: 150 })),
         }),
@@ -65,6 +68,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
           t.Object({
             dosenId: t.Optional(t.Union([t.Number(), t.Null()])),
             nama: t.Optional(t.String({ maxLength: 200 })),
+            nuptk: t.Optional(t.String({ maxLength: 50 })),
             nip: t.Optional(t.String({ maxLength: 50 })),
             jabatan: t.Optional(t.String({ maxLength: 150 })),
           }),

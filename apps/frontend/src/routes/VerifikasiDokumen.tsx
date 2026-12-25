@@ -365,7 +365,6 @@ export default function VerifikasiDokumen() {
                                     <th class="p-2.5">Kode</th>
                                     <th class="p-2.5">Mata Kuliah</th>
                                     <th class="p-2.5 text-center">SKS</th>
-                                    <th class="p-2.5 text-center">Angka</th>
                                     <th class="p-2.5 text-center">Huruf</th>
                                     <th class="p-2.5 text-center">Indeks</th>
                                   </tr>
@@ -379,7 +378,6 @@ export default function VerifikasiDokumen() {
                                           {mk.nama}
                                         </td>
                                         <td class="p-2.5 text-center">{mk.sks}</td>
-                                        <td class="p-2.5 text-center">{fmt2(mk.nilaiAngka)}</td>
                                         <td class="p-2.5 text-center font-bold">{mk.nilaiHuruf ?? '-'}</td>
                                         <td class="p-2.5 text-center">{fmt2(mk.nilaiIndeks)}</td>
                                       </tr>

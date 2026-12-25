@@ -3,6 +3,14 @@ import { createResource, For, Show } from 'solid-js';
 import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { khsController } from '../controllers/khsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
+import { systemController } from '../controllers/systemController';
+
+function cleanNuptk(val?: string | null): string | null {
+  if (!val) return null;
+  const trimmed = val.trim();
+  if (!trimmed || /^istc[-_]/i.test(trimmed)) return null;
+  return trimmed;
+}
 
 export default function TranskripCetak() {
   const params = useParams();
@@ -14,11 +22,12 @@ export default function TranskripCetak() {
     },
     async (mhsId) => {
       if (!mhsId) return null;
-      const [profile, transkrip] = await Promise.all([
+      const [profile, transkrip, pejabat] = await Promise.all([
         mahasiswaController.getById(mhsId).catch(() => null),
         khsController.getTranskrip(mhsId),
+        systemController.getPejabatAkademik().catch(() => null),
       ]);
-      return { profile, transkrip };
+      return { profile, transkrip, pejabat };
     },
   );
 
@@ -33,6 +42,20 @@ export default function TranskripCetak() {
             const d = data()!;
             const profile = d.profile;
             const tr = d.transkrip;
+            const pejabat = d.pejabat;
+            const prodiNama = profile?.programStudi?.nama || '';
+            const kaprodi = profile?.programStudiId
+              ? pejabat?.kaprodiByProdi?.[String(profile.programStudiId)]
+              : undefined;
+            const wadir1 = pejabat?.wadir1;
+            const wadir1Jabatan = wadir1?.jabatan?.trim() || 'Wakil Direktur I Bidang Akademik';
+            const wadir1Nama = wadir1?.nama?.trim() || '';
+            const wadir1Nuptk = cleanNuptk(wadir1?.nuptk ?? wadir1?.nip);
+            const kaprodiJabatan =
+              kaprodi?.jabatan?.trim() || (prodiNama ? `Ketua Program Studi ${prodiNama}` : 'Ketua Program Studi');
+            const kaprodiNama = kaprodi?.nama?.trim() || '';
+            const kaprodiNuptk = cleanNuptk(kaprodi?.nuptk ?? kaprodi?.nip);
+
             return (
               <div class="text-[13px] text-slate-900">
                 <div class="mb-3 text-center">
@@ -95,6 +118,33 @@ export default function TranskripCetak() {
                     </For>
                   </tbody>
                 </table>
+
+                {/* Blok Pengesahan Resmi 2 Pejabat (NUPTK) */}
+                <div class="mt-10 grid grid-cols-2 items-start gap-8 text-[12px] text-slate-800">
+                  <div class="text-center">
+                    <p class="m-0">Mengetahui,</p>
+                    <p class="m-0 font-semibold">{wadir1Jabatan}</p>
+                    <div class="h-16" />
+                    <p class="m-0 font-bold underline">
+                      {wadir1Nama || '...............................................'}
+                    </p>
+                    <Show when={wadir1Nuptk}>
+                      <p class="m-0 mt-0.5 text-[11px] text-slate-600">NUPTK. {wadir1Nuptk}</p>
+                    </Show>
+                  </div>
+
+                  <div class="text-center">
+                    <p class="m-0">Menyetujui,</p>
+                    <p class="m-0 font-semibold">{kaprodiJabatan}</p>
+                    <div class="h-16" />
+                    <p class="m-0 font-bold underline">
+                      {kaprodiNama || '...............................................'}
+                    </p>
+                    <Show when={kaprodiNuptk}>
+                      <p class="m-0 mt-0.5 text-[11px] text-slate-600">NUPTK. {kaprodiNuptk}</p>
+                    </Show>
+                  </div>
+                </div>
               </div>
             );
           })()}

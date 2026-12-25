@@ -604,13 +604,17 @@ describe('Document Signature & Approval Berjenjang KHS (Kaprodi -> Wadir I)', ()
     expect(refRes.status).toBe(200);
     const refBody = (await refRes.json()) as {
       kaprodiNama: string;
+      kaprodiNuptk: string;
       kaprodiNip: string;
       wadir1Nama: string;
+      wadir1Nuptk: string;
       wadir1Nip: string;
     };
     expect(refBody.kaprodiNama).toBe('Ir. Kaprodi Backfill, M.Kom.');
+    expect(refBody.kaprodiNuptk).toBe('198602022014042002');
     expect(refBody.kaprodiNip).toBe('198602022014042002');
     expect(refBody.wadir1Nama).toBe('Dr. Wadir Backfill, M.T.');
+    expect(refBody.wadir1Nuptk).toBe('197501012000031001');
     expect(refBody.wadir1Nip).toBe('197501012000031001');
 
     // QR lama tetap VALID karena docHash/payloadSnapshot DB tidak diubah
@@ -619,12 +623,14 @@ describe('Document Signature & Approval Berjenjang KHS (Kaprodi -> Wadir I)', ()
     const v = (await verifyRes.json()) as {
       status: string;
       signerNama: string;
-      approvalTracking: { stage: string; nama: string; nip: string | null }[];
+      approvalTracking: { stage: string; nama: string; nuptk: string | null; nip: string | null }[];
     };
     expect(v.status).toBe('VALID');
     expect(v.signerNama).toBe('Dr. Wadir Backfill, M.T.');
     expect(v.approvalTracking[0].nama).toBe('Ir. Kaprodi Backfill, M.Kom.');
+    expect(v.approvalTracking[0].nuptk).toBe('198602022014042002');
     expect(v.approvalTracking[1].nama).toBe('Dr. Wadir Backfill, M.T.');
+    expect(v.approvalTracking[1].nuptk).toBe('197501012000031001');
   });
 
   it('wadir1 hanya boleh mencabut tanda tangan KHS; dokumen non-KHS (SKPI) ditolak 403', async () => {

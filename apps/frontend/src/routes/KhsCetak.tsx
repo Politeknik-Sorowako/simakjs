@@ -39,6 +39,13 @@ function isGenericOfficialName(name?: string | null): boolean {
   );
 }
 
+function cleanNuptk(val?: string | null): string | null {
+  if (!val) return null;
+  const trimmed = val.trim();
+  if (!trimmed || /^istc[-_]/i.test(trimmed)) return null;
+  return trimmed;
+}
+
 type ApprovalView = KhsApprovalDetail & { qrDataUrl?: string };
 
 async function ensureQrDataUrl(sig: ApprovalView | SignKhsResult): Promise<ApprovalView | null> {
@@ -136,8 +143,8 @@ export default function KhsCetak() {
             ? rawNama || ''
             : '';
     const jabatan = sig?.wadir1Jabatan || g?.jabatan || 'Wakil Direktur I Bidang Akademik';
-    const nip = sig?.wadir1Nip || (approved && g?.nip?.trim() ? g.nip.trim() : null);
-    return { nama, jabatan, nip };
+    const nuptk = cleanNuptk(sig?.wadir1Nuptk ?? sig?.wadir1Nip) || (approved ? cleanNuptk(g?.nuptk ?? g?.nip) : null);
+    return { nama, jabatan, nuptk };
   };
 
   const resolvedKaprodi = () => {
@@ -155,8 +162,9 @@ export default function KhsCetak() {
             ? rawNama || ''
             : '';
     const jabatan = sig?.kaprodiJabatan || g?.jabatan || `Ketua Program Studi ${prodiNama}`;
-    const nip = sig?.kaprodiNip || (stage1Done && g?.nip?.trim() ? g.nip.trim() : null);
-    return { nama, jabatan, nip };
+    const nuptk =
+      cleanNuptk(sig?.kaprodiNuptk ?? sig?.kaprodiNip) || (stage1Done ? cleanNuptk(g?.nuptk ?? g?.nip) : null);
+    return { nama, jabatan, nuptk };
   };
 
   const [pendingStage, setPendingStage] = createSignal<KhsApprovalStage | null>(null);
@@ -212,10 +220,20 @@ export default function KhsCetak() {
         kopLogoDataUrl: logo,
         pejabatFallback: {
           kaprodi: resolvedKaprodi().nama
-            ? { nama: resolvedKaprodi().nama, jabatan: resolvedKaprodi().jabatan, nip: resolvedKaprodi().nip }
+            ? {
+                nama: resolvedKaprodi().nama,
+                jabatan: resolvedKaprodi().jabatan,
+                nuptk: resolvedKaprodi().nuptk,
+                nip: resolvedKaprodi().nuptk,
+              }
             : undefined,
           wadir1: resolvedWadir1().nama
-            ? { nama: resolvedWadir1().nama, jabatan: resolvedWadir1().jabatan, nip: resolvedWadir1().nip }
+            ? {
+                nama: resolvedWadir1().nama,
+                jabatan: resolvedWadir1().jabatan,
+                nuptk: resolvedWadir1().nuptk,
+                nip: resolvedWadir1().nuptk,
+              }
             : undefined,
         },
         payloadSnapshot: {
@@ -236,13 +254,15 @@ export default function KhsCetak() {
             kaprodi: {
               nama: resolvedKaprodi().nama || sig.kaprodiNama,
               jabatan: resolvedKaprodi().jabatan || sig.kaprodiJabatan,
-              nip: resolvedKaprodi().nip || sig.kaprodiNip,
+              nuptk: resolvedKaprodi().nuptk,
+              nip: resolvedKaprodi().nuptk,
               approvedAt: sig.kaprodiApprovedAt,
             },
             wadir1: {
               nama: resolvedWadir1().nama || sig.wadir1Nama,
               jabatan: resolvedWadir1().jabatan || sig.wadir1Jabatan,
-              nip: resolvedWadir1().nip || sig.wadir1Nip,
+              nuptk: resolvedWadir1().nuptk,
+              nip: resolvedWadir1().nuptk,
               approvedAt: sig.wadir1ApprovedAt,
             },
           },
@@ -482,9 +502,7 @@ export default function KhsCetak() {
                   <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
                     <th class="border-r border-secondary-200 p-2">Kode MK</th>
                     <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
-                    <th class="border-r border-secondary-200 p-2">Kelas</th>
                     <th class="border-r border-secondary-200 p-2 text-center">SKS</th>
-                    <th class="border-r border-secondary-200 p-2 text-center">Nilai Angka</th>
                     <th class="border-r border-secondary-200 p-2 text-center">Nilai Huruf</th>
                     <th class="p-2 text-center">Indeks</th>
                   </tr>
@@ -497,9 +515,7 @@ export default function KhsCetak() {
                         <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">
                           {r.mataKuliah.nama}
                         </td>
-                        <td class="border-r border-secondary-200 p-2">{r.kelasKuliah.namaKelas}</td>
                         <td class="border-r border-secondary-200 p-2 text-center">{r.mataKuliah.sksTotal}</td>
-                        <td class="border-r border-secondary-200 p-2 text-center">{fmt2(r.nilaiAngka)}</td>
                         <td class="border-r border-secondary-200 p-2 text-center font-bold">{r.nilaiHuruf ?? '-'}</td>
                         <td class="p-2 text-center">{fmt2(r.nilaiIndeks)}</td>
                       </tr>
@@ -507,7 +523,7 @@ export default function KhsCetak() {
                   </For>
                   <Show when={!data().khs.krsList?.length}>
                     <tr>
-                      <td colspan="7" class="p-6 text-center text-secondary-400">
+                      <td colspan="5" class="p-6 text-center text-secondary-400">
                         Tidak ada mata kuliah pada periode ini.
                       </td>
                     </tr>
@@ -515,11 +531,11 @@ export default function KhsCetak() {
                 </tbody>
                 <tfoot>
                   <tr class="font-bold text-secondary-800">
-                    <td colspan="3" class="border-r border-secondary-200 p-2 text-right">
+                    <td colspan="2" class="border-r border-secondary-200 p-2 text-right">
                       Total SKS
                     </td>
                     <td class="border-r border-secondary-200 p-2 text-center">{data().khs.summary?.totalSks ?? 0}</td>
-                    <td colspan="3" class="p-2 text-center">
+                    <td colspan="2" class="p-2 text-center">
                       IP Semester: {fmt2(data().khs.summary?.ipSemester)}
                     </td>
                   </tr>
@@ -545,8 +561,8 @@ export default function KhsCetak() {
                   <p class="font-bold underline">
                     {resolvedWadir1().nama || '...............................................'}
                   </p>
-                  <Show when={resolvedWadir1().nip}>
-                    <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {resolvedWadir1().nip}</p>
+                  <Show when={resolvedWadir1().nuptk}>
+                    <p class="mt-0.5 text-[11px] text-secondary-500">NUPTK. {resolvedWadir1().nuptk}</p>
                   </Show>
                 </div>
 
@@ -578,8 +594,8 @@ export default function KhsCetak() {
                   <p class="font-bold underline">
                     {resolvedKaprodi().nama || '...............................................'}
                   </p>
-                  <Show when={resolvedKaprodi().nip}>
-                    <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {resolvedKaprodi().nip}</p>
+                  <Show when={resolvedKaprodi().nuptk}>
+                    <p class="mt-0.5 text-[11px] text-secondary-500">NUPTK. {resolvedKaprodi().nuptk}</p>
                   </Show>
                 </div>
               </div>

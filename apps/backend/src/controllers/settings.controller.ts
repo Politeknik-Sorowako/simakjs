@@ -259,23 +259,36 @@ export class SettingsController {
         kaprodiByProdi?: Record<string, Partial<PejabatSignerItem>>;
       };
 
-      const cleanItem = (item: Partial<PejabatSignerItem> | undefined, fallbackJabatan: string): PejabatSignerItem => ({
-        dosenId:
-          typeof item?.dosenId === 'number' && Number.isInteger(item.dosenId) && item.dosenId > 0 ? item.dosenId : null,
-        nama: typeof item?.nama === 'string' ? item.nama.trim().slice(0, 200) : '',
-        nip: typeof item?.nip === 'string' ? item.nip.trim().slice(0, 50) : '',
-        jabatan:
-          typeof item?.jabatan === 'string' && item.jabatan.trim()
-            ? item.jabatan.trim().slice(0, 150)
-            : fallbackJabatan,
-      });
+      const cleanNuptk = (val: unknown): string => {
+        if (typeof val !== 'string') return '';
+        const trimmed = val.trim().slice(0, 50);
+        if (!trimmed || /^istc[-_]/i.test(trimmed)) return '';
+        return trimmed;
+      };
+
+      const cleanItem = (item: Partial<PejabatSignerItem> | undefined, fallbackJabatan: string): PejabatSignerItem => {
+        const nuptk = cleanNuptk(item?.nuptk) || cleanNuptk(item?.nip);
+        return {
+          dosenId:
+            typeof item?.dosenId === 'number' && Number.isInteger(item.dosenId) && item.dosenId > 0
+              ? item.dosenId
+              : null,
+          nama: typeof item?.nama === 'string' ? item.nama.trim().slice(0, 200) : '',
+          nuptk,
+          nip: nuptk,
+          jabatan:
+            typeof item?.jabatan === 'string' && item.jabatan.trim()
+              ? item.jabatan.trim().slice(0, 150)
+              : fallbackJabatan,
+        };
+      };
 
       const nextKaprodi: Record<string, PejabatSignerItem> = {};
       const sourceKaprodi = input.kaprodiByProdi ?? current.kaprodiByProdi;
       for (const [key, val] of Object.entries(sourceKaprodi)) {
         if (!/^\d+$/.test(key)) continue;
         const cleaned = cleanItem(val, '');
-        if (cleaned.nama || cleaned.nip || cleaned.dosenId || cleaned.jabatan) {
+        if (cleaned.nama || cleaned.nuptk || cleaned.dosenId || cleaned.jabatan) {
           nextKaprodi[key] = cleaned;
         }
       }
@@ -286,7 +299,8 @@ export class SettingsController {
       };
 
       await SystemParameterService.set('pejabat_akademik_global', JSON.stringify(next), user.id);
-      return { message: 'Pengaturan pejabat penandatangan berhasil diperbarui', data: next };
+      const resolved = await SystemParameterService.getPejabatAkademik();
+      return { message: 'Pengaturan pejabat penandatangan berhasil diperbarui', data: resolved };
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memperbarui pengaturan pejabat akademik' };
