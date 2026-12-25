@@ -121,6 +121,10 @@ export default function VerifikasiDokumen() {
     const code = result()?.verifyUuid || currentUuid();
     const nim = nimInput().trim();
     if (!code || !nim) return;
+    if (TURNSTILE_SITE_KEY && !turnstileToken()) {
+      setUnlockError('Selesaikan verifikasi keamanan terlebih dahulu.');
+      return;
+    }
     setUnlockLoading(true);
     setUnlockError('');
     try {
@@ -131,6 +135,7 @@ export default function VerifikasiDokumen() {
       setUnlockedSnapshot(null);
     } finally {
       setUnlockLoading(false);
+      resetCaptcha();
     }
   };
 

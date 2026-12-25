@@ -832,13 +832,29 @@ export class DocumentSignatureService {
     stage: KhsApprovalStage;
     actorUserId: number;
     withQr?: boolean;
+    notifyWadir1?: boolean;
   }): Promise<KhsApprovalResult> {
     if (opts.stage === 'kaprodi') {
-      return DocumentSignatureService.approveKhsStage1Kaprodi({
+      const result = await DocumentSignatureService.approveKhsStage1Kaprodi({
         mhsId: opts.mhsId,
         periodeId: opts.periodeId,
         actorUserId: opts.actorUserId,
       });
+      if ((opts.notifyWadir1 ?? true) && result.status === 'MENUNGGU_WADIR1') {
+        try {
+          const wadir1Ids = await NotificationService.resolveUserIdsByRoles(['wadir1']);
+          if (wadir1Ids.length > 0) {
+            await NotificationService.notify(wadir1Ids, {
+              title: 'KHS Menunggu Pengesahan Wakil Direktur I',
+              message: `1 KHS pada periode ${opts.periodeId} telah disetujui Kaprodi dan menunggu pengesahan (Mengetahui) serta penerbitan TTE Anda.`,
+              link: '/khs',
+            });
+          }
+        } catch {
+          // Kegagalan notifikasi tidak menggagalkan approval Tahap 1.
+        }
+      }
+      return result;
     }
     if (opts.stage === 'wadir1') {
       return DocumentSignatureService.approveKhsStage2Wadir1({
@@ -1218,7 +1234,14 @@ export class DocumentSignatureService {
 
     for (const mhsId of uniqueIds) {
       try {
-        await DocumentSignatureService.approveKhs({ mhsId, periodeId, stage, actorUserId, withQr: false });
+        await DocumentSignatureService.approveKhs({
+          mhsId,
+          periodeId,
+          stage,
+          actorUserId,
+          withQr: false,
+          notifyWadir1: false,
+        });
         approvedCount++;
       } catch (e: unknown) {
         failed.push({
@@ -1273,17 +1296,46 @@ export class DocumentSignatureService {
     const kaprodiStep = (chain?.kaprodi as Record<string, unknown> | undefined) ?? undefined;
     const wadir1Step = (chain?.wadir1 as Record<string, unknown> | undefined) ?? undefined;
 
+    const pejabatGlobal = row.docType === 'KHS' ? await SystemParameterService.getPejabatAkademik() : null;
+    const snapProdiId = typeof snap.programStudiId === 'number' ? snap.programStudiId : null;
+    const snapProdiNama = typeof snap.prodi === 'string' ? snap.prodi : null;
+    const globalKaprodi = snapProdiId && pejabatGlobal ? pejabatGlobal.kaprodiByProdi[String(snapProdiId)] : undefined;
+    const globalWadir1 = pejabatGlobal?.wadir1;
+
     const buildTracking = (isRevoked: boolean): ApprovalTrackingStep[] => {
       if (kaprodiStep || wadir1Step) {
         const kaprodiDate = typeof kaprodiStep?.approvedAt === 'string' ? new Date(kaprodiStep.approvedAt) : null;
         const wadir1Date = typeof wadir1Step?.approvedAt === 'string' ? new Date(wadir1Step.approvedAt) : row.signedAt;
+
+        const rawKaprodiNama = typeof kaprodiStep?.nama === 'string' ? kaprodiStep.nama : null;
+        const resolvedKaprodiNama =
+          isGenericOfficialPlaceholder(rawKaprodiNama) && globalKaprodi?.nama.trim()
+            ? globalKaprodi.nama.trim()
+            : rawKaprodiNama;
+        const rawKaprodiNip = typeof kaprodiStep?.nip === 'string' ? kaprodiStep.nip : null;
+        const resolvedKaprodiNip =
+          rawKaprodiNip || (globalKaprodi?.nama.trim() && globalKaprodi.nip.trim() ? globalKaprodi.nip.trim() : null);
+
+        const rawWadir1Nama = typeof wadir1Step?.nama === 'string' ? wadir1Step.nama : row.signerNama;
+        const resolvedWadir1Nama =
+          isGenericOfficialPlaceholder(rawWadir1Nama) && globalWadir1?.nama.trim()
+            ? globalWadir1.nama.trim()
+            : rawWadir1Nama;
+        const rawWadir1Nip = typeof wadir1Step?.nip === 'string' ? wadir1Step.nip : null;
+        const resolvedWadir1Nip =
+          rawWadir1Nip || (globalWadir1?.nama.trim() && globalWadir1.nip.trim() ? globalWadir1.nip.trim() : null);
+
         return [
           {
             stage: 'kaprodi',
             label: 'Disetujui Ketua Program Studi',
-            nama: typeof kaprodiStep?.nama === 'string' ? kaprodiStep.nama : null,
-            jabatan: typeof kaprodiStep?.jabatan === 'string' ? kaprodiStep.jabatan : 'Ketua Program Studi',
-            nip: typeof kaprodiStep?.nip === 'string' ? kaprodiStep.nip : null,
+            nama: resolvedKaprodiNama,
+            jabatan:
+              typeof kaprodiStep?.jabatan === 'string'
+                ? kaprodiStep.jabatan
+                : globalKaprodi?.jabatan.trim() ||
+                  (snapProdiNama ? `Ketua Program Studi ${snapProdiNama}` : 'Ketua Program Studi'),
+            nip: resolvedKaprodiNip,
             approvedAtWITA:
               kaprodiDate && !Number.isNaN(kaprodiDate.getTime()) ? formatDateTimeInTimezone(kaprodiDate) : null,
             status: isRevoked ? 'REVOKED' : 'APPROVED',
@@ -1291,12 +1343,12 @@ export class DocumentSignatureService {
           {
             stage: 'wadir1',
             label: 'Diketahui Wakil Direktur I Bidang Akademik',
-            nama: typeof wadir1Step?.nama === 'string' ? wadir1Step.nama : row.signerNama,
+            nama: resolvedWadir1Nama,
             jabatan:
               typeof wadir1Step?.jabatan === 'string'
                 ? wadir1Step.jabatan
-                : (row.signerJabatan ?? 'Wakil Direktur I Bidang Akademik'),
-            nip: typeof wadir1Step?.nip === 'string' ? wadir1Step.nip : null,
+                : (row.signerJabatan ?? globalWadir1?.jabatan.trim() ?? 'Wakil Direktur I Bidang Akademik'),
+            nip: resolvedWadir1Nip,
             approvedAtWITA:
               wadir1Date && !Number.isNaN(wadir1Date.getTime())
                 ? formatDateTimeInTimezone(wadir1Date)
@@ -1309,7 +1361,10 @@ export class DocumentSignatureService {
         {
           stage: 'kaprodi',
           label: 'Ditandatangani Secara Digital',
-          nama: row.signerNama,
+          nama:
+            row.docType === 'KHS' && isGenericOfficialPlaceholder(row.signerNama) && globalWadir1?.nama.trim()
+              ? globalWadir1.nama.trim()
+              : row.signerNama,
           jabatan: row.signerJabatan,
           nip: null,
           approvedAtWITA: formatDateTimeInTimezone(row.signedAt),
@@ -1353,7 +1408,10 @@ export class DocumentSignatureService {
       nimMask: typeof rawNim === 'string' ? maskNim(rawNim) : undefined,
       prodi: typeof rawProdi === 'string' ? rawProdi : undefined,
       periodeNama: typeof rawPeriode === 'string' ? rawPeriode : undefined,
-      signerNama: row.signerNama,
+      signerNama:
+        row.docType === 'KHS' && isGenericOfficialPlaceholder(row.signerNama) && globalWadir1?.nama.trim()
+          ? globalWadir1.nama.trim()
+          : row.signerNama,
       signerJabatan: row.signerJabatan,
       signedAtWITA: formatDateTimeInTimezone(row.signedAt),
       docHash: row.docHash,
@@ -1543,6 +1601,18 @@ export class DocumentSignatureService {
     });
     if (outOfScope.length > 0) {
       throw new Error('Akses ditolak. Ada dokumen di luar lingkup prodi Anda.');
+    }
+  }
+
+  /**
+   * Memastikan seluruh `verifyUuid` yang ditemukan bertipe `KHS` (dipakai untuk
+   * membatasi kewenangan cabut Wakil Direktur I hanya pada dokumen KHS).
+   */
+  static async assertKhsOnlyRefs(uuids: string[]): Promise<void> {
+    const rows = await DocumentSignatureService.getManyByUuids(uuids);
+    const nonKhs = rows.filter((r) => r.docType !== 'KHS' || !/^khs:\d+:/.test(r.refId));
+    if (nonKhs.length > 0) {
+      throw new Error('Akses ditolak. Wakil Direktur I hanya dapat mencabut tanda tangan dokumen KHS.');
     }
   }
 

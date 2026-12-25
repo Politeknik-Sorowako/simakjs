@@ -616,8 +616,48 @@ describe('Document Signature & Approval Berjenjang KHS (Kaprodi -> Wadir I)', ()
     // QR lama tetap VALID karena docHash/payloadSnapshot DB tidak diubah
     const verifyRes = await app.handle(verifyRequest(approveBody.verifyUuid));
     expect(verifyRes.status).toBe(200);
-    const v = (await verifyRes.json()) as { status: string };
+    const v = (await verifyRes.json()) as {
+      status: string;
+      signerNama: string;
+      approvalTracking: { stage: string; nama: string; nip: string | null }[];
+    };
     expect(v.status).toBe('VALID');
+    expect(v.signerNama).toBe('Dr. Wadir Backfill, M.T.');
+    expect(v.approvalTracking[0].nama).toBe('Ir. Kaprodi Backfill, M.Kom.');
+    expect(v.approvalTracking[1].nama).toBe('Dr. Wadir Backfill, M.T.');
+  });
+
+  it('wadir1 hanya boleh mencabut tanda tangan KHS; dokumen non-KHS (SKPI) ditolak 403', async () => {
+    const { mhsId, prodi, periodeId } = await seedKhs();
+    const kaprodiToken = await createKaprodiToken('kaprodi-wadir-rev@test.com', prodi.id);
+    const wadir1Token = await createWadir1Token();
+    const khsUuid = await approveTwoStageAndGetUuid(mhsId, periodeId, kaprodiToken, wadir1Token);
+
+    const [skpiRow] = await db
+      .insert(documentSignatures)
+      .values({
+        tenant: 'simak',
+        docType: 'SKPI',
+        refId: `skpi:${mhsId}`,
+        docHash: 'c'.repeat(64),
+        signature: 'sig-skpi',
+        kid: 'k1',
+        signerNama: 'Signer SKPI',
+        payloadSnapshot: {},
+      })
+      .returning();
+
+    // Wadir I ditolak mencabut SKPI (tunggal & massal)
+    const denySingle = await app.handle(revokeRequest(skpiRow.verifyUuid, wadir1Token, 'Tidak berwenang SKPI'));
+    expect(denySingle.status).toBe(403);
+    const denyBulk = await app.handle(
+      bulkRevokeRequest([khsUuid, skpiRow.verifyUuid], 'Campuran KHS & SKPI', wadir1Token),
+    );
+    expect(denyBulk.status).toBe(403);
+
+    // Wadir I sukses mencabut KHS
+    const okKhs = await app.handle(revokeRequest(khsUuid, wadir1Token, 'Koreksi nilai KHS resmi'));
+    expect(okKhs.status).toBe(200);
   });
 
   it('validasi schema: >50 ID/UUID ditolak 422, status ilegal ditolak 422, GET verify lama 404', async () => {

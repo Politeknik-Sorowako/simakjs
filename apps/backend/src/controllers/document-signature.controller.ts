@@ -374,16 +374,24 @@ export class DocumentSignatureController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['admin', 'super_admin', 'wadir1'])) {
-      if (!hasRole(user, ['kaprodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin'])) {
+      if (hasRole(user, ['wadir1'])) {
+        try {
+          await DocumentSignatureService.assertKhsOnlyRefs([params.uuid]);
+        } catch (e: unknown) {
+          set.status = 403;
+          return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+        }
+      } else if (hasRole(user, ['kaprodi'])) {
+        try {
+          await DocumentSignatureService.assertRefsInScope(user, [params.uuid]);
+        } catch (e: unknown) {
+          set.status = 403;
+          return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+        }
+      } else {
         set.status = 403;
         return { error: 'Akses ditolak. Hanya Admin, Wadir I, atau Kaprodi yang dapat mencabut tanda tangan.' };
-      }
-      try {
-        await DocumentSignatureService.assertRefsInScope(user, [params.uuid]);
-      } catch (e: unknown) {
-        set.status = 403;
-        return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
       }
     }
     const reason = body.reason.trim();
@@ -418,12 +426,21 @@ export class DocumentSignatureController {
       return { error: 'Alasan pencabutan minimal 3 karakter.' };
     }
 
-    if (!hasRole(user, ['admin', 'super_admin', 'wadir1'])) {
-      try {
-        await DocumentSignatureService.assertRefsInScope(user, body.uuids);
-      } catch (e: unknown) {
-        set.status = 403;
-        return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+    if (!hasRole(user, ['admin', 'super_admin'])) {
+      if (hasRole(user, ['wadir1'])) {
+        try {
+          await DocumentSignatureService.assertKhsOnlyRefs(body.uuids);
+        } catch (e: unknown) {
+          set.status = 403;
+          return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+        }
+      } else {
+        try {
+          await DocumentSignatureService.assertRefsInScope(user, body.uuids);
+        } catch (e: unknown) {
+          set.status = 403;
+          return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+        }
       }
     }
 

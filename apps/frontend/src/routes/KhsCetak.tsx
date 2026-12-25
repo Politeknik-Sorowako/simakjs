@@ -256,7 +256,7 @@ export default function KhsCetak() {
   };
 
   createEffect(() => {
-    if (printData() && !signature.loading && !hasPrinted()) {
+    if (printData() && !signature.loading && !kop.loading && !pejabatGlobal.loading && !hasPrinted()) {
       setHasPrinted(true);
       setTimeout(() => window.print(), 300);
     }
