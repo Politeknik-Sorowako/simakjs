@@ -1,16 +1,23 @@
-import { DocumentSignatureService } from '../services/document-signature.service';
+import {
+  DocumentSignatureError,
+  DocumentSignatureService,
+  type KhsApprovalStage,
+} from '../services/document-signature.service';
 import { MahasiswaService } from '../services/mahasiswa.service';
 import { ProdiScopeService } from '../services/prodi-scope.service';
-import { getVerifyBaseUrl } from '../utils/document-signing';
 import { hasRole } from '../utils/role';
 import { verifyTurnstile } from '../utils/turnstile';
 import { type AuthContext } from '../utils/types';
 
-// Rate limit verifikasi publik per-IP — proteksi tambahan terhadap enumerasi
-// UUID brute-force. Ringan (30/menit) karena endpoint bersifat baca publik.
+// Rate limit verifikasi publik per-IP — proteksi tambahan terhadap enumerasi UUID.
 const VERIFY_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const VERIFY_MAX_ATTEMPTS = 30;
 const verifyRateLimit = new Map<string, { count: number; resetTime: number }>();
+
+// Rate limit ketat khusus buka snapshot KHS (konfirmasi NIM) untuk mencegah brute-force NIM.
+const SNAPSHOT_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const SNAPSHOT_MAX_ATTEMPTS = 10;
+const snapshotRateLimit = new Map<string, { count: number; resetTime: number }>();
 
 function getClientIp(request: Request): string {
   const forwarded = request.headers.get('x-forwarded-for');
@@ -18,48 +25,86 @@ function getClientIp(request: Request): string {
   return request.headers.get('x-real-ip') ?? 'unknown';
 }
 
-function checkVerifyRateLimit(request: Request): { limited: boolean; retryAfter?: number } {
+function checkRateLimit(
+  store: Map<string, { count: number; resetTime: number }>,
+  key: string,
+  windowMs: number,
+  maxAttempts: number,
+): { limited: boolean; retryAfter?: number } {
   if (process.env.NODE_ENV === 'test') return { limited: false };
-  const key = getClientIp(request);
   const now = Date.now();
-  const record = verifyRateLimit.get(key);
+  const record = store.get(key);
   if (!record || now >= record.resetTime) {
-    verifyRateLimit.set(key, { count: 1, resetTime: now + VERIFY_RATE_LIMIT_WINDOW_MS });
+    store.set(key, { count: 1, resetTime: now + windowMs });
     return { limited: false };
   }
   record.count++;
-  if (record.count > VERIFY_MAX_ATTEMPTS) {
+  if (record.count > maxAttempts) {
     return { limited: true, retryAfter: Math.max(1, Math.ceil((record.resetTime - now) / 1000)) };
   }
   return { limited: false };
 }
 
-// Bersihkan entri kedaluwarsa agar Map tidak bocor tak terbatas.
-let verifyRateLimitSweepTimer: ReturnType<typeof setInterval> | undefined;
-function ensureVerifyRateLimitSweep() {
-  if (verifyRateLimitSweepTimer) return;
-  verifyRateLimitSweepTimer = setInterval(() => {
+let rateLimitSweepTimer: ReturnType<typeof setInterval> | undefined;
+function ensureRateLimitSweep() {
+  if (rateLimitSweepTimer) return;
+  rateLimitSweepTimer = setInterval(() => {
     const now = Date.now();
     for (const [key, record] of verifyRateLimit) {
       if (now >= record.resetTime) verifyRateLimit.delete(key);
     }
+    for (const [key, record] of snapshotRateLimit) {
+      if (now >= record.resetTime) snapshotRateLimit.delete(key);
+    }
   }, VERIFY_RATE_LIMIT_WINDOW_MS);
-  if (verifyRateLimitSweepTimer.unref) verifyRateLimitSweepTimer.unref();
+  if (rateLimitSweepTimer.unref) rateLimitSweepTimer.unref();
 }
 
 async function mahasiswaInScope(
   user: NonNullable<Awaited<ReturnType<AuthContext['getCurrentUser']>>>,
   mhsId: number,
 ): Promise<boolean> {
-  if (hasRole(user, ['super_admin', 'admin'])) return true;
+  if (hasRole(user, ['super_admin', 'admin', 'wadir1'])) return true;
   const mhs = await MahasiswaService.getById(mhsId);
   if (!mhs?.programStudiId) return false;
   return ProdiScopeService.canAccessProdi(user, mhs.programStudiId);
 }
 
+function resolveAuthorizedStage(
+  user: NonNullable<Awaited<ReturnType<AuthContext['getCurrentUser']>>>,
+  requestedStage?: KhsApprovalStage,
+): { ok: true; stage: KhsApprovalStage } | { ok: false; error: string } {
+  const isAdmin = hasRole(user, ['super_admin', 'admin']);
+  const isWadir1 = hasRole(user, ['wadir1']);
+  const isKaprodi = hasRole(user, ['kaprodi']);
+
+  if (isAdmin) {
+    return { ok: true, stage: requestedStage ?? 'override_full' };
+  }
+  if (isWadir1 && (!requestedStage || requestedStage === 'wadir1')) {
+    return { ok: true, stage: 'wadir1' };
+  }
+  if (isKaprodi && (!requestedStage || requestedStage === 'kaprodi')) {
+    return { ok: true, stage: 'kaprodi' };
+  }
+  if (requestedStage === 'override_full') {
+    return { ok: false, error: 'Hanya Admin/Super Admin yang dapat melakukan override darurat.' };
+  }
+  if (requestedStage === 'wadir1') {
+    return { ok: false, error: 'Hanya Wakil Direktur I Bidang Akademik atau Admin yang dapat mengesahkan Tahap 2.' };
+  }
+  if (requestedStage === 'kaprodi') {
+    return { ok: false, error: 'Hanya Kaprodi program studi terkait atau Admin yang dapat menyetujui Tahap 1.' };
+  }
+  return {
+    ok: false,
+    error: 'Hanya Kaprodi, Wakil Direktur I Bidang Akademik, atau Admin yang dapat menyetujui KHS.',
+  };
+}
+
 export class DocumentSignatureController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async signKhs({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+  static async signKhs({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {
       set.status = 401;
@@ -73,17 +118,15 @@ export class DocumentSignatureController {
       return { error: 'ID Mahasiswa / Periode tidak valid.' };
     }
 
-    // Tanda tangan KHS = persetujuan Kaprodi: hanya Kaprodi prodi terkait
-    // yang boleh menerbitkan QR. Admin ikut diizinkan (kebijakan akses massal
-    // prodi/admin); super_admin sebagai darurat (mis. kursi Kaprodi kosong).
-    // Jejak pemanggil tetap tercatat di audit plugin + signerUserId. Baca
-    // existing (getByRef) tetap terbuka untuk staf in-scope / mahasiswa pemilik
-    // agar cetakan lama tetap tampil.
-    if (!hasRole(user, ['super_admin', 'admin'])) {
-      if (!hasRole(user, ['kaprodi'])) {
-        set.status = 403;
-        return { error: 'Hanya Kaprodi program studi terkait atau Admin yang dapat menandatangani KHS.' };
-      }
+    const requestedStage = (body as { stage?: KhsApprovalStage } | undefined)?.stage;
+    const stageAuth = resolveAuthorizedStage(user, requestedStage);
+    if (!stageAuth.ok) {
+      set.status = 403;
+      return { error: stageAuth.error };
+    }
+
+    // Kaprodi hanya boleh menyetujui mahasiswa dalam scope prodinya; Wadir I & Admin global.
+    if (stageAuth.stage === 'kaprodi' && !hasRole(user, ['super_admin', 'admin'])) {
       const mhs = await MahasiswaService.getById(mhsId);
       if (!mhs) {
         set.status = 404;
@@ -96,10 +139,16 @@ export class DocumentSignatureController {
     }
 
     try {
-      return await DocumentSignatureService.signKhs({ mhsId, periodeId });
+      return await DocumentSignatureService.approveKhs({
+        mhsId,
+        periodeId,
+        stage: stageAuth.stage,
+        actorUserId: user.id,
+        withQr: true,
+      });
     } catch (e: unknown) {
       set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal menandatangani KHS.' };
+      return { error: e instanceof Error ? e.message : 'Gagal memproses persetujuan KHS.' };
     }
   }
 
@@ -110,21 +159,33 @@ export class DocumentSignatureController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['kaprodi', 'admin', 'super_admin'])) {
+    if (!hasRole(user, ['kaprodi', 'wadir1', 'admin', 'super_admin'])) {
       set.status = 403;
-      return { error: 'Hanya Kaprodi atau Admin yang dapat melihat status tanda tangan KHS.' };
+      return { error: 'Hanya Kaprodi, Wakil Direktur I, atau Admin yang dapat melihat status approval KHS.' };
     }
 
     const periodeId = query.periodeId;
-    const programStudiId = Number(query.programStudiId);
-    if (!periodeId || !Number.isInteger(programStudiId) || programStudiId < 1) {
+    const isGlobal = hasRole(user, ['admin', 'super_admin', 'wadir1']);
+    const programStudiId =
+      query.programStudiId != null && query.programStudiId !== '' ? Number(query.programStudiId) : undefined;
+
+    if (!periodeId) {
       set.status = 400;
-      return { error: 'Periode / Program Studi tidak valid.' };
+      return { error: 'Periode wajib dipilih.' };
     }
-    // Kaprodi wajib dalam scope prodi yang diminta; admin/super_admin global.
-    if (!hasRole(user, ['admin', 'super_admin']) && !(await ProdiScopeService.canAccessProdi(user, programStudiId))) {
-      set.status = 403;
-      return { error: 'Akses ditolak. Program studi berada di luar scope Anda.' };
+    if (programStudiId !== undefined && (!Number.isInteger(programStudiId) || programStudiId < 1)) {
+      set.status = 400;
+      return { error: 'Program Studi tidak valid.' };
+    }
+    if (!isGlobal) {
+      if (!programStudiId) {
+        set.status = 400;
+        return { error: 'Program Studi wajib dipilih.' };
+      }
+      if (!(await ProdiScopeService.canAccessProdi(user, programStudiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Program studi berada di luar scope Anda.' };
+      }
     }
 
     try {
@@ -138,7 +199,7 @@ export class DocumentSignatureController {
       });
     } catch (e: unknown) {
       set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal mengambil status tanda tangan.' };
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil status approval KHS.' };
     }
   }
 
@@ -149,25 +210,37 @@ export class DocumentSignatureController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['kaprodi', 'admin', 'super_admin'])) {
+    if (!hasRole(user, ['kaprodi', 'wadir1', 'admin', 'super_admin'])) {
       set.status = 403;
-      return { error: 'Hanya Kaprodi atau Admin yang dapat menandatangani KHS massal.' };
+      return { error: 'Hanya Kaprodi, Wakil Direktur I, atau Admin yang dapat menyetujui KHS massal.' };
     }
 
-    // Seluruh ID harus dalam scope pemanggil SEBELUM menandatangani apa pun
-    // (gagal seluruh batch bila ada satu ID di luar scope — cegah parsial diam-diam).
-    try {
-      await ProdiScopeService.assertMahasiswaInScope(user, body.mahasiswaIds);
-    } catch (e: unknown) {
+    const stageAuth = resolveAuthorizedStage(user, body.stage as KhsApprovalStage | undefined);
+    if (!stageAuth.ok) {
       set.status = 403;
-      return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+      return { error: stageAuth.error };
+    }
+
+    // Untuk Kaprodi (Tahap 1), seluruh ID wajib dalam scope prodinya sebelum memproses batch.
+    if (stageAuth.stage === 'kaprodi' && !hasRole(user, ['admin', 'super_admin'])) {
+      try {
+        await ProdiScopeService.assertMahasiswaInScope(user, body.mahasiswaIds);
+      } catch (e: unknown) {
+        set.status = 403;
+        return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
+      }
     }
 
     try {
-      return await DocumentSignatureService.signKhsBulk(body.periodeId, body.mahasiswaIds);
+      return await DocumentSignatureService.approveKhsBulk({
+        periodeId: body.periodeId,
+        mahasiswaIds: body.mahasiswaIds,
+        stage: stageAuth.stage,
+        actorUserId: user.id,
+      });
     } catch (e: unknown) {
       set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal menandatangani KHS massal.' };
+      return { error: e instanceof Error ? e.message : 'Gagal memproses persetujuan KHS massal.' };
     }
   }
 
@@ -190,7 +263,7 @@ export class DocumentSignatureController {
       const myMhsId = await MahasiswaService.getMahasiswaIdByEmail(user.email);
       if (!myMhsId || myMhsId !== mhsId) {
         set.status = 403;
-        return { error: 'Akses ditolak. Anda hanya dapat melihat tanda tangan KHS Anda sendiri.' };
+        return { error: 'Akses ditolak. Anda hanya dapat melihat status KHS Anda sendiri.' };
       }
     } else if (!(await mahasiswaInScope(user, mhsId))) {
       set.status = 403;
@@ -198,20 +271,10 @@ export class DocumentSignatureController {
     }
 
     try {
-      const row = await DocumentSignatureService.getByRef('KHS', `khs:${mhsId}:${periodeId}`);
-      if (!row) return null;
-      return {
-        verifyUuid: row.verifyUuid,
-        verifyUrl: `${getVerifyBaseUrl()}/v/${row.verifyUuid}`,
-        docHash: row.docHash,
-        kid: row.kid,
-        signedAt: row.signedAt.toISOString(),
-        signerNama: row.signerNama,
-        signerJabatan: row.signerJabatan,
-      };
+      return await DocumentSignatureService.getKhsApprovalByRef(mhsId, periodeId);
     } catch (e: unknown) {
       set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal mengambil tanda tangan.' };
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil status tanda tangan KHS.' };
     }
   }
 
@@ -226,10 +289,13 @@ export class DocumentSignatureController {
     request: Request;
     // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   }): Promise<any> {
-    // Antibot + rate limit SEBELUM query DB: tolak mesin tanpa membocorkan
-    // status dokumen apa pun.
-    ensureVerifyRateLimitSweep();
-    const rate = checkVerifyRateLimit(request);
+    ensureRateLimitSweep();
+    const rate = checkRateLimit(
+      verifyRateLimit,
+      getClientIp(request),
+      VERIFY_RATE_LIMIT_WINDOW_MS,
+      VERIFY_MAX_ATTEMPTS,
+    );
     if (rate.limited) {
       set.status = 429;
       return {
@@ -255,6 +321,52 @@ export class DocumentSignatureController {
     }
   }
 
+  static async verifyKhsSnapshot({
+    body,
+    set,
+    request,
+  }: {
+    body: { uuid: string; nim: string; turnstileToken?: string };
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+    set: any;
+    request: Request;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }): Promise<any> {
+    ensureRateLimitSweep();
+    const rate = checkRateLimit(
+      snapshotRateLimit,
+      getClientIp(request),
+      SNAPSHOT_RATE_LIMIT_WINDOW_MS,
+      SNAPSHOT_MAX_ATTEMPTS,
+    );
+    if (rate.limited) {
+      set.status = 429;
+      return {
+        error: `Terlalu banyak percobaan konfirmasi NIM. Coba lagi dalam ${rate.retryAfter} detik.`,
+      };
+    }
+
+    const turnstile = await verifyTurnstile(body.turnstileToken, getClientIp(request));
+    if (!turnstile.ok) {
+      set.status = 400;
+      return { error: turnstile.error };
+    }
+
+    try {
+      return await DocumentSignatureService.getVerifiedKhsSealedSnapshot(body.uuid, body.nim);
+    } catch (e: unknown) {
+      if (e instanceof DocumentSignatureError) {
+        if (e.code === 'NOT_FOUND') set.status = 404;
+        else if (e.code === 'REVOKED') set.status = 410;
+        else if (e.code === 'NIM_MISMATCH') set.status = 403;
+        else set.status = 400;
+        return { error: e.message, code: e.code };
+      }
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuka salinan KHS tersegel.' };
+    }
+  }
+
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async revoke({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
@@ -262,12 +374,10 @@ export class DocumentSignatureController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['admin', 'super_admin'])) {
-      // Kaprodi boleh mencabut (kebijakan sama dengan penandatanganan), tetapi
-      // hanya dokumen dalam scope prodi; di luar scope → 403.
+    if (!hasRole(user, ['admin', 'super_admin', 'wadir1'])) {
       if (!hasRole(user, ['kaprodi'])) {
         set.status = 403;
-        return { error: 'Akses ditolak. Hanya Admin atau Kaprodi yang dapat mencabut tanda tangan.' };
+        return { error: 'Akses ditolak. Hanya Admin, Wadir I, atau Kaprodi yang dapat mencabut tanda tangan.' };
       }
       try {
         await DocumentSignatureService.assertRefsInScope(user, [params.uuid]);
@@ -276,8 +386,6 @@ export class DocumentSignatureController {
         return { error: e instanceof Error ? e.message : 'Akses ditolak.' };
       }
     }
-    // Samakan dengan jalur massal: schema memvalidasi panjang pra-trim; trim
-    // dulu agar alasan berisi spasi saja tidak tersimpan kosong.
     const reason = body.reason.trim();
     if (reason.length < 3) {
       set.status = 400;
@@ -299,23 +407,18 @@ export class DocumentSignatureController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu.' };
     }
-    if (!hasRole(user, ['kaprodi', 'admin', 'super_admin'])) {
+    if (!hasRole(user, ['kaprodi', 'wadir1', 'admin', 'super_admin'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya Kaprodi atau Admin yang dapat mencabut tanda tangan massal.' };
+      return { error: 'Akses ditolak. Hanya Kaprodi, Wadir I, atau Admin yang dapat mencabut tanda tangan massal.' };
     }
 
-    // `reason` divalidasi schema pada panjang pra-trim; trim dulu agar alasan
-    // berisi spasi saja tidak lolos menjadi revokeReason kosong.
     const reason = body.reason.trim();
     if (reason.length < 3) {
       set.status = 400;
       return { error: 'Alasan pencabutan minimal 3 karakter.' };
     }
 
-    // Pra-validasi scope SELURUH uuid sebelum mencabut apa pun — 403 utuh,
-    // tanpa pencabutan parsial diam-diam. uuid tak dikenal tidak ikut dicek
-    // di sini (lolos ke eksekusi lalu masuk daftar `failed` per-baris).
-    if (!hasRole(user, ['admin', 'super_admin'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'wadir1'])) {
       try {
         await DocumentSignatureService.assertRefsInScope(user, body.uuids);
       } catch (e: unknown) {

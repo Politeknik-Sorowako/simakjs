@@ -47,6 +47,7 @@ import {
   kelompokApel,
   kelompokApelAnggota,
   ketidakhadiranMahasiswa,
+  khsApprovals,
   kompensasiBayar,
   komponenNilai,
   konversiAktivitasMbkm,
@@ -283,6 +284,7 @@ export async function clearDatabase() {
   await db.delete(pengumumanTargetProdi);
   await db.delete(pengumuman);
   await db.delete(systemSettings);
+  await db.delete(khsApprovals);
   await db.delete(documentSignatures);
   await db.delete(emailVerificationCodes);
   await db.delete(users);

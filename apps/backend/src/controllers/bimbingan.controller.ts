@@ -500,12 +500,11 @@ export class BimbinganController {
     }
 
     try {
+      const isMahasiswa = hasRole(user, ['mahasiswa']);
       let sisaKompensasi = 0;
       try {
         const komDetail = await PresensiService.getKompensasiDetail(mhsId);
-        sisaKompensasi = hasRole(user, ['mahasiswa'])
-          ? Math.max(0, komDetail.summary.sisaKompensasi)
-          : komDetail.summary.sisaKompensasi;
+        sisaKompensasi = isMahasiswa ? Math.max(0, komDetail.summary.sisaKompensasi) : komDetail.summary.sisaKompensasi;
       } catch (e) {}
 
       let poinPelanggaran = 0;
@@ -538,7 +537,7 @@ export class BimbinganController {
         if (activeIdx > 0) {
           const prevPeriode = periodes[activeIdx - 1];
           try {
-            const prevKhs = await KhsService.getKhs(mhsId, prevPeriode.id);
+            const prevKhs = await KhsService.getKhs(mhsId, prevPeriode.id, isMahasiswa);
             ipsSemesterLalu = prevKhs.summary.ipSemester;
           } catch (e) {}
         }
@@ -546,7 +545,7 @@ export class BimbinganController {
 
       try {
         const activePId = activePeriode?.id || '20251';
-        const currentKhs = await KhsService.getKhs(mhsId, activePId);
+        const currentKhs = await KhsService.getKhs(mhsId, activePId, isMahasiswa);
         ipk = currentKhs.summary.ipk;
       } catch (e) {}
 

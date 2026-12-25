@@ -23,6 +23,7 @@ import {
   kategoriKegiatanSkpi,
   kegiatanMahasiswaSkpi,
   kelasKuliah,
+  khsApprovals,
   kompensasiBayar,
   komponenNilai,
   krs,
@@ -106,6 +107,7 @@ export const e2eRoutes = new Elysia({ prefix: '/e2e' }).use(authMiddleware).post
       await db.delete(lampiranKegiatanSkpi);
       await db.delete(kegiatanMahasiswaSkpi);
       await db.delete(kategoriKegiatanSkpi);
+      await db.delete(khsApprovals);
       await db.delete(documentSignatures);
       await db.delete(mahasiswa);
       await db.delete(dosen);
