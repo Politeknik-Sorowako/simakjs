@@ -9,7 +9,13 @@ import { Tabs } from '../components/ui/Tabs';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import { documentSignatureController, type KhsSignStatusPage } from '../controllers/documentSignatureController';
+import {
+  documentSignatureController,
+  type KhsApprovalDetail,
+  type KhsApprovalStage,
+  type KhsSignStatusPage,
+  type KhsStatusFilter,
+} from '../controllers/documentSignatureController';
 import {
   type KonversiRekap,
   type KonversiRekapRule,
@@ -19,6 +25,9 @@ import {
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
+import { systemController } from '../controllers/systemController';
+import { generateSealedKhsPdf } from '../utils/khs-pdf';
+import { kopLogoDataUrl, loadPrintKop } from '../utils/print-kop';
 
 export default function Khs() {
   const auth = useAuth();
@@ -153,26 +162,43 @@ export default function Khs() {
     }
   });
 
-  // --- Persetujuan Tanda Tangan KHS Massal (Metode A: daftar centang) ---
-  // Hanya Kaprodi/Admin/super_admin; backend tetap menegakkan scope prodi.
-  const canSignMassal = () => auth.hasRole(['kaprodi', 'admin', 'super_admin']);
+  // --- Approval Berjenjang & TTE KHS Massal (Kaprodi -> Wadir I) ---
+  const isAdminGlobal = () => auth.hasRole(['admin', 'super_admin']);
+  const isWadir1User = () => auth.hasRole(['wadir1']);
+  const isKaprodiUser = () => auth.hasRole(['kaprodi']);
+  const canViewAllProdiSign = () => isAdminGlobal() || isWadir1User();
+  const canSignMassal = () => auth.hasRole(['kaprodi', 'wadir1', 'admin', 'super_admin']);
   const SIGN_BATCH_MAX = 50; // batas endpoint bulk per permintaan
   const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
   let selectAllSignRef: HTMLInputElement | undefined;
 
   const [signSearch, setSignSearch] = createSignal('');
   const [signSearchDebounced, setSignSearchDebounced] = createSignal('');
-  const [signStatusFilter, setSignStatusFilter] = createSignal<'all' | 'signed' | 'unsigned'>('all');
+  const [signStatusFilter, setSignStatusFilter] = createSignal<KhsStatusFilter>('all');
   const [signLimit, setSignLimit] = createSignal(20);
   const [signPage, setSignPage] = createSignal(1);
-  // Seleksi menyimpan {id, uuid} agar uuid baris signed tetap sahih walau
-  // berpindah halaman (dipakai pencabutan massal).
-  const [signSelection, setSignSelection] = createSignal<{ id: number; uuid: string | null }[]>([]);
+  const [adminStageMode, setAdminStageMode] = createSignal<KhsApprovalStage>('override_full');
+  const [signProgressText, setSignProgressText] = createSignal('');
+  // Seleksi menyimpan {id, uuid, status} agar aksi Tahap 1, Tahap 2, dan Cabut TTE akurat lintas halaman.
+  const [signSelection, setSignSelection] = createSignal<{ id: number; uuid: string | null; status: string }[]>([]);
   const [signBusy, setSignBusy] = createSignal(false);
   const [showSignConfirm, setShowSignConfirm] = createSignal(false);
   const [revokeBusy, setRevokeBusy] = createSignal(false);
   const [showRevokeConfirm, setShowRevokeConfirm] = createSignal(false);
   const [signRevokeReason, setSignRevokeReason] = createSignal('');
+
+  const activeApprovalStage = (): KhsApprovalStage => {
+    if (isAdminGlobal()) return adminStageMode();
+    if (isWadir1User()) return 'wadir1';
+    return 'kaprodi';
+  };
+
+  const activeStageLabel = () => {
+    const stage = activeApprovalStage();
+    if (stage === 'kaprodi') return 'Setujui Tahap 1 — Kaprodi';
+    if (stage === 'wadir1') return 'Sahkan Tahap 2 — Mengetahui Wadir I';
+    return 'Sahkan Langsung (Override Darurat)';
+  };
 
   // Debounce pencarian (350ms) agar tidak query tiap ketukan keyboard.
   createEffect(() => {
@@ -184,9 +210,7 @@ export default function Khs() {
     onCleanup(() => clearTimeout(timer));
   });
 
-  // Reset seleksi saat konteks berubah (tab/prodi/periode/filter status) —
-  // cegah ID lama ikut diproses pada konteks berbeda. Ganti page-size TIDAK
-  // reset seleksi (sama dengan perilaku pencarian).
+  // Reset seleksi saat konteks berubah (tab/prodi/periode/filter status).
   createEffect(() => {
     activeTab();
     selectedProdi();
@@ -196,12 +220,8 @@ export default function Khs() {
     setSignPage(1);
   });
 
-  // Daftar TTD dimuat lewat effect (BUKAN createResource): membaca resource
-  // yang masih pending dari dalam route memicu <Suspense> GLOBAL di App.tsx
-  // yang me-replace SELURUH halaman ("Memuat Halaman...") — termasuk input
-  // pencarian di kartu filter — sehingga kursor hilang saat mengetik. Dengan
-  // signal + fetch manual, refetch tidak pernah tersangkut di Suspense apa pun;
-  // hanya isi tabel yang di-refresh in-place.
+  // Daftar Approval & TTE dimuat lewat effect + signal manual (BUKAN createResource)
+  // agar tidak memicu Suspense global & menjaga fokus input pencarian.
   const [signList, setSignList] = createSignal<KhsSignStatusPage | null>(null);
   const [signListLoading, setSignListLoading] = createSignal(false);
   const [signListError, setSignListError] = createSignal<string | null>(null);
@@ -210,9 +230,10 @@ export default function Khs() {
   createEffect(() => {
     if (activeTab() !== 'ttd' || !canSignMassal()) return;
     const periodeId = selectedPeriode();
-    const prodiId = Number(selectedProdi());
-    void signReload(); // penanda refetch manual setelah sign/revoke massal
-    if (!periodeId || !prodiId) {
+    const prodiIdNum = Number(selectedProdi());
+    const prodiId = prodiIdNum > 0 ? prodiIdNum : undefined;
+    void signReload();
+    if (!periodeId || (!canViewAllProdiSign() && !prodiId)) {
       setSignList(null);
       setSignListError(null);
       setSignListLoading(false);
@@ -223,10 +244,17 @@ export default function Khs() {
     const page = signPage();
     const limit = signLimit();
     let cancelled = false;
-    setSignListError(null); // error basi tidak boleh bertahan selama refetch
+    setSignListError(null);
     setSignListLoading(true);
     documentSignatureController
-      .listSignStatus({ periodeId, programStudiId: prodiId, search: search || undefined, status, page, limit })
+      .listSignStatus({
+        periodeId,
+        programStudiId: prodiId,
+        search: search || undefined,
+        status,
+        page,
+        limit,
+      })
       .then((res) => {
         if (!cancelled) {
           setSignList(res);
@@ -234,7 +262,7 @@ export default function Khs() {
         }
       })
       .catch((e: unknown) => {
-        if (!cancelled) setSignListError(e instanceof Error ? e.message : 'Gagal memuat daftar tanda tangan.');
+        if (!cancelled) setSignListError(e instanceof Error ? e.message : 'Gagal memuat daftar approval KHS.');
       })
       .finally(() => {
         if (!cancelled) setSignListLoading(false);
@@ -245,39 +273,50 @@ export default function Khs() {
   });
 
   const signRows = () => (signListError() ? [] : (signList()?.data ?? []));
+  const signSummaryCounts = () => signList()?.summaryCounts ?? { unsigned: 0, pendingWadir1: 0, signed: 0, revoked: 0 };
   const signPageInfo = () => {
     if (signListError()) return { page: 1, totalPages: 1, total: 0 };
     const s = signList();
     return { page: s?.page ?? 1, totalPages: Math.max(1, s?.totalPages ?? 1), total: s?.total ?? 0 };
   };
-  const unsignedPageIds = () =>
-    signRows()
-      .filter((r) => !r.signed)
+
+  const isEligibleForStage = (status: string, stage: KhsApprovalStage) => {
+    if (stage === 'kaprodi') return status === 'BELUM_DISETUJUI' || status === 'DICABUT';
+    if (stage === 'wadir1') return status === 'MENUNGGU_WADIR1';
+    return status !== 'DISAHKAN';
+  };
+
+  const eligiblePageIds = () => {
+    const stage = activeApprovalStage();
+    return signRows()
+      .filter((r) => isEligibleForStage(r.approvalStatus, stage))
       .map((r) => r.mahasiswaId);
+  };
   const selectedIdSet = () => new Set(signSelection().map((s) => s.id));
-  // Item yang layak ditandatangani: seleksi tanpa uuid (baris yang belum signed).
-  const unsignedSelectedIds = () =>
-    signSelection()
-      .filter((s) => s.uuid === null)
+  const actionSelectedIds = () => {
+    const stage = activeApprovalStage();
+    return signSelection()
+      .filter((s) => isEligibleForStage(s.status, stage))
       .map((s) => s.id);
-  // Item yang layak dicabut: seleksi dengan uuid (baris signed saat dipilih).
-  const signedSelected = () => signSelection().filter((s) => s.uuid !== null);
-  const allPageSignedSelected = () => {
-    const ids = unsignedPageIds();
+  };
+  const signedSelected = () => signSelection().filter((s) => s.status === 'DISAHKAN' && s.uuid !== null);
+  const allPageEligibleSelected = () => {
+    const ids = eligiblePageIds();
     const sel = selectedIdSet();
     return ids.length > 0 && ids.every((id) => sel.has(id));
   };
-  const somePageSelected = () => unsignedPageIds().some((id) => selectedIdSet().has(id));
+  const somePageSelected = () => eligiblePageIds().some((id) => selectedIdSet().has(id));
 
   createEffect(() => {
     if (selectAllSignRef) {
-      selectAllSignRef.indeterminate = somePageSelected() && !allPageSignedSelected();
+      selectAllSignRef.indeterminate = somePageSelected() && !allPageEligibleSelected();
     }
   });
 
   const toggleSignSelectAll = () => {
-    if (allPageSignedSelected()) {
-      const pageIds = new Set(unsignedPageIds());
+    const stage = activeApprovalStage();
+    if (allPageEligibleSelected()) {
+      const pageIds = new Set(eligiblePageIds());
       setSignSelection((prev) => prev.filter((s) => !pageIds.has(s.id)));
       return;
     }
@@ -285,47 +324,75 @@ export default function Khs() {
     setSignSelection((prev) => [
       ...prev,
       ...signRows()
-        .filter((r) => !r.signed && !sel.has(r.mahasiswaId))
-        .map((r) => ({ id: r.mahasiswaId, uuid: null })),
+        .filter((r) => isEligibleForStage(r.approvalStatus, stage) && !sel.has(r.mahasiswaId))
+        .map((r) => ({
+          id: r.mahasiswaId,
+          uuid: r.approvalStatus === 'DISAHKAN' ? r.verifyUuid : null,
+          status: r.approvalStatus,
+        })),
     ]);
   };
 
-  const toggleSignRow = (row: { mahasiswaId: number; signed: boolean; verifyUuid: string | null }) => {
+  const toggleSignRow = (row: {
+    mahasiswaId: number;
+    approvalStatus: string;
+    signed: boolean;
+    verifyUuid: string | null;
+  }) => {
     setSignSelection((prev) =>
       prev.some((s) => s.id === row.mahasiswaId)
         ? prev.filter((s) => s.id !== row.mahasiswaId)
-        : [...prev, { id: row.mahasiswaId, uuid: row.signed ? row.verifyUuid : null }],
+        : [
+            ...prev,
+            {
+              id: row.mahasiswaId,
+              uuid: row.approvalStatus === 'DISAHKAN' && row.signed ? row.verifyUuid : null,
+              status: row.approvalStatus,
+            },
+          ],
     );
   };
 
   const handleBulkSign = async () => {
     const periodeId = selectedPeriode();
-    const ids = unsignedSelectedIds();
+    const ids = actionSelectedIds();
+    const stage = activeApprovalStage();
     if (!periodeId || ids.length === 0) return;
     setShowSignConfirm(false);
     setSignBusy(true);
+    setSignProgressText('');
     try {
-      let signedCount = 0;
+      let approvedCount = 0;
       let failedCount = 0;
       let firstError = '';
-      // Pecah batch sesuai batas 50 ID/permintaan; kegagalan tidak membatalkan batch berikutnya.
+      const totalBatches = Math.ceil(ids.length / SIGN_BATCH_MAX);
       for (let i = 0; i < ids.length; i += SIGN_BATCH_MAX) {
-        const res = await documentSignatureController.signBulkKhs(periodeId, ids.slice(i, i + SIGN_BATCH_MAX));
-        signedCount += res.signedCount;
+        const batchIdx = Math.floor(i / SIGN_BATCH_MAX) + 1;
+        setSignProgressText(
+          totalBatches > 1 ? `Memproses batch ${batchIdx}/${totalBatches}...` : 'Memproses persetujuan...',
+        );
+        const res = await documentSignatureController.approveBulkKhs(
+          periodeId,
+          ids.slice(i, i + SIGN_BATCH_MAX),
+          stage,
+        );
+        approvedCount += res.approvedCount ?? res.signedCount;
         failedCount += res.failedCount;
         if (!firstError && res.failed.length > 0) firstError = res.failed[0].error;
       }
+      const successNoun = stage === 'kaprodi' ? 'disetujui Tahap 1 (menunggu Wadir I)' : 'disahkan & diterbitkan TTE';
       if (failedCount > 0) {
-        toast.showToast(`Massal: ${signedCount} ditandatangani, ${failedCount} gagal — ${firstError}`, 'error');
+        toast.showToast(`Massal: ${approvedCount} ${successNoun}, ${failedCount} gagal — ${firstError}`, 'error');
       } else {
-        toast.showToast(`${signedCount} KHS berhasil ditandatangani.`, 'success');
+        toast.showToast(`${approvedCount} KHS berhasil ${successNoun}.`, 'success');
       }
       setSignSelection([]);
       setSignReload((x) => x + 1);
     } catch (e: unknown) {
-      toast.showToast((e as Error).message || 'Gagal menandatangani KHS massal.', 'error');
+      toast.showToast((e as Error).message || 'Gagal memproses persetujuan KHS massal.', 'error');
     } finally {
       setSignBusy(false);
+      setSignProgressText('');
     }
   };
 
@@ -585,6 +652,126 @@ export default function Khs() {
     }
   });
 
+  // Status approval & TTE KHS aktif untuk mahasiswa & periode terpilih (dibaca tanpa Suspense global)
+  const [khsApproval, setKhsApproval] = createSignal<KhsApprovalDetail | null>(null);
+  const [downloadingOfficialPdf, setDownloadingOfficialPdf] = createSignal(false);
+
+  createEffect(() => {
+    const mhsId = selectedMhsId();
+    const pId = selectedPeriode();
+    if (activeTab() !== 'khs' || !mhsId || !pId) {
+      setKhsApproval(null);
+      return;
+    }
+    let cancelled = false;
+    documentSignatureController
+      .getByRef(mhsId, pId)
+      .then((res) => {
+        if (!cancelled) setKhsApproval(res);
+      })
+      .catch(() => {
+        if (!cancelled) setKhsApproval(null);
+      });
+    onCleanup(() => {
+      cancelled = true;
+    });
+  });
+
+  const handleDownloadOfficialKhsPdf = async () => {
+    const approval = khsApproval();
+    const khs = khsData();
+    const profile = mhsProfile();
+    const pId = selectedPeriode();
+    if (!approval || approval.status !== 'DISAHKAN' || !approval.verifyUuid || !approval.verifyUrl || !khs) return;
+    setDownloadingOfficialPdf(true);
+    try {
+      const [{ kop }, pejabatGlobal] = await Promise.all([
+        loadPrintKop(),
+        systemController.getPejabatAkademik().catch(() => null),
+      ]);
+      const logo = await kopLogoDataUrl(kop);
+      const globalKaprodi = profile?.programStudiId
+        ? pejabatGlobal?.kaprodiByProdi?.[String(profile.programStudiId)]
+        : undefined;
+      const globalWadir = pejabatGlobal?.wadir1;
+      const mataKuliah = [...(khs.krsList ?? [])]
+        .map((k) => ({
+          kode: k.mataKuliah.kode,
+          nama: k.mataKuliah.nama,
+          namaKelas: k.kelasKuliah?.namaKelas ?? '-',
+          sks: k.mataKuliah.sksTotal,
+          nilaiAngka: k.nilaiAngka ?? null,
+          nilaiHuruf: k.nilaiHuruf ?? null,
+          nilaiIndeks: k.nilaiIndeks ?? null,
+        }))
+        .sort((a, b) => a.kode.localeCompare(b.kode));
+
+      await generateSealedKhsPdf({
+        verifyUuid: approval.verifyUuid,
+        verifyUrl: approval.verifyUrl,
+        docHash: approval.docHash ?? '',
+        signedAtWITA: approval.wadir1ApprovedAtWITA ?? approval.kaprodiApprovedAtWITA ?? '-',
+        signerNama: approval.signerNama,
+        signerJabatan: approval.signerJabatan,
+        kop,
+        kopLogoDataUrl: logo,
+        pejabatFallback: {
+          kaprodi: globalKaprodi?.nama?.trim()
+            ? {
+                nama: globalKaprodi.nama.trim(),
+                jabatan:
+                  globalKaprodi.jabatan?.trim() ||
+                  (profile?.programStudi?.nama
+                    ? `Ketua Program Studi ${profile.programStudi.nama}`
+                    : 'Ketua Program Studi'),
+                nip: globalKaprodi.nip?.trim() || null,
+              }
+            : undefined,
+          wadir1: globalWadir?.nama?.trim()
+            ? {
+                nama: globalWadir.nama.trim(),
+                jabatan: globalWadir.jabatan?.trim() || 'Wakil Direktur I Bidang Akademik',
+                nip: globalWadir.nip?.trim() || null,
+              }
+            : undefined,
+        },
+        payloadSnapshot: {
+          nama: profile?.nama ?? '-',
+          nim: profile?.nim ?? '-',
+          prodi: profile?.programStudi?.nama ?? '-',
+          jenjang: profile?.programStudi?.jenjang ?? null,
+          periodeId: pId,
+          periodeNama: periodeNama(),
+          semester: khs.semester ?? '-',
+          ipSemester: khs.summary?.ipSemester ?? null,
+          ipk: khs.summary?.ipk ?? null,
+          totalSks: khs.summary?.totalSks ?? null,
+          totalSksKumulatif: khs.summary?.totalSksKumulatif ?? null,
+          nilaiSikap: khs.nilaiSikap?.narasi ?? null,
+          mataKuliah,
+          approvalChain: {
+            kaprodi: {
+              nama: approval.kaprodiNama,
+              jabatan: approval.kaprodiJabatan,
+              nip: approval.kaprodiNip,
+              approvedAt: approval.kaprodiApprovedAt,
+            },
+            wadir1: {
+              nama: approval.wadir1Nama,
+              jabatan: approval.wadir1Jabatan,
+              nip: approval.wadir1Nip,
+              approvedAt: approval.wadir1ApprovedAt,
+            },
+          },
+        },
+      });
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal mengunduh PDF KHS resmi.', 'error');
+    } finally {
+      setDownloadingOfficialPdf(false);
+    }
+  };
+
   const handleSaveKonversi = async (e: Event) => {
     e.preventDefault();
     if (!nilaiHuruf().trim() || !nilaiIndeks() || !nilaiMin() || !nilaiMax() || !predikat().trim()) {
@@ -682,7 +869,7 @@ export default function Khs() {
                 { key: 'khs', label: 'KHS Semester' },
                 { key: 'transkrip', label: 'Transkrip Nilai' },
                 ...(role() === 'admin' ? [{ key: 'konversi' as const, label: 'Aturan Konversi Nilai' }] : []),
-                ...(canSignMassal() ? [{ key: 'ttd' as const, label: 'TTD Massal' }] : []),
+                ...(canSignMassal() ? [{ key: 'ttd' as const, label: 'Approval & TTE KHS' }] : []),
               ]}
             />
           </div>
@@ -914,16 +1101,74 @@ export default function Khs() {
           })()}
         </Show>
 
-        {/* Persetujuan Tanda Tangan KHS Massal (Kaprodi/Admin) */}
+        {/* Approval Berjenjang & TTE KHS Massal (Kaprodi -> Wadir I / Admin) */}
         <Show when={activeTab() === 'ttd' && canSignMassal()}>
+          {/* Counter Pills */}
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => setSignStatusFilter('unsigned')}
+              class={`p-4 rounded-2xl border text-left transition-all active:scale-95 ${
+                signStatusFilter() === 'unsigned'
+                  ? 'border-secondary-500 bg-secondary-100/70 dark:bg-secondary-800'
+                  : 'border-secondary-100 bg-white dark:bg-secondary-900 dark:border-secondary-800'
+              }`}
+            >
+              <p class="text-fine font-bold uppercase tracking-wider text-secondary-500">Belum Disetujui</p>
+              <p class="text-2xl font-bold text-secondary-900 dark:text-white mt-1">{signSummaryCounts().unsigned}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSignStatusFilter('pending_wadir1')}
+              class={`p-4 rounded-2xl border text-left transition-all active:scale-95 ${
+                signStatusFilter() === 'pending_wadir1'
+                  ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40'
+                  : 'border-secondary-100 bg-white dark:bg-secondary-900 dark:border-secondary-800'
+              }`}
+            >
+              <p class="text-fine font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                Menunggu Wadir I
+              </p>
+              <p class="text-2xl font-bold text-amber-700 dark:text-amber-300 mt-1">
+                {signSummaryCounts().pendingWadir1}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSignStatusFilter('signed')}
+              class={`p-4 rounded-2xl border text-left transition-all active:scale-95 ${
+                signStatusFilter() === 'signed'
+                  ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40'
+                  : 'border-secondary-100 bg-white dark:bg-secondary-900 dark:border-secondary-800'
+              }`}
+            >
+              <p class="text-fine font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                Telah Disahkan (TTE)
+              </p>
+              <p class="text-2xl font-bold text-emerald-700 dark:text-emerald-300 mt-1">{signSummaryCounts().signed}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSignStatusFilter('revoked')}
+              class={`p-4 rounded-2xl border text-left transition-all active:scale-95 ${
+                signStatusFilter() === 'revoked'
+                  ? 'border-rose-400 bg-rose-50 dark:bg-rose-950/40'
+                  : 'border-secondary-100 bg-white dark:bg-secondary-900 dark:border-secondary-800'
+              }`}
+            >
+              <p class="text-fine font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">Dicabut</p>
+              <p class="text-2xl font-bold text-rose-700 dark:text-rose-300 mt-1">{signSummaryCounts().revoked}</p>
+            </button>
+          </div>
+
           {/* Filter & Aksi */}
           <div class="bg-white p-6 rounded-2xl border border-secondary-100 flex flex-col gap-4 dark:bg-secondary-900 dark:border-secondary-800">
             <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
-                <h3 class="font-bold text-secondary-800 dark:text-white">Persetujuan Tanda Tangan KHS Massal</h3>
+                <h3 class="font-bold text-secondary-800 dark:text-white">Approval & TTE KHS Berjenjang</h3>
                 <p class="text-xs text-secondary-400 mt-0.5 dark:text-secondary-200">
-                  Centang mahasiswa yang KHS-nya sudah sesuai, lalu tandatangani sekaligus. Tanda tangan = persetujuan
-                  Kaprodi.
+                  Tahap 1 disetujui Ketua Program Studi → Tahap 2 diketahui Wakil Direktur I Bidang Akademik &amp;
+                  menerbitkan QR Digital Sign.
                 </p>
               </div>
               <div class="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-end gap-3">
@@ -947,7 +1192,7 @@ export default function Khs() {
                     onChange={(e) => setSelectedProdi(e.currentTarget.value)}
                     class="border border-secondary-200 rounded-xl px-4 py-2.5 text-base bg-white focus:outline-none focus:border-action dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
                   >
-                    <option value="">Pilih prodi</option>
+                    <option value="">{canViewAllProdiSign() ? 'Semua Program Studi' : 'Pilih prodi'}</option>
                     <For each={prodis() || []}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
                   </select>
                 </div>
@@ -964,22 +1209,41 @@ export default function Khs() {
                   />
                 </div>
                 <div class="flex flex-col gap-1.5">
-                  <label class="text-caption font-semibold text-secondary-500 dark:text-secondary-300">
-                    Status Tanda Tangan
-                  </label>
+                  <label class="text-caption font-semibold text-secondary-500 dark:text-secondary-300">Status</label>
                   <select
                     value={signStatusFilter()}
                     onChange={(e) => {
-                      setSignStatusFilter(e.currentTarget.value as 'all' | 'signed' | 'unsigned');
+                      setSignStatusFilter(e.currentTarget.value as KhsStatusFilter);
                       setSignPage(1);
                     }}
                     class="border border-secondary-200 rounded-xl px-4 py-2.5 text-base bg-white focus:outline-none focus:border-action dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
                   >
-                    <option value="all">Semua</option>
-                    <option value="signed">Sudah Ditandatangani</option>
-                    <option value="unsigned">Belum Ditandatangani</option>
+                    <option value="all">Semua Status</option>
+                    <option value="unsigned">Belum Disetujui</option>
+                    <option value="pending_wadir1">Menunggu Wadir I</option>
+                    <option value="signed">Telah Disahkan (TTE)</option>
+                    <option value="revoked">Dicabut</option>
                   </select>
                 </div>
+                <Show when={isAdminGlobal()}>
+                  <div class="flex flex-col gap-1.5">
+                    <label class="text-caption font-semibold text-secondary-500 dark:text-secondary-300">
+                      Mode Aksi Admin
+                    </label>
+                    <select
+                      value={adminStageMode()}
+                      onChange={(e) => {
+                        setAdminStageMode(e.currentTarget.value as KhsApprovalStage);
+                        setSignSelection([]);
+                      }}
+                      class="border border-secondary-200 rounded-xl px-4 py-2.5 text-base bg-white focus:outline-none focus:border-action dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+                    >
+                      <option value="override_full">Override Darurat (Tahap 1+2)</option>
+                      <option value="kaprodi">Tahap 1 — Kaprodi</option>
+                      <option value="wadir1">Tahap 2 — Wadir I</option>
+                    </select>
+                  </div>
+                </Show>
                 <div class="flex flex-col gap-1.5">
                   <label class="text-caption font-semibold text-secondary-500 dark:text-secondary-300">
                     Baris / Halaman
@@ -1003,12 +1267,12 @@ export default function Khs() {
                 <input
                   ref={selectAllSignRef}
                   type="checkbox"
-                  checked={allPageSignedSelected()}
+                  checked={allPageEligibleSelected()}
                   onChange={toggleSignSelectAll}
-                  disabled={unsignedPageIds().length === 0}
+                  disabled={eligiblePageIds().length === 0}
                   class="rounded border-secondary-300 text-action focus:ring-action-focus h-4 w-4 cursor-pointer dark:border-secondary-700"
                 />
-                Centang semua yang belum ditandatangani di halaman ini
+                Centang semua yang siap diproses di halaman ini
               </label>
               <div class="flex flex-wrap items-center gap-3">
                 <div class="flex items-center gap-2 text-caption text-secondary-400 dark:text-secondary-300">
@@ -1034,26 +1298,30 @@ export default function Khs() {
                 </div>
                 <button
                   onClick={() => setShowSignConfirm(true)}
-                  disabled={unsignedSelectedIds().length === 0 || signBusy()}
-                  class="px-4 py-2 bg-action text-white font-bold rounded-xl text-caption hover:bg-action-dark disabled:opacity-50 active:scale-95 transition-all shadow-accent-100 dark:bg-action-dark dark:hover:bg-action"
+                  disabled={actionSelectedIds().length === 0 || signBusy()}
+                  class="px-5 py-2 bg-action text-white font-bold rounded-full text-caption hover:bg-action-dark disabled:opacity-50 active:scale-95 transition-all dark:bg-action-dark dark:hover:bg-action"
                 >
-                  {signBusy() ? 'Menandatangani...' : `Tandatangani Terpilih (${unsignedSelectedIds().length})`}
+                  {signBusy()
+                    ? signProgressText() || 'Memproses...'
+                    : `${activeStageLabel()} (${actionSelectedIds().length})`}
                 </button>
-                <button
-                  onClick={() => setShowRevokeConfirm(true)}
-                  disabled={signedSelected().length === 0 || revokeBusy()}
-                  class="px-4 py-2 bg-rose-600 text-white font-bold rounded-xl text-caption hover:bg-rose-700 disabled:opacity-50 active:scale-95 transition-all shadow-accent-100 dark:bg-rose-700 dark:hover:bg-rose-600"
-                >
-                  {revokeBusy() ? 'Mencabut...' : `Cabut TTD Terpilih (${signedSelected().length})`}
-                </button>
+                <Show when={isAdminGlobal() || isWadir1User() || isKaprodiUser()}>
+                  <button
+                    onClick={() => setShowRevokeConfirm(true)}
+                    disabled={signedSelected().length === 0 || revokeBusy()}
+                    class="px-5 py-2 bg-rose-600 text-white font-bold rounded-full text-caption hover:bg-rose-700 disabled:opacity-50 active:scale-95 transition-all dark:bg-rose-700 dark:hover:bg-rose-600"
+                  >
+                    {revokeBusy() ? 'Mencabut...' : `Cabut TTE (${signedSelected().length})`}
+                  </button>
+                </Show>
               </div>
             </div>
           </div>
 
-          {/* Daftar mahasiswa + status tanda tangan */}
+          {/* Daftar mahasiswa + status approval 2 tahap */}
           <div class="bg-white p-6 rounded-2xl border border-secondary-100 flex flex-col gap-4 overflow-x-auto dark:bg-secondary-900 dark:border-secondary-800">
             <Show
-              when={selectedProdi() && selectedPeriode()}
+              when={(canViewAllProdiSign() || selectedProdi()) && selectedPeriode()}
               fallback={
                 <div class="text-center py-10 text-secondary-400 italic dark:text-secondary-300">
                   Pilih program studi dan periode untuk memuat daftar mahasiswa.
@@ -1065,33 +1333,41 @@ export default function Khs() {
                 loading={signListLoading()}
                 error={signListError()}
                 periodeId={selectedPeriode()}
+                showProdiColumn={canViewAllProdiSign() && !selectedProdi()}
                 isRowChecked={(id) => selectedIdSet().has(id)}
                 onToggleRow={(row) => toggleSignRow(row)}
               />
             </Show>
           </div>
 
-          {/* Modal konfirmasi penandatanganan massal */}
+          {/* Modal konfirmasi approval massal */}
           <Modal
             isOpen={showSignConfirm()}
             onClose={() => setShowSignConfirm(false)}
-            title="Konfirmasi Penandatanganan Massal"
+            title="Konfirmasi Approval KHS Massal"
             maxWidth="md"
           >
             <div class="flex flex-col gap-4">
               <p class="text-base text-secondary-600 dark:text-secondary-300">
-                Akan menandatangani <b>{unsignedSelectedIds().length} KHS</b> pada periode <b>{periodeNama()}</b>.
+                Aksi: <b>{activeStageLabel()}</b> untuk <b>{actionSelectedIds().length} KHS</b> pada periode{' '}
+                <b>{periodeNama()}</b>.
               </p>
               <div class="bg-amber-50 border border-amber-200 p-4 rounded-2xl text-caption text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300">
-                ⚠ Tanda tangan = persetujuan otoritatif Kaprodi. Bila nilai KHS berubah setelah ditandatangani, tanda
-                tangan lama dicabut (QR cetakan lama menjadi REVOKED) dan diganti tanda tangan baru.
+                ⚠{' '}
+                <Show
+                  when={activeApprovalStage() === 'kaprodi'}
+                  fallback="Pengesahan Tahap 2 menerbitkan QR Digital Sign (TTE) resmi dan mengunci snapshot nilai KHS. Bila nilai berubah sesudahnya, QR otomatis dicabut."
+                >
+                  Persetujuan Tahap 1 mengunci hash nilai sementara dan meneruskan KHS ke antrean pengesahan Wakil
+                  Direktur I Bidang Akademik. QR resmi baru terbit setelah disahkan Tahap 2.
+                </Show>
               </div>
               <div class="flex justify-end gap-2">
                 <Button variant="secondary" onClick={() => setShowSignConfirm(false)}>
                   Batal
                 </Button>
                 <Button variant="primary" onClick={handleBulkSign} disabled={signBusy()}>
-                  {signBusy() ? 'Menandatangani...' : `Tandatangani ${unsignedSelectedIds().length} KHS`}
+                  {signBusy() ? 'Memproses...' : `Konfirmasi (${actionSelectedIds().length} KHS)`}
                 </Button>
               </div>
             </div>
@@ -1194,6 +1470,78 @@ export default function Khs() {
                             {khsData()?.summary?.totalSksKumulatif} SKS
                           </span>
                         </div>
+                      </div>
+
+                      {/* Banner Status Pengesahan Digital KHS */}
+                      <div class="lg:col-span-3">
+                        <Show
+                          when={khsApproval()?.status === 'DISAHKAN' && khsApproval()?.verifyUuid}
+                          fallback={
+                            <div class="p-4 rounded-2xl border border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:bg-amber-950/30 dark:border-amber-800">
+                              <div class="flex flex-col gap-0.5">
+                                <span class="text-caption font-bold text-amber-800 dark:text-amber-300">
+                                  <Show
+                                    when={khsApproval()?.status === 'MENUNGGU_WADIR1'}
+                                    fallback={
+                                      <Show
+                                        when={khsApproval()?.status === 'DICABUT'}
+                                        fallback="Pratinjau KHS — Belum Disahkan Secara Digital"
+                                      >
+                                        Tanda Tangan Digital KHS Dicabut (REVOKED)
+                                      </Show>
+                                    }
+                                  >
+                                    Tahap 1 Selesai — Menunggu Pengesahan Wakil Direktur I Bidang Akademik
+                                  </Show>
+                                </span>
+                                <span class="text-fine text-amber-700/90 dark:text-amber-200/80">
+                                  <Show
+                                    when={khsApproval()?.status === 'MENUNGGU_WADIR1'}
+                                    fallback="Cetakan KHS sebelum disahkan 2 pejabat (Kaprodi & Wakil Direktur I) hanya berupa pratinjau tanpa QR verifikasi resmi."
+                                  >
+                                    Disetujui Kaprodi: {khsApproval()?.kaprodiNama || '-'}
+                                    {khsApproval()?.kaprodiApprovedAtWITA
+                                      ? ` · ${khsApproval()?.kaprodiApprovedAtWITA} WITA`
+                                      : ''}
+                                  </Show>
+                                </span>
+                              </div>
+                            </div>
+                          }
+                        >
+                          <div class="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 dark:bg-emerald-950/30 dark:border-emerald-800">
+                            <div class="flex flex-col gap-0.5">
+                              <span class="text-caption font-bold text-emerald-800 dark:text-emerald-300">
+                                ✓ KHS Resmi — Disahkan Digital (Kaprodi &amp; Wakil Direktur I)
+                              </span>
+                              <span class="text-fine text-emerald-700 dark:text-emerald-200/80">
+                                Kaprodi: {khsApproval()?.kaprodiNama || '-'} · Wadir I:{' '}
+                                {khsApproval()?.wadir1Nama || khsApproval()?.signerNama || '-'}
+                                {khsApproval()?.wadir1ApprovedAtWITA
+                                  ? ` · ${khsApproval()?.wadir1ApprovedAtWITA} WITA`
+                                  : ''}
+                              </span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                              <a
+                                href={`/v/${khsApproval()?.verifyUuid}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="px-4 py-1.5 rounded-full border border-emerald-600 text-emerald-700 font-bold text-caption hover:bg-emerald-100 active:scale-95 transition-all dark:border-emerald-500 dark:text-emerald-300"
+                              >
+                                Lacak Verifikasi
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadOfficialKhsPdf()}
+                                disabled={downloadingOfficialPdf()}
+                                class="px-4 py-1.5 rounded-full bg-emerald-600 text-white font-bold text-caption hover:bg-emerald-700 disabled:opacity-50 active:scale-95 transition-all"
+                              >
+                                {downloadingOfficialPdf() ? 'Menyiapkan PDF...' : 'Unduh PDF Resmi (TTE)'}
+                              </button>
+                            </div>
+                          </div>
+                        </Show>
                       </div>
 
                       {/* KHS Table */}

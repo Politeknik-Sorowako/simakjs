@@ -2,6 +2,8 @@ import { t } from 'elysia';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const khsStageSchema = t.Union([t.Literal('kaprodi'), t.Literal('wadir1'), t.Literal('override_full')]);
+
 export const verifySignaturePostSchema = {
   detail: {
     tags: ['Dokumen'],
@@ -15,30 +17,61 @@ export const verifySignaturePostSchema = {
   }),
 };
 
+export const verifyKhsSnapshotPostSchema = {
+  detail: {
+    tags: ['Dokumen'],
+    summary: 'Buka Snapshot KHS Tersegel (Verifikasi Eksternal)',
+    description:
+      'Membuka rincian nilai KHS tersegel & data kop surat untuk verifikasi keidentikan dan unduh PDF resmi dari luar sistem menggunakan konfirmasi NIM mahasiswa.',
+  },
+  body: t.Object({
+    uuid: t.String({ pattern: UUID_PATTERN.source }),
+    nim: t.String({ minLength: 1, maxLength: 50 }),
+    turnstileToken: t.Optional(t.String()),
+  }),
+};
+
 export const signKhsSchema = {
   detail: {
     tags: ['Dokumen'],
-    summary: 'Tanda Tangan KHS (QR Signed-Hash)',
-    description: 'Menandatangani KHS mahasiswa per periode secara idempoten dan menghasilkan QR verifikasi publik.',
+    summary: 'Approval & Tanda Tangan KHS (2 Tahap Kaprodi → Wadir I)',
+    description:
+      'Menjalankan persetujuan Tahap 1 (Kaprodi), pengesahan Tahap 2 (Wakil Direktur I Bidang Akademik) dengan penerbitan QR TTE, atau override darurat Admin.',
   },
   params: t.Object({
     mhsId: t.String(),
     periodeId: t.String(),
   }),
+  body: t.Optional(
+    t.Object({
+      stage: t.Optional(khsStageSchema),
+    }),
+  ),
 };
 
 export const listKhsSignStatusSchema = {
   detail: {
     tags: ['Dokumen'],
-    summary: 'Daftar Status Tanda Tangan KHS per Periode',
+    summary: 'Daftar Status Approval & Tanda Tangan KHS per Periode',
     description:
-      'Daftar mahasiswa (per program studi & periode) beserta status tanda tangan KHS-nya. Hanya Kaprodi/Admin/super_admin dengan scope prodi yang relevan.',
+      'Daftar mahasiswa beserta progres approval 2 tahap (Kaprodi → Wadir I) dan status TTE KHS. Hanya Kaprodi/Wadir I/Admin/super_admin.',
   },
   query: t.Object({
     periodeId: t.String({ minLength: 1 }),
-    programStudiId: t.Numeric({ minimum: 1 }),
+    programStudiId: t.Optional(t.Numeric({ minimum: 1 })),
     search: t.Optional(t.String({ maxLength: 100 })),
-    status: t.Optional(t.Union([t.Literal('signed'), t.Literal('unsigned'), t.Literal('all')], { default: 'all' })),
+    status: t.Optional(
+      t.Union(
+        [
+          t.Literal('all'),
+          t.Literal('unsigned'),
+          t.Literal('pending_wadir1'),
+          t.Literal('signed'),
+          t.Literal('revoked'),
+        ],
+        { default: 'all' },
+      ),
+    ),
     page: t.Optional(t.Numeric({ default: 1, minimum: 1 })),
     limit: t.Optional(t.Numeric({ default: 20, minimum: 1, maximum: 100 })),
   }),
@@ -47,21 +80,22 @@ export const listKhsSignStatusSchema = {
 export const bulkSignKhsSchema = {
   detail: {
     tags: ['Dokumen'],
-    summary: 'Tanda Tangan KHS Massal',
+    summary: 'Approval & Tanda Tangan KHS Massal',
     description:
-      'Menandatangani KHS untuk beberapa mahasiswa sekaligus (maks 50 per permintaan). Proses per-baris dengan hasil gagal individual; idempoten per dokumen.',
+      'Memproses persetujuan Tahap 1 (Kaprodi), Tahap 2 (Wadir I), atau override darurat Admin secara massal (maks 50 per permintaan).',
   },
   body: t.Object({
     periodeId: t.String({ minLength: 1 }),
     mahasiswaIds: t.Array(t.Integer({ minimum: 1 }), { minItems: 1, maxItems: 50 }),
+    stage: t.Optional(khsStageSchema),
   }),
 };
 
 export const getSignatureByRefSchema = {
   detail: {
     tags: ['Dokumen'],
-    summary: 'Tanda Tangan KHS yang Sudah Ada',
-    description: 'Mengambil tanda tangan KHS yang sudah aktif (jika ada) untuk kebutuhan cetak.',
+    summary: 'Status Approval & Tanda Tangan KHS',
+    description: 'Mengambil progres approval 2 tahap & tanda tangan KHS aktif (jika ada) untuk tampilan dan cetak.',
   },
   params: t.Object({
     mhsId: t.String(),

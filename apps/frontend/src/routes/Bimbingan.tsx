@@ -1575,12 +1575,16 @@ export default function Bimbingan() {
                           </div>
                           <div class="p-3 bg-action-50 border border-action-100 rounded-xl flex flex-col gap-0.5 dark:border-accent-800">
                             <span class="text-fine text-action font-bold uppercase">IPK Kumulatif</span>
-                            <span class="text-base font-bold text-action">{akademikSummary()?.ipk || '0.00'}</span>
+                            <span class="text-base font-bold text-action">
+                              {akademikSummary()?.ipk != null ? Number(akademikSummary()?.ipk).toFixed(2) : '0.00'}
+                            </span>
                           </div>
                           <div class="p-3 bg-action-50 border border-brand-100 rounded-xl flex flex-col gap-0.5 dark:border-brand-800">
                             <span class="text-fine text-action font-bold uppercase">IPS Sem. Lalu</span>
                             <span class="text-base font-bold text-action">
-                              {akademikSummary()?.ipsSemesterLalu || '0.00'}
+                              {akademikSummary()?.ipsSemesterLalu != null
+                                ? Number(akademikSummary()?.ipsSemesterLalu).toFixed(2)
+                                : '0.00'}
                             </span>
                           </div>
                         </div>

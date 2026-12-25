@@ -1,6 +1,17 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import QRCode from 'qrcode';
-import { documentSignatures, mahasiswa, programStudi, userProdiScopes, userRoles, users } from '../models/schema';
+import {
+  documentSignatures,
+  dosen,
+  khsApprovals,
+  mahasiswa,
+  programStudi,
+  userProdiScopes,
+  userRoles,
+  users,
+} from '../models/schema';
 import { db } from '../utils/db';
 import {
   canonicalJson,
@@ -11,18 +22,25 @@ import {
   maskNim,
   sha256Hex,
 } from '../utils/document-signing';
+import { findKopLogoFile } from '../utils/kop-storage';
 import { formatDateTimeInTimezone, getNowDateString } from '../utils/timezone';
 import type { UserPayload } from '../utils/types';
 import { KhsService } from './khs.service';
 import { MahasiswaService } from './mahasiswa.service';
+import { NotificationService } from './notification.service';
 import { PelanggaranService } from './pelanggaran.service';
 import { PeriodeAkademikService } from './periode-akademik.service';
 import { ProdiScopeService } from './prodi-scope.service';
 import { SkpiService } from './skpi.service';
+import { type KopSuratConfig, type PejabatAkademikConfig, SystemParameterService } from './system-parameter.service';
 
 export const TENANT_SIMAK = 'simak';
 
 export type DocType = 'KHS' | 'TRANSKRIP' | 'SKPI' | 'TL_COACHING' | 'TL_PEMANGGILAN_ORTU' | 'TL_BA_KOMDIS';
+
+export type KhsApprovalStatus = 'BELUM_DISETUJUI' | 'MENUNGGU_WADIR1' | 'DISAHKAN' | 'DICABUT';
+export type KhsApprovalStage = 'kaprodi' | 'wadir1' | 'override_full';
+export type KhsStatusFilter = 'all' | 'unsigned' | 'pending_wadir1' | 'signed' | 'revoked';
 
 export interface SignKhsInput {
   mhsId: number;
@@ -40,10 +58,61 @@ export interface SignResult {
   qrDataUrl: string;
 }
 
+export interface ApprovalTrackingStep {
+  stage: 'kaprodi' | 'wadir1';
+  label: string;
+  nama: string | null;
+  jabatan: string | null;
+  nip: string | null;
+  approvedAtWITA: string | null;
+  status: 'APPROVED' | 'PENDING' | 'REVOKED';
+}
+
+export interface KhsApprovalDetail {
+  mahasiswaId: number;
+  periodeId: string;
+  status: KhsApprovalStatus;
+  approvalStatus: KhsApprovalStatus;
+  kaprodiNama: string | null;
+  kaprodiJabatan: string | null;
+  kaprodiNip: string | null;
+  kaprodiApprovedAt: string | null;
+  kaprodiApprovedAtWITA: string | null;
+  wadir1Nama: string | null;
+  wadir1Jabatan: string | null;
+  wadir1Nip: string | null;
+  wadir1ApprovedAt: string | null;
+  wadir1ApprovedAtWITA: string | null;
+  verifyUuid: string | null;
+  verifyUrl: string | null;
+  docHash: string | null;
+  kid: string | null;
+  signedAt: string | null;
+  signerNama: string | null;
+  signerJabatan: string | null;
+  revokedAt: string | null;
+  revokeReason: string | null;
+  isStale: boolean;
+}
+
+export interface KhsApprovalResult {
+  status: KhsApprovalStatus;
+  verifyUuid: string | null;
+  verifyUrl: string | null;
+  docHash: string | null;
+  kid: string | null;
+  signedAt: string | null;
+  signerNama: string | null;
+  signerJabatan: string | null;
+  qrDataUrl: string;
+  approval: KhsApprovalDetail;
+}
+
 export interface VerifyResult {
   status: 'VALID' | 'REVOKED' | 'TAMPERED' | 'NOT_FOUND';
   tenant?: string;
   docType?: string;
+  verifyUuid?: string;
   namaMask?: string;
   nimMask?: string;
   prodi?: string;
@@ -51,18 +120,55 @@ export interface VerifyResult {
   signerNama?: string;
   signerJabatan?: string | null;
   signedAtWITA?: string;
+  docHash?: string;
   docHashShort?: string;
+  canDownloadSealedPdf?: boolean;
+  approvalTracking?: ApprovalTrackingStep[];
+}
+
+export interface SealedKhsSnapshotResult {
+  verifyUuid: string;
+  verifyUrl: string;
+  docHash: string;
+  kid: string;
+  signedAt: string;
+  signedAtWITA: string;
+  signerNama: string;
+  signerJabatan: string | null;
+  payloadSnapshot: Record<string, unknown>;
+  kop: KopSuratConfig;
+  kopLogoDataUrl: string | null;
+  pejabatFallback?: {
+    kaprodi?: { nama: string; jabatan: string; nip: string | null };
+    wadir1?: { nama: string; jabatan: string; nip: string | null };
+  };
 }
 
 export interface KhsSignStatusItem {
   mahasiswaId: number;
   nim: string;
   nama: string;
+  programStudiId: number | null;
+  prodiNama: string;
+  approvalStatus: KhsApprovalStatus;
   signed: boolean;
+  kaprodiNama: string | null;
+  kaprodiJabatan: string | null;
+  kaprodiApprovedAt: string | null;
+  wadir1Nama: string | null;
+  wadir1Jabatan: string | null;
+  wadir1ApprovedAt: string | null;
   signerNama: string | null;
   signerJabatan: string | null;
   signedAt: string | null;
   verifyUuid: string | null;
+}
+
+export interface KhsSignStatusSummaryCounts {
+  unsigned: number;
+  pendingWadir1: number;
+  signed: number;
+  revoked: number;
 }
 
 export interface KhsSignStatusPage {
@@ -71,11 +177,14 @@ export interface KhsSignStatusPage {
   limit: number;
   total: number;
   totalPages: number;
+  summaryCounts: KhsSignStatusSummaryCounts;
 }
 
 export interface BulkSignKhsResult {
   total: number;
   signedCount: number;
+  approvedCount: number;
+  stage: KhsApprovalStage;
   failedCount: number;
   failed: { mahasiswaId: number; error: string }[];
 }
@@ -91,15 +200,91 @@ interface ResolvedSigner {
   userId: number | null;
   nama: string;
   jabatan: string | null;
+  nip: string | null;
+}
+
+export class DocumentSignatureError extends Error {
+  code: 'NOT_FOUND' | 'REVOKED' | 'TAMPERED' | 'INVALID_TYPE' | 'NIM_MISMATCH' | 'BAD_REQUEST';
+  constructor(
+    code: 'NOT_FOUND' | 'REVOKED' | 'TAMPERED' | 'INVALID_TYPE' | 'NIM_MISMATCH' | 'BAD_REQUEST',
+    message: string,
+  ) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function parseKhsRef(refId: string): { mhsId: number; periodeId: string } | null {
+  const m = /^khs:(\d+):(.+)$/.exec(refId);
+  if (!m) return null;
+  const mhsId = Number(m[1]);
+  if (!Number.isInteger(mhsId) || mhsId < 1) return null;
+  return { mhsId, periodeId: m[2] };
+}
+
+function sha256Buffer(value: string): Buffer {
+  return createHash('sha256').update(value).digest();
+}
+
+function isGenericOfficialPlaceholder(name: string | null | undefined): boolean {
+  if (!name || !name.trim()) return true;
+  const normalized = name.trim().toLowerCase();
+  return (
+    normalized === 'ketua program studi' ||
+    normalized === 'pimpinan politeknik sorowako' ||
+    normalized === 'wakil direktur i bidang akademik' ||
+    normalized === 'kaprodi'
+  );
+}
+
+function formatDosenFullName(d: { gelarDepan?: string | null; nama: string; gelarBelakang?: string | null }): string {
+  const depan = d.gelarDepan?.trim() || '';
+  const nama = d.nama.trim();
+  const belakang = d.gelarBelakang?.trim() || '';
+  const base = [depan, nama].filter(Boolean).join(' ');
+  return belakang ? `${base}, ${belakang}` : base;
+}
+
+function toIso(d: Date | null | undefined): string | null {
+  return d ? d.toISOString() : null;
+}
+
+function toWita(d: Date | null | undefined): string | null {
+  return d ? formatDateTimeInTimezone(d) : null;
+}
+
+function extractLegacyAcademicHash(snap: Record<string, unknown>): string | null {
+  if (!snap || typeof snap !== 'object') return null;
+  const rawMk = Array.isArray(snap.mataKuliah) ? snap.mataKuliah : [];
+  const mataKuliah = rawMk
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .map((k) => ({
+      kode: String(k.kode ?? ''),
+      nama: String(k.nama ?? ''),
+      sks: Number(k.sks ?? 0),
+      nilaiAngka: k.nilaiAngka ?? null,
+      nilaiHuruf: k.nilaiHuruf ?? null,
+      nilaiIndeks: k.nilaiIndeks ?? null,
+    }))
+    .sort((a, b) => a.kode.localeCompare(b.kode));
+
+  return sha256Hex(
+    canonicalJson({
+      mhsId: snap.mhsId ?? null,
+      periodeId: snap.periodeId ?? null,
+      ipSemester: snap.ipSemester ?? null,
+      ipk: snap.ipk ?? null,
+      totalSks: snap.totalSks ?? null,
+      totalSksKumulatif: snap.totalSksKumulatif ?? null,
+      nilaiSikap: snap.nilaiSikap ?? null,
+      mataKuliah,
+    }),
+  );
 }
 
 /**
- * Service TTE Fase 1 (QR Signed-Hash). Semua method statis.
- *
- * Model kepercayaan: `verifyUrl` berisi `verifyUuid` tak-terduga; baris DB
- * menyimpan snapshot kanonik + HMAC-SHA256 (`signature`) yang dihitung dari
- * `<kid>:<docHash>`. Verifikasi publik menghitung ulang HMAC dari kunci `kid`
- * tersimpan sehingga dokumen yang diubah/dipalsukan terdeteksi.
+ * Service TTE QR Signed-Hash & Approval Berjenjang KHS (Tahap 1: Kaprodi →
+ * Tahap 2: Wakil Direktur I Bidang Akademik).
  */
 export class DocumentSignatureService {
   /** Baris tanda tangan terbaru yang belum dicabut untuk sebuah referensi dokumen. */
@@ -115,21 +300,14 @@ export class DocumentSignatureService {
           isNull(documentSignatures.revokedAt),
         ),
       )
-      .orderBy(desc(documentSignatures.signedAt))
+      .orderBy(desc(documentSignatures.signedAt), desc(documentSignatures.id))
       .limit(1);
     return row ?? null;
   }
 
-  /**
-   * Menandatangani KHS secara idempoten + menghasilkan QR data URL.
-   * `opts.withQr = false` melewatkan pembuatan QR (jalur massal cukup butuh
-   * status; QR per dokumen tidak dikembalikan sehingga hemat CPU).
-   */
-  static async signKhs(input: SignKhsInput, opts: { withQr?: boolean } = {}): Promise<SignResult> {
-    const { mhsId, periodeId } = input;
-    const withQr = opts.withQr ?? true;
+  /** Builder snapshot kanonik akademik KHS beserta hash pendeteksi perubahan nilai. */
+  static async buildKhsAcademicPayload(mhsId: number, periodeId: string) {
     const refId = `khs:${mhsId}:${periodeId}`;
-
     const mhs = await MahasiswaService.getById(mhsId);
     if (!mhs) throw new Error('Mahasiswa tidak ditemukan.');
 
@@ -142,6 +320,7 @@ export class DocumentSignatureService {
       .map((k) => ({
         kode: k.mataKuliah.kode,
         nama: k.mataKuliah.nama,
+        namaKelas: k.kelasKuliah?.namaKelas ?? '-',
         sks: k.mataKuliah.sksTotal,
         nilaiAngka: k.nilaiAngka ?? null,
         nilaiHuruf: k.nilaiHuruf ?? null,
@@ -149,13 +328,7 @@ export class DocumentSignatureService {
       }))
       .sort((a, b) => a.kode.localeCompare(b.kode));
 
-    const signer = await DocumentSignatureService.resolveSigner(mhs.programStudiId);
-
-    // Catatan: `requestedByUserId` SENGAJA tidak dimasukkan ke payload yang
-    // di-hash. Nilai itu berubah tiap pemanggil, sehingga memasukkannya akan
-    // mengubah docHash saat dokumen dipicu pengguna berbeda dan mencabut tanda
-    // tangan yang sudah dicetak. Jejak pemanggil tetap tercatat oleh audit plugin.
-    const payload: Record<string, unknown> = {
+    const academicPayload: Record<string, unknown> = {
       tenant: TENANT_SIMAK,
       docType: 'KHS',
       refId,
@@ -164,6 +337,7 @@ export class DocumentSignatureService {
       nama: mhs.nama,
       programStudiId: mhs.programStudiId ?? null,
       prodi: mhs.programStudi?.nama ?? null,
+      jenjang: mhs.programStudi?.jenjang ?? null,
       periodeId,
       periodeNama: periode?.nama ?? null,
       semester,
@@ -173,18 +347,556 @@ export class DocumentSignatureService {
       totalSksKumulatif: khs.summary?.totalSksKumulatif ?? null,
       nilaiSikap: nilaiSikap?.narasi ?? null,
       mataKuliah,
-      signer: { nama: signer.nama, jabatan: signer.jabatan },
+    };
+
+    const academicHash = sha256Hex(canonicalJson(academicPayload));
+    return { mhs, refId, academicPayload, academicHash };
+  }
+
+  /** Helper membangun `KhsApprovalDetail` dari baris `khs_approvals` + `document_signatures`. */
+  private static buildKhsApprovalDetail(
+    mhsId: number,
+    periodeId: string,
+    approvalRow: typeof khsApprovals.$inferSelect | null,
+    sigRow: typeof documentSignatures.$inferSelect | null,
+    isStale = false,
+    enrich?: { prodiId?: number | null; prodiNama?: string | null; pejabat?: PejabatAkademikConfig },
+  ): KhsApprovalDetail {
+    let status: KhsApprovalStatus = 'BELUM_DISETUJUI';
+    if (approvalRow) {
+      status = (approvalRow.status as KhsApprovalStatus) || 'BELUM_DISETUJUI';
+    } else if (sigRow && !sigRow.revokedAt) {
+      status = 'DISAHKAN';
+    }
+
+    const activeSig = sigRow && !sigRow.revokedAt && status === 'DISAHKAN' ? sigRow : null;
+    const verifyUuid = activeSig?.verifyUuid ?? (status === 'DICABUT' ? (approvalRow?.verifyUuid ?? null) : null);
+
+    let kaprodiNama = approvalRow?.kaprodiNama ?? (status === 'DISAHKAN' ? (activeSig?.signerNama ?? null) : null);
+    let kaprodiJabatan =
+      approvalRow?.kaprodiJabatan ?? (status === 'DISAHKAN' ? (activeSig?.signerJabatan ?? null) : null);
+    let kaprodiNip = approvalRow?.kaprodiNip ?? null;
+    let wadir1Nama = approvalRow?.wadir1Nama ?? null;
+    let wadir1Jabatan = approvalRow?.wadir1Jabatan ?? null;
+    let wadir1Nip = approvalRow?.wadir1Nip ?? null;
+
+    // Enrichment baca dari pengaturan global untuk baris lama / placeholder generik
+    // tanpa mengubah docHash atau payloadSnapshot QR yang sudah terbit.
+    const pejabat = enrich?.pejabat;
+    if (pejabat && (status === 'MENUNGGU_WADIR1' || status === 'DISAHKAN')) {
+      const globalKaprodi = enrich?.prodiId ? pejabat.kaprodiByProdi[String(enrich.prodiId)] : undefined;
+      if (globalKaprodi?.nama.trim()) {
+        if (isGenericOfficialPlaceholder(kaprodiNama)) {
+          kaprodiNama = globalKaprodi.nama.trim();
+          kaprodiNip = kaprodiNip || globalKaprodi.nip.trim() || null;
+          if (!kaprodiJabatan || kaprodiJabatan.trim().toLowerCase() === 'ketua program studi') {
+            kaprodiJabatan =
+              globalKaprodi.jabatan.trim() ||
+              (enrich?.prodiNama ? `Ketua Program Studi ${enrich.prodiNama}` : 'Ketua Program Studi');
+          }
+        } else if (!kaprodiNip && kaprodiNama?.trim() === globalKaprodi.nama.trim() && globalKaprodi.nip.trim()) {
+          kaprodiNip = globalKaprodi.nip.trim();
+        }
+      }
+    }
+
+    if (pejabat && status === 'DISAHKAN') {
+      const globalWadir = pejabat.wadir1;
+      if (globalWadir.nama.trim()) {
+        if (isGenericOfficialPlaceholder(wadir1Nama)) {
+          wadir1Nama = globalWadir.nama.trim();
+          wadir1Nip = wadir1Nip || globalWadir.nip.trim() || null;
+          wadir1Jabatan = wadir1Jabatan || globalWadir.jabatan.trim() || 'Wakil Direktur I Bidang Akademik';
+        } else if (!wadir1Nip && wadir1Nama?.trim() === globalWadir.nama.trim() && globalWadir.nip.trim()) {
+          wadir1Nip = globalWadir.nip.trim();
+        }
+      }
+    }
+
+    return {
+      mahasiswaId: mhsId,
+      periodeId,
+      status,
+      approvalStatus: status,
+      kaprodiNama,
+      kaprodiJabatan,
+      kaprodiNip,
+      kaprodiApprovedAt: toIso(approvalRow?.kaprodiApprovedAt ?? (status === 'DISAHKAN' ? activeSig?.signedAt : null)),
+      kaprodiApprovedAtWITA: toWita(
+        approvalRow?.kaprodiApprovedAt ?? (status === 'DISAHKAN' ? activeSig?.signedAt : null),
+      ),
+      wadir1Nama,
+      wadir1Jabatan,
+      wadir1Nip,
+      wadir1ApprovedAt: toIso(approvalRow?.wadir1ApprovedAt),
+      wadir1ApprovedAtWITA: toWita(approvalRow?.wadir1ApprovedAt),
+      verifyUuid,
+      verifyUrl: activeSig ? `${getVerifyBaseUrl()}/v/${activeSig.verifyUuid}` : null,
+      docHash: activeSig?.docHash ?? approvalRow?.kaprodiDocHash ?? null,
+      kid: activeSig?.kid ?? null,
+      signedAt: toIso(activeSig?.signedAt),
+      signerNama: activeSig?.signerNama ?? wadir1Nama ?? kaprodiNama ?? null,
+      signerJabatan: activeSig?.signerJabatan ?? wadir1Jabatan ?? kaprodiJabatan ?? null,
+      revokedAt: toIso(approvalRow?.revokedAt),
+      revokeReason: approvalRow?.revokeReason ?? null,
+      isStale,
+    };
+  }
+
+  /**
+   * Mengambil status approval + tanda tangan KHS saat ini.
+   * Melakukan deteksi drift otomatis: jika nilai KHS berubah setelah `DISAHKAN`,
+   * tanda tangan lama dicabut otomatis (`REVOKED`) dan status menjadi `DICABUT`.
+   */
+  static async getKhsApprovalByRef(mhsId: number, periodeId: string): Promise<KhsApprovalDetail | null> {
+    const refId = `khs:${mhsId}:${periodeId}`;
+    const [approvalRow] = await db
+      .select()
+      .from(khsApprovals)
+      .where(and(eq(khsApprovals.mahasiswaId, mhsId), eq(khsApprovals.periodeId, periodeId)))
+      .limit(1);
+    const activeSig = await DocumentSignatureService.getByRef('KHS', refId);
+
+    if (!approvalRow && !activeSig) return null;
+
+    let currentApproval = approvalRow ?? null;
+    let currentSig: typeof documentSignatures.$inferSelect | null = activeSig;
+    let isStale = false;
+
+    const status = (currentApproval?.status as KhsApprovalStatus | undefined) ?? (currentSig ? 'DISAHKAN' : null);
+    if (status === 'DISAHKAN' || status === 'MENUNGGU_WADIR1') {
+      try {
+        const { academicPayload, academicHash } = await DocumentSignatureService.buildKhsAcademicPayload(
+          mhsId,
+          periodeId,
+        );
+        let drifted = false;
+        if (currentApproval?.kaprodiDocHash) {
+          if (currentApproval.kaprodiDocHash !== academicHash) {
+            // Kompatibilitas baris backfill legacy (kaprodiDocHash berisi docHash full lama)
+            const snap = (currentSig?.payloadSnapshot as Record<string, unknown> | undefined) ?? null;
+            const isLegacyWithoutChain = Boolean(snap && !snap.approvalChain);
+            if (isLegacyWithoutChain && snap) {
+              const legacyLive = extractLegacyAcademicHash(academicPayload);
+              const legacySnap = extractLegacyAcademicHash(snap);
+              drifted = Boolean(legacyLive && legacySnap && legacyLive !== legacySnap);
+            } else {
+              drifted = true;
+            }
+          }
+        } else if (currentSig?.payloadSnapshot) {
+          const snap = currentSig.payloadSnapshot as Record<string, unknown>;
+          const legacyLive = extractLegacyAcademicHash(academicPayload);
+          const legacySnap = extractLegacyAcademicHash(snap);
+          drifted = Boolean(legacyLive && legacySnap && legacyLive !== legacySnap);
+        }
+
+        if (drifted) {
+          isStale = true;
+          if (status === 'DISAHKAN' && currentSig) {
+            const now = new Date();
+            const reason = 'Nilai KHS berubah setelah disahkan. Dokumen harus disetujui ulang.';
+            await db
+              .update(documentSignatures)
+              .set({ revokedAt: now, revokeReason: reason })
+              .where(eq(documentSignatures.id, currentSig.id));
+            currentSig = null;
+
+            if (currentApproval) {
+              const [updated] = await db
+                .update(khsApprovals)
+                .set({
+                  status: 'DICABUT',
+                  revokedAt: now,
+                  revokeReason: reason,
+                  updatedAt: now,
+                })
+                .where(eq(khsApprovals.id, currentApproval.id))
+                .returning();
+              currentApproval = updated ?? currentApproval;
+            } else {
+              const [inserted] = await db
+                .insert(khsApprovals)
+                .values({
+                  mahasiswaId: mhsId,
+                  periodeId,
+                  status: 'DICABUT',
+                  verifyUuid: activeSig?.verifyUuid ?? null,
+                  revokedAt: now,
+                  revokeReason: reason,
+                })
+                .onConflictDoNothing()
+                .returning();
+              if (inserted) currentApproval = inserted;
+            }
+          }
+        }
+      } catch {
+        // Jangan gagalkan pembacaan status bila data akademik sementara tidak dapat dihitung.
+      }
+    }
+
+    const [mhsRow, pejabatGlobal] = await Promise.all([
+      MahasiswaService.getById(mhsId).catch(() => null),
+      SystemParameterService.getPejabatAkademik(),
+    ]);
+
+    return DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, currentApproval, currentSig, isStale, {
+      prodiId: mhsRow?.programStudiId ?? null,
+      prodiNama: mhsRow?.programStudi?.nama ?? null,
+      pejabat: pejabatGlobal,
+    });
+  }
+
+  /**
+   * Tahap 1 — Persetujuan KHS oleh Kaprodi.
+   * Menyimpan hash nilai sementara (`kaprodiDocHash`) dan memindahkan status ke `MENUNGGU_WADIR1`.
+   */
+  static async approveKhsStage1Kaprodi(opts: {
+    mhsId: number;
+    periodeId: string;
+    actorUserId: number;
+  }): Promise<KhsApprovalResult> {
+    const { mhsId, periodeId, actorUserId } = opts;
+    const { mhs, refId, academicPayload, academicHash } = await DocumentSignatureService.buildKhsAcademicPayload(
+      mhsId,
+      periodeId,
+    );
+    const kaprodiSigner = await DocumentSignatureService.resolveKaprodiSigner(mhs.programStudiId);
+
+    const [existingApproval] = await db
+      .select()
+      .from(khsApprovals)
+      .where(and(eq(khsApprovals.mahasiswaId, mhsId), eq(khsApprovals.periodeId, periodeId)))
+      .limit(1);
+    const existingSig = await DocumentSignatureService.getByRef('KHS', refId);
+
+    // Idempoten: bila sudah DISAHKAN & nilai tidak berubah, biarkan QR tetap aktif.
+    if (existingApproval?.status === 'DISAHKAN' && existingSig) {
+      const snap = existingSig.payloadSnapshot as Record<string, unknown>;
+      const unchanged =
+        existingApproval.kaprodiDocHash === academicHash ||
+        (!snap.approvalChain && extractLegacyAcademicHash(snap) === extractLegacyAcademicHash(academicPayload));
+      if (unchanged) {
+        const detail = DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, existingApproval, existingSig);
+        const signRes = await DocumentSignatureService.toSignResult(existingSig, true);
+        return { ...signRes, status: 'DISAHKAN', approval: detail };
+      }
+    }
+
+    // Idempoten: bila sudah MENUNGGU_WADIR1 dengan hash akademik sama, tidak perlu update timestamp.
+    if (existingApproval?.status === 'MENUNGGU_WADIR1' && existingApproval.kaprodiDocHash === academicHash) {
+      const detail = DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, existingApproval, null);
+      return {
+        status: 'MENUNGGU_WADIR1',
+        verifyUuid: null,
+        verifyUrl: null,
+        docHash: academicHash,
+        kid: null,
+        signedAt: null,
+        signerNama: existingApproval.kaprodiNama,
+        signerJabatan: existingApproval.kaprodiJabatan,
+        qrDataUrl: '',
+        approval: detail,
+      };
+    }
+
+    const now = new Date();
+    // Jika sebelumnya sudah ada tanda tangan aktif dan nilainya berubah, cabut dulu agar tidak ada QR stale.
+    if (existingSig) {
+      await db
+        .update(documentSignatures)
+        .set({
+          revokedAt: now,
+          revokedBy: actorUserId,
+          revokeReason: 'Nilai KHS berubah; memerlukan persetujuan ulang Kaprodi & Wadir I.',
+        })
+        .where(eq(documentSignatures.id, existingSig.id));
+    }
+
+    const [saved] = await db
+      .insert(khsApprovals)
+      .values({
+        mahasiswaId: mhsId,
+        periodeId,
+        status: 'MENUNGGU_WADIR1',
+        kaprodiUserId: kaprodiSigner.userId,
+        kaprodiActorUserId: actorUserId,
+        kaprodiNama: kaprodiSigner.nama,
+        kaprodiJabatan: kaprodiSigner.jabatan,
+        kaprodiNip: kaprodiSigner.nip,
+        kaprodiApprovedAt: now,
+        kaprodiDocHash: academicHash,
+        wadir1UserId: null,
+        wadir1ActorUserId: null,
+        wadir1Nama: null,
+        wadir1Jabatan: null,
+        wadir1Nip: null,
+        wadir1ApprovedAt: null,
+        signatureId: null,
+        verifyUuid: null,
+        revokedAt: null,
+        revokedBy: null,
+        revokeReason: null,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [khsApprovals.mahasiswaId, khsApprovals.periodeId],
+        set: {
+          status: 'MENUNGGU_WADIR1',
+          kaprodiUserId: kaprodiSigner.userId,
+          kaprodiActorUserId: actorUserId,
+          kaprodiNama: kaprodiSigner.nama,
+          kaprodiJabatan: kaprodiSigner.jabatan,
+          kaprodiNip: kaprodiSigner.nip,
+          kaprodiApprovedAt: now,
+          kaprodiDocHash: academicHash,
+          wadir1UserId: null,
+          wadir1ActorUserId: null,
+          wadir1Nama: null,
+          wadir1Jabatan: null,
+          wadir1Nip: null,
+          wadir1ApprovedAt: null,
+          signatureId: null,
+          verifyUuid: null,
+          revokedAt: null,
+          revokedBy: null,
+          revokeReason: null,
+          updatedAt: now,
+        },
+      })
+      .returning();
+
+    const detail = DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, saved, null);
+    return {
+      status: 'MENUNGGU_WADIR1',
+      verifyUuid: null,
+      verifyUrl: null,
+      docHash: academicHash,
+      kid: null,
+      signedAt: null,
+      signerNama: kaprodiSigner.nama,
+      signerJabatan: kaprodiSigner.jabatan,
+      qrDataUrl: '',
+      approval: detail,
+    };
+  }
+
+  /**
+   * Tahap 2 — Pengesahan / Mengetahui oleh Wakil Direktur I Bidang Akademik.
+   * Memvalidasi bahwa Tahap 1 telah selesai dan nilai belum berubah sejak disetujui Kaprodi,
+   * lalu menerbitkan tanda tangan digital resmi (`document_signatures`) + status `DISAHKAN`.
+   */
+  static async approveKhsStage2Wadir1(opts: {
+    mhsId: number;
+    periodeId: string;
+    actorUserId: number;
+    withQr?: boolean;
+  }): Promise<KhsApprovalResult> {
+    const { mhsId, periodeId, actorUserId, withQr = true } = opts;
+    const { refId, academicPayload, academicHash } = await DocumentSignatureService.buildKhsAcademicPayload(
+      mhsId,
+      periodeId,
+    );
+
+    const [existingApproval] = await db
+      .select()
+      .from(khsApprovals)
+      .where(and(eq(khsApprovals.mahasiswaId, mhsId), eq(khsApprovals.periodeId, periodeId)))
+      .limit(1);
+    const existingSig = await DocumentSignatureService.getByRef('KHS', refId);
+
+    if (
+      !existingApproval ||
+      (existingApproval.status !== 'MENUNGGU_WADIR1' && existingApproval.status !== 'DISAHKAN')
+    ) {
+      throw new Error('KHS belum disetujui Kaprodi (Tahap 1). Lakukan persetujuan Kaprodi terlebih dahulu.');
+    }
+
+    // Cek perubahan nilai antar tahap atau pasca-pengesahan
+    const hashMatches = existingApproval.kaprodiDocHash === academicHash;
+    const isLegacyValid =
+      !hashMatches &&
+      existingApproval.status === 'DISAHKAN' &&
+      existingSig &&
+      !(existingSig.payloadSnapshot as Record<string, unknown>).approvalChain &&
+      extractLegacyAcademicHash(existingSig.payloadSnapshot as Record<string, unknown>) ===
+        extractLegacyAcademicHash(academicPayload);
+
+    if (!hashMatches && !isLegacyValid) {
+      if (existingApproval.status === 'DISAHKAN' && existingSig) {
+        const now = new Date();
+        const reason = 'Nilai KHS berubah setelah disahkan. Dokumen harus disetujui ulang mulai Tahap 1.';
+        await db
+          .update(documentSignatures)
+          .set({ revokedAt: now, revokedBy: actorUserId, revokeReason: reason })
+          .where(eq(documentSignatures.id, existingSig.id));
+        await db
+          .update(khsApprovals)
+          .set({ status: 'DICABUT', revokedAt: now, revokedBy: actorUserId, revokeReason: reason, updatedAt: now })
+          .where(eq(khsApprovals.id, existingApproval.id));
+      }
+      throw new Error('Nilai KHS berubah setelah disetujui Kaprodi. Harap minta persetujuan ulang Kaprodi (Tahap 1).');
+    }
+
+    // Idempoten: sudah disahkan dengan snapshot valid → kembalikan QR/UUID yang sama.
+    if (existingApproval.status === 'DISAHKAN' && existingSig) {
+      const signRes = await DocumentSignatureService.toSignResult(existingSig, withQr);
+      const detail = DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, existingApproval, existingSig);
+      return { ...signRes, status: 'DISAHKAN', approval: detail };
+    }
+
+    const wadir1Signer = await DocumentSignatureService.resolveWadir1Signer();
+    const now = new Date();
+    const kaprodiApprovedAt = existingApproval.kaprodiApprovedAt ?? now;
+
+    // Field volatil pemanggil (`actorUserId`) sengaja TIDAK dimasukkan ke payload yang di-hash.
+    const payload: Record<string, unknown> = {
+      ...academicPayload,
+      signer: {
+        nama: wadir1Signer.nama,
+        jabatan: wadir1Signer.jabatan,
+        nip: wadir1Signer.nip,
+      },
+      approvalChain: {
+        kaprodi: {
+          nama: existingApproval.kaprodiNama,
+          jabatan: existingApproval.kaprodiJabatan,
+          nip: existingApproval.kaprodiNip,
+          approvedAt: kaprodiApprovedAt.toISOString(),
+        },
+        wadir1: {
+          nama: wadir1Signer.nama,
+          jabatan: wadir1Signer.jabatan,
+          nip: wadir1Signer.nip,
+          approvedAt: now.toISOString(),
+        },
+      },
       audit: { repository: TENANT_SIMAK },
     };
 
-    return DocumentSignatureService.persistSignedSnapshot({ docType: 'KHS', refId, payload, signer, withQr });
+    const { row: sigRow, signResult } = await DocumentSignatureService.persistSignedSnapshotWithRow({
+      docType: 'KHS',
+      refId,
+      payload,
+      signer: wadir1Signer,
+      withQr,
+    });
+
+    const [updatedApproval] = await db
+      .update(khsApprovals)
+      .set({
+        status: 'DISAHKAN',
+        wadir1UserId: wadir1Signer.userId,
+        wadir1ActorUserId: actorUserId,
+        wadir1Nama: wadir1Signer.nama,
+        wadir1Jabatan: wadir1Signer.jabatan,
+        wadir1Nip: wadir1Signer.nip,
+        wadir1ApprovedAt: now,
+        signatureId: sigRow.id,
+        verifyUuid: sigRow.verifyUuid,
+        revokedAt: null,
+        revokedBy: null,
+        revokeReason: null,
+        updatedAt: now,
+      })
+      .where(eq(khsApprovals.id, existingApproval.id))
+      .returning();
+
+    const detail = DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, updatedApproval, sigRow);
+    return { ...signResult, status: 'DISAHKAN', approval: detail };
+  }
+
+  /**
+   * Override darurat khusus admin / super_admin: menjalankan Tahap 1 + Tahap 2
+   * sekaligus sehingga status langsung `DISAHKAN` dan QR resmi diterbitkan.
+   */
+  static async approveKhsEmergencyFull(opts: {
+    mhsId: number;
+    periodeId: string;
+    actorUserId: number;
+    withQr?: boolean;
+  }): Promise<KhsApprovalResult> {
+    await DocumentSignatureService.approveKhsStage1Kaprodi({
+      mhsId: opts.mhsId,
+      periodeId: opts.periodeId,
+      actorUserId: opts.actorUserId,
+    });
+    return DocumentSignatureService.approveKhsStage2Wadir1(opts);
+  }
+
+  /** Dispatcher utama approval KHS per tahap. */
+  static async approveKhs(opts: {
+    mhsId: number;
+    periodeId: string;
+    stage: KhsApprovalStage;
+    actorUserId: number;
+    withQr?: boolean;
+    notifyWadir1?: boolean;
+  }): Promise<KhsApprovalResult> {
+    if (opts.stage === 'kaprodi') {
+      const result = await DocumentSignatureService.approveKhsStage1Kaprodi({
+        mhsId: opts.mhsId,
+        periodeId: opts.periodeId,
+        actorUserId: opts.actorUserId,
+      });
+      if ((opts.notifyWadir1 ?? true) && result.status === 'MENUNGGU_WADIR1') {
+        try {
+          const wadir1Ids = await NotificationService.resolveUserIdsByRoles(['wadir1']);
+          if (wadir1Ids.length > 0) {
+            await NotificationService.notify(wadir1Ids, {
+              title: 'KHS Menunggu Pengesahan Wakil Direktur I',
+              message: `1 KHS pada periode ${opts.periodeId} telah disetujui Kaprodi dan menunggu pengesahan (Mengetahui) serta penerbitan TTE Anda.`,
+              link: '/khs',
+            });
+          }
+        } catch {
+          // Kegagalan notifikasi tidak menggagalkan approval Tahap 1.
+        }
+      }
+      return result;
+    }
+    if (opts.stage === 'wadir1') {
+      return DocumentSignatureService.approveKhsStage2Wadir1({
+        mhsId: opts.mhsId,
+        periodeId: opts.periodeId,
+        actorUserId: opts.actorUserId,
+        withQr: opts.withQr,
+      });
+    }
+    return DocumentSignatureService.approveKhsEmergencyFull({
+      mhsId: opts.mhsId,
+      periodeId: opts.periodeId,
+      actorUserId: opts.actorUserId,
+      withQr: opts.withQr,
+    });
+  }
+
+  /** Backward-compatible helper untuk penandatanganan penuh KHS. */
+  static async signKhs(
+    input: SignKhsInput,
+    opts: { withQr?: boolean; actorUserId?: number } = {},
+  ): Promise<SignResult> {
+    const res = await DocumentSignatureService.approveKhsEmergencyFull({
+      mhsId: input.mhsId,
+      periodeId: input.periodeId,
+      actorUserId: opts.actorUserId ?? 0,
+      withQr: opts.withQr ?? true,
+    });
+    return {
+      verifyUuid: res.verifyUuid ?? '',
+      verifyUrl: res.verifyUrl ?? '',
+      docHash: res.docHash ?? '',
+      kid: res.kid ?? '',
+      signedAt: res.signedAt ?? new Date().toISOString(),
+      signerNama: res.signerNama ?? '',
+      signerJabatan: res.signerJabatan,
+      qrDataUrl: res.qrDataUrl,
+    };
   }
 
   /**
    * Menandatangani SKPI (Surat Keterangan Pendamping Ijazah) secara idempoten.
-   * Snapshot berisi identitas mahasiswa + daftar kegiatan terverifikasi +
-   * poin total + tahun terbit; field volatil (mis. pemanggil) tidak di-hash
-   * (aturan TTE Fase 1). `refId` = `skpi:<mhsId>` — satu SKPI per mahasiswa.
    */
   static async signSkpi(mhsId: number, opts: { withQr?: boolean } = {}): Promise<SignResult> {
     const withQr = opts.withQr ?? true;
@@ -234,7 +946,6 @@ export class DocumentSignatureService {
 
   /**
    * Menandatangani berkas dokumen tindak lanjut pembinaan / sidang komisi disiplin.
-   * refId per-approver: `tl:<tlId>:<approverRole>`.
    */
   static async signTindakLanjut(
     tlId: number,
@@ -269,34 +980,28 @@ export class DocumentSignatureService {
         userId: signer.userId,
         nama: signer.nama,
         jabatan: signer.jabatan,
+        nip: null,
       },
       withQr,
     });
   }
 
-  /**
-   * Persistensi snapshot ter-sign: idempoten bila docHash identik (verifyUuid
-   * stabil), atau revoke lama + insert baru bila snapshot berubah.
-   */
-  private static async persistSignedSnapshot(opts: {
+  private static async persistSignedSnapshotWithRow(opts: {
     docType: DocType;
     refId: string;
     payload: Record<string, unknown>;
     signer: ResolvedSigner;
     withQr: boolean;
-  }): Promise<SignResult> {
+  }): Promise<{ row: typeof documentSignatures.$inferSelect; signResult: SignResult }> {
     const { docType, refId, payload, signer, withQr } = opts;
     const { activeKid, keys } = getSigningKeyConfig();
     const docHash = sha256Hex(canonicalJson(payload));
 
-    // Idempotensi: bila snapshot identik dengan tanda tangan aktif terbaru,
-    // pakai ulang baris yang sama (verifyUuid stabil).
     const existing = await DocumentSignatureService.getByRef(docType, refId);
     if (existing && existing.docHash === docHash) {
-      return DocumentSignatureService.toSignResult(existing, withQr);
+      return { row: existing, signResult: await DocumentSignatureService.toSignResult(existing, withQr) };
     }
 
-    // Snapshot berubah → cabut tanda tangan lama (superseded) sebelum insert baru.
     if (existing) {
       await db
         .update(documentSignatures)
@@ -321,22 +1026,29 @@ export class DocumentSignatureService {
       })
       .returning();
 
-    return DocumentSignatureService.toSignResult(inserted, withQr);
+    return { row: inserted, signResult: await DocumentSignatureService.toSignResult(inserted, withQr) };
+  }
+
+  private static async persistSignedSnapshot(opts: {
+    docType: DocType;
+    refId: string;
+    payload: Record<string, unknown>;
+    signer: ResolvedSigner;
+    withQr: boolean;
+  }): Promise<SignResult> {
+    const { signResult } = await DocumentSignatureService.persistSignedSnapshotWithRow(opts);
+    return signResult;
   }
 
   /**
-   * Daftar mahasiswa per prodi & periode beserta status tanda tangan KHS-nya.
-   * Filter `status` ditegakkan di SQL (EXISTS/NOT EXISTS) sehingga `total` &
-   * paginasi benar; baris mahasiswa tetap 1:1 (signature diambil terpisah dan
-   * di-dedupe "terbaru menang") karena index `(tenant, doc_type, ref_id)` BUKAN
-   * unik — dua baris aktif untuk ref yang sama (mis. race saat sign) tidak boleh
-   * menggandakan baris atau menggelembungkan total.
+   * Daftar mahasiswa (per prodi atau global lintas prodi) & periode beserta
+   * status approval 2 tahap + TTE KHS dan ringkasan hitungan per status.
    */
   static async listKhsSignStatus(params: {
-    programStudiId: number;
+    programStudiId?: number;
     periodeId: string;
     search?: string;
-    status?: 'signed' | 'unsigned' | 'all';
+    status?: KhsStatusFilter;
     page?: number;
     limit?: number;
   }): Promise<KhsSignStatusPage> {
@@ -344,9 +1056,8 @@ export class DocumentSignatureService {
     const page = Math.max(1, Math.trunc(params.page ?? 1));
     const limit = Math.min(100, Math.max(1, Math.trunc(params.limit ?? 20)));
     const search = params.search?.trim();
-    const status = params.status ?? 'all';
+    const status: KhsStatusFilter = params.status ?? 'all';
 
-    // `${periodeId}` & `${mahasiswa.id}` dirender sebagai parameter terikat (aman injeksi).
     const activeSigExists = sql`EXISTS (
       SELECT 1 FROM "document_signatures" ds
       WHERE ds."tenant" = ${TENANT_SIMAK}
@@ -355,19 +1066,63 @@ export class DocumentSignatureService {
         AND ds."ref_id" = ('khs:' || ${mahasiswa.id} || ':' || ${periodeId})
     )`;
 
-    const whereClause = and(
-      eq(mahasiswa.programStudiId, programStudiId),
+    const baseWhere = and(
+      programStudiId ? eq(mahasiswa.programStudiId, programStudiId) : undefined,
       eq(mahasiswa.status, 'aktif'),
       search ? or(ilike(mahasiswa.nim, `%${search}%`), ilike(mahasiswa.nama, `%${search}%`)) : undefined,
-      status === 'signed' ? activeSigExists : status === 'unsigned' ? sql`NOT ${activeSigExists}` : undefined,
     );
 
-    const [totalRow] = await db.select({ total: count() }).from(mahasiswa).where(whereClause);
+    const statusCondition =
+      status === 'signed'
+        ? sql`(${khsApprovals.status} = 'DISAHKAN' OR (${khsApprovals.id} IS NULL AND ${activeSigExists}))`
+        : status === 'pending_wadir1'
+          ? eq(khsApprovals.status, 'MENUNGGU_WADIR1')
+          : status === 'revoked'
+            ? eq(khsApprovals.status, 'DICABUT')
+            : status === 'unsigned'
+              ? sql`((${khsApprovals.id} IS NULL OR ${khsApprovals.status} = 'BELUM_DISETUJUI') AND NOT ${activeSigExists})`
+              : undefined;
+
+    const whereClause = and(baseWhere, statusCondition);
+
+    // Hitung ringkasan per status pada scope (tanpa filter status) agar counter pill selalu akurat
+    const [summaryRow] = await db
+      .select({
+        signed: sql<number>`count(*) FILTER (WHERE ${khsApprovals.status} = 'DISAHKAN' OR (${khsApprovals.id} IS NULL AND ${activeSigExists}))::int`,
+        pendingWadir1: sql<number>`count(*) FILTER (WHERE ${khsApprovals.status} = 'MENUNGGU_WADIR1')::int`,
+        revoked: sql<number>`count(*) FILTER (WHERE ${khsApprovals.status} = 'DICABUT')::int`,
+        unsigned: sql<number>`count(*) FILTER (WHERE (${khsApprovals.id} IS NULL OR ${khsApprovals.status} = 'BELUM_DISETUJUI') AND NOT ${activeSigExists})::int`,
+      })
+      .from(mahasiswa)
+      .leftJoin(khsApprovals, and(eq(khsApprovals.mahasiswaId, mahasiswa.id), eq(khsApprovals.periodeId, periodeId)))
+      .where(baseWhere);
+
+    const [totalRow] = await db
+      .select({ total: count() })
+      .from(mahasiswa)
+      .leftJoin(khsApprovals, and(eq(khsApprovals.mahasiswaId, mahasiswa.id), eq(khsApprovals.periodeId, periodeId)))
+      .where(whereClause);
     const total = totalRow?.total ?? 0;
 
     const rows = await db
-      .select({ id: mahasiswa.id, nim: mahasiswa.nim, nama: mahasiswa.nama })
+      .select({
+        id: mahasiswa.id,
+        nim: mahasiswa.nim,
+        nama: mahasiswa.nama,
+        programStudiId: mahasiswa.programStudiId,
+        prodiNama: programStudi.nama,
+        approvalStatus: khsApprovals.status,
+        kaprodiNama: khsApprovals.kaprodiNama,
+        kaprodiJabatan: khsApprovals.kaprodiJabatan,
+        kaprodiApprovedAt: khsApprovals.kaprodiApprovedAt,
+        wadir1Nama: khsApprovals.wadir1Nama,
+        wadir1Jabatan: khsApprovals.wadir1Jabatan,
+        wadir1ApprovedAt: khsApprovals.wadir1ApprovedAt,
+        approvalVerifyUuid: khsApprovals.verifyUuid,
+      })
       .from(mahasiswa)
+      .innerJoin(programStudi, eq(programStudi.id, mahasiswa.programStudiId))
+      .leftJoin(khsApprovals, and(eq(khsApprovals.mahasiswaId, mahasiswa.id), eq(khsApprovals.periodeId, periodeId)))
       .where(whereClause)
       .orderBy(asc(mahasiswa.nim))
       .limit(limit)
@@ -388,7 +1143,8 @@ export class DocumentSignatureService {
           )
           .orderBy(desc(documentSignatures.signedAt), desc(documentSignatures.id))
       : [];
-    // Dedupe: baris pertama per refId = signature aktif terbaru (1:1).
+
+    const pejabatGlobal = await SystemParameterService.getPejabatAkademik();
     const sigByRef = new Map<string, (typeof sigRows)[number]>();
     for (const s of sigRows) {
       if (!sigByRef.has(s.refId)) sigByRef.set(s.refId, s);
@@ -396,43 +1152,138 @@ export class DocumentSignatureService {
 
     const data: KhsSignStatusItem[] = rows.map((r) => {
       const sig = sigByRef.get(`khs:${r.id}:${periodeId}`);
+      let approvalStatus: KhsApprovalStatus = 'BELUM_DISETUJUI';
+      if (r.approvalStatus) {
+        approvalStatus = r.approvalStatus as KhsApprovalStatus;
+      } else if (sig) {
+        approvalStatus = 'DISAHKAN';
+      }
+      const isSigned = approvalStatus === 'DISAHKAN' && Boolean(sig);
+      const globalKaprodi = r.programStudiId ? pejabatGlobal.kaprodiByProdi[String(r.programStudiId)] : undefined;
+
+      let kaprodiNama = r.kaprodiNama ?? (isSigned ? (sig?.signerNama ?? null) : null);
+      let kaprodiJabatan = r.kaprodiJabatan ?? (isSigned ? (sig?.signerJabatan ?? null) : null);
+      let wadir1Nama = r.wadir1Nama ?? null;
+      let wadir1Jabatan = r.wadir1Jabatan ?? null;
+
+      if (
+        (approvalStatus === 'MENUNGGU_WADIR1' || isSigned) &&
+        globalKaprodi?.nama.trim() &&
+        isGenericOfficialPlaceholder(kaprodiNama)
+      ) {
+        kaprodiNama = globalKaprodi.nama.trim();
+        if (!kaprodiJabatan || kaprodiJabatan.trim().toLowerCase() === 'ketua program studi') {
+          kaprodiJabatan = globalKaprodi.jabatan.trim() || `Ketua Program Studi ${r.prodiNama}`;
+        }
+      }
+      if (isSigned && pejabatGlobal.wadir1.nama.trim() && isGenericOfficialPlaceholder(wadir1Nama)) {
+        wadir1Nama = pejabatGlobal.wadir1.nama.trim();
+        wadir1Jabatan = wadir1Jabatan || pejabatGlobal.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik';
+      }
+
       return {
         mahasiswaId: r.id,
         nim: r.nim,
         nama: r.nama,
-        signed: Boolean(sig),
-        signerNama: sig?.signerNama ?? null,
-        signerJabatan: sig?.signerJabatan ?? null,
-        signedAt: sig ? sig.signedAt.toISOString() : null,
-        verifyUuid: sig?.verifyUuid ?? null,
+        programStudiId: r.programStudiId,
+        prodiNama: r.prodiNama,
+        approvalStatus,
+        signed: isSigned,
+        kaprodiNama,
+        kaprodiJabatan,
+        kaprodiApprovedAt: toIso(r.kaprodiApprovedAt ?? (isSigned ? sig?.signedAt : null)),
+        wadir1Nama,
+        wadir1Jabatan,
+        wadir1ApprovedAt: toIso(r.wadir1ApprovedAt),
+        signerNama: isSigned ? (sig?.signerNama ?? wadir1Nama ?? kaprodiNama ?? null) : null,
+        signerJabatan: isSigned ? (sig?.signerJabatan ?? wadir1Jabatan ?? kaprodiJabatan ?? null) : null,
+        signedAt: isSigned && sig ? sig.signedAt.toISOString() : null,
+        verifyUuid: isSigned && sig ? sig.verifyUuid : r.approvalStatus === 'DICABUT' ? r.approvalVerifyUuid : null,
       };
     });
 
-    return { data, page, limit, total, totalPages: Math.ceil(total / limit) };
+    return {
+      data,
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+      summaryCounts: {
+        unsigned: summaryRow?.unsigned ?? 0,
+        pendingWadir1: summaryRow?.pendingWadir1 ?? 0,
+        signed: summaryRow?.signed ?? 0,
+        revoked: summaryRow?.revoked ?? 0,
+      },
+    };
   }
 
   /**
-   * Tanda tangan massal: proses PER BARIS dengan penanganan error individual
-   * (sesuai standar bulk di repo) — satu mahasiswa gagal tidak membatalkan
-   * sisanya. Idempoten: dokumen sudah tanda tangan dengan snapshot sama dihitung
-   * sukses tanpa mencabut QR yang sudah tercetak.
+   * Approval massal KHS (maks 50 per request), diproses per baris.
+   * Saat Kaprodi menyelesaikan batch Tahap 1, mengirim 1 notifikasi ringkasan ke Wadir I.
    */
-  static async signKhsBulk(periodeId: string, mahasiswaIds: number[]): Promise<BulkSignKhsResult> {
+  static async approveKhsBulk(opts: {
+    periodeId: string;
+    mahasiswaIds: number[];
+    stage: KhsApprovalStage;
+    actorUserId: number;
+  }): Promise<BulkSignKhsResult> {
+    const { periodeId, mahasiswaIds, stage, actorUserId } = opts;
     const uniqueIds = [...new Set(mahasiswaIds)];
     const failed: { mahasiswaId: number; error: string }[] = [];
-    let signedCount = 0;
+    let approvedCount = 0;
 
     for (const mhsId of uniqueIds) {
       try {
-        // QR tidak dibutuhkan pada jalur massal (hanya status) — lewati pembuatannya.
-        await DocumentSignatureService.signKhs({ mhsId, periodeId }, { withQr: false });
-        signedCount++;
+        await DocumentSignatureService.approveKhs({
+          mhsId,
+          periodeId,
+          stage,
+          actorUserId,
+          withQr: false,
+          notifyWadir1: false,
+        });
+        approvedCount++;
       } catch (e: unknown) {
-        failed.push({ mahasiswaId: mhsId, error: e instanceof Error ? e.message : 'Gagal menandatangani KHS.' });
+        failed.push({
+          mahasiswaId: mhsId,
+          error: e instanceof Error ? e.message : 'Gagal memproses persetujuan KHS.',
+        });
       }
     }
 
-    return { total: uniqueIds.length, signedCount, failedCount: failed.length, failed };
+    if (stage === 'kaprodi' && approvedCount > 0) {
+      try {
+        const wadir1Ids = await NotificationService.resolveUserIdsByRoles(['wadir1']);
+        if (wadir1Ids.length > 0) {
+          await NotificationService.notify(wadir1Ids, {
+            title: 'KHS Menunggu Pengesahan Wakil Direktur I',
+            message: `${approvedCount} KHS pada periode ${periodeId} telah disetujui Kaprodi dan menunggu pengesahan (Mengetahui) serta penerbitan TTE Anda.`,
+            link: '/khs',
+          });
+        }
+      } catch {
+        // Kegagalan notifikasi tidak menggagalkan hasil approval.
+      }
+    }
+
+    return {
+      total: uniqueIds.length,
+      signedCount: approvedCount,
+      approvedCount,
+      stage,
+      failedCount: failed.length,
+      failed,
+    };
+  }
+
+  /** Backward-compatible bulk wrapper. */
+  static async signKhsBulk(periodeId: string, mahasiswaIds: number[], actorUserId = 0): Promise<BulkSignKhsResult> {
+    return DocumentSignatureService.approveKhsBulk({
+      periodeId,
+      mahasiswaIds,
+      stage: 'override_full',
+      actorUserId,
+    });
   }
 
   /** Verifikasi publik berdasarkan `verifyUuid`. */
@@ -440,17 +1291,107 @@ export class DocumentSignatureService {
     const [row] = await db.select().from(documentSignatures).where(eq(documentSignatures.verifyUuid, uuid)).limit(1);
     if (!row) return { status: 'NOT_FOUND' };
 
+    const snap = (row.payloadSnapshot as Record<string, unknown>) || {};
+    const chain = (snap.approvalChain as Record<string, unknown> | undefined) ?? undefined;
+    const kaprodiStep = (chain?.kaprodi as Record<string, unknown> | undefined) ?? undefined;
+    const wadir1Step = (chain?.wadir1 as Record<string, unknown> | undefined) ?? undefined;
+
+    const pejabatGlobal = row.docType === 'KHS' ? await SystemParameterService.getPejabatAkademik() : null;
+    const snapProdiId = typeof snap.programStudiId === 'number' ? snap.programStudiId : null;
+    const snapProdiNama = typeof snap.prodi === 'string' ? snap.prodi : null;
+    const globalKaprodi = snapProdiId && pejabatGlobal ? pejabatGlobal.kaprodiByProdi[String(snapProdiId)] : undefined;
+    const globalWadir1 = pejabatGlobal?.wadir1;
+
+    const buildTracking = (isRevoked: boolean): ApprovalTrackingStep[] => {
+      if (kaprodiStep || wadir1Step) {
+        const kaprodiDate = typeof kaprodiStep?.approvedAt === 'string' ? new Date(kaprodiStep.approvedAt) : null;
+        const wadir1Date = typeof wadir1Step?.approvedAt === 'string' ? new Date(wadir1Step.approvedAt) : row.signedAt;
+
+        const rawKaprodiNama = typeof kaprodiStep?.nama === 'string' ? kaprodiStep.nama : null;
+        const resolvedKaprodiNama =
+          isGenericOfficialPlaceholder(rawKaprodiNama) && globalKaprodi?.nama.trim()
+            ? globalKaprodi.nama.trim()
+            : rawKaprodiNama;
+        const rawKaprodiNip = typeof kaprodiStep?.nip === 'string' ? kaprodiStep.nip : null;
+        const resolvedKaprodiNip =
+          rawKaprodiNip || (globalKaprodi?.nama.trim() && globalKaprodi.nip.trim() ? globalKaprodi.nip.trim() : null);
+
+        const rawWadir1Nama = typeof wadir1Step?.nama === 'string' ? wadir1Step.nama : row.signerNama;
+        const resolvedWadir1Nama =
+          isGenericOfficialPlaceholder(rawWadir1Nama) && globalWadir1?.nama.trim()
+            ? globalWadir1.nama.trim()
+            : rawWadir1Nama;
+        const rawWadir1Nip = typeof wadir1Step?.nip === 'string' ? wadir1Step.nip : null;
+        const resolvedWadir1Nip =
+          rawWadir1Nip || (globalWadir1?.nama.trim() && globalWadir1.nip.trim() ? globalWadir1.nip.trim() : null);
+
+        return [
+          {
+            stage: 'kaprodi',
+            label: 'Disetujui Ketua Program Studi',
+            nama: resolvedKaprodiNama,
+            jabatan:
+              typeof kaprodiStep?.jabatan === 'string'
+                ? kaprodiStep.jabatan
+                : globalKaprodi?.jabatan.trim() ||
+                  (snapProdiNama ? `Ketua Program Studi ${snapProdiNama}` : 'Ketua Program Studi'),
+            nip: resolvedKaprodiNip,
+            approvedAtWITA:
+              kaprodiDate && !Number.isNaN(kaprodiDate.getTime()) ? formatDateTimeInTimezone(kaprodiDate) : null,
+            status: isRevoked ? 'REVOKED' : 'APPROVED',
+          },
+          {
+            stage: 'wadir1',
+            label: 'Diketahui Wakil Direktur I Bidang Akademik',
+            nama: resolvedWadir1Nama,
+            jabatan:
+              typeof wadir1Step?.jabatan === 'string'
+                ? wadir1Step.jabatan
+                : (row.signerJabatan ?? globalWadir1?.jabatan.trim() ?? 'Wakil Direktur I Bidang Akademik'),
+            nip: resolvedWadir1Nip,
+            approvedAtWITA:
+              wadir1Date && !Number.isNaN(wadir1Date.getTime())
+                ? formatDateTimeInTimezone(wadir1Date)
+                : formatDateTimeInTimezone(row.signedAt),
+            status: isRevoked ? 'REVOKED' : 'APPROVED',
+          },
+        ];
+      }
+      return [
+        {
+          stage: 'kaprodi',
+          label: 'Ditandatangani Secara Digital',
+          nama:
+            row.docType === 'KHS' && isGenericOfficialPlaceholder(row.signerNama) && globalWadir1?.nama.trim()
+              ? globalWadir1.nama.trim()
+              : row.signerNama,
+          jabatan: row.signerJabatan,
+          nip: null,
+          approvedAtWITA: formatDateTimeInTimezone(row.signedAt),
+          status: isRevoked ? 'REVOKED' : 'APPROVED',
+        },
+      ];
+    };
+
     if (row.revokedAt) {
-      return { status: 'REVOKED', docType: row.docType, signedAtWITA: formatDateTimeInTimezone(row.signedAt) };
+      return {
+        status: 'REVOKED',
+        docType: row.docType,
+        verifyUuid: row.verifyUuid,
+        signedAtWITA: formatDateTimeInTimezone(row.signedAt),
+        docHash: row.docHash,
+        docHashShort: row.docHash.slice(0, 16),
+        canDownloadSealedPdf: false,
+        approvalTracking: buildTracking(true),
+      };
     }
 
     const { keys } = getSigningKeyConfig();
     const secret = keys[row.kid];
     if (!secret || hmacSign(row.kid, secret, row.docHash) !== row.signature) {
-      return { status: 'TAMPERED', docType: row.docType };
+      return { status: 'TAMPERED', docType: row.docType, verifyUuid: row.verifyUuid, canDownloadSealedPdf: false };
     }
 
-    const snap = row.payloadSnapshot as Record<string, unknown>;
     const nested = (snap.snapshot as Record<string, unknown>) || {};
     const rawNama = typeof snap.nama === 'string' ? snap.nama : (nested.nama as string | undefined);
     const rawNim = typeof snap.nim === 'string' ? snap.nim : (nested.nim as string | undefined);
@@ -462,40 +1403,151 @@ export class DocumentSignatureService {
       status: 'VALID',
       tenant: row.tenant,
       docType: row.docType,
+      verifyUuid: row.verifyUuid,
       namaMask: typeof rawNama === 'string' ? maskNama(rawNama) : undefined,
       nimMask: typeof rawNim === 'string' ? maskNim(rawNim) : undefined,
       prodi: typeof rawProdi === 'string' ? rawProdi : undefined,
       periodeNama: typeof rawPeriode === 'string' ? rawPeriode : undefined,
-      signerNama: row.signerNama,
+      signerNama:
+        row.docType === 'KHS' && isGenericOfficialPlaceholder(row.signerNama) && globalWadir1?.nama.trim()
+          ? globalWadir1.nama.trim()
+          : row.signerNama,
       signerJabatan: row.signerJabatan,
       signedAtWITA: formatDateTimeInTimezone(row.signedAt),
+      docHash: row.docHash,
       docHashShort: row.docHash.slice(0, 16),
+      canDownloadSealedPdf: row.docType === 'KHS',
+      approvalTracking: buildTracking(false),
     };
   }
 
-  /** Mencabut tanda tangan (mis. permintaan pimpinan). */
+  /**
+   * Membuka snapshot tersegel KHS untuk verifikasi keidentikan & unduh PDF resmi
+   * dari luar sistem (tanpa login) dengan konfirmasi faktor kedua berupa NIM mahasiswa
+   * menggunakan perbandingan timing-safe SHA-256.
+   */
+  static async getVerifiedKhsSealedSnapshot(uuid: string, inputNim: string): Promise<SealedKhsSnapshotResult> {
+    const [row] = await db.select().from(documentSignatures).where(eq(documentSignatures.verifyUuid, uuid)).limit(1);
+    if (!row) {
+      throw new DocumentSignatureError('NOT_FOUND', 'Dokumen tidak ditemukan pada registri verifikasi.');
+    }
+    if (row.revokedAt) {
+      throw new DocumentSignatureError('REVOKED', 'Tanda tangan dokumen ini telah dicabut dan tidak lagi berlaku.');
+    }
+    if (row.docType !== 'KHS') {
+      throw new DocumentSignatureError(
+        'INVALID_TYPE',
+        'Fitur unduh salinan tersegel ini hanya tersedia untuk dokumen KHS.',
+      );
+    }
+
+    const { keys } = getSigningKeyConfig();
+    const secret = keys[row.kid];
+    if (!secret || hmacSign(row.kid, secret, row.docHash) !== row.signature) {
+      throw new DocumentSignatureError('TAMPERED', 'Integritas tanda tangan digital gagal diverifikasi.');
+    }
+
+    const snap = (row.payloadSnapshot as Record<string, unknown>) || {};
+    const storedNim = typeof snap.nim === 'string' ? snap.nim.trim().toLowerCase() : '';
+    const candidateNim = inputNim.trim().toLowerCase();
+    if (!storedNim || !candidateNim || !timingSafeEqual(sha256Buffer(candidateNim), sha256Buffer(storedNim))) {
+      throw new DocumentSignatureError(
+        'NIM_MISMATCH',
+        'NIM yang dimasukkan tidak cocok dengan pemilik dokumen KHS ini.',
+      );
+    }
+
+    const [kop, pejabatGlobal] = await Promise.all([
+      SystemParameterService.getKopSurat(),
+      SystemParameterService.getPejabatAkademik(),
+    ]);
+    let kopLogoDataUrl: string | null = null;
+    if (kop.tampilkanLogo && kop.logoCustom) {
+      try {
+        const logoFile = await findKopLogoFile();
+        if (logoFile) {
+          const buf = await readFile(logoFile.path);
+          const mime = logoFile.ext === '.png' ? 'image/png' : 'image/jpeg';
+          kopLogoDataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+        }
+      } catch {
+        // Fallback ke logo bawaan di sisi frontend.
+      }
+    }
+
+    const snapProdiId = typeof snap.programStudiId === 'number' ? snap.programStudiId : null;
+    const snapProdiNama = typeof snap.prodi === 'string' ? snap.prodi : null;
+    const globalKaprodi = snapProdiId ? pejabatGlobal.kaprodiByProdi[String(snapProdiId)] : undefined;
+    const pejabatFallback: SealedKhsSnapshotResult['pejabatFallback'] = {
+      kaprodi: globalKaprodi?.nama.trim()
+        ? {
+            nama: globalKaprodi.nama.trim(),
+            jabatan:
+              globalKaprodi.jabatan.trim() ||
+              (snapProdiNama ? `Ketua Program Studi ${snapProdiNama}` : 'Ketua Program Studi'),
+            nip: globalKaprodi.nip.trim() || null,
+          }
+        : undefined,
+      wadir1: pejabatGlobal.wadir1.nama.trim()
+        ? {
+            nama: pejabatGlobal.wadir1.nama.trim(),
+            jabatan: pejabatGlobal.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
+            nip: pejabatGlobal.wadir1.nip.trim() || null,
+          }
+        : undefined,
+    };
+
+    return {
+      verifyUuid: row.verifyUuid,
+      verifyUrl: `${getVerifyBaseUrl()}/v/${row.verifyUuid}`,
+      docHash: row.docHash,
+      kid: row.kid,
+      signedAt: row.signedAt.toISOString(),
+      signedAtWITA: formatDateTimeInTimezone(row.signedAt),
+      signerNama: row.signerNama,
+      signerJabatan: row.signerJabatan,
+      payloadSnapshot: snap,
+      kop,
+      kopLogoDataUrl,
+      pejabatFallback,
+    };
+  }
+
+  /** Mencabut tanda tangan dan menyinkronkan status `khs_approvals` jika bertipe KHS. */
   static async revoke(uuid: string, userId: number, reason: string): Promise<void> {
     const [row] = await db.select().from(documentSignatures).where(eq(documentSignatures.verifyUuid, uuid)).limit(1);
     if (!row) throw new Error('Tanda tangan tidak ditemukan.');
-    if (row.revokedAt) return;
-    await db
-      .update(documentSignatures)
-      .set({ revokedAt: new Date(), revokedBy: userId, revokeReason: reason })
-      .where(eq(documentSignatures.id, row.id));
+    const now = new Date();
+    if (!row.revokedAt) {
+      await db
+        .update(documentSignatures)
+        .set({ revokedAt: now, revokedBy: userId, revokeReason: reason })
+        .where(eq(documentSignatures.id, row.id));
+    }
+
+    if (row.docType === 'KHS') {
+      const parsed = parseKhsRef(row.refId);
+      if (parsed) {
+        await db
+          .update(khsApprovals)
+          .set({
+            status: 'DICABUT',
+            revokedAt: now,
+            revokedBy: userId,
+            revokeReason: reason,
+            updatedAt: now,
+          })
+          .where(and(eq(khsApprovals.mahasiswaId, parsed.mhsId), eq(khsApprovals.periodeId, parsed.periodeId)));
+      }
+    }
   }
 
-  /** Banyak baris tanda tangan sekaligus (satu query `inArray`, bukan N+1). */
   static async getManyByUuids(uuids: string[]) {
     const unique = [...new Set(uuids)];
     if (unique.length === 0) return [];
     return db.select().from(documentSignatures).where(inArray(documentSignatures.verifyUuid, unique));
   }
 
-  /**
-   * Signature AKTIF (belum dicabut) terbaru per `refId` dalam satu query —
-   * dipakai tab Penerbitan SKPI untuk menampilkan status tanda tangan massal
-   * tanpa N+1. Mengembalikan Map `refId → baris` (terbaru menang).
-   */
   static async getActiveByRefs(
     docType: DocType,
     refIds: string[],
@@ -521,14 +1573,6 @@ export class DocumentSignatureService {
     return result;
   }
 
-  /**
-   * Tegakkan scope prodi pemanggil atas sejumlah `verifyUuid` SEBELUM aksi tulis.
-   * Gagal-dituju (fail-closed): refId non-KHS/SKPI, atau refId yang tidak merujuk
-   * mahasiswa valid, dianggap di luar lingkup. Admin/super_admin lolos tanpa
-   * query (via `getUserAccessibleProdiIds` → null = global). `uuid` yang tidak
-   * ditemukan TIDAK ikut dicek (agar kasus tak-dikenal tetap jatuh ke 400/failed
-   * di pemanggil, bukan 403).
-   */
   static async assertRefsInScope(user: UserPayload | null, uuids: string[]): Promise<void> {
     const rows = await DocumentSignatureService.getManyByUuids(uuids);
     const mhsIds: number[] = [];
@@ -543,7 +1587,7 @@ export class DocumentSignatureService {
     if (uniqueIds.length === 0) return;
 
     const allowed = await ProdiScopeService.getUserAccessibleProdiIds(user);
-    if (allowed === null) return; // global scope (admin/super_admin)
+    if (allowed === null) return;
     const allowedSet = new Set(allowed);
 
     const found = await db
@@ -561,10 +1605,17 @@ export class DocumentSignatureService {
   }
 
   /**
-   * Pencabutan massal: per BARIS dengan penanganan error individual (konvensi
-   * bulk repo). `revoke()` tidak melempar untuk baris yang sudah dicabut
-   * (no-op = dihitung sukses), sehingga re-run aman.
+   * Memastikan seluruh `verifyUuid` yang ditemukan bertipe `KHS` (dipakai untuk
+   * membatasi kewenangan cabut Wakil Direktur I hanya pada dokumen KHS).
    */
+  static async assertKhsOnlyRefs(uuids: string[]): Promise<void> {
+    const rows = await DocumentSignatureService.getManyByUuids(uuids);
+    const nonKhs = rows.filter((r) => r.docType !== 'KHS' || !/^khs:\d+:/.test(r.refId));
+    if (nonKhs.length > 0) {
+      throw new Error('Akses ditolak. Wakil Direktur I hanya dapat mencabut tanda tangan dokumen KHS.');
+    }
+  }
+
   static async revokeBulk(uuids: string[], userId: number, reason: string): Promise<BulkRevokeResult> {
     const uniqueIds = [...new Set(uuids)];
     const failed: { uuid: string; error: string }[] = [];
@@ -604,22 +1655,50 @@ export class DocumentSignatureService {
     };
   }
 
+  private static async lookupDosenByEmail(
+    email: string | null | undefined,
+  ): Promise<{ nip: string | null; fullName: string | null }> {
+    if (!email) return { nip: null, fullName: null };
+    try {
+      const [row] = await db
+        .select({
+          nip: dosen.nip,
+          gelarDepan: dosen.gelarDepan,
+          nama: dosen.nama,
+          gelarBelakang: dosen.gelarBelakang,
+        })
+        .from(dosen)
+        .where(sql`lower(${dosen.email}) = lower(${email})`)
+        .limit(1);
+      if (!row) return { nip: null, fullName: null };
+      return { nip: row.nip ?? null, fullName: formatDosenFullName(row) };
+    } catch {
+      return { nip: null, fullName: null };
+    }
+  }
+
   /**
-   * Resolusi penandatangan otoritatif (Kaprodi) berdasarkan prodi mahasiswa,
-   * terlepas dari siapa yang memicu penandatanganan. Fallback ke label
-   * institusi bila tidak ada Kaprodi ter-scope pada prodi tersebut.
+   * Resolusi Kaprodi otoritatif berdasarkan program studi mahasiswa.
+   * Prioritas 1: Pengaturan global (`pejabat_akademik_global.kaprodiByProdi[prodiId]`).
+   * Prioritas 2: Akun aktif ber-role `kaprodi` dalam scope prodi + data gelar/NIP tabel `dosen`.
    */
-  private static async resolveSigner(programStudiId: number | null): Promise<ResolvedSigner> {
-    const fallback: ResolvedSigner = { userId: null, nama: 'Pimpinan Politeknik Sorowako', jabatan: null };
+  private static async resolveKaprodiSigner(programStudiId: number | null): Promise<ResolvedSigner> {
+    const fallback: ResolvedSigner = {
+      userId: null,
+      nama: 'Ketua Program Studi',
+      jabatan: 'Ketua Program Studi',
+      nip: null,
+    };
     if (!programStudiId) return fallback;
 
     try {
-      const [prodi] = await db
-        .select({ nama: programStudi.nama })
-        .from(programStudi)
-        .where(eq(programStudi.id, programStudiId))
-        .limit(1);
+      const [[prodi], globalCfg] = await Promise.all([
+        db.select({ nama: programStudi.nama }).from(programStudi).where(eq(programStudi.id, programStudiId)).limit(1),
+        SystemParameterService.getPejabatAkademik(),
+      ]);
+      const defaultJabatan = prodi ? `Ketua Program Studi ${prodi.nama}` : 'Ketua Program Studi';
 
+      // Cari akun Kaprodi aktif ter-scope agar `userId` tetap tertaut bila tersedia.
       const prodiRoleUserIds = await db
         .selectDistinct({ userId: userRoles.userId })
         .from(userRoles)
@@ -632,29 +1711,120 @@ export class DocumentSignatureService {
         .where(eq(userProdiScopes.programStudiId, programStudiId));
       const scopedUserIds = new Set(scopedRows.map((s) => s.userId));
 
-      if (candidateIds.length === 0) return fallback;
-
-      // `orderBy` menjaga pilihan penandatangan deterministik saat ada beberapa
-      // Kaprodi — jika tidak, signer bisa berubah antar request dan membuat
-      // docHash/QR tidak stabil.
       const kaprodiUsers = await db
-        .select({ id: users.id, nama: users.nama, isGlobalScope: users.isGlobalScope, prodiIds: users.prodiIds })
+        .select({
+          id: users.id,
+          nama: users.nama,
+          email: users.email,
+          isGlobalScope: users.isGlobalScope,
+          prodiIds: users.prodiIds,
+        })
         .from(users)
-        .where(and(inArray(users.id, candidateIds), eq(users.isActive, true)))
+        .where(
+          and(
+            eq(users.isActive, true),
+            candidateIds.length > 0
+              ? or(inArray(users.id, candidateIds), eq(users.role, 'kaprodi'))
+              : eq(users.role, 'kaprodi'),
+          ),
+        )
         .orderBy(asc(users.id));
 
-      for (const u of kaprodiUsers) {
-        const inProdiIds = Array.isArray(u.prodiIds) && u.prodiIds.includes(programStudiId);
-        const inScopedTable = scopedUserIds.has(u.id);
-        if (u.isGlobalScope || inProdiIds || inScopedTable) {
-          return { userId: u.id, nama: u.nama, jabatan: prodi ? `Kaprodi ${prodi.nama}` : 'Kaprodi' };
-        }
+      const matchedUser =
+        kaprodiUsers.find(
+          (u) =>
+            u.isGlobalScope ||
+            (Array.isArray(u.prodiIds) && u.prodiIds.includes(programStudiId)) ||
+            scopedUserIds.has(u.id),
+        ) ?? null;
+
+      // Prioritas 1: Pengaturan global per Prodi
+      const globalKaprodi = globalCfg.kaprodiByProdi[String(programStudiId)];
+      if (globalKaprodi?.nama.trim()) {
+        return {
+          userId: matchedUser?.id ?? null,
+          nama: globalKaprodi.nama.trim(),
+          jabatan: globalKaprodi.jabatan.trim() || defaultJabatan,
+          nip: globalKaprodi.nip.trim() || null,
+        };
       }
-      // Tidak ada Kaprodi yang ter-scope pada prodi ini: JANGAN memakai Kaprodi
-      // prodi lain (menyesatkan pada dokumen resmi) — pakai label institusi.
+
+      // Prioritas 2: Akun Kaprodi aktif + enrichment gelar & NIP dari tabel dosen
+      if (matchedUser) {
+        const dsn = await DocumentSignatureService.lookupDosenByEmail(matchedUser.email);
+        return {
+          userId: matchedUser.id,
+          nama: dsn.fullName || matchedUser.nama,
+          jabatan: defaultJabatan,
+          nip: dsn.nip,
+        };
+      }
+
+      return { userId: null, nama: 'Pimpinan Politeknik Sorowako', jabatan: defaultJabatan, nip: null };
     } catch {
-      // Abaikan kegagalan lookup; fallback ke label institusi.
+      return fallback;
     }
-    return fallback;
+  }
+
+  /**
+   * Resolusi Wakil Direktur I Bidang Akademik secara deterministik.
+   * Prioritas 1: Pengaturan global (`pejabat_akademik_global.wadir1`).
+   * Prioritas 2: Akun aktif ber-role `wadir1` (`orderBy(asc(users.id))`) + gelar/NIP tabel `dosen`.
+   */
+  private static async resolveWadir1Signer(): Promise<ResolvedSigner> {
+    const fallback: ResolvedSigner = {
+      userId: null,
+      nama: 'Wakil Direktur I Bidang Akademik',
+      jabatan: 'Wakil Direktur I Bidang Akademik',
+      nip: null,
+    };
+
+    try {
+      const [globalCfg, roleUserIds] = await Promise.all([
+        SystemParameterService.getPejabatAkademik(),
+        db.selectDistinct({ userId: userRoles.userId }).from(userRoles).where(eq(userRoles.role, 'wadir1')),
+      ]);
+      const candidateIds = roleUserIds.map((r) => r.userId);
+
+      const [wadir1] = await db
+        .select({ id: users.id, nama: users.nama, email: users.email })
+        .from(users)
+        .where(
+          and(
+            eq(users.isActive, true),
+            candidateIds.length > 0
+              ? or(inArray(users.id, candidateIds), eq(users.role, 'wadir1'))
+              : eq(users.role, 'wadir1'),
+          ),
+        )
+        .orderBy(asc(users.id))
+        .limit(1);
+
+      // Prioritas 1: Pengaturan global Wadir I
+      if (globalCfg.wadir1.nama.trim()) {
+        return {
+          userId: wadir1?.id ?? null,
+          nama: globalCfg.wadir1.nama.trim(),
+          jabatan: globalCfg.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
+          nip: globalCfg.wadir1.nip.trim() || null,
+        };
+      }
+
+      // Prioritas 2: Akun Wadir I aktif + enrichment gelar & NIP dari tabel dosen
+      if (!wadir1) return fallback;
+      const dsn = await DocumentSignatureService.lookupDosenByEmail(wadir1.email);
+      return {
+        userId: wadir1.id,
+        nama: dsn.fullName || wadir1.nama,
+        jabatan: 'Wakil Direktur I Bidang Akademik',
+        nip: dsn.nip,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  private static async resolveSigner(programStudiId: number | null): Promise<ResolvedSigner> {
+    return DocumentSignatureService.resolveKaprodiSigner(programStudiId);
   }
 }

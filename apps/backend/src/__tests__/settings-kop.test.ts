@@ -53,6 +53,7 @@ describe('Pengaturan — Kop surat global', () => {
     await clearDatabase();
     // Bersihkan cache module-level + kunci yang mungkin ter-set test lain.
     await SystemParameterService.set('surat_kop_global', JSON.stringify({}));
+    await SystemParameterService.set('pejabat_akademik_global', JSON.stringify({}));
     adminToken = await getAuthToken('admin@test.com', 'admin');
     prodiToken = await getAuthToken('prodi@test.com', 'prodi');
     mhsToken = await getAuthToken('mhs@test.com', 'mahasiswa');
@@ -150,5 +151,49 @@ describe('Pengaturan — Kop surat global', () => {
       bytes: pngBytes(),
     });
     expect(denied.status).toBe(403);
+  });
+
+  it('GET/PUT /settings/pejabat-akademik: 401 unauth, 403 non-admin, 200 admin tersimpan', async () => {
+    const anon = await app.handle(new Request('http://localhost/settings/pejabat-akademik'));
+    expect(anon.status).toBe(401);
+
+    const defRes = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
+    expect(defRes.status).toBe(200);
+    const defData = defRes.data.data as { wadir1: { nama: string; jabatan: string }; kaprodiByProdi: object };
+    expect(defData.wadir1.nama).toBe('');
+    expect(defData.wadir1.jabatan).toBe('Wakil Direktur I Bidang Akademik');
+    expect(defData.kaprodiByProdi).toEqual({});
+
+    const deny = await api(prodiToken, 'PUT', '/settings/pejabat-akademik', {
+      wadir1: { nama: 'Tidak Boleh' },
+    });
+    expect(deny.status).toBe(403);
+
+    const payload = {
+      wadir1: {
+        dosenId: 10,
+        nama: 'Dr. Andi Wijaya, S.T., M.T.',
+        nip: '197901012008121001',
+        jabatan: 'Wakil Direktur I Bidang Akademik',
+      },
+      kaprodiByProdi: {
+        '7': {
+          dosenId: 21,
+          nama: 'Ir. Siti Rahma, M.Kom.',
+          nip: '198505052012122002',
+          jabatan: 'Ketua Program Studi Teknik Informatika',
+        },
+      },
+    };
+    const ok = await api(adminToken, 'PUT', '/settings/pejabat-akademik', payload);
+    expect(ok.status).toBe(200);
+
+    const check = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
+    expect(check.status).toBe(200);
+    const saved = check.data.data as typeof payload;
+    expect(saved.wadir1.nama).toBe('Dr. Andi Wijaya, S.T., M.T.');
+    expect(saved.wadir1.nip).toBe('197901012008121001');
+    expect(saved.kaprodiByProdi['7'].nama).toBe('Ir. Siti Rahma, M.Kom.');
+    expect(saved.kaprodiByProdi['7'].nip).toBe('198505052012122002');
   });
 });

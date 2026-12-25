@@ -14,6 +14,7 @@ import {
   time,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
@@ -3593,6 +3594,46 @@ export const documentSignatures = pgTable(
     revokeReason: text('revoke_reason'),
   },
   (table) => [index('document_signatures_ref_idx').on(table.tenant, table.docType, table.refId)],
+);
+
+// Prosedur approval berjenjang KHS: Tahap 1 Kaprodi -> Tahap 2 Wakil Direktur I Bidang Akademik
+// Setelah Tahap 2 selesai, signature_id & verify_uuid menunjuk baris document_signatures resmi.
+export const khsApprovals = pgTable(
+  'khs_approvals',
+  {
+    id: serial('id').primaryKey(),
+    mahasiswaId: integer('mahasiswa_id')
+      .notNull()
+      .references(() => mahasiswa.id, { onDelete: 'cascade' }),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 32 }).notNull().default('BELUM_DISETUJUI'),
+    kaprodiUserId: integer('kaprodi_user_id').references(() => users.id, { onDelete: 'set null' }),
+    kaprodiActorUserId: integer('kaprodi_actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    kaprodiNama: varchar('kaprodi_nama', { length: 255 }),
+    kaprodiJabatan: varchar('kaprodi_jabatan', { length: 150 }),
+    kaprodiNip: varchar('kaprodi_nip', { length: 50 }),
+    kaprodiApprovedAt: timestamp('kaprodi_approved_at'),
+    kaprodiDocHash: varchar('kaprodi_doc_hash', { length: 64 }),
+    wadir1UserId: integer('wadir1_user_id').references(() => users.id, { onDelete: 'set null' }),
+    wadir1ActorUserId: integer('wadir1_actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    wadir1Nama: varchar('wadir1_nama', { length: 255 }),
+    wadir1Jabatan: varchar('wadir1_jabatan', { length: 150 }),
+    wadir1Nip: varchar('wadir1_nip', { length: 50 }),
+    wadir1ApprovedAt: timestamp('wadir1_approved_at'),
+    signatureId: integer('signature_id').references(() => documentSignatures.id, { onDelete: 'set null' }),
+    verifyUuid: uuid('verify_uuid'),
+    revokedAt: timestamp('revoked_at'),
+    revokedBy: integer('revoked_by').references(() => users.id, { onDelete: 'set null' }),
+    revokeReason: text('revoke_reason'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('khs_approvals_mhs_periode_uidx').on(table.mahasiswaId, table.periodeId),
+    index('khs_approvals_periode_status_idx').on(table.periodeId, table.status),
+  ],
 );
 
 export const roleGroupsRelations = relations(roleGroups, ({ many }) => ({

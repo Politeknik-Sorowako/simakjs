@@ -679,7 +679,13 @@ function MahasiswaWidgets() {
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
         <StatCard
           title="IPK"
-          value={akademikSummary.loading ? '...' : (akademikSummary()?.ipk ?? '...')}
+          value={
+            akademikSummary.loading
+              ? '...'
+              : akademikSummary()?.ipk != null
+                ? Number(akademikSummary()?.ipk).toFixed(2)
+                : '...'
+          }
           subtitle="Kumulatif"
           icon={
             <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -696,7 +702,13 @@ function MahasiswaWidgets() {
         />
         <StatCard
           title="IP Semester Lalu"
-          value={akademikSummary.loading ? '...' : (akademikSummary()?.ipsSemesterLalu ?? '...')}
+          value={
+            akademikSummary.loading
+              ? '...'
+              : akademikSummary()?.ipsSemesterLalu != null
+                ? Number(akademikSummary()?.ipsSemesterLalu).toFixed(2)
+                : '...'
+          }
           icon={
             <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path

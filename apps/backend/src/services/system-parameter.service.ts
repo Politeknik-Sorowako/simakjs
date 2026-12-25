@@ -25,6 +25,30 @@ export interface KopSuratConfig {
   logoCustom: boolean;
 }
 
+/** Item pejabat penandatangan global (Wadir I atau Kaprodi suatu prodi). */
+export interface PejabatSignerItem {
+  dosenId: number | null;
+  nama: string;
+  nip: string;
+  jabatan: string;
+}
+
+/** Konfigurasi global pejabat penandatangan dokumen akademik (`pejabat_akademik_global`). */
+export interface PejabatAkademikConfig {
+  wadir1: PejabatSignerItem;
+  kaprodiByProdi: Record<string, PejabatSignerItem>;
+}
+
+export const DEFAULT_PEJABAT_AKADEMIK: PejabatAkademikConfig = {
+  wadir1: {
+    dosenId: null,
+    nama: '',
+    nip: '',
+    jabatan: 'Wakil Direktur I Bidang Akademik',
+  },
+  kaprodiByProdi: {},
+};
+
 /** Default kop global — desain standar kampus (lihat docs/015 §8b). */
 export const DEFAULT_KOP_SURAT: KopSuratConfig = {
   nama: 'POLITEKNIK SOROWAKO',
@@ -153,6 +177,12 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     value: JSON.stringify(DEFAULT_KOP_SURAT),
     type: 'string',
     description: 'Kop surat global semua dokumen cetak (JSON: nama, alamat, kontak, website, email, logo)',
+  },
+  pejabat_akademik_global: {
+    value: JSON.stringify(DEFAULT_PEJABAT_AKADEMIK),
+    type: 'string',
+    description:
+      'Pengaturan global nama, NIP, dan jabatan Wakil Direktur I Bidang Akademik serta Kaprodi masing-masing Prodi untuk pengesahan dokumen KHS (JSON)',
   },
   BLOCK_KRS_JIKA_TANGGUNGAN: {
     value: 'false',
@@ -394,6 +424,52 @@ export class SystemParameterService {
         email: str(p.email, fallback.email, 200),
         tampilkanLogo: typeof p.tampilkanLogo === 'boolean' ? p.tampilkanLogo : true,
         logoCustom: typeof p.logoCustom === 'boolean' ? p.logoCustom : false,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /**
+   * Konfigurasi global pejabat penandatangan akademik (Wakil Direktur I Bidang Akademik
+   * & Ketua Program Studi per Prodi). Fail-safe: nilai korup/kosong dikembalikan sebagai default kosong.
+   */
+  static async getPejabatAkademik(): Promise<PejabatAkademikConfig> {
+    const sanitizeItem = (raw: unknown, defaultJabatan: string): PejabatSignerItem => {
+      if (!raw || typeof raw !== 'object') {
+        return { dosenId: null, nama: '', nip: '', jabatan: defaultJabatan };
+      }
+      const r = raw as Record<string, unknown>;
+      const dosenIdNum =
+        typeof r.dosenId === 'number' && Number.isInteger(r.dosenId) && r.dosenId > 0 ? r.dosenId : null;
+      const nama = typeof r.nama === 'string' ? r.nama.trim().slice(0, 200) : '';
+      const nip = typeof r.nip === 'string' ? r.nip.trim().slice(0, 50) : '';
+      const jabatan =
+        typeof r.jabatan === 'string' && r.jabatan.trim() ? r.jabatan.trim().slice(0, 150) : defaultJabatan;
+      return { dosenId: dosenIdNum, nama, nip, jabatan };
+    };
+
+    const fallback: PejabatAkademikConfig = {
+      wadir1: { ...DEFAULT_PEJABAT_AKADEMIK.wadir1 },
+      kaprodiByProdi: {},
+    };
+    const raw = await SystemParameterService.getRaw('pejabat_akademik_global');
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as Partial<PejabatAkademikConfig>;
+      const kaprodiByProdi: Record<string, PejabatSignerItem> = {};
+      if (parsed.kaprodiByProdi && typeof parsed.kaprodiByProdi === 'object') {
+        for (const [k, v] of Object.entries(parsed.kaprodiByProdi)) {
+          if (!/^\d+$/.test(k)) continue;
+          const item = sanitizeItem(v, '');
+          if (item.nama || item.nip || item.dosenId || item.jabatan) {
+            kaprodiByProdi[k] = item;
+          }
+        }
+      }
+      return {
+        wadir1: sanitizeItem(parsed.wadir1, DEFAULT_PEJABAT_AKADEMIK.wadir1.jabatan),
+        kaprodiByProdi,
       };
     } catch {
       return fallback;
