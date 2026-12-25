@@ -1,5 +1,5 @@
 import { useParams } from '@solidjs/router';
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import PrintShell, { PrintStatus } from '../components/cetak/PrintShell';
 import { khsController, sortTranskripItems } from '../controllers/khsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
@@ -15,7 +15,12 @@ function cleanNuptk(val?: string | null): string | null {
 
 export default function TranskripCetak() {
   const params = useParams();
-  const [printedAt] = createSignal(formatDateTimeWita());
+  const [printedAt, setPrintedAt] = createSignal(formatDateTimeWita());
+  onMount(() => {
+    const refresh = () => setPrintedAt(formatDateTimeWita());
+    window.addEventListener('beforeprint', refresh);
+    onCleanup(() => window.removeEventListener('beforeprint', refresh));
+  });
 
   const [data] = createResource(
     () => {

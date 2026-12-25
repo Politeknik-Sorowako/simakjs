@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import QRCode from 'qrcode';
-import { createEffect, createResource, createSignal, For, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -73,7 +73,12 @@ export default function KhsCetak() {
   const auth = useAuth();
   const params = useParams();
   const [hasPrinted, setHasPrinted] = createSignal(false);
-  const [printedAt] = createSignal(formatDateTimeWita());
+  const [printedAt, setPrintedAt] = createSignal(formatDateTimeWita());
+  const refreshPrintedAt = () => setPrintedAt(formatDateTimeWita());
+  onMount(() => {
+    window.addEventListener('beforeprint', refreshPrintedAt);
+    onCleanup(() => window.removeEventListener('beforeprint', refreshPrintedAt));
+  });
   const [kop] = createResource(() => systemController.getKop().catch(() => null));
   const [pejabatGlobal] = createResource(() => systemController.getPejabatAkademik().catch(() => null));
   const [downloadingPdf, setDownloadingPdf] = createSignal(false);
@@ -201,6 +206,7 @@ export default function KhsCetak() {
     const sig = sigData();
     if (!data || !sig || sig.status !== 'DISAHKAN' || !sig.verifyUuid || !sig.verifyUrl) return;
     setDownloadingPdf(true);
+    refreshPrintedAt();
     try {
       const { kop: loadedKop } = await loadPrintKop();
       const logo = await kopLogoDataUrl(loadedKop);
