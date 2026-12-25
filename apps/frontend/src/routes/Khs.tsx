@@ -21,6 +21,7 @@ import {
   type KonversiRekapRule,
   khsController,
   type RiwayatNilaiMkResponse,
+  sortTranskripItems,
 } from '../controllers/khsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
@@ -1807,6 +1808,28 @@ export default function Khs() {
 
               <Show when={!transkripData.loading && transkripData()}>
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div class="lg:col-span-3 rounded-2xl border border-secondary-100 bg-white p-4 text-caption dark:border-secondary-800 dark:bg-secondary-900">
+                    <div class="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-4">
+                      <div>
+                        <span class="text-secondary-400 dark:text-secondary-300">NIM: </span>
+                        <span class="font-bold text-secondary-800 dark:text-white">
+                          {transkripData()?.mahasiswa?.nim || '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span class="text-secondary-400 dark:text-secondary-300">Nama: </span>
+                        <span class="font-bold text-secondary-800 dark:text-white">
+                          {transkripData()?.mahasiswa?.nama || '-'}
+                        </span>
+                      </div>
+                      <div>
+                        <span class="text-secondary-400 dark:text-secondary-300">Program Studi: </span>
+                        <span class="font-bold text-secondary-800 dark:text-white">
+                          {transkripData()?.mahasiswa?.prodi || '-'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                   <div class="lg:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div class="bg-white p-6 rounded-2xl border border-secondary-100 flex flex-col gap-1 dark:bg-secondary-900 dark:border-secondary-800">
                       <span class="text-caption font-semibold uppercase tracking-wider text-secondary-400 dark:text-secondary-300">
@@ -1850,7 +1873,7 @@ export default function Khs() {
                       </thead>
                       <tbody class="divide-y divide-secondary-50 text-secondary-600 dark:text-secondary-200 font-medium">
                         <For
-                          each={transkripData()?.transkripList}
+                          each={sortTranskripItems(transkripData()?.transkripList)}
                           fallback={
                             <tr>
                               <td colspan="7" class="p-4 text-center text-secondary-400 dark:text-secondary-300 italic">

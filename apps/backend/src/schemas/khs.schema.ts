@@ -276,6 +276,9 @@ export const getTranskripSchema = {
           nim: t.Optional(t.String({ default: '202301001' })),
           nama: t.Optional(t.String({ default: 'Andi Pratama' })),
           prodi: t.Optional(t.String({ default: '-' })),
+          programStudiId: t.Optional(t.Union([t.Integer(), t.Null()], { default: null })),
+          jenjang: t.Optional(t.Union([t.String(), t.Null()], { default: null })),
+          angkatan: t.Optional(t.Union([t.String(), t.Null()], { default: null })),
         }),
       ),
       transkripList: t.Optional(

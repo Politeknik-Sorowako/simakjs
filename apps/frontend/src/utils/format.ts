@@ -36,6 +36,24 @@ export function fmtWaktu(iso?: string | null): string {
 }
 
 /**
+ * Format tanggal+jam WITA (Asia/Makassar) secara deterministik untuk dokumen cetak,
+ * tidak bergantung zona waktu perangkat pengguna. Contoh: "25 Des 2026 14:30 WITA".
+ */
+export function formatDateTimeWita(input: Date | string | number = new Date()): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return '-';
+  const formatted = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Makassar',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+  return `${formatted} WITA`;
+}
+
+/**
  * Format tanggal kalender (YYYY-MM-DD) menjadi "DD MMM YYYY" (mis. "12 Agu 2026").
  * Timezone-safe: tidak melewati konversi UTC agar tidak bergeser satu hari.
  */

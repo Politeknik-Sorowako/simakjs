@@ -52,6 +52,18 @@ export interface TranskripItem {
   mataKuliah: { kode: string; nama: string; sksTotal: number };
 }
 
+/** Urutkan transkrip: semester naik (kosong di akhir), lalu kode mata kuliah. */
+export function sortTranskripItems(items: TranskripItem[] | undefined): TranskripItem[] {
+  return [...(items ?? [])].sort((a, b) => {
+    const sa = a.semester ?? Number.MAX_SAFE_INTEGER;
+    const sb = b.semester ?? Number.MAX_SAFE_INTEGER;
+    if (sa !== sb) return sa - sb;
+    const kodeCmp = (a.mataKuliah?.kode || '').localeCompare(b.mataKuliah?.kode || '');
+    if (kodeCmp !== 0) return kodeCmp;
+    return (a.periodeId || '').localeCompare(b.periodeId || '');
+  });
+}
+
 export interface KonversiNilai {
   id?: number;
   programStudiId: number | null;
@@ -126,6 +138,15 @@ export interface TranskripSemesterSummary {
 }
 
 export interface TranskripResponse {
+  mahasiswa?: {
+    id?: number;
+    nim?: string;
+    nama?: string;
+    prodi?: string;
+    programStudiId?: number | null;
+    jenjang?: string | null;
+    angkatan?: string | null;
+  };
   transkripList: TranskripItem[];
   riwayatSemester?: TranskripSemesterSummary[];
   summary?: {
@@ -134,6 +155,7 @@ export interface TranskripResponse {
   };
   ipk?: number;
   totalSksLulus?: number;
+  predikatKelulusan?: string;
 }
 
 export interface KhsPeriodeItem {

@@ -340,7 +340,8 @@ export class KhsService {
       .from(krs)
       .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
       .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
-      .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(krs.isApproved, true), isNotNull(krs.nilaiIndeks)));
+      .where(and(eq(krs.mahasiswaId, mahasiswaId), eq(krs.isApproved, true), isNotNull(krs.nilaiIndeks)))
+      .orderBy(asc(kelasKuliah.periodeId), asc(mataKuliah.kode));
 
     // Jika mahasiswa, hanya masukkan nilai yang kelasnya sudah final & rilis tidak ditahan
     const filteredList = isMahasiswaRole
@@ -417,21 +418,31 @@ export class KhsService {
       }
     }
 
-    const formattedList = filteredList.map((item) => ({
-      id: item.id,
-      nilaiAngka: item.nilaiAngka,
-      nilaiHuruf: item.nilaiHuruf,
-      nilaiIndeks: item.nilaiIndeks,
-      useInGpa: item.useInGpa,
-      isRetake: laterAttempt.has(item.id),
-      periodeId: item.periodeId,
-      semester: semesterCache.get(item.periodeId),
-      mataKuliah: {
-        kode: item.mataKuliah.kode,
-        nama: item.mataKuliah.nama,
-        sksTotal: item.mataKuliah.sksTotal,
-      },
-    }));
+    const formattedList = filteredList
+      .map((item) => ({
+        id: item.id,
+        nilaiAngka: item.nilaiAngka,
+        nilaiHuruf: item.nilaiHuruf,
+        nilaiIndeks: item.nilaiIndeks,
+        useInGpa: item.useInGpa,
+        isRetake: laterAttempt.has(item.id),
+        periodeId: item.periodeId,
+        semester: semesterCache.get(item.periodeId),
+        mataKuliah: {
+          kode: item.mataKuliah.kode,
+          nama: item.mataKuliah.nama,
+          sksTotal: item.mataKuliah.sksTotal,
+        },
+      }))
+      // Urutan transkrip: semester (kosong di akhir) lalu kode mata kuliah.
+      .sort((a, b) => {
+        const sa = a.semester ?? Number.MAX_SAFE_INTEGER;
+        const sb = b.semester ?? Number.MAX_SAFE_INTEGER;
+        if (sa !== sb) return sa - sb;
+        const kodeCmp = (a.mataKuliah.kode || '').localeCompare(b.mataKuliah.kode || '');
+        if (kodeCmp !== 0) return kodeCmp;
+        return (a.periodeId || '').localeCompare(b.periodeId || '');
+      });
 
     // Hitung ringkasan per semester (riwayatSemester) untuk grafik tren IP semester & IPK
     // Ambil semua periodeId unik yang ada di filteredList secara kronologis
@@ -502,6 +513,9 @@ export class KhsService {
             nim: mhsDetail.nim,
             nama: mhsDetail.nama,
             prodi: mhsDetail.programStudi?.nama || '-',
+            programStudiId: mhsDetail.programStudiId ?? null,
+            jenjang: mhsDetail.programStudi?.jenjang ?? null,
+            angkatan: mhsDetail.angkatan ?? null,
           }
         : undefined,
       transkripList: formattedList,
