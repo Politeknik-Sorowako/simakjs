@@ -1,5 +1,11 @@
 import { SettingsService } from '../services/settings.service';
-import { type KopSuratConfig, SECRET_PARAM_KEYS, SystemParameterService } from '../services/system-parameter.service';
+import {
+  type KopSuratConfig,
+  type PejabatAkademikConfig,
+  type PejabatSignerItem,
+  SECRET_PARAM_KEYS,
+  SystemParameterService,
+} from '../services/system-parameter.service';
 import { findKopLogoFile, removeKopLogo, saveKopLogo } from '../utils/kop-storage';
 import { hasRole } from '../utils/role';
 import type { AuthContext } from '../utils/types';
@@ -214,6 +220,90 @@ export class SettingsController {
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memperbarui kop surat global' };
+    }
+  }
+
+  // ─── Pejabat penandatangan akademik global (Wadir I & Kaprodi per prodi) ──
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async getPejabatAkademik({ getCurrentUser, set }: AuthContext<any>): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    try {
+      const data = await SystemParameterService.getPejabatAkademik();
+      return { data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal mengambil konfigurasi pejabat akademik' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async updatePejabatAkademik({ getCurrentUser, body, set }: AuthContext<any>): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['admin', 'super_admin'])) {
+      set.status = 403;
+      return { error: 'Hanya Admin/Super Admin yang dapat mengubah pengaturan pejabat akademik.' };
+    }
+    try {
+      const current = await SystemParameterService.getPejabatAkademik();
+      const input = (body ?? {}) as {
+        wadir1?: Partial<PejabatSignerItem>;
+        kaprodiByProdi?: Record<string, Partial<PejabatSignerItem>>;
+      };
+
+      const cleanNuptk = (val: unknown): string => {
+        if (typeof val !== 'string') return '';
+        const trimmed = val.trim().slice(0, 50);
+        if (!trimmed || /^istc[-_]/i.test(trimmed)) return '';
+        return trimmed;
+      };
+
+      const cleanItem = (item: Partial<PejabatSignerItem> | undefined, fallbackJabatan: string): PejabatSignerItem => {
+        const nuptk = cleanNuptk(item?.nuptk) || cleanNuptk(item?.nip);
+        return {
+          dosenId:
+            typeof item?.dosenId === 'number' && Number.isInteger(item.dosenId) && item.dosenId > 0
+              ? item.dosenId
+              : null,
+          nama: typeof item?.nama === 'string' ? item.nama.trim().slice(0, 200) : '',
+          nuptk,
+          nip: nuptk,
+          jabatan:
+            typeof item?.jabatan === 'string' && item.jabatan.trim()
+              ? item.jabatan.trim().slice(0, 150)
+              : fallbackJabatan,
+        };
+      };
+
+      const nextKaprodi: Record<string, PejabatSignerItem> = {};
+      const sourceKaprodi = input.kaprodiByProdi ?? current.kaprodiByProdi;
+      for (const [key, val] of Object.entries(sourceKaprodi)) {
+        if (!/^\d+$/.test(key)) continue;
+        const cleaned = cleanItem(val, '');
+        if (cleaned.nama || cleaned.nuptk || cleaned.dosenId || cleaned.jabatan) {
+          nextKaprodi[key] = cleaned;
+        }
+      }
+
+      const next: PejabatAkademikConfig = {
+        wadir1: input.wadir1 ? cleanItem(input.wadir1, 'Wakil Direktur I Bidang Akademik') : current.wadir1,
+        kaprodiByProdi: nextKaprodi,
+      };
+
+      await SystemParameterService.set('pejabat_akademik_global', JSON.stringify(next), user.id);
+      const resolved = await SystemParameterService.getPejabatAkademik();
+      return { message: 'Pengaturan pejabat penandatangan berhasil diperbarui', data: resolved };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperbarui pengaturan pejabat akademik' };
     }
   }
 

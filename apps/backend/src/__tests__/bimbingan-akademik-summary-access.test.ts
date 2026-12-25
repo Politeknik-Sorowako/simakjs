@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { app } from '../app';
-import { dosen, mahasiswa, periodeAkademik, programStudi } from '../models/schema';
+import { dosen, kelasKuliah, krs, mahasiswa, mataKuliah, periodeAkademik, programStudi } from '../models/schema';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
@@ -147,6 +148,94 @@ describe('Bimbingan Akademik — Akses Detail Pelanggaran & Kompensasi (PA Scope
         }),
       );
       expect(res.status).toBe(403);
+    });
+
+    it('konsistensi IPK mahasiswa: mengecualikan nilai kelas Draft & isWithheld sama seperti /khs', async () => {
+      const [mhsRow] = await db.select().from(mahasiswa).where(eq(mahasiswa.id, mhsId));
+      const [mkFinal] = await db
+        .insert(mataKuliah)
+        .values({ kode: 'MKFIN', nama: 'MK Final', sksTotal: 3, programStudiId: mhsRow.programStudiId })
+        .returning();
+      const [mkDraft] = await db
+        .insert(mataKuliah)
+        .values({ kode: 'MKDRF', nama: 'MK Draft', sksTotal: 2, programStudiId: mhsRow.programStudiId })
+        .returning();
+      const [mkHeld] = await db
+        .insert(mataKuliah)
+        .values({ kode: 'MKHLD', nama: 'MK Held', sksTotal: 2, programStudiId: mhsRow.programStudiId })
+        .returning();
+
+      const [kFinal] = await db
+        .insert(kelasKuliah)
+        .values({ mataKuliahId: mkFinal.id, periodeId, namaKelas: 'A', isLocked: true })
+        .returning();
+      const [kDraft] = await db
+        .insert(kelasKuliah)
+        .values({ mataKuliahId: mkDraft.id, periodeId, namaKelas: 'A', isLocked: false })
+        .returning();
+      const [kHeld] = await db
+        .insert(kelasKuliah)
+        .values({ mataKuliahId: mkHeld.id, periodeId, namaKelas: 'A', isLocked: true })
+        .returning();
+
+      await db.insert(krs).values([
+        {
+          mahasiswaId: mhsId,
+          kelasKuliahId: kFinal.id,
+          isApproved: true,
+          approvedById: dosenId,
+          approvedAt: new Date(),
+          nilaiAngka: '85.00',
+          nilaiHuruf: 'A',
+          nilaiIndeks: '4.00',
+          isWithheld: false,
+        },
+        {
+          mahasiswaId: mhsId,
+          kelasKuliahId: kDraft.id,
+          isApproved: true,
+          approvedById: dosenId,
+          approvedAt: new Date(),
+          nilaiAngka: '50.00',
+          nilaiHuruf: 'D',
+          nilaiIndeks: '1.00',
+          isWithheld: false,
+        },
+        {
+          mahasiswaId: mhsId,
+          kelasKuliahId: kHeld.id,
+          isApproved: true,
+          approvedById: dosenId,
+          approvedAt: new Date(),
+          nilaiAngka: '60.00',
+          nilaiHuruf: 'C',
+          nilaiIndeks: '2.00',
+          isWithheld: true,
+        },
+      ]);
+
+      const [sumRes, khsRes] = await Promise.all([
+        app.handle(
+          new Request(`http://localhost/bimbingan/mahasiswa/${mhsId}/akademik-summary`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${mhsToken}` },
+          }),
+        ),
+        app.handle(
+          new Request(`http://localhost/khs/mahasiswa/${mhsId}/periode/${periodeId}`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${mhsToken}` },
+          }),
+        ),
+      ]);
+
+      expect(sumRes.status).toBe(200);
+      expect(khsRes.status).toBe(200);
+      const sumBody = (await sumRes.json()) as { ipk: number };
+      const khsBody = (await khsRes.json()) as { summary: { ipk: number } };
+      // Hanya MK Final (4.00) yang terhitung bagi mahasiswa.
+      expect(Number(sumBody.ipk)).toBe(4);
+      expect(Number(sumBody.ipk)).toBe(Number(khsBody.summary.ipk));
     });
   });
 

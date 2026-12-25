@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { app } from '../app';
+import { dosen } from '../models/schema';
 import { SystemParameterService } from '../services/system-parameter.service';
+import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
 /** Magic bytes PNG valid (8 byte) + dummy isi. */
@@ -53,6 +55,7 @@ describe('Pengaturan — Kop surat global', () => {
     await clearDatabase();
     // Bersihkan cache module-level + kunci yang mungkin ter-set test lain.
     await SystemParameterService.set('surat_kop_global', JSON.stringify({}));
+    await SystemParameterService.set('pejabat_akademik_global', JSON.stringify({}));
     adminToken = await getAuthToken('admin@test.com', 'admin');
     prodiToken = await getAuthToken('prodi@test.com', 'prodi');
     mhsToken = await getAuthToken('mhs@test.com', 'mahasiswa');
@@ -150,5 +153,83 @@ describe('Pengaturan — Kop surat global', () => {
       bytes: pngBytes(),
     });
     expect(denied.status).toBe(403);
+  });
+
+  it('GET/PUT /settings/pejabat-akademik: 401 unauth, 403 non-admin, 200 admin tersimpan', async () => {
+    const anon = await app.handle(new Request('http://localhost/settings/pejabat-akademik'));
+    expect(anon.status).toBe(401);
+
+    const defRes = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
+    expect(defRes.status).toBe(200);
+    const defData = defRes.data.data as { wadir1: { nama: string; jabatan: string }; kaprodiByProdi: object };
+    expect(defData.wadir1.nama).toBe('');
+    expect(defData.wadir1.jabatan).toBe('Wakil Direktur I Bidang Akademik');
+    expect(defData.kaprodiByProdi).toEqual({});
+
+    const deny = await api(prodiToken, 'PUT', '/settings/pejabat-akademik', {
+      wadir1: { nama: 'Tidak Boleh' },
+    });
+    expect(deny.status).toBe(403);
+
+    const [dsnWadir] = await db
+      .insert(dosen)
+      .values({
+        nip: 'ISTC-31',
+        nuptk: '4433221100998877',
+        nama: 'Dosen 1',
+        gelarBelakang: 'S.T., M.Kom.',
+        email: 'dosen1-nuptk@test.com',
+      })
+      .returning();
+
+    const payload = {
+      wadir1: {
+        dosenId: dsnWadir.id,
+        nama: 'Dr. Andi Wijaya, S.T., M.T.',
+        nuptk: '197901012008121001',
+        jabatan: 'Wakil Direktur I Bidang Akademik',
+      },
+      kaprodiByProdi: {
+        '7': {
+          dosenId: 21,
+          nama: 'Ir. Siti Rahma, M.Kom.',
+          nuptk: '198505052012122002',
+          jabatan: 'Ketua Program Studi Teknik Informatika',
+        },
+      },
+    };
+    const ok = await api(adminToken, 'PUT', '/settings/pejabat-akademik', payload);
+    expect(ok.status).toBe(200);
+
+    const check = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
+    expect(check.status).toBe(200);
+    const saved = check.data.data as {
+      wadir1: { dosenId: number | null; nama: string; nuptk: string; nip: string; jabatan: string };
+      kaprodiByProdi: Record<string, { dosenId: number | null; nama: string; nuptk: string; nip: string }>;
+    };
+    expect(saved.wadir1.nama).toBe('Dr. Andi Wijaya, S.T., M.T.');
+    expect(saved.wadir1.nuptk).toBe('197901012008121001');
+    expect(saved.wadir1.nip).toBe('197901012008121001');
+    expect(saved.kaprodiByProdi['7'].nama).toBe('Ir. Siti Rahma, M.Kom.');
+    expect(saved.kaprodiByProdi['7'].nuptk).toBe('198505052012122002');
+
+    // Simulasikan data legacy di mana nip tersimpan kode internal ISTC-31 -> auto-resolve dosen.nuptk
+    await SystemParameterService.set(
+      'pejabat_akademik_global',
+      JSON.stringify({
+        wadir1: {
+          dosenId: dsnWadir.id,
+          nama: 'Dosen 1, S.T., M.Kom.',
+          nip: 'ISTC-31',
+          jabatan: 'Wakil Direktur I Bidang Akademik',
+        },
+        kaprodiByProdi: {},
+      }),
+    );
+    const legacyCheck = await api(mhsToken, 'GET', '/settings/pejabat-akademik');
+    expect(legacyCheck.status).toBe(200);
+    const legacySaved = legacyCheck.data.data as typeof saved;
+    expect(legacySaved.wadir1.nuptk).toBe('4433221100998877');
+    expect(legacySaved.wadir1.nip).toBe('4433221100998877');
   });
 });

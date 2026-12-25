@@ -1,5 +1,5 @@
-import { eq, sql } from 'drizzle-orm';
-import { systemSettings } from '../models/schema';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { dosen, systemSettings } from '../models/schema';
 import { db } from '../utils/db';
 import { decryptSecret, encryptSecret, isSecretEncrypted } from '../utils/secret-crypto';
 
@@ -24,6 +24,33 @@ export interface KopSuratConfig {
   /** true = memakai logo unggahan admin (storage/kop/logo.*); false = logo bawaan. */
   logoCustom: boolean;
 }
+
+/** Item pejabat penandatangan global (Wadir I atau Kaprodi suatu prodi). */
+export interface PejabatSignerItem {
+  dosenId: number | null;
+  nama: string;
+  nuptk: string;
+  /** Alias kompatibilitas; bernilai sama dengan `nuptk`. */
+  nip: string;
+  jabatan: string;
+}
+
+/** Konfigurasi global pejabat penandatangan dokumen akademik (`pejabat_akademik_global`). */
+export interface PejabatAkademikConfig {
+  wadir1: PejabatSignerItem;
+  kaprodiByProdi: Record<string, PejabatSignerItem>;
+}
+
+export const DEFAULT_PEJABAT_AKADEMIK: PejabatAkademikConfig = {
+  wadir1: {
+    dosenId: null,
+    nama: '',
+    nuptk: '',
+    nip: '',
+    jabatan: 'Wakil Direktur I Bidang Akademik',
+  },
+  kaprodiByProdi: {},
+};
 
 /** Default kop global — desain standar kampus (lihat docs/015 §8b). */
 export const DEFAULT_KOP_SURAT: KopSuratConfig = {
@@ -153,6 +180,12 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     value: JSON.stringify(DEFAULT_KOP_SURAT),
     type: 'string',
     description: 'Kop surat global semua dokumen cetak (JSON: nama, alamat, kontak, website, email, logo)',
+  },
+  pejabat_akademik_global: {
+    value: JSON.stringify(DEFAULT_PEJABAT_AKADEMIK),
+    type: 'string',
+    description:
+      'Pengaturan global nama, NIP, dan jabatan Wakil Direktur I Bidang Akademik serta Kaprodi masing-masing Prodi untuk pengesahan dokumen KHS (JSON)',
   },
   BLOCK_KRS_JIKA_TANGGUNGAN: {
     value: 'false',
@@ -394,6 +427,92 @@ export class SystemParameterService {
         email: str(p.email, fallback.email, 200),
         tampilkanLogo: typeof p.tampilkanLogo === 'boolean' ? p.tampilkanLogo : true,
         logoCustom: typeof p.logoCustom === 'boolean' ? p.logoCustom : false,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /**
+   * Konfigurasi global pejabat penandatangan akademik (Wakil Direktur I Bidang Akademik
+   * & Ketua Program Studi per Prodi) berbasis NUPTK. Fail-safe & otomatis me-resolve
+   * `dosen.nuptk` dari `dosenId` apabila data lama masih menyimpan kode internal `ISTC-*`.
+   */
+  static async getPejabatAkademik(): Promise<PejabatAkademikConfig> {
+    const cleanNuptk = (val: unknown): string => {
+      if (typeof val !== 'string') return '';
+      const trimmed = val.trim().slice(0, 50);
+      if (!trimmed || /^istc[-_]/i.test(trimmed)) return '';
+      return trimmed;
+    };
+
+    const sanitizeItem = (raw: unknown, defaultJabatan: string): PejabatSignerItem => {
+      if (!raw || typeof raw !== 'object') {
+        return { dosenId: null, nama: '', nuptk: '', nip: '', jabatan: defaultJabatan };
+      }
+      const r = raw as Record<string, unknown>;
+      const dosenIdNum =
+        typeof r.dosenId === 'number' && Number.isInteger(r.dosenId) && r.dosenId > 0 ? r.dosenId : null;
+      const nama = typeof r.nama === 'string' ? r.nama.trim().slice(0, 200) : '';
+      const nuptk = cleanNuptk(r.nuptk) || cleanNuptk(r.nip);
+      const jabatan =
+        typeof r.jabatan === 'string' && r.jabatan.trim() ? r.jabatan.trim().slice(0, 150) : defaultJabatan;
+      return { dosenId: dosenIdNum, nama, nuptk, nip: nuptk, jabatan };
+    };
+
+    const fallback: PejabatAkademikConfig = {
+      wadir1: { ...DEFAULT_PEJABAT_AKADEMIK.wadir1 },
+      kaprodiByProdi: {},
+    };
+    const raw = await SystemParameterService.getRaw('pejabat_akademik_global');
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as Partial<PejabatAkademikConfig>;
+      const wadir1 = sanitizeItem(parsed.wadir1, DEFAULT_PEJABAT_AKADEMIK.wadir1.jabatan);
+      const kaprodiByProdi: Record<string, PejabatSignerItem> = {};
+      if (parsed.kaprodiByProdi && typeof parsed.kaprodiByProdi === 'object') {
+        for (const [k, v] of Object.entries(parsed.kaprodiByProdi)) {
+          if (!/^\d+$/.test(k)) continue;
+          const item = sanitizeItem(v, '');
+          if (item.nama || item.nuptk || item.dosenId || item.jabatan) {
+            kaprodiByProdi[k] = item;
+          }
+        }
+      }
+
+      // Auto-resolve dosen.nuptk bila dosenId terisi tetapi nuptk belum ada (mis. migrasi dari ISTC-*).
+      const missingDosenIds = new Set<number>();
+      if (wadir1.dosenId && !wadir1.nuptk) missingDosenIds.add(wadir1.dosenId);
+      for (const item of Object.values(kaprodiByProdi)) {
+        if (item.dosenId && !item.nuptk) missingDosenIds.add(item.dosenId);
+      }
+      if (missingDosenIds.size > 0) {
+        try {
+          const rows = await db
+            .select({ id: dosen.id, nuptk: dosen.nuptk })
+            .from(dosen)
+            .where(inArray(dosen.id, [...missingDosenIds]));
+          const nuptkById = new Map(rows.map((d) => [d.id, cleanNuptk(d.nuptk)]));
+          if (wadir1.dosenId && !wadir1.nuptk) {
+            const resolved = nuptkById.get(wadir1.dosenId) ?? '';
+            wadir1.nuptk = resolved;
+            wadir1.nip = resolved;
+          }
+          for (const item of Object.values(kaprodiByProdi)) {
+            if (item.dosenId && !item.nuptk) {
+              const resolved = nuptkById.get(item.dosenId) ?? '';
+              item.nuptk = resolved;
+              item.nip = resolved;
+            }
+          }
+        } catch {
+          // Abaikan kegagalan lookup opsional.
+        }
+      }
+
+      return {
+        wadir1,
+        kaprodiByProdi,
       };
     } catch {
       return fallback;

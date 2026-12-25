@@ -15,6 +15,74 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
     },
   })
   .use(authMiddleware)
+  // ─── Pejabat penandatangan akademik global (Wadir I & Kaprodi per prodi) ──
+  .get('/pejabat-akademik', SettingsController.getPejabatAkademik, {
+    detail: {
+      tags: ['Settings'],
+      summary: 'Konfigurasi global pejabat penandatangan akademik (semua role terautentikasi)',
+    },
+    response: {
+      200: t.Object({
+        data: t.Object({
+          wadir1: t.Object({
+            dosenId: t.Union([t.Number(), t.Null()]),
+            nama: t.String(),
+            nuptk: t.String(),
+            nip: t.String(),
+            jabatan: t.String(),
+          }),
+          kaprodiByProdi: t.Record(
+            t.String(),
+            t.Object({
+              dosenId: t.Union([t.Number(), t.Null()]),
+              nama: t.String(),
+              nuptk: t.String(),
+              nip: t.String(),
+              jabatan: t.String(),
+            }),
+          ),
+        }),
+      }),
+      401: t.Object({ error: t.String() }),
+      400: t.Object({ error: t.String() }),
+    },
+  })
+  .put('/pejabat-akademik', SettingsController.updatePejabatAkademik, {
+    detail: {
+      tags: ['Settings'],
+      summary: 'Simpan konfigurasi global pejabat penandatangan akademik (admin/super_admin)',
+    },
+    body: t.Object({
+      wadir1: t.Optional(
+        t.Object({
+          dosenId: t.Optional(t.Union([t.Number(), t.Null()])),
+          nama: t.Optional(t.String({ maxLength: 200 })),
+          nuptk: t.Optional(t.String({ maxLength: 50 })),
+          nip: t.Optional(t.String({ maxLength: 50 })),
+          jabatan: t.Optional(t.String({ maxLength: 150 })),
+        }),
+      ),
+      kaprodiByProdi: t.Optional(
+        t.Record(
+          t.String(),
+          t.Object({
+            dosenId: t.Optional(t.Union([t.Number(), t.Null()])),
+            nama: t.Optional(t.String({ maxLength: 200 })),
+            nuptk: t.Optional(t.String({ maxLength: 50 })),
+            nip: t.Optional(t.String({ maxLength: 50 })),
+            jabatan: t.Optional(t.String({ maxLength: 150 })),
+          }),
+        ),
+      ),
+    }),
+    response: {
+      200: t.Object({ message: t.String(), data: t.Any() }),
+      400: t.Object({ error: t.String() }),
+      401: t.Object({ error: t.String() }),
+      403: t.Object({ error: t.String() }),
+      422: t.Object({ error: t.Any() }),
+    },
+  })
   // ─── Kop surat global (semua dokumen cetak) ──────────────────────────────
   .get('/kop', SettingsController.getKop, {
     detail: {
