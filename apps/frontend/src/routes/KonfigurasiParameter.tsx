@@ -1,6 +1,7 @@
 import { createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import TabFeeder from '../components/konfigurasi/TabFeeder';
 import TabKopSurat from '../components/konfigurasi/TabKopSurat';
+import TabPejabatAkademik from '../components/konfigurasi/TabPejabatAkademik';
 import { MainLayout } from '../components/MainLayout';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -549,10 +550,11 @@ function TabParameter() {
               p.key !== 'SP_LV3_AKUMULASI_T_LIST' &&
               p.key !== 'SP_LV4_SEMESTER_T' &&
               p.key !== 'SP_LV4_AKUMULASI_T_LIST' &&
-              // Parameter boolean/string ber-UI khusus (toggle khusus / tab Kop Surat).
+              // Parameter boolean/string ber-UI khusus (toggle khusus / tab Kop Surat / tab Pejabat).
               p.key !== 'LOGIN_TURNSTILE_ENABLED' &&
               p.key !== 'CBT_LOGIN_TURNSTILE_ENABLED' &&
               p.key !== 'surat_kop_global' &&
+              p.key !== 'pejabat_akademik_global' &&
               // Parameter Feeder ber-UI khusus (tab Feeder PDDIKTI).
               p.key !== 'FEEDER_URL' &&
               p.key !== 'FEEDER_USERNAME' &&
@@ -640,18 +642,23 @@ function TabParameter() {
   );
 }
 
-const TABS: { key: 'parameter' | 'feeder' | 'kop'; label: string; desc: string }[] = [
+const TABS: { key: 'parameter' | 'feeder' | 'kop' | 'pejabat'; label: string; desc: string }[] = [
   { key: 'parameter', label: 'Parameter', desc: 'Parameter dinamis sistem (kompensasi, akademik, sesi, dst.)' },
   { key: 'feeder', label: 'Feeder PDDIKTI', desc: 'Alamat & kredensial Web Service Neo Feeder PDDIKTI' },
   { key: 'kop', label: 'Kop Surat', desc: 'Kop surat global semua dokumen cetak (KHS, SKPI, BKD, dst.)' },
+  {
+    key: 'pejabat',
+    label: 'Pejabat Penandatangan',
+    desc: 'Nama & NIP Wakil Direktur I serta Kaprodi masing-masing Prodi untuk pengesahan dokumen KHS',
+  },
 ];
 
 /**
- * Halaman Pengaturan Sistem — shell tiga tab:
- * Parameter (isi lama) + Feeder PDDIKTI + Kop Surat (desain kop global terpusat).
+ * Halaman Pengaturan Sistem — shell empat tab:
+ * Parameter + Feeder PDDIKTI + Kop Surat + Pejabat Penandatangan.
  */
 export default function KonfigurasiParameter() {
-  const [tab, setTab] = createSignal<'parameter' | 'feeder' | 'kop'>('parameter');
+  const [tab, setTab] = createSignal<'parameter' | 'feeder' | 'kop' | 'pejabat'>('parameter');
 
   return (
     <MainLayout>
@@ -675,7 +682,14 @@ export default function KonfigurasiParameter() {
         <Show
           when={tab() === 'parameter'}
           fallback={
-            <Show when={tab() === 'feeder'} fallback={<TabKopSurat />}>
+            <Show
+              when={tab() === 'feeder'}
+              fallback={
+                <Show when={tab() === 'kop'} fallback={<TabPejabatAkademik />}>
+                  <TabKopSurat />
+                </Show>
+              }
+            >
               <TabFeeder />
             </Show>
           }

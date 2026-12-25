@@ -16,6 +16,7 @@ import {
   users,
 } from '../models/schema';
 import { DocumentSignatureService } from '../services/document-signature.service';
+import { SystemParameterService } from '../services/system-parameter.service';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
@@ -24,6 +25,7 @@ const VERIFY_BASE = 'https://verify.test';
 
 beforeEach(async () => {
   await clearDatabase();
+  await SystemParameterService.set('pejabat_akademik_global', JSON.stringify({}));
   process.env.SIGN_HMAC_KEYS = SIGN_KEYS;
   process.env.SIGN_ACTIVE_KID = 'k1';
   process.env.VERIFY_BASE_URL = VERIFY_BASE;
@@ -481,6 +483,141 @@ describe('Document Signature & Approval Berjenjang KHS (Kaprodi -> Wadir I)', ()
     const body = (await listRev.json()) as { total: number; summaryCounts: { revoked: number } };
     expect(body.total).toBe(2);
     expect(body.summaryCounts.revoked).toBe(2);
+  });
+
+  it('pengaturan global pejabat: admin approve tanpa akun kaprodi/wadir1 tetap mencantumkan nama & NIP global', async () => {
+    const { mhs, mhsId, prodi, periodeId } = await seedKhs();
+    await SystemParameterService.set(
+      'pejabat_akademik_global',
+      JSON.stringify({
+        wadir1: {
+          dosenId: null,
+          nama: 'Dr. Budi Global, S.T., M.T.',
+          nip: '197801012005011009',
+          jabatan: 'Wakil Direktur I Bidang Akademik',
+        },
+        kaprodiByProdi: {
+          [String(prodi.id)]: {
+            dosenId: null,
+            nama: 'Ir. Dewi Global, M.Kom.',
+            nip: '198404042010122008',
+            jabatan: `Ketua Program Studi ${prodi.nama}`,
+          },
+        },
+      }),
+    );
+
+    const adminToken = await getAuthToken('admin-global-pejabat@test.com', 'admin');
+    const approveRes = await app.handle(signRequest(mhsId, periodeId, adminToken));
+    expect(approveRes.status).toBe(200);
+    const approveBody = (await approveRes.json()) as {
+      status: string;
+      verifyUuid: string;
+      approval: {
+        kaprodiNama: string;
+        kaprodiNip: string;
+        wadir1Nama: string;
+        wadir1Nip: string;
+      };
+    };
+    expect(approveBody.status).toBe('DISAHKAN');
+    expect(approveBody.approval.kaprodiNama).toBe('Ir. Dewi Global, M.Kom.');
+    expect(approveBody.approval.kaprodiNip).toBe('198404042010122008');
+    expect(approveBody.approval.wadir1Nama).toBe('Dr. Budi Global, S.T., M.T.');
+    expect(approveBody.approval.wadir1Nip).toBe('197801012005011009');
+
+    const refRes = await app.handle(
+      new Request(`http://localhost/document-signatures/khs/${mhsId}/${periodeId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(refRes.status).toBe(200);
+    const refBody = (await refRes.json()) as { kaprodiNama: string; wadir1Nama: string; wadir1Nip: string };
+    expect(refBody.kaprodiNama).toBe('Ir. Dewi Global, M.Kom.');
+    expect(refBody.wadir1Nama).toBe('Dr. Budi Global, S.T., M.T.');
+    expect(refBody.wadir1Nip).toBe('197801012005011009');
+
+    const listRes = await app.handle(signStatusRequest(periodeId, prodi.id, adminToken, { status: 'signed' }));
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { data: { kaprodiNama: string; wadir1Nama: string }[] };
+    expect(listBody.data[0].kaprodiNama).toBe('Ir. Dewi Global, M.Kom.');
+    expect(listBody.data[0].wadir1Nama).toBe('Dr. Budi Global, S.T., M.T.');
+
+    const snapRes = await app.handle(snapshotRequest(approveBody.verifyUuid, mhs.nim));
+    expect(snapRes.status).toBe(200);
+    const snap = (await snapRes.json()) as {
+      payloadSnapshot: {
+        approvalChain: {
+          kaprodi: { nama: string; nip: string };
+          wadir1: { nama: string; nip: string };
+        };
+      };
+      pejabatFallback?: { wadir1?: { nama: string } };
+    };
+    expect(snap.payloadSnapshot.approvalChain.kaprodi.nama).toBe('Ir. Dewi Global, M.Kom.');
+    expect(snap.payloadSnapshot.approvalChain.wadir1.nama).toBe('Dr. Budi Global, S.T., M.T.');
+    expect(snap.pejabatFallback?.wadir1?.nama).toBe('Dr. Budi Global, S.T., M.T.');
+  });
+
+  it('KHS legacy DISAHKAN (wadir1_nama NULL) diperkaya nama & NIP global saat baca tanpa mengubah QR VALID', async () => {
+    const { mhsId, prodi, periodeId } = await seedKhs();
+    const adminToken = await getAuthToken('admin-legacy-enrich@test.com', 'admin');
+    const approveRes = await app.handle(signRequest(mhsId, periodeId, adminToken));
+    const approveBody = (await approveRes.json()) as { verifyUuid: string };
+
+    // Simulasikan baris backfill legacy yang wadir1Nama & kaprodiNama masih kosong/generik
+    await db
+      .update(khsApprovals)
+      .set({
+        kaprodiNama: 'Pimpinan Politeknik Sorowako',
+        kaprodiNip: null,
+        wadir1Nama: null,
+        wadir1Nip: null,
+      })
+      .where(eq(khsApprovals.mahasiswaId, mhsId));
+
+    await SystemParameterService.set(
+      'pejabat_akademik_global',
+      JSON.stringify({
+        wadir1: {
+          dosenId: null,
+          nama: 'Dr. Wadir Backfill, M.T.',
+          nip: '197501012000031001',
+          jabatan: 'Wakil Direktur I Bidang Akademik',
+        },
+        kaprodiByProdi: {
+          [String(prodi.id)]: {
+            dosenId: null,
+            nama: 'Ir. Kaprodi Backfill, M.Kom.',
+            nip: '198602022014042002',
+            jabatan: `Ketua Program Studi ${prodi.nama}`,
+          },
+        },
+      }),
+    );
+
+    const refRes = await app.handle(
+      new Request(`http://localhost/document-signatures/khs/${mhsId}/${periodeId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(refRes.status).toBe(200);
+    const refBody = (await refRes.json()) as {
+      kaprodiNama: string;
+      kaprodiNip: string;
+      wadir1Nama: string;
+      wadir1Nip: string;
+    };
+    expect(refBody.kaprodiNama).toBe('Ir. Kaprodi Backfill, M.Kom.');
+    expect(refBody.kaprodiNip).toBe('198602022014042002');
+    expect(refBody.wadir1Nama).toBe('Dr. Wadir Backfill, M.T.');
+    expect(refBody.wadir1Nip).toBe('197501012000031001');
+
+    // QR lama tetap VALID karena docHash/payloadSnapshot DB tidak diubah
+    const verifyRes = await app.handle(verifyRequest(approveBody.verifyUuid));
+    expect(verifyRes.status).toBe(200);
+    const v = (await verifyRes.json()) as { status: string };
+    expect(v.status).toBe('VALID');
   });
 
   it('validasi schema: >50 ID/UUID ditolak 422, status ilegal ditolak 422, GET verify lama 404', async () => {

@@ -25,6 +25,7 @@ import {
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { prodiController } from '../controllers/prodiController';
+import { systemController } from '../controllers/systemController';
 import { generateSealedKhsPdf } from '../utils/khs-pdf';
 import { kopLogoDataUrl, loadPrintKop } from '../utils/print-kop';
 
@@ -684,8 +685,15 @@ export default function Khs() {
     if (!approval || approval.status !== 'DISAHKAN' || !approval.verifyUuid || !approval.verifyUrl || !khs) return;
     setDownloadingOfficialPdf(true);
     try {
-      const { kop } = await loadPrintKop();
+      const [{ kop }, pejabatGlobal] = await Promise.all([
+        loadPrintKop(),
+        systemController.getPejabatAkademik().catch(() => null),
+      ]);
       const logo = await kopLogoDataUrl(kop);
+      const globalKaprodi = profile?.programStudiId
+        ? pejabatGlobal?.kaprodiByProdi?.[String(profile.programStudiId)]
+        : undefined;
+      const globalWadir = pejabatGlobal?.wadir1;
       const mataKuliah = [...(khs.krsList ?? [])]
         .map((k) => ({
           kode: k.mataKuliah.kode,
@@ -707,6 +715,26 @@ export default function Khs() {
         signerJabatan: approval.signerJabatan,
         kop,
         kopLogoDataUrl: logo,
+        pejabatFallback: {
+          kaprodi: globalKaprodi?.nama?.trim()
+            ? {
+                nama: globalKaprodi.nama.trim(),
+                jabatan:
+                  globalKaprodi.jabatan?.trim() ||
+                  (profile?.programStudi?.nama
+                    ? `Ketua Program Studi ${profile.programStudi.nama}`
+                    : 'Ketua Program Studi'),
+                nip: globalKaprodi.nip?.trim() || null,
+              }
+            : undefined,
+          wadir1: globalWadir?.nama?.trim()
+            ? {
+                nama: globalWadir.nama.trim(),
+                jabatan: globalWadir.jabatan?.trim() || 'Wakil Direktur I Bidang Akademik',
+                nip: globalWadir.nip?.trim() || null,
+              }
+            : undefined,
+        },
         payloadSnapshot: {
           nama: profile?.nama ?? '-',
           nim: profile?.nim ?? '-',

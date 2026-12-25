@@ -22,9 +22,21 @@ interface PrintData {
   nim: string;
   nama: string;
   prodi: string;
+  programStudiId: number | null;
   jenjang: string | null;
   periodeId: string;
   khs: KhsResponse;
+}
+
+function isGenericOfficialName(name?: string | null): boolean {
+  if (!name || !name.trim()) return true;
+  const lower = name.trim().toLowerCase();
+  return (
+    lower === 'ketua program studi' ||
+    lower === 'pimpinan politeknik sorowako' ||
+    lower === 'wakil direktur i bidang akademik' ||
+    lower === 'kaprodi'
+  );
 }
 
 type ApprovalView = KhsApprovalDetail & { qrDataUrl?: string };
@@ -54,6 +66,7 @@ export default function KhsCetak() {
   const params = useParams();
   const [hasPrinted, setHasPrinted] = createSignal(false);
   const [kop] = createResource(() => systemController.getKop().catch(() => null));
+  const [pejabatGlobal] = createResource(() => systemController.getPejabatAkademik().catch(() => null));
   const [downloadingPdf, setDownloadingPdf] = createSignal(false);
 
   const [printData] = createResource(
@@ -71,6 +84,7 @@ export default function KhsCetak() {
           nim: profile?.nim || '',
           nama: profile?.nama || '',
           prodi: profile?.programStudi?.nama || '',
+          programStudiId: profile?.programStudiId ?? null,
           jenjang: profile?.programStudi?.jenjang || null,
           periodeId: target.periodeId,
           khs,
@@ -101,6 +115,49 @@ export default function KhsCetak() {
 
   const sigData = () => (signature.error ? null : signature());
   const isOfficialApproved = () => sigData()?.status === 'DISAHKAN' && Boolean(sigData()?.verifyUuid);
+
+  const globalKaprodi = () => {
+    const pid = printData()?.programStudiId;
+    if (!pid) return null;
+    return pejabatGlobal()?.kaprodiByProdi?.[String(pid)] ?? null;
+  };
+
+  const resolvedWadir1 = () => {
+    const sig = sigData();
+    const g = pejabatGlobal()?.wadir1;
+    const approved = isOfficialApproved();
+    const rawNama = sig?.wadir1Nama;
+    const nama =
+      !isGenericOfficialName(rawNama) && rawNama
+        ? rawNama
+        : approved && g?.nama?.trim()
+          ? g.nama.trim()
+          : approved
+            ? rawNama || ''
+            : '';
+    const jabatan = sig?.wadir1Jabatan || g?.jabatan || 'Wakil Direktur I Bidang Akademik';
+    const nip = sig?.wadir1Nip || (approved && g?.nip?.trim() ? g.nip.trim() : null);
+    return { nama, jabatan, nip };
+  };
+
+  const resolvedKaprodi = () => {
+    const sig = sigData();
+    const g = globalKaprodi();
+    const prodiNama = printData()?.prodi || '';
+    const stage1Done = Boolean(sig?.kaprodiApprovedAt || isOfficialApproved());
+    const rawNama = sig?.kaprodiNama;
+    const nama =
+      !isGenericOfficialName(rawNama) && rawNama
+        ? rawNama
+        : stage1Done && g?.nama?.trim()
+          ? g.nama.trim()
+          : stage1Done
+            ? rawNama || ''
+            : '';
+    const jabatan = sig?.kaprodiJabatan || g?.jabatan || `Ketua Program Studi ${prodiNama}`;
+    const nip = sig?.kaprodiNip || (stage1Done && g?.nip?.trim() ? g.nip.trim() : null);
+    return { nama, jabatan, nip };
+  };
 
   const [pendingStage, setPendingStage] = createSignal<KhsApprovalStage | null>(null);
   const [signBusy, setSignBusy] = createSignal(false);
@@ -153,6 +210,14 @@ export default function KhsCetak() {
         signerJabatan: sig.signerJabatan,
         kop: loadedKop,
         kopLogoDataUrl: logo,
+        pejabatFallback: {
+          kaprodi: resolvedKaprodi().nama
+            ? { nama: resolvedKaprodi().nama, jabatan: resolvedKaprodi().jabatan, nip: resolvedKaprodi().nip }
+            : undefined,
+          wadir1: resolvedWadir1().nama
+            ? { nama: resolvedWadir1().nama, jabatan: resolvedWadir1().jabatan, nip: resolvedWadir1().nip }
+            : undefined,
+        },
         payloadSnapshot: {
           nama: data.nama,
           nim: data.nim,
@@ -169,15 +234,15 @@ export default function KhsCetak() {
           mataKuliah,
           approvalChain: {
             kaprodi: {
-              nama: sig.kaprodiNama,
-              jabatan: sig.kaprodiJabatan,
-              nip: sig.kaprodiNip,
+              nama: resolvedKaprodi().nama || sig.kaprodiNama,
+              jabatan: resolvedKaprodi().jabatan || sig.kaprodiJabatan,
+              nip: resolvedKaprodi().nip || sig.kaprodiNip,
               approvedAt: sig.kaprodiApprovedAt,
             },
             wadir1: {
-              nama: sig.wadir1Nama,
-              jabatan: sig.wadir1Jabatan,
-              nip: sig.wadir1Nip,
+              nama: resolvedWadir1().nama || sig.wadir1Nama,
+              jabatan: resolvedWadir1().jabatan || sig.wadir1Jabatan,
+              nip: resolvedWadir1().nip || sig.wadir1Nip,
               approvedAt: sig.wadir1ApprovedAt,
             },
           },
@@ -465,7 +530,7 @@ export default function KhsCetak() {
               <div class="mt-10 grid grid-cols-3 items-start gap-4 text-xs text-secondary-700">
                 <div class="text-center">
                   <p>Mengetahui,</p>
-                  <p class="font-semibold">{sigData()?.wadir1Jabatan || 'Wakil Direktur I Bidang Akademik'}</p>
+                  <p class="font-semibold">{resolvedWadir1().jabatan}</p>
                   <div class="my-2 flex h-20 items-center justify-center">
                     <Show when={isOfficialApproved()}>
                       <span class="rounded-lg border border-action/30 bg-action-50 px-2.5 py-1 text-[10px] font-semibold text-action">
@@ -478,10 +543,10 @@ export default function KhsCetak() {
                     </Show>
                   </div>
                   <p class="font-bold underline">
-                    {sigData()?.wadir1Nama || '...............................................'}
+                    {resolvedWadir1().nama || '...............................................'}
                   </p>
-                  <Show when={sigData()?.wadir1Nip}>
-                    <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {sigData()?.wadir1Nip}</p>
+                  <Show when={resolvedWadir1().nip}>
+                    <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {resolvedWadir1().nip}</p>
                   </Show>
                 </div>
 
@@ -500,9 +565,7 @@ export default function KhsCetak() {
 
                 <div class="text-center">
                   <p>Menyetujui,</p>
-                  <p class="font-semibold">
-                    {sigData()?.kaprodiJabatan || `Ketua Program Studi ${data().prodi || ''}`}
-                  </p>
+                  <p class="font-semibold">{resolvedKaprodi().jabatan}</p>
                   <div class="my-2 flex h-20 items-center justify-center">
                     <Show when={sigData()?.kaprodiApprovedAtWITA}>
                       <span class="rounded-lg border border-action/30 bg-action-50 px-2.5 py-1 text-[10px] font-semibold text-action">
@@ -513,10 +576,10 @@ export default function KhsCetak() {
                     </Show>
                   </div>
                   <p class="font-bold underline">
-                    {sigData()?.kaprodiNama || '...............................................'}
+                    {resolvedKaprodi().nama || '...............................................'}
                   </p>
-                  <Show when={sigData()?.kaprodiNip}>
-                    <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {sigData()?.kaprodiNip}</p>
+                  <Show when={resolvedKaprodi().nip}>
+                    <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {resolvedKaprodi().nip}</p>
                   </Show>
                 </div>
               </div>

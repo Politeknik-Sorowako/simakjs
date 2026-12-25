@@ -31,6 +31,10 @@ export interface SealedKhsPdfInput {
   payloadSnapshot: Record<string, unknown>;
   kop: KopSurat;
   kopLogoDataUrl?: string | null;
+  pejabatFallback?: {
+    kaprodi?: { nama: string; jabatan: string; nip: string | null };
+    wadir1?: { nama: string; jabatan: string; nip: string | null };
+  };
 }
 
 async function fetchAsDataUrl(url: string): Promise<string | null> {
@@ -258,6 +262,31 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   const approvalChain = (snap.approvalChain as Record<string, SealedKhsApprovalPerson> | undefined) ?? {};
   const kaprodi = approvalChain.kaprodi;
   const wadir1 = approvalChain.wadir1;
+  const isGenericName = (n?: string | null) => {
+    if (!n || !n.trim()) return true;
+    const lower = n.trim().toLowerCase();
+    return (
+      lower === 'ketua program studi' ||
+      lower === 'pimpinan politeknik sorowako' ||
+      lower === 'wakil direktur i bidang akademik' ||
+      lower === 'kaprodi'
+    );
+  };
+  const resolvedWadir1Nama =
+    !isGenericName(wadir1?.nama) && wadir1?.nama
+      ? wadir1.nama
+      : input.pejabatFallback?.wadir1?.nama || wadir1?.nama || input.signerNama || 'Wakil Direktur I Bidang Akademik';
+  const resolvedWadir1Jabatan =
+    wadir1?.jabatan || input.pejabatFallback?.wadir1?.jabatan || 'Wakil Direktur I Bidang Akademik';
+  const resolvedWadir1Nip = wadir1?.nip || input.pejabatFallback?.wadir1?.nip || null;
+
+  const resolvedKaprodiNama =
+    !isGenericName(kaprodi?.nama) && kaprodi?.nama
+      ? kaprodi.nama
+      : input.pejabatFallback?.kaprodi?.nama || kaprodi?.nama || input.signerNama || 'Ketua Program Studi';
+  const resolvedKaprodiJabatan =
+    kaprodi?.jabatan || input.pejabatFallback?.kaprodi?.jabatan || `Ketua Program Studi ${prodi}`;
+  const resolvedKaprodiNip = kaprodi?.nip || input.pejabatFallback?.kaprodi?.nip || null;
 
   const qrDataUrl = await QRCode.toDataURL(input.verifyUrl, { margin: 1, width: 220 }).catch(() => null);
 
@@ -272,7 +301,7 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.setFont('helvetica', 'normal');
   doc.text('Mengetahui,', leftCenterX, sigY, { align: 'center' });
   doc.setFont('helvetica', 'bold');
-  doc.text(wadir1?.jabatan || 'Wakil Direktur I Bidang Akademik', leftCenterX, sigY + 4.5, {
+  doc.text(resolvedWadir1Jabatan, leftCenterX, sigY + 4.5, {
     align: 'center',
     maxWidth: 64,
   });
@@ -290,14 +319,14 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.setFontSize(8.5);
   doc.setTextColor(29, 29, 31);
   doc.setFont('helvetica', 'bold');
-  doc.text(wadir1?.nama || input.signerNama || 'Wakil Direktur I Bidang Akademik', leftCenterX, sigY + 29, {
+  doc.text(resolvedWadir1Nama, leftCenterX, sigY + 29, {
     align: 'center',
     maxWidth: 64,
   });
-  if (wadir1?.nip) {
+  if (resolvedWadir1Nip) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(`NIP. ${wadir1.nip}`, leftCenterX, sigY + 33.5, { align: 'center' });
+    doc.text(`NIP. ${resolvedWadir1Nip}`, leftCenterX, sigY + 33.5, { align: 'center' });
   }
 
   // Tengah: QR Verifikasi Publik
@@ -315,7 +344,7 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.setFont('helvetica', 'normal');
   doc.text('Menyetujui,', rightCenterX, sigY, { align: 'center' });
   doc.setFont('helvetica', 'bold');
-  doc.text(kaprodi?.jabatan || `Ketua Program Studi ${prodi}`, rightCenterX, sigY + 4.5, {
+  doc.text(resolvedKaprodiJabatan, rightCenterX, sigY + 4.5, {
     align: 'center',
     maxWidth: 64,
   });
@@ -333,14 +362,14 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.setFontSize(8.5);
   doc.setTextColor(29, 29, 31);
   doc.setFont('helvetica', 'bold');
-  doc.text(kaprodi?.nama || input.signerNama || 'Ketua Program Studi', rightCenterX, sigY + 29, {
+  doc.text(resolvedKaprodiNama, rightCenterX, sigY + 29, {
     align: 'center',
     maxWidth: 64,
   });
-  if (kaprodi?.nip) {
+  if (resolvedKaprodiNip) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(`NIP. ${kaprodi.nip}`, rightCenterX, sigY + 33.5, { align: 'center' });
+    doc.text(`NIP. ${resolvedKaprodiNip}`, rightCenterX, sigY + 33.5, { align: 'center' });
   }
 
   // --- Footer Kriptografis ---

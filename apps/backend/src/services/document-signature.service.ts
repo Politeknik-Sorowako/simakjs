@@ -32,7 +32,7 @@ import { PelanggaranService } from './pelanggaran.service';
 import { PeriodeAkademikService } from './periode-akademik.service';
 import { ProdiScopeService } from './prodi-scope.service';
 import { SkpiService } from './skpi.service';
-import { type KopSuratConfig, SystemParameterService } from './system-parameter.service';
+import { type KopSuratConfig, type PejabatAkademikConfig, SystemParameterService } from './system-parameter.service';
 
 export const TENANT_SIMAK = 'simak';
 
@@ -138,6 +138,10 @@ export interface SealedKhsSnapshotResult {
   payloadSnapshot: Record<string, unknown>;
   kop: KopSuratConfig;
   kopLogoDataUrl: string | null;
+  pejabatFallback?: {
+    kaprodi?: { nama: string; jabatan: string; nip: string | null };
+    wadir1?: { nama: string; jabatan: string; nip: string | null };
+  };
 }
 
 export interface KhsSignStatusItem {
@@ -220,6 +224,25 @@ function parseKhsRef(refId: string): { mhsId: number; periodeId: string } | null
 
 function sha256Buffer(value: string): Buffer {
   return createHash('sha256').update(value).digest();
+}
+
+function isGenericOfficialPlaceholder(name: string | null | undefined): boolean {
+  if (!name || !name.trim()) return true;
+  const normalized = name.trim().toLowerCase();
+  return (
+    normalized === 'ketua program studi' ||
+    normalized === 'pimpinan politeknik sorowako' ||
+    normalized === 'wakil direktur i bidang akademik' ||
+    normalized === 'kaprodi'
+  );
+}
+
+function formatDosenFullName(d: { gelarDepan?: string | null; nama: string; gelarBelakang?: string | null }): string {
+  const depan = d.gelarDepan?.trim() || '';
+  const nama = d.nama.trim();
+  const belakang = d.gelarBelakang?.trim() || '';
+  const base = [depan, nama].filter(Boolean).join(' ');
+  return belakang ? `${base}, ${belakang}` : base;
 }
 
 function toIso(d: Date | null | undefined): string | null {
@@ -337,6 +360,7 @@ export class DocumentSignatureService {
     approvalRow: typeof khsApprovals.$inferSelect | null,
     sigRow: typeof documentSignatures.$inferSelect | null,
     isStale = false,
+    enrich?: { prodiId?: number | null; prodiNama?: string | null; pejabat?: PejabatAkademikConfig },
   ): KhsApprovalDetail {
     let status: KhsApprovalStatus = 'BELUM_DISETUJUI';
     if (approvalRow) {
@@ -348,22 +372,62 @@ export class DocumentSignatureService {
     const activeSig = sigRow && !sigRow.revokedAt && status === 'DISAHKAN' ? sigRow : null;
     const verifyUuid = activeSig?.verifyUuid ?? (status === 'DICABUT' ? (approvalRow?.verifyUuid ?? null) : null);
 
+    let kaprodiNama = approvalRow?.kaprodiNama ?? (status === 'DISAHKAN' ? (activeSig?.signerNama ?? null) : null);
+    let kaprodiJabatan =
+      approvalRow?.kaprodiJabatan ?? (status === 'DISAHKAN' ? (activeSig?.signerJabatan ?? null) : null);
+    let kaprodiNip = approvalRow?.kaprodiNip ?? null;
+    let wadir1Nama = approvalRow?.wadir1Nama ?? null;
+    let wadir1Jabatan = approvalRow?.wadir1Jabatan ?? null;
+    let wadir1Nip = approvalRow?.wadir1Nip ?? null;
+
+    // Enrichment baca dari pengaturan global untuk baris lama / placeholder generik
+    // tanpa mengubah docHash atau payloadSnapshot QR yang sudah terbit.
+    const pejabat = enrich?.pejabat;
+    if (pejabat && (status === 'MENUNGGU_WADIR1' || status === 'DISAHKAN')) {
+      const globalKaprodi = enrich?.prodiId ? pejabat.kaprodiByProdi[String(enrich.prodiId)] : undefined;
+      if (globalKaprodi?.nama.trim()) {
+        if (isGenericOfficialPlaceholder(kaprodiNama)) {
+          kaprodiNama = globalKaprodi.nama.trim();
+          kaprodiNip = kaprodiNip || globalKaprodi.nip.trim() || null;
+          if (!kaprodiJabatan || kaprodiJabatan.trim().toLowerCase() === 'ketua program studi') {
+            kaprodiJabatan =
+              globalKaprodi.jabatan.trim() ||
+              (enrich?.prodiNama ? `Ketua Program Studi ${enrich.prodiNama}` : 'Ketua Program Studi');
+          }
+        } else if (!kaprodiNip && kaprodiNama?.trim() === globalKaprodi.nama.trim() && globalKaprodi.nip.trim()) {
+          kaprodiNip = globalKaprodi.nip.trim();
+        }
+      }
+    }
+
+    if (pejabat && status === 'DISAHKAN') {
+      const globalWadir = pejabat.wadir1;
+      if (globalWadir.nama.trim()) {
+        if (isGenericOfficialPlaceholder(wadir1Nama)) {
+          wadir1Nama = globalWadir.nama.trim();
+          wadir1Nip = wadir1Nip || globalWadir.nip.trim() || null;
+          wadir1Jabatan = wadir1Jabatan || globalWadir.jabatan.trim() || 'Wakil Direktur I Bidang Akademik';
+        } else if (!wadir1Nip && wadir1Nama?.trim() === globalWadir.nama.trim() && globalWadir.nip.trim()) {
+          wadir1Nip = globalWadir.nip.trim();
+        }
+      }
+    }
+
     return {
       mahasiswaId: mhsId,
       periodeId,
       status,
       approvalStatus: status,
-      kaprodiNama: approvalRow?.kaprodiNama ?? (status === 'DISAHKAN' ? (activeSig?.signerNama ?? null) : null),
-      kaprodiJabatan:
-        approvalRow?.kaprodiJabatan ?? (status === 'DISAHKAN' ? (activeSig?.signerJabatan ?? null) : null),
-      kaprodiNip: approvalRow?.kaprodiNip ?? null,
+      kaprodiNama,
+      kaprodiJabatan,
+      kaprodiNip,
       kaprodiApprovedAt: toIso(approvalRow?.kaprodiApprovedAt ?? (status === 'DISAHKAN' ? activeSig?.signedAt : null)),
       kaprodiApprovedAtWITA: toWita(
         approvalRow?.kaprodiApprovedAt ?? (status === 'DISAHKAN' ? activeSig?.signedAt : null),
       ),
-      wadir1Nama: approvalRow?.wadir1Nama ?? null,
-      wadir1Jabatan: approvalRow?.wadir1Jabatan ?? null,
-      wadir1Nip: approvalRow?.wadir1Nip ?? null,
+      wadir1Nama,
+      wadir1Jabatan,
+      wadir1Nip,
       wadir1ApprovedAt: toIso(approvalRow?.wadir1ApprovedAt),
       wadir1ApprovedAtWITA: toWita(approvalRow?.wadir1ApprovedAt),
       verifyUuid,
@@ -371,8 +435,8 @@ export class DocumentSignatureService {
       docHash: activeSig?.docHash ?? approvalRow?.kaprodiDocHash ?? null,
       kid: activeSig?.kid ?? null,
       signedAt: toIso(activeSig?.signedAt),
-      signerNama: activeSig?.signerNama ?? approvalRow?.wadir1Nama ?? approvalRow?.kaprodiNama ?? null,
-      signerJabatan: activeSig?.signerJabatan ?? approvalRow?.wadir1Jabatan ?? approvalRow?.kaprodiJabatan ?? null,
+      signerNama: activeSig?.signerNama ?? wadir1Nama ?? kaprodiNama ?? null,
+      signerJabatan: activeSig?.signerJabatan ?? wadir1Jabatan ?? kaprodiJabatan ?? null,
       revokedAt: toIso(approvalRow?.revokedAt),
       revokeReason: approvalRow?.revokeReason ?? null,
       isStale,
@@ -472,7 +536,16 @@ export class DocumentSignatureService {
       }
     }
 
-    return DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, currentApproval, currentSig, isStale);
+    const [mhsRow, pejabatGlobal] = await Promise.all([
+      MahasiswaService.getById(mhsId).catch(() => null),
+      SystemParameterService.getPejabatAkademik(),
+    ]);
+
+    return DocumentSignatureService.buildKhsApprovalDetail(mhsId, periodeId, currentApproval, currentSig, isStale, {
+      prodiId: mhsRow?.programStudiId ?? null,
+      prodiNama: mhsRow?.programStudi?.nama ?? null,
+      pejabat: pejabatGlobal,
+    });
   }
 
   /**
@@ -1055,6 +1128,7 @@ export class DocumentSignatureService {
           .orderBy(desc(documentSignatures.signedAt), desc(documentSignatures.id))
       : [];
 
+    const pejabatGlobal = await SystemParameterService.getPejabatAkademik();
     const sigByRef = new Map<string, (typeof sigRows)[number]>();
     for (const s of sigRows) {
       if (!sigByRef.has(s.refId)) sigByRef.set(s.refId, s);
@@ -1069,6 +1143,28 @@ export class DocumentSignatureService {
         approvalStatus = 'DISAHKAN';
       }
       const isSigned = approvalStatus === 'DISAHKAN' && Boolean(sig);
+      const globalKaprodi = r.programStudiId ? pejabatGlobal.kaprodiByProdi[String(r.programStudiId)] : undefined;
+
+      let kaprodiNama = r.kaprodiNama ?? (isSigned ? (sig?.signerNama ?? null) : null);
+      let kaprodiJabatan = r.kaprodiJabatan ?? (isSigned ? (sig?.signerJabatan ?? null) : null);
+      let wadir1Nama = r.wadir1Nama ?? null;
+      let wadir1Jabatan = r.wadir1Jabatan ?? null;
+
+      if (
+        (approvalStatus === 'MENUNGGU_WADIR1' || isSigned) &&
+        globalKaprodi?.nama.trim() &&
+        isGenericOfficialPlaceholder(kaprodiNama)
+      ) {
+        kaprodiNama = globalKaprodi.nama.trim();
+        if (!kaprodiJabatan || kaprodiJabatan.trim().toLowerCase() === 'ketua program studi') {
+          kaprodiJabatan = globalKaprodi.jabatan.trim() || `Ketua Program Studi ${r.prodiNama}`;
+        }
+      }
+      if (isSigned && pejabatGlobal.wadir1.nama.trim() && isGenericOfficialPlaceholder(wadir1Nama)) {
+        wadir1Nama = pejabatGlobal.wadir1.nama.trim();
+        wadir1Jabatan = wadir1Jabatan || pejabatGlobal.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik';
+      }
+
       return {
         mahasiswaId: r.id,
         nim: r.nim,
@@ -1077,14 +1173,14 @@ export class DocumentSignatureService {
         prodiNama: r.prodiNama,
         approvalStatus,
         signed: isSigned,
-        kaprodiNama: r.kaprodiNama ?? (isSigned ? (sig?.signerNama ?? null) : null),
-        kaprodiJabatan: r.kaprodiJabatan ?? (isSigned ? (sig?.signerJabatan ?? null) : null),
+        kaprodiNama,
+        kaprodiJabatan,
         kaprodiApprovedAt: toIso(r.kaprodiApprovedAt ?? (isSigned ? sig?.signedAt : null)),
-        wadir1Nama: r.wadir1Nama ?? null,
-        wadir1Jabatan: r.wadir1Jabatan ?? null,
+        wadir1Nama,
+        wadir1Jabatan,
         wadir1ApprovedAt: toIso(r.wadir1ApprovedAt),
-        signerNama: isSigned ? (sig?.signerNama ?? r.wadir1Nama ?? r.kaprodiNama ?? null) : null,
-        signerJabatan: isSigned ? (sig?.signerJabatan ?? r.wadir1Jabatan ?? r.kaprodiJabatan ?? null) : null,
+        signerNama: isSigned ? (sig?.signerNama ?? wadir1Nama ?? kaprodiNama ?? null) : null,
+        signerJabatan: isSigned ? (sig?.signerJabatan ?? wadir1Jabatan ?? kaprodiJabatan ?? null) : null,
         signedAt: isSigned && sig ? sig.signedAt.toISOString() : null,
         verifyUuid: isSigned && sig ? sig.verifyUuid : r.approvalStatus === 'DICABUT' ? r.approvalVerifyUuid : null,
       };
@@ -1303,7 +1399,10 @@ export class DocumentSignatureService {
       );
     }
 
-    const kop = await SystemParameterService.getKopSurat();
+    const [kop, pejabatGlobal] = await Promise.all([
+      SystemParameterService.getKopSurat(),
+      SystemParameterService.getPejabatAkademik(),
+    ]);
     let kopLogoDataUrl: string | null = null;
     if (kop.tampilkanLogo && kop.logoCustom) {
       try {
@@ -1318,6 +1417,28 @@ export class DocumentSignatureService {
       }
     }
 
+    const snapProdiId = typeof snap.programStudiId === 'number' ? snap.programStudiId : null;
+    const snapProdiNama = typeof snap.prodi === 'string' ? snap.prodi : null;
+    const globalKaprodi = snapProdiId ? pejabatGlobal.kaprodiByProdi[String(snapProdiId)] : undefined;
+    const pejabatFallback: SealedKhsSnapshotResult['pejabatFallback'] = {
+      kaprodi: globalKaprodi?.nama.trim()
+        ? {
+            nama: globalKaprodi.nama.trim(),
+            jabatan:
+              globalKaprodi.jabatan.trim() ||
+              (snapProdiNama ? `Ketua Program Studi ${snapProdiNama}` : 'Ketua Program Studi'),
+            nip: globalKaprodi.nip.trim() || null,
+          }
+        : undefined,
+      wadir1: pejabatGlobal.wadir1.nama.trim()
+        ? {
+            nama: pejabatGlobal.wadir1.nama.trim(),
+            jabatan: pejabatGlobal.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
+            nip: pejabatGlobal.wadir1.nip.trim() || null,
+          }
+        : undefined,
+    };
+
     return {
       verifyUuid: row.verifyUuid,
       verifyUrl: `${getVerifyBaseUrl()}/v/${row.verifyUuid}`,
@@ -1330,6 +1451,7 @@ export class DocumentSignatureService {
       payloadSnapshot: snap,
       kop,
       kopLogoDataUrl,
+      pejabatFallback,
     };
   }
 
@@ -1463,22 +1585,32 @@ export class DocumentSignatureService {
     };
   }
 
-  private static async lookupDosenNipByEmail(email: string | null | undefined): Promise<string | null> {
-    if (!email) return null;
+  private static async lookupDosenByEmail(
+    email: string | null | undefined,
+  ): Promise<{ nip: string | null; fullName: string | null }> {
+    if (!email) return { nip: null, fullName: null };
     try {
       const [row] = await db
-        .select({ nip: dosen.nip })
+        .select({
+          nip: dosen.nip,
+          gelarDepan: dosen.gelarDepan,
+          nama: dosen.nama,
+          gelarBelakang: dosen.gelarBelakang,
+        })
         .from(dosen)
         .where(sql`lower(${dosen.email}) = lower(${email})`)
         .limit(1);
-      return row?.nip ?? null;
+      if (!row) return { nip: null, fullName: null };
+      return { nip: row.nip ?? null, fullName: formatDosenFullName(row) };
     } catch {
-      return null;
+      return { nip: null, fullName: null };
     }
   }
 
   /**
    * Resolusi Kaprodi otoritatif berdasarkan program studi mahasiswa.
+   * Prioritas 1: Pengaturan global (`pejabat_akademik_global.kaprodiByProdi[prodiId]`).
+   * Prioritas 2: Akun aktif ber-role `kaprodi` dalam scope prodi + data gelar/NIP tabel `dosen`.
    */
   private static async resolveKaprodiSigner(programStudiId: number | null): Promise<ResolvedSigner> {
     const fallback: ResolvedSigner = {
@@ -1490,13 +1622,13 @@ export class DocumentSignatureService {
     if (!programStudiId) return fallback;
 
     try {
-      const [prodi] = await db
-        .select({ nama: programStudi.nama })
-        .from(programStudi)
-        .where(eq(programStudi.id, programStudiId))
-        .limit(1);
-      const jabatan = prodi ? `Ketua Program Studi ${prodi.nama}` : 'Ketua Program Studi';
+      const [[prodi], globalCfg] = await Promise.all([
+        db.select({ nama: programStudi.nama }).from(programStudi).where(eq(programStudi.id, programStudiId)).limit(1),
+        SystemParameterService.getPejabatAkademik(),
+      ]);
+      const defaultJabatan = prodi ? `Ketua Program Studi ${prodi.nama}` : 'Ketua Program Studi';
 
+      // Cari akun Kaprodi aktif ter-scope agar `userId` tetap tertaut bila tersedia.
       const prodiRoleUserIds = await db
         .selectDistinct({ userId: userRoles.userId })
         .from(userRoles)
@@ -1528,22 +1660,46 @@ export class DocumentSignatureService {
         )
         .orderBy(asc(users.id));
 
-      for (const u of kaprodiUsers) {
-        const inProdiIds = Array.isArray(u.prodiIds) && u.prodiIds.includes(programStudiId);
-        const inScopedTable = scopedUserIds.has(u.id);
-        if (u.isGlobalScope || inProdiIds || inScopedTable) {
-          const nip = await DocumentSignatureService.lookupDosenNipByEmail(u.email);
-          return { userId: u.id, nama: u.nama, jabatan, nip };
-        }
+      const matchedUser =
+        kaprodiUsers.find(
+          (u) =>
+            u.isGlobalScope ||
+            (Array.isArray(u.prodiIds) && u.prodiIds.includes(programStudiId)) ||
+            scopedUserIds.has(u.id),
+        ) ?? null;
+
+      // Prioritas 1: Pengaturan global per Prodi
+      const globalKaprodi = globalCfg.kaprodiByProdi[String(programStudiId)];
+      if (globalKaprodi?.nama.trim()) {
+        return {
+          userId: matchedUser?.id ?? null,
+          nama: globalKaprodi.nama.trim(),
+          jabatan: globalKaprodi.jabatan.trim() || defaultJabatan,
+          nip: globalKaprodi.nip.trim() || null,
+        };
       }
-      return { userId: null, nama: 'Pimpinan Politeknik Sorowako', jabatan, nip: null };
+
+      // Prioritas 2: Akun Kaprodi aktif + enrichment gelar & NIP dari tabel dosen
+      if (matchedUser) {
+        const dsn = await DocumentSignatureService.lookupDosenByEmail(matchedUser.email);
+        return {
+          userId: matchedUser.id,
+          nama: dsn.fullName || matchedUser.nama,
+          jabatan: defaultJabatan,
+          nip: dsn.nip,
+        };
+      }
+
+      return { userId: null, nama: 'Pimpinan Politeknik Sorowako', jabatan: defaultJabatan, nip: null };
     } catch {
       return fallback;
     }
   }
 
   /**
-   * Resolusi Wakil Direktur I Bidang Akademik secara deterministik (`orderBy(asc(users.id))`).
+   * Resolusi Wakil Direktur I Bidang Akademik secara deterministik.
+   * Prioritas 1: Pengaturan global (`pejabat_akademik_global.wadir1`).
+   * Prioritas 2: Akun aktif ber-role `wadir1` (`orderBy(asc(users.id))`) + gelar/NIP tabel `dosen`.
    */
   private static async resolveWadir1Signer(): Promise<ResolvedSigner> {
     const fallback: ResolvedSigner = {
@@ -1554,10 +1710,10 @@ export class DocumentSignatureService {
     };
 
     try {
-      const roleUserIds = await db
-        .selectDistinct({ userId: userRoles.userId })
-        .from(userRoles)
-        .where(eq(userRoles.role, 'wadir1'));
+      const [globalCfg, roleUserIds] = await Promise.all([
+        SystemParameterService.getPejabatAkademik(),
+        db.selectDistinct({ userId: userRoles.userId }).from(userRoles).where(eq(userRoles.role, 'wadir1')),
+      ]);
       const candidateIds = roleUserIds.map((r) => r.userId);
 
       const [wadir1] = await db
@@ -1574,13 +1730,24 @@ export class DocumentSignatureService {
         .orderBy(asc(users.id))
         .limit(1);
 
+      // Prioritas 1: Pengaturan global Wadir I
+      if (globalCfg.wadir1.nama.trim()) {
+        return {
+          userId: wadir1?.id ?? null,
+          nama: globalCfg.wadir1.nama.trim(),
+          jabatan: globalCfg.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
+          nip: globalCfg.wadir1.nip.trim() || null,
+        };
+      }
+
+      // Prioritas 2: Akun Wadir I aktif + enrichment gelar & NIP dari tabel dosen
       if (!wadir1) return fallback;
-      const nip = await DocumentSignatureService.lookupDosenNipByEmail(wadir1.email);
+      const dsn = await DocumentSignatureService.lookupDosenByEmail(wadir1.email);
       return {
         userId: wadir1.id,
-        nama: wadir1.nama,
+        nama: dsn.fullName || wadir1.nama,
         jabatan: 'Wakil Direktur I Bidang Akademik',
-        nip,
+        nip: dsn.nip,
       };
     } catch {
       return fallback;

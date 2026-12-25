@@ -149,6 +149,7 @@ export default function VerifikasiDokumen() {
         payloadSnapshot: snap.payloadSnapshot,
         kop: snap.kop,
         kopLogoDataUrl: snap.kopLogoDataUrl,
+        pejabatFallback: snap.pejabatFallback,
       });
     } finally {
       setPdfDownloading(false);

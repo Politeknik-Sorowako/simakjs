@@ -87,6 +87,10 @@ export interface SealedKhsSnapshotResult {
   payloadSnapshot: Record<string, unknown>;
   kop: KopSurat;
   kopLogoDataUrl: string | null;
+  pejabatFallback?: {
+    kaprodi?: { nama: string; jabatan: string; nip: string | null };
+    wadir1?: { nama: string; jabatan: string; nip: string | null };
+  };
 }
 
 export interface KhsSignStatusItem {

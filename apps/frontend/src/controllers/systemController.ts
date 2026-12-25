@@ -60,6 +60,20 @@ export interface ChangelogSection {
   groups: ChangelogGroup[];
 }
 
+/** Item pejabat penandatangan global (Wadir I atau Kaprodi suatu prodi). */
+export interface PejabatSignerItem {
+  dosenId: number | null;
+  nama: string;
+  nip: string;
+  jabatan: string;
+}
+
+/** Konfigurasi global pejabat penandatangan dokumen akademik (`pejabat_akademik_global`). */
+export interface PejabatAkademikConfig {
+  wadir1: PejabatSignerItem;
+  kaprodiByProdi: Record<string, PejabatSignerItem>;
+}
+
 /** Konfigurasi kop surat global (backend: `surat_kop_global`). */
 export interface KopSurat {
   nama: string;
@@ -198,5 +212,21 @@ export const systemController = {
     const blob = await res.blob();
     kopLogoObjectUrl = URL.createObjectURL(blob);
     return kopLogoObjectUrl;
+  },
+
+  // ─── Pejabat penandatangan akademik global ──────────────────────────────
+
+  async getPejabatAkademik(): Promise<PejabatAkademikConfig> {
+    const res = await fetchApi<{ data: PejabatAkademikConfig }>('/settings/pejabat-akademik');
+    return res.data;
+  },
+
+  async updatePejabatAkademik(
+    payload: PejabatAkademikConfig,
+  ): Promise<{ message: string; data: PejabatAkademikConfig }> {
+    return fetchApi<{ message: string; data: PejabatAkademikConfig }>('/settings/pejabat-akademik', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 };
