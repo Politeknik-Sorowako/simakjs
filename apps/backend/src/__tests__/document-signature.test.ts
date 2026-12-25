@@ -631,6 +631,33 @@ describe('Document Signature & Approval Berjenjang KHS (Kaprodi -> Wadir I)', ()
     expect(v.approvalTracking[0].nuptk).toBe('198602022014042002');
     expect(v.approvalTracking[1].nama).toBe('Dr. Wadir Backfill, M.T.');
     expect(v.approvalTracking[1].nuptk).toBe('197501012000031001');
+
+    // Pejabat historis berbeda dengan pejabat global baru -> NUPTK pejabat global baru TIDAK boleh bocor ke pejabat lama
+    await db
+      .update(khsApprovals)
+      .set({
+        kaprodiNama: 'Ir. Pejabat Lama Tanpa NUPTK, M.T.',
+        kaprodiNip: 'ISTC-64',
+        wadir1Nama: 'Dr. Wadir Lama Tanpa NUPTK, M.T.',
+        wadir1Nip: 'ISTC-31',
+      })
+      .where(eq(khsApprovals.mahasiswaId, mhsId));
+    const mismatchRes = await app.handle(
+      new Request(`http://localhost/document-signatures/khs/${mhsId}/${periodeId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(mismatchRes.status).toBe(200);
+    const mismatchBody = (await mismatchRes.json()) as {
+      kaprodiNama: string;
+      kaprodiNuptk: string | null;
+      wadir1Nama: string;
+      wadir1Nuptk: string | null;
+    };
+    expect(mismatchBody.kaprodiNama).toBe('Ir. Pejabat Lama Tanpa NUPTK, M.T.');
+    expect(mismatchBody.kaprodiNuptk).toBeNull();
+    expect(mismatchBody.wadir1Nama).toBe('Dr. Wadir Lama Tanpa NUPTK, M.T.');
+    expect(mismatchBody.wadir1Nuptk).toBeNull();
   });
 
   it('wadir1 hanya boleh mencabut tanda tangan KHS; dokumen non-KHS (SKPI) ditolak 403', async () => {

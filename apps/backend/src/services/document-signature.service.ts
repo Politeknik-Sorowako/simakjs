@@ -405,7 +405,7 @@ export class DocumentSignatureService {
               globalKaprodi.jabatan.trim() ||
               (enrich?.prodiNama ? `Ketua Program Studi ${enrich.prodiNama}` : 'Ketua Program Studi');
           }
-        } else if (!kaprodiNuptk && gNuptk) {
+        } else if (!kaprodiNuptk && gNuptk && kaprodiNama?.trim() === globalKaprodi.nama.trim()) {
           kaprodiNuptk = gNuptk;
         }
       }
@@ -419,7 +419,7 @@ export class DocumentSignatureService {
           wadir1Nama = globalWadir.nama.trim();
           wadir1Nuptk = wadir1Nuptk || gNuptk;
           wadir1Jabatan = wadir1Jabatan || globalWadir.jabatan.trim() || 'Wakil Direktur I Bidang Akademik';
-        } else if (!wadir1Nuptk && gNuptk) {
+        } else if (!wadir1Nuptk && gNuptk && wadir1Nama?.trim() === globalWadir.nama.trim()) {
           wadir1Nuptk = gNuptk;
         }
       }
@@ -1322,10 +1322,8 @@ export class DocumentSignatureService {
         const wadir1Date = typeof wadir1Step?.approvedAt === 'string' ? new Date(wadir1Step.approvedAt) : row.signedAt;
 
         const rawKaprodiNama = typeof kaprodiStep?.nama === 'string' ? kaprodiStep.nama : null;
-        const resolvedKaprodiNama =
-          isGenericOfficialPlaceholder(rawKaprodiNama) && globalKaprodi?.nama.trim()
-            ? globalKaprodi.nama.trim()
-            : rawKaprodiNama;
+        const useGlobalKaprodi = isGenericOfficialPlaceholder(rawKaprodiNama) && Boolean(globalKaprodi?.nama.trim());
+        const resolvedKaprodiNama = useGlobalKaprodi && globalKaprodi ? globalKaprodi.nama.trim() : rawKaprodiNama;
         const rawKaprodiNip = cleanOfficialNuptk(
           typeof kaprodiStep?.nuptk === 'string'
             ? kaprodiStep.nuptk
@@ -1333,13 +1331,14 @@ export class DocumentSignatureService {
               ? kaprodiStep.nip
               : null,
         );
-        const resolvedKaprodiNip = rawKaprodiNip || cleanOfficialNuptk(globalKaprodi?.nuptk);
+        const sameKaprodiAsGlobal =
+          Boolean(globalKaprodi?.nama.trim()) && resolvedKaprodiNama?.trim() === globalKaprodi?.nama.trim();
+        const resolvedKaprodiNip =
+          rawKaprodiNip || (useGlobalKaprodi || sameKaprodiAsGlobal ? cleanOfficialNuptk(globalKaprodi?.nuptk) : null);
 
         const rawWadir1Nama = typeof wadir1Step?.nama === 'string' ? wadir1Step.nama : row.signerNama;
-        const resolvedWadir1Nama =
-          isGenericOfficialPlaceholder(rawWadir1Nama) && globalWadir1?.nama.trim()
-            ? globalWadir1.nama.trim()
-            : rawWadir1Nama;
+        const useGlobalWadir1 = isGenericOfficialPlaceholder(rawWadir1Nama) && Boolean(globalWadir1?.nama.trim());
+        const resolvedWadir1Nama = useGlobalWadir1 && globalWadir1 ? globalWadir1.nama.trim() : rawWadir1Nama;
         const rawWadir1Nip = cleanOfficialNuptk(
           typeof wadir1Step?.nuptk === 'string'
             ? wadir1Step.nuptk
@@ -1347,7 +1346,10 @@ export class DocumentSignatureService {
               ? wadir1Step.nip
               : null,
         );
-        const resolvedWadir1Nip = rawWadir1Nip || cleanOfficialNuptk(globalWadir1?.nuptk);
+        const sameWadir1AsGlobal =
+          Boolean(globalWadir1?.nama.trim()) && resolvedWadir1Nama?.trim() === globalWadir1?.nama.trim();
+        const resolvedWadir1Nip =
+          rawWadir1Nip || (useGlobalWadir1 || sameWadir1AsGlobal ? cleanOfficialNuptk(globalWadir1?.nuptk) : null);
 
         return [
           {

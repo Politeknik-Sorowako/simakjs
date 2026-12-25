@@ -274,30 +274,40 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
     return t;
   };
 
+  const useFallbackWadir1 = isGenericName(wadir1?.nama) || !wadir1?.nama;
   const resolvedWadir1Nama =
-    !isGenericName(wadir1?.nama) && wadir1?.nama
+    !useFallbackWadir1 && wadir1?.nama
       ? wadir1.nama
       : input.pejabatFallback?.wadir1?.nama || wadir1?.nama || input.signerNama || 'Wakil Direktur I Bidang Akademik';
   const resolvedWadir1Jabatan =
     wadir1?.jabatan || input.pejabatFallback?.wadir1?.jabatan || 'Wakil Direktur I Bidang Akademik';
+  const allowFallbackWadir1Nuptk =
+    useFallbackWadir1 || resolvedWadir1Nama.trim() === input.pejabatFallback?.wadir1?.nama?.trim();
   const resolvedWadir1Nuptk =
     cleanOfficialNuptk(wadir1?.nuptk) ||
     cleanOfficialNuptk(wadir1?.nip) ||
-    cleanOfficialNuptk(input.pejabatFallback?.wadir1?.nuptk) ||
-    cleanOfficialNuptk(input.pejabatFallback?.wadir1?.nip) ||
+    (allowFallbackWadir1Nuptk
+      ? cleanOfficialNuptk(input.pejabatFallback?.wadir1?.nuptk) ||
+        cleanOfficialNuptk(input.pejabatFallback?.wadir1?.nip)
+      : null) ||
     null;
 
+  const useFallbackKaprodi = isGenericName(kaprodi?.nama) || !kaprodi?.nama;
   const resolvedKaprodiNama =
-    !isGenericName(kaprodi?.nama) && kaprodi?.nama
+    !useFallbackKaprodi && kaprodi?.nama
       ? kaprodi.nama
       : input.pejabatFallback?.kaprodi?.nama || kaprodi?.nama || input.signerNama || 'Ketua Program Studi';
   const resolvedKaprodiJabatan =
     kaprodi?.jabatan || input.pejabatFallback?.kaprodi?.jabatan || `Ketua Program Studi ${prodi}`;
+  const allowFallbackKaprodiNuptk =
+    useFallbackKaprodi || resolvedKaprodiNama.trim() === input.pejabatFallback?.kaprodi?.nama?.trim();
   const resolvedKaprodiNuptk =
     cleanOfficialNuptk(kaprodi?.nuptk) ||
     cleanOfficialNuptk(kaprodi?.nip) ||
-    cleanOfficialNuptk(input.pejabatFallback?.kaprodi?.nuptk) ||
-    cleanOfficialNuptk(input.pejabatFallback?.kaprodi?.nip) ||
+    (allowFallbackKaprodiNuptk
+      ? cleanOfficialNuptk(input.pejabatFallback?.kaprodi?.nuptk) ||
+        cleanOfficialNuptk(input.pejabatFallback?.kaprodi?.nip)
+      : null) ||
     null;
 
   const qrDataUrl = await QRCode.toDataURL(input.verifyUrl, { margin: 1, width: 220 }).catch(() => null);

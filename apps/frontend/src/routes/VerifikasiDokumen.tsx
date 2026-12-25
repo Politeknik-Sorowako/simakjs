@@ -477,6 +477,14 @@ function TrackingTimeline(props: { steps: ApprovalTrackingStep[] }) {
                   {step.nama || '-'}
                   {step.jabatan ? ` • ${step.jabatan}` : ''}
                 </p>
+                <Show when={step.nuptk && !/^istc[-_]/i.test(step.nuptk.trim()) ? step.nuptk.trim() : null}>
+                  {(nuptk) => <p class="text-[11px] text-secondary-500 dark:text-secondary-400">NUPTK. {nuptk()}</p>}
+                </Show>
+                <Show when={step.nuptk && !/^istc[-_]/i.test(step.nuptk.trim()) ? step.nuptk.trim() : null}>
+                  {(nuptk) => (
+                    <p class="text-[11px] text-secondary-500 dark:text-secondary-400">NUPTK. {nuptk()}</p>
+                  )}
+                </Show>
                 <Show when={step.approvedAtWITA}>
                   <p class="text-[11px] text-secondary-500 dark:text-secondary-400">{step.approvedAtWITA} (WITA)</p>
                 </Show>

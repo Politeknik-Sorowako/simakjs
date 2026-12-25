@@ -56,19 +56,8 @@ export default function TabPejabatAkademik() {
 
   createEffect(() => {
     const cfg = config();
-    const dosenList = dosens() ?? [];
     if (cfg && !initialized()) {
-      const resolveItemNuptk = (item?: Partial<PejabatSignerItem> | null): string => {
-        const direct = cleanNuptk(item?.nuptk ?? item?.nip);
-        if (direct) return direct;
-        if (item?.dosenId && dosenList.length > 0) {
-          const found = dosenList.find((d) => d.id === item.dosenId);
-          return cleanNuptk(found?.nuptk);
-        }
-        return '';
-      };
-
-      const wNuptk = resolveItemNuptk(cfg.wadir1);
+      const wNuptk = cleanNuptk(cfg.wadir1?.nuptk ?? cfg.wadir1?.nip);
       setWadir1({
         dosenId: cfg.wadir1?.dosenId ?? null,
         nama: cfg.wadir1?.nama ?? '',
@@ -78,7 +67,7 @@ export default function TabPejabatAkademik() {
       });
       const sanitizedMap: Record<string, PejabatSignerItem> = {};
       for (const [key, item] of Object.entries(cfg.kaprodiByProdi ?? {})) {
-        const kNuptk = resolveItemNuptk(item);
+        const kNuptk = cleanNuptk(item.nuptk ?? item.nip);
         sanitizedMap[key] = {
           dosenId: item.dosenId ?? null,
           nama: item.nama ?? '',
@@ -90,6 +79,32 @@ export default function TabPejabatAkademik() {
       setKaprodiMap(sanitizedMap);
       setInitialized(true);
     }
+  });
+
+  // Bila dosens() selesai dimuat setelah config(), isi otomatis NUPTK yang masih kosong berdasarkan dosenId
+  createEffect(() => {
+    const dosenList = dosens() ?? [];
+    if (!initialized() || dosenList.length === 0) return;
+    const w = wadir1();
+    if (w.dosenId && !w.nuptk) {
+      const found = dosenList.find((d) => d.id === w.dosenId);
+      const resolved = cleanNuptk(found?.nuptk);
+      if (resolved) patchWadir1({ nuptk: resolved, nip: resolved });
+    }
+    const currentMap = kaprodiMap();
+    let changed = false;
+    const nextMap: Record<string, PejabatSignerItem> = { ...currentMap };
+    for (const [key, item] of Object.entries(currentMap)) {
+      if (item.dosenId && !item.nuptk) {
+        const found = dosenList.find((d) => d.id === item.dosenId);
+        const resolved = cleanNuptk(found?.nuptk);
+        if (resolved) {
+          nextMap[key] = { ...item, nuptk: resolved, nip: resolved };
+          changed = true;
+        }
+      }
+    }
+    if (changed) setKaprodiMap(nextMap);
   });
 
   const getKaprodi = (prodiId: number, prodiNama: string): PejabatSignerItem => {

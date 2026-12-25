@@ -712,11 +712,28 @@ export default function Khs() {
         if (!trimmed || /^istc[-_]/i.test(trimmed)) return null;
         return trimmed;
       };
+      const isGenericName = (name?: string | null): boolean => {
+        if (!name || !name.trim()) return true;
+        const lower = name.trim().toLowerCase();
+        return (
+          lower === 'ketua program studi' ||
+          lower === 'pimpinan politeknik sorowako' ||
+          lower === 'wakil direktur i bidang akademik' ||
+          lower === 'kaprodi'
+        );
+      };
       const globalKaprodiNuptk = cleanOfficialNuptk(globalKaprodi?.nuptk ?? globalKaprodi?.nip);
       const globalWadirNuptk = cleanOfficialNuptk(globalWadir?.nuptk ?? globalWadir?.nip);
+      const allowGlobalKaprodiNuptk =
+        isGenericName(approval.kaprodiNama) || approval.kaprodiNama?.trim() === globalKaprodi?.nama?.trim();
+      const allowGlobalWadirNuptk =
+        isGenericName(approval.wadir1Nama) || approval.wadir1Nama?.trim() === globalWadir?.nama?.trim();
       const approvalKaprodiNuptk =
-        cleanOfficialNuptk(approval.kaprodiNuptk ?? approval.kaprodiNip) || globalKaprodiNuptk;
-      const approvalWadirNuptk = cleanOfficialNuptk(approval.wadir1Nuptk ?? approval.wadir1Nip) || globalWadirNuptk;
+        cleanOfficialNuptk(approval.kaprodiNuptk ?? approval.kaprodiNip) ||
+        (allowGlobalKaprodiNuptk ? globalKaprodiNuptk : null);
+      const approvalWadirNuptk =
+        cleanOfficialNuptk(approval.wadir1Nuptk ?? approval.wadir1Nip) ||
+        (allowGlobalWadirNuptk ? globalWadirNuptk : null);
 
       await generateSealedKhsPdf({
         verifyUuid: approval.verifyUuid,

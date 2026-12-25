@@ -134,8 +134,9 @@ export default function KhsCetak() {
     const g = pejabatGlobal()?.wadir1;
     const approved = isOfficialApproved();
     const rawNama = sig?.wadir1Nama;
+    const hasSpecificSigNama = !isGenericOfficialName(rawNama) && Boolean(rawNama);
     const nama =
-      !isGenericOfficialName(rawNama) && rawNama
+      hasSpecificSigNama && rawNama
         ? rawNama
         : approved && g?.nama?.trim()
           ? g.nama.trim()
@@ -143,7 +144,9 @@ export default function KhsCetak() {
             ? rawNama || ''
             : '';
     const jabatan = sig?.wadir1Jabatan || g?.jabatan || 'Wakil Direktur I Bidang Akademik';
-    const nuptk = cleanNuptk(sig?.wadir1Nuptk ?? sig?.wadir1Nip) || (approved ? cleanNuptk(g?.nuptk ?? g?.nip) : null);
+    const allowGlobalNuptk = approved && (!hasSpecificSigNama || nama.trim() === g?.nama?.trim());
+    const nuptk =
+      cleanNuptk(sig?.wadir1Nuptk ?? sig?.wadir1Nip) || (allowGlobalNuptk ? cleanNuptk(g?.nuptk ?? g?.nip) : null);
     return { nama, jabatan, nuptk };
   };
 
@@ -153,8 +156,9 @@ export default function KhsCetak() {
     const prodiNama = printData()?.prodi || '';
     const stage1Done = Boolean(sig?.kaprodiApprovedAt || isOfficialApproved());
     const rawNama = sig?.kaprodiNama;
+    const hasSpecificSigNama = !isGenericOfficialName(rawNama) && Boolean(rawNama);
     const nama =
-      !isGenericOfficialName(rawNama) && rawNama
+      hasSpecificSigNama && rawNama
         ? rawNama
         : stage1Done && g?.nama?.trim()
           ? g.nama.trim()
@@ -162,8 +166,9 @@ export default function KhsCetak() {
             ? rawNama || ''
             : '';
     const jabatan = sig?.kaprodiJabatan || g?.jabatan || `Ketua Program Studi ${prodiNama}`;
+    const allowGlobalNuptk = stage1Done && (!hasSpecificSigNama || nama.trim() === g?.nama?.trim());
     const nuptk =
-      cleanNuptk(sig?.kaprodiNuptk ?? sig?.kaprodiNip) || (stage1Done ? cleanNuptk(g?.nuptk ?? g?.nip) : null);
+      cleanNuptk(sig?.kaprodiNuptk ?? sig?.kaprodiNip) || (allowGlobalNuptk ? cleanNuptk(g?.nuptk ?? g?.nip) : null);
     return { nama, jabatan, nuptk };
   };
 
