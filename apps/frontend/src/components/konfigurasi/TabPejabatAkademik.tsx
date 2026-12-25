@@ -19,14 +19,21 @@ function formatDosenFullName(d: Dosen): string {
   return belakang ? `${base}, ${belakang}` : base;
 }
 
+function cleanNuptk(val?: string | null): string {
+  if (!val) return '';
+  const trimmed = val.trim();
+  if (!trimmed || /^istc[-_]/i.test(trimmed)) return '';
+  return trimmed;
+}
+
 function emptyItem(defaultJabatan: string): PejabatSignerItem {
-  return { dosenId: null, nama: '', nip: '', jabatan: defaultJabatan };
+  return { dosenId: null, nama: '', nuptk: '', nip: '', jabatan: defaultJabatan };
 }
 
 /**
- * Tab "Pejabat Penandatangan" — pengaturan global nama lengkap + gelar, NIP,
+ * Tab "Pejabat Penandatangan" — pengaturan global nama lengkap + gelar, NUPTK,
  * dan jabatan Wakil Direktur I Bidang Akademik serta Ketua Program Studi
- * masing-masing Program Studi untuk pencantuman resmi pada KHS yang disetujui
+ * masing-masing Program Studi untuk pencantuman resmi pada KHS & Transkrip
  * (termasuk saat di-approve/override oleh Admin).
  */
 export default function TabPejabatAkademik() {
@@ -50,15 +57,54 @@ export default function TabPejabatAkademik() {
   createEffect(() => {
     const cfg = config();
     if (cfg && !initialized()) {
+      const wNuptk = cleanNuptk(cfg.wadir1?.nuptk ?? cfg.wadir1?.nip);
       setWadir1({
         dosenId: cfg.wadir1?.dosenId ?? null,
         nama: cfg.wadir1?.nama ?? '',
-        nip: cfg.wadir1?.nip ?? '',
+        nuptk: wNuptk,
+        nip: wNuptk,
         jabatan: cfg.wadir1?.jabatan || 'Wakil Direktur I Bidang Akademik',
       });
-      setKaprodiMap({ ...(cfg.kaprodiByProdi ?? {}) });
+      const sanitizedMap: Record<string, PejabatSignerItem> = {};
+      for (const [key, item] of Object.entries(cfg.kaprodiByProdi ?? {})) {
+        const kNuptk = cleanNuptk(item.nuptk ?? item.nip);
+        sanitizedMap[key] = {
+          dosenId: item.dosenId ?? null,
+          nama: item.nama ?? '',
+          nuptk: kNuptk,
+          nip: kNuptk,
+          jabatan: item.jabatan ?? '',
+        };
+      }
+      setKaprodiMap(sanitizedMap);
       setInitialized(true);
     }
+  });
+
+  // Bila dosens() selesai dimuat setelah config(), isi otomatis NUPTK yang masih kosong berdasarkan dosenId
+  createEffect(() => {
+    const dosenList = dosens() ?? [];
+    if (!initialized() || dosenList.length === 0) return;
+    const w = wadir1();
+    if (w.dosenId && !w.nuptk) {
+      const found = dosenList.find((d) => d.id === w.dosenId);
+      const resolved = cleanNuptk(found?.nuptk);
+      if (resolved) patchWadir1({ nuptk: resolved, nip: resolved });
+    }
+    const currentMap = kaprodiMap();
+    let changed = false;
+    const nextMap: Record<string, PejabatSignerItem> = { ...currentMap };
+    for (const [key, item] of Object.entries(currentMap)) {
+      if (item.dosenId && !item.nuptk) {
+        const found = dosenList.find((d) => d.id === item.dosenId);
+        const resolved = cleanNuptk(found?.nuptk);
+        if (resolved) {
+          nextMap[key] = { ...item, nuptk: resolved, nip: resolved };
+          changed = true;
+        }
+      }
+    }
+    if (changed) setKaprodiMap(nextMap);
   });
 
   const getKaprodi = (prodiId: number, prodiNama: string): PejabatSignerItem => {
@@ -84,10 +130,12 @@ export default function TabPejabatAkademik() {
     }
     const found = (dosens() ?? []).find((d) => String(d.id) === dosenIdStr);
     if (!found) return;
+    const resolvedNuptk = cleanNuptk(found.nuptk);
     patchWadir1({
       dosenId: found.id,
       nama: formatDosenFullName(found),
-      nip: found.nip || '',
+      nuptk: resolvedNuptk,
+      nip: resolvedNuptk,
     });
   };
 
@@ -98,10 +146,12 @@ export default function TabPejabatAkademik() {
     }
     const found = (dosens() ?? []).find((d) => String(d.id) === dosenIdStr);
     if (!found) return;
+    const resolvedNuptk = cleanNuptk(found.nuptk);
     patchKaprodi(prodiId, prodiNama, {
       dosenId: found.id,
       nama: formatDosenFullName(found),
-      nip: found.nip || '',
+      nuptk: resolvedNuptk,
+      nip: resolvedNuptk,
     });
   };
 
@@ -111,20 +161,24 @@ export default function TabPejabatAkademik() {
     try {
       const cleanedKaprodi: Record<string, PejabatSignerItem> = {};
       for (const [k, item] of Object.entries(kaprodiMap())) {
-        if (item.nama.trim() || item.nip.trim() || item.dosenId) {
+        const kNuptk = cleanNuptk(item.nuptk || item.nip);
+        if (item.nama.trim() || kNuptk || item.dosenId) {
           cleanedKaprodi[k] = {
             dosenId: item.dosenId,
             nama: item.nama.trim(),
-            nip: item.nip.trim(),
+            nuptk: kNuptk,
+            nip: kNuptk,
             jabatan: item.jabatan.trim(),
           };
         }
       }
+      const wNuptk = cleanNuptk(wadir1().nuptk || wadir1().nip);
       const payload: PejabatAkademikConfig = {
         wadir1: {
           dosenId: wadir1().dosenId,
           nama: wadir1().nama.trim(),
-          nip: wadir1().nip.trim(),
+          nuptk: wNuptk,
+          nip: wNuptk,
           jabatan: wadir1().jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
         },
         kaprodiByProdi: cleanedKaprodi,
@@ -152,9 +206,9 @@ export default function TabPejabatAkademik() {
   return (
     <div class="flex flex-col gap-6">
       <p class="text-sm text-secondary-500 dark:text-secondary-400">
-        Tentukan nama lengkap (beserta gelar) dan NIP pejabat penandatangan resmi agar selalu tercantum pada hasil cetak
-        &amp; PDF KHS yang sudah disetujui, termasuk apabila approval dilakukan oleh Admin. Bila dikosongkan, sistem
-        otomatis memakai akun aktif ber-role terkait.
+        Tentukan nama lengkap (beserta gelar) dan NUPTK pejabat penandatangan resmi agar selalu tercantum pada hasil
+        cetak &amp; PDF KHS serta Transkrip Nilai Akademik, termasuk apabila approval dilakukan oleh Admin. Bila
+        dikosongkan, sistem otomatis memakai akun aktif ber-role terkait.
       </p>
 
       <Show when={notice()}>
@@ -185,7 +239,8 @@ export default function TabPejabatAkademik() {
                 <For each={dosens() ?? []}>
                   {(d) => (
                     <option value={String(d.id)}>
-                      {formatDosenFullName(d)} ({d.nip})
+                      {formatDosenFullName(d)} (
+                      {cleanNuptk(d.nuptk) ? `NUPTK: ${cleanNuptk(d.nuptk)}` : 'Belum ada NUPTK'})
                     </option>
                   )}
                 </For>
@@ -203,11 +258,11 @@ export default function TabPejabatAkademik() {
             </label>
 
             <label class="flex flex-col gap-1.5 text-sm font-semibold text-secondary-700 dark:text-secondary-200">
-              NIP
+              NUPTK
               <Input
-                value={wadir1().nip}
-                onInput={(e) => patchWadir1({ nip: e.currentTarget.value })}
-                placeholder="Contoh: 198001012010121001"
+                value={wadir1().nuptk}
+                onInput={(e) => patchWadir1({ nuptk: e.currentTarget.value, nip: e.currentTarget.value })}
+                placeholder="Contoh: 1234567890123456"
                 maxLength={50}
               />
             </label>
@@ -268,7 +323,8 @@ export default function TabPejabatAkademik() {
                             <For each={dosens() ?? []}>
                               {(d) => (
                                 <option value={String(d.id)}>
-                                  {formatDosenFullName(d)} ({d.nip})
+                                  {formatDosenFullName(d)} (
+                                  {cleanNuptk(d.nuptk) ? `NUPTK: ${cleanNuptk(d.nuptk)}` : 'Belum ada NUPTK'})
                                 </option>
                               )}
                             </For>
@@ -286,11 +342,16 @@ export default function TabPejabatAkademik() {
                         </label>
 
                         <label class="flex flex-col gap-1 text-xs font-semibold text-secondary-600 dark:text-secondary-300">
-                          NIP
+                          NUPTK
                           <Input
-                            value={item().nip}
-                            onInput={(e) => patchKaprodi(prodi.id, prodi.nama, { nip: e.currentTarget.value })}
-                            placeholder="NIP Kaprodi"
+                            value={item().nuptk}
+                            onInput={(e) =>
+                              patchKaprodi(prodi.id, prodi.nama, {
+                                nuptk: e.currentTarget.value,
+                                nip: e.currentTarget.value,
+                              })
+                            }
+                            placeholder="Contoh: 1234567890123456"
                             maxLength={50}
                           />
                         </label>
@@ -320,8 +381,8 @@ export default function TabPejabatAkademik() {
                 </span>
               </div>
               <p class="font-bold underline">{wadir1().nama || '...............................................'}</p>
-              <Show when={wadir1().nip}>
-                <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {wadir1().nip}</p>
+              <Show when={cleanNuptk(wadir1().nuptk)}>
+                <p class="mt-0.5 text-[11px] text-secondary-500">NUPTK. {cleanNuptk(wadir1().nuptk)}</p>
               </Show>
             </div>
 
@@ -346,8 +407,8 @@ export default function TabPejabatAkademik() {
               <p class="font-bold underline">
                 {sampleKaprodi().nama || '...............................................'}
               </p>
-              <Show when={sampleKaprodi().nip}>
-                <p class="mt-0.5 text-[11px] text-secondary-500">NIP. {sampleKaprodi().nip}</p>
+              <Show when={cleanNuptk(sampleKaprodi().nuptk)}>
+                <p class="mt-0.5 text-[11px] text-secondary-500">NUPTK. {cleanNuptk(sampleKaprodi().nuptk)}</p>
               </Show>
             </div>
           </div>

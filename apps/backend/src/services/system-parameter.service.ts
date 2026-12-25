@@ -1,5 +1,5 @@
-import { eq, sql } from 'drizzle-orm';
-import { systemSettings } from '../models/schema';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { dosen, systemSettings } from '../models/schema';
 import { db } from '../utils/db';
 import { decryptSecret, encryptSecret, isSecretEncrypted } from '../utils/secret-crypto';
 
@@ -29,6 +29,8 @@ export interface KopSuratConfig {
 export interface PejabatSignerItem {
   dosenId: number | null;
   nama: string;
+  nuptk: string;
+  /** Alias kompatibilitas; bernilai sama dengan `nuptk`. */
   nip: string;
   jabatan: string;
 }
@@ -43,6 +45,7 @@ export const DEFAULT_PEJABAT_AKADEMIK: PejabatAkademikConfig = {
   wadir1: {
     dosenId: null,
     nama: '',
+    nuptk: '',
     nip: '',
     jabatan: 'Wakil Direktur I Bidang Akademik',
   },
@@ -432,21 +435,29 @@ export class SystemParameterService {
 
   /**
    * Konfigurasi global pejabat penandatangan akademik (Wakil Direktur I Bidang Akademik
-   * & Ketua Program Studi per Prodi). Fail-safe: nilai korup/kosong dikembalikan sebagai default kosong.
+   * & Ketua Program Studi per Prodi) berbasis NUPTK. Fail-safe & otomatis me-resolve
+   * `dosen.nuptk` dari `dosenId` apabila data lama masih menyimpan kode internal `ISTC-*`.
    */
   static async getPejabatAkademik(): Promise<PejabatAkademikConfig> {
+    const cleanNuptk = (val: unknown): string => {
+      if (typeof val !== 'string') return '';
+      const trimmed = val.trim().slice(0, 50);
+      if (!trimmed || /^istc[-_]/i.test(trimmed)) return '';
+      return trimmed;
+    };
+
     const sanitizeItem = (raw: unknown, defaultJabatan: string): PejabatSignerItem => {
       if (!raw || typeof raw !== 'object') {
-        return { dosenId: null, nama: '', nip: '', jabatan: defaultJabatan };
+        return { dosenId: null, nama: '', nuptk: '', nip: '', jabatan: defaultJabatan };
       }
       const r = raw as Record<string, unknown>;
       const dosenIdNum =
         typeof r.dosenId === 'number' && Number.isInteger(r.dosenId) && r.dosenId > 0 ? r.dosenId : null;
       const nama = typeof r.nama === 'string' ? r.nama.trim().slice(0, 200) : '';
-      const nip = typeof r.nip === 'string' ? r.nip.trim().slice(0, 50) : '';
+      const nuptk = cleanNuptk(r.nuptk) || cleanNuptk(r.nip);
       const jabatan =
         typeof r.jabatan === 'string' && r.jabatan.trim() ? r.jabatan.trim().slice(0, 150) : defaultJabatan;
-      return { dosenId: dosenIdNum, nama, nip, jabatan };
+      return { dosenId: dosenIdNum, nama, nuptk, nip: nuptk, jabatan };
     };
 
     const fallback: PejabatAkademikConfig = {
@@ -457,18 +468,50 @@ export class SystemParameterService {
     if (!raw) return fallback;
     try {
       const parsed = JSON.parse(raw) as Partial<PejabatAkademikConfig>;
+      const wadir1 = sanitizeItem(parsed.wadir1, DEFAULT_PEJABAT_AKADEMIK.wadir1.jabatan);
       const kaprodiByProdi: Record<string, PejabatSignerItem> = {};
       if (parsed.kaprodiByProdi && typeof parsed.kaprodiByProdi === 'object') {
         for (const [k, v] of Object.entries(parsed.kaprodiByProdi)) {
           if (!/^\d+$/.test(k)) continue;
           const item = sanitizeItem(v, '');
-          if (item.nama || item.nip || item.dosenId || item.jabatan) {
+          if (item.nama || item.nuptk || item.dosenId || item.jabatan) {
             kaprodiByProdi[k] = item;
           }
         }
       }
+
+      // Auto-resolve dosen.nuptk bila dosenId terisi tetapi nuptk belum ada (mis. migrasi dari ISTC-*).
+      const missingDosenIds = new Set<number>();
+      if (wadir1.dosenId && !wadir1.nuptk) missingDosenIds.add(wadir1.dosenId);
+      for (const item of Object.values(kaprodiByProdi)) {
+        if (item.dosenId && !item.nuptk) missingDosenIds.add(item.dosenId);
+      }
+      if (missingDosenIds.size > 0) {
+        try {
+          const rows = await db
+            .select({ id: dosen.id, nuptk: dosen.nuptk })
+            .from(dosen)
+            .where(inArray(dosen.id, [...missingDosenIds]));
+          const nuptkById = new Map(rows.map((d) => [d.id, cleanNuptk(d.nuptk)]));
+          if (wadir1.dosenId && !wadir1.nuptk) {
+            const resolved = nuptkById.get(wadir1.dosenId) ?? '';
+            wadir1.nuptk = resolved;
+            wadir1.nip = resolved;
+          }
+          for (const item of Object.values(kaprodiByProdi)) {
+            if (item.dosenId && !item.nuptk) {
+              const resolved = nuptkById.get(item.dosenId) ?? '';
+              item.nuptk = resolved;
+              item.nip = resolved;
+            }
+          }
+        } catch {
+          // Abaikan kegagalan lookup opsional.
+        }
+      }
+
       return {
-        wadir1: sanitizeItem(parsed.wadir1, DEFAULT_PEJABAT_AKADEMIK.wadir1.jabatan),
+        wadir1,
         kaprodiByProdi,
       };
     } catch {

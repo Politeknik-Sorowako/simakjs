@@ -17,6 +17,7 @@ export interface SealedKhsMataKuliah {
 export interface SealedKhsApprovalPerson {
   nama?: string | null;
   jabatan?: string | null;
+  nuptk?: string | null;
   nip?: string | null;
   approvedAt?: string | null;
 }
@@ -32,8 +33,8 @@ export interface SealedKhsPdfInput {
   kop: KopSurat;
   kopLogoDataUrl?: string | null;
   pejabatFallback?: {
-    kaprodi?: { nama: string; jabatan: string; nip: string | null };
-    wadir1?: { nama: string; jabatan: string; nip: string | null };
+    kaprodi?: { nama: string; jabatan: string; nuptk?: string | null; nip?: string | null };
+    wadir1?: { nama: string; jabatan: string; nuptk?: string | null; nip?: string | null };
   };
 }
 
@@ -196,14 +197,12 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
-    head: [['No', 'Kode MK', 'Nama Mata Kuliah', 'Kelas', 'SKS', 'Nilai Angka', 'Huruf', 'Indeks']],
+    head: [['No', 'Kode MK', 'Nama Mata Kuliah', 'SKS', 'Nilai Huruf', 'Indeks']],
     body: rawList.map((mk, idx) => [
       String(idx + 1),
       mk.kode ?? '-',
       mk.nama ?? '-',
-      mk.namaKelas ?? '-',
       String(mk.sks ?? 0),
-      mk.nilaiAngka != null ? fmtNum2(mk.nilaiAngka) : '-',
       mk.nilaiHuruf ?? '-',
       mk.nilaiIndeks != null ? fmtNum2(mk.nilaiIndeks) : '-',
     ]),
@@ -212,9 +211,7 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
         '',
         '',
         `Total SKS Semester: ${totalSks} SKS  |  SKS Kumulatif: ${totalSksKum} SKS`,
-        '',
         totalSks,
-        '',
         'IPS',
         fmtNum2(snap.ipSemester),
       ],
@@ -239,14 +236,12 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
       fontStyle: 'bold',
     },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 9 },
-      1: { cellWidth: 22 },
+      0: { halign: 'center', cellWidth: 10 },
+      1: { cellWidth: 26 },
       2: { cellWidth: 'auto' },
       3: { halign: 'center', cellWidth: 16 },
-      4: { halign: 'center', cellWidth: 12 },
+      4: { halign: 'center', cellWidth: 22 },
       5: { halign: 'center', cellWidth: 20 },
-      6: { halign: 'center', cellWidth: 14 },
-      7: { halign: 'center', cellWidth: 16 },
     },
   });
 
@@ -272,21 +267,48 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
       lower === 'kaprodi'
     );
   };
+  const cleanOfficialNuptk = (v?: string | null): string | null => {
+    if (!v) return null;
+    const t = v.trim();
+    if (!t || /^istc[-_]/i.test(t)) return null;
+    return t;
+  };
+
+  const useFallbackWadir1 = isGenericName(wadir1?.nama) || !wadir1?.nama;
   const resolvedWadir1Nama =
-    !isGenericName(wadir1?.nama) && wadir1?.nama
+    !useFallbackWadir1 && wadir1?.nama
       ? wadir1.nama
       : input.pejabatFallback?.wadir1?.nama || wadir1?.nama || input.signerNama || 'Wakil Direktur I Bidang Akademik';
   const resolvedWadir1Jabatan =
     wadir1?.jabatan || input.pejabatFallback?.wadir1?.jabatan || 'Wakil Direktur I Bidang Akademik';
-  const resolvedWadir1Nip = wadir1?.nip || input.pejabatFallback?.wadir1?.nip || null;
+  const allowFallbackWadir1Nuptk =
+    useFallbackWadir1 || resolvedWadir1Nama.trim() === input.pejabatFallback?.wadir1?.nama?.trim();
+  const resolvedWadir1Nuptk =
+    cleanOfficialNuptk(wadir1?.nuptk) ||
+    cleanOfficialNuptk(wadir1?.nip) ||
+    (allowFallbackWadir1Nuptk
+      ? cleanOfficialNuptk(input.pejabatFallback?.wadir1?.nuptk) ||
+        cleanOfficialNuptk(input.pejabatFallback?.wadir1?.nip)
+      : null) ||
+    null;
 
+  const useFallbackKaprodi = isGenericName(kaprodi?.nama) || !kaprodi?.nama;
   const resolvedKaprodiNama =
-    !isGenericName(kaprodi?.nama) && kaprodi?.nama
+    !useFallbackKaprodi && kaprodi?.nama
       ? kaprodi.nama
       : input.pejabatFallback?.kaprodi?.nama || kaprodi?.nama || input.signerNama || 'Ketua Program Studi';
   const resolvedKaprodiJabatan =
     kaprodi?.jabatan || input.pejabatFallback?.kaprodi?.jabatan || `Ketua Program Studi ${prodi}`;
-  const resolvedKaprodiNip = kaprodi?.nip || input.pejabatFallback?.kaprodi?.nip || null;
+  const allowFallbackKaprodiNuptk =
+    useFallbackKaprodi || resolvedKaprodiNama.trim() === input.pejabatFallback?.kaprodi?.nama?.trim();
+  const resolvedKaprodiNuptk =
+    cleanOfficialNuptk(kaprodi?.nuptk) ||
+    cleanOfficialNuptk(kaprodi?.nip) ||
+    (allowFallbackKaprodiNuptk
+      ? cleanOfficialNuptk(input.pejabatFallback?.kaprodi?.nuptk) ||
+        cleanOfficialNuptk(input.pejabatFallback?.kaprodi?.nip)
+      : null) ||
+    null;
 
   const qrDataUrl = await QRCode.toDataURL(input.verifyUrl, { margin: 1, width: 220 }).catch(() => null);
 
@@ -323,10 +345,10 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
     align: 'center',
     maxWidth: 64,
   });
-  if (resolvedWadir1Nip) {
+  if (resolvedWadir1Nuptk) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(`NIP. ${resolvedWadir1Nip}`, leftCenterX, sigY + 33.5, { align: 'center' });
+    doc.text(`NUPTK. ${resolvedWadir1Nuptk}`, leftCenterX, sigY + 33.5, { align: 'center' });
   }
 
   // Tengah: QR Verifikasi Publik
@@ -366,10 +388,10 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
     align: 'center',
     maxWidth: 64,
   });
-  if (resolvedKaprodiNip) {
+  if (resolvedKaprodiNuptk) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(`NIP. ${resolvedKaprodiNip}`, rightCenterX, sigY + 33.5, { align: 'center' });
+    doc.text(`NUPTK. ${resolvedKaprodiNuptk}`, rightCenterX, sigY + 33.5, { align: 'center' });
   }
 
   // --- Footer Kriptografis ---

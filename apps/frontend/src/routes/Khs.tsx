@@ -706,6 +706,35 @@ export default function Khs() {
         }))
         .sort((a, b) => a.kode.localeCompare(b.kode));
 
+      const cleanOfficialNuptk = (val?: string | null): string | null => {
+        if (!val) return null;
+        const trimmed = val.trim();
+        if (!trimmed || /^istc[-_]/i.test(trimmed)) return null;
+        return trimmed;
+      };
+      const isGenericName = (name?: string | null): boolean => {
+        if (!name || !name.trim()) return true;
+        const lower = name.trim().toLowerCase();
+        return (
+          lower === 'ketua program studi' ||
+          lower === 'pimpinan politeknik sorowako' ||
+          lower === 'wakil direktur i bidang akademik' ||
+          lower === 'kaprodi'
+        );
+      };
+      const globalKaprodiNuptk = cleanOfficialNuptk(globalKaprodi?.nuptk ?? globalKaprodi?.nip);
+      const globalWadirNuptk = cleanOfficialNuptk(globalWadir?.nuptk ?? globalWadir?.nip);
+      const allowGlobalKaprodiNuptk =
+        isGenericName(approval.kaprodiNama) || approval.kaprodiNama?.trim() === globalKaprodi?.nama?.trim();
+      const allowGlobalWadirNuptk =
+        isGenericName(approval.wadir1Nama) || approval.wadir1Nama?.trim() === globalWadir?.nama?.trim();
+      const approvalKaprodiNuptk =
+        cleanOfficialNuptk(approval.kaprodiNuptk ?? approval.kaprodiNip) ||
+        (allowGlobalKaprodiNuptk ? globalKaprodiNuptk : null);
+      const approvalWadirNuptk =
+        cleanOfficialNuptk(approval.wadir1Nuptk ?? approval.wadir1Nip) ||
+        (allowGlobalWadirNuptk ? globalWadirNuptk : null);
+
       await generateSealedKhsPdf({
         verifyUuid: approval.verifyUuid,
         verifyUrl: approval.verifyUrl,
@@ -724,14 +753,16 @@ export default function Khs() {
                   (profile?.programStudi?.nama
                     ? `Ketua Program Studi ${profile.programStudi.nama}`
                     : 'Ketua Program Studi'),
-                nip: globalKaprodi.nip?.trim() || null,
+                nuptk: globalKaprodiNuptk,
+                nip: globalKaprodiNuptk,
               }
             : undefined,
           wadir1: globalWadir?.nama?.trim()
             ? {
                 nama: globalWadir.nama.trim(),
                 jabatan: globalWadir.jabatan?.trim() || 'Wakil Direktur I Bidang Akademik',
-                nip: globalWadir.nip?.trim() || null,
+                nuptk: globalWadirNuptk,
+                nip: globalWadirNuptk,
               }
             : undefined,
         },
@@ -753,13 +784,15 @@ export default function Khs() {
             kaprodi: {
               nama: approval.kaprodiNama,
               jabatan: approval.kaprodiJabatan,
-              nip: approval.kaprodiNip,
+              nuptk: approvalKaprodiNuptk,
+              nip: approvalKaprodiNuptk,
               approvedAt: approval.kaprodiApprovedAt,
             },
             wadir1: {
               nama: approval.wadir1Nama,
               jabatan: approval.wadir1Jabatan,
-              nip: approval.wadir1Nip,
+              nuptk: approvalWadirNuptk,
+              nip: approvalWadirNuptk,
               approvedAt: approval.wadir1ApprovedAt,
             },
           },
@@ -1601,7 +1634,6 @@ export default function Khs() {
                               <th class="p-3">Kode MK</th>
                               <th class="p-3">Nama Mata Kuliah</th>
                               <th class="p-3">SKS</th>
-                              <th class="p-3">Nilai Angka</th>
                               <th class="p-3">Nilai Huruf</th>
                               <th class="p-3">Nilai Indeks</th>
                               <Show when={role() === 'mahasiswa'}>
@@ -1618,7 +1650,7 @@ export default function Khs() {
                               fallback={
                                 <tr>
                                   <td
-                                    colspan="7"
+                                    colspan="6"
                                     class="p-4 text-center text-secondary-400 dark:text-secondary-300 italic"
                                   >
                                     Nilai belum dimasukkan atau belum disetujui Dosen PA.
@@ -1658,14 +1690,6 @@ export default function Khs() {
                                           Draft Penilaian
                                         </span>
                                       }
-                                    >
-                                      {item.nilaiAngka || '-'}
-                                    </Show>
-                                  </td>
-                                  <td class="p-3">
-                                    <Show
-                                      when={item.isFinal !== false}
-                                      fallback={<span class="text-secondary-400 italic text-fine">Belum Dirilis</span>}
                                     >
                                       <Show when={item.nilaiHuruf} fallback="-">
                                         <span

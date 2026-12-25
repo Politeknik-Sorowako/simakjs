@@ -63,6 +63,7 @@ export interface ApprovalTrackingStep {
   label: string;
   nama: string | null;
   jabatan: string | null;
+  nuptk: string | null;
   nip: string | null;
   approvedAtWITA: string | null;
   status: 'APPROVED' | 'PENDING' | 'REVOKED';
@@ -75,11 +76,13 @@ export interface KhsApprovalDetail {
   approvalStatus: KhsApprovalStatus;
   kaprodiNama: string | null;
   kaprodiJabatan: string | null;
+  kaprodiNuptk: string | null;
   kaprodiNip: string | null;
   kaprodiApprovedAt: string | null;
   kaprodiApprovedAtWITA: string | null;
   wadir1Nama: string | null;
   wadir1Jabatan: string | null;
+  wadir1Nuptk: string | null;
   wadir1Nip: string | null;
   wadir1ApprovedAt: string | null;
   wadir1ApprovedAtWITA: string | null;
@@ -139,8 +142,8 @@ export interface SealedKhsSnapshotResult {
   kop: KopSuratConfig;
   kopLogoDataUrl: string | null;
   pejabatFallback?: {
-    kaprodi?: { nama: string; jabatan: string; nip: string | null };
-    wadir1?: { nama: string; jabatan: string; nip: string | null };
+    kaprodi?: { nama: string; jabatan: string; nuptk: string | null; nip: string | null };
+    wadir1?: { nama: string; jabatan: string; nuptk: string | null; nip: string | null };
   };
 }
 
@@ -224,6 +227,13 @@ function parseKhsRef(refId: string): { mhsId: number; periodeId: string } | null
 
 function sha256Buffer(value: string): Buffer {
   return createHash('sha256').update(value).digest();
+}
+
+function cleanOfficialNuptk(val: string | null | undefined): string | null {
+  if (!val || !val.trim()) return null;
+  const trimmed = val.trim();
+  if (/^istc[-_]/i.test(trimmed)) return null;
+  return trimmed;
 }
 
 function isGenericOfficialPlaceholder(name: string | null | undefined): boolean {
@@ -375,40 +385,42 @@ export class DocumentSignatureService {
     let kaprodiNama = approvalRow?.kaprodiNama ?? (status === 'DISAHKAN' ? (activeSig?.signerNama ?? null) : null);
     let kaprodiJabatan =
       approvalRow?.kaprodiJabatan ?? (status === 'DISAHKAN' ? (activeSig?.signerJabatan ?? null) : null);
-    let kaprodiNip = approvalRow?.kaprodiNip ?? null;
+    let kaprodiNuptk = cleanOfficialNuptk(approvalRow?.kaprodiNip);
     let wadir1Nama = approvalRow?.wadir1Nama ?? null;
     let wadir1Jabatan = approvalRow?.wadir1Jabatan ?? null;
-    let wadir1Nip = approvalRow?.wadir1Nip ?? null;
+    let wadir1Nuptk = cleanOfficialNuptk(approvalRow?.wadir1Nip);
 
     // Enrichment baca dari pengaturan global untuk baris lama / placeholder generik
     // tanpa mengubah docHash atau payloadSnapshot QR yang sudah terbit.
     const pejabat = enrich?.pejabat;
     if (pejabat && (status === 'MENUNGGU_WADIR1' || status === 'DISAHKAN')) {
       const globalKaprodi = enrich?.prodiId ? pejabat.kaprodiByProdi[String(enrich.prodiId)] : undefined;
+      const gNuptk = cleanOfficialNuptk(globalKaprodi?.nuptk);
       if (globalKaprodi?.nama.trim()) {
         if (isGenericOfficialPlaceholder(kaprodiNama)) {
           kaprodiNama = globalKaprodi.nama.trim();
-          kaprodiNip = kaprodiNip || globalKaprodi.nip.trim() || null;
+          kaprodiNuptk = kaprodiNuptk || gNuptk;
           if (!kaprodiJabatan || kaprodiJabatan.trim().toLowerCase() === 'ketua program studi') {
             kaprodiJabatan =
               globalKaprodi.jabatan.trim() ||
               (enrich?.prodiNama ? `Ketua Program Studi ${enrich.prodiNama}` : 'Ketua Program Studi');
           }
-        } else if (!kaprodiNip && kaprodiNama?.trim() === globalKaprodi.nama.trim() && globalKaprodi.nip.trim()) {
-          kaprodiNip = globalKaprodi.nip.trim();
+        } else if (!kaprodiNuptk && gNuptk && kaprodiNama?.trim() === globalKaprodi.nama.trim()) {
+          kaprodiNuptk = gNuptk;
         }
       }
     }
 
     if (pejabat && status === 'DISAHKAN') {
       const globalWadir = pejabat.wadir1;
+      const gNuptk = cleanOfficialNuptk(globalWadir.nuptk);
       if (globalWadir.nama.trim()) {
         if (isGenericOfficialPlaceholder(wadir1Nama)) {
           wadir1Nama = globalWadir.nama.trim();
-          wadir1Nip = wadir1Nip || globalWadir.nip.trim() || null;
+          wadir1Nuptk = wadir1Nuptk || gNuptk;
           wadir1Jabatan = wadir1Jabatan || globalWadir.jabatan.trim() || 'Wakil Direktur I Bidang Akademik';
-        } else if (!wadir1Nip && wadir1Nama?.trim() === globalWadir.nama.trim() && globalWadir.nip.trim()) {
-          wadir1Nip = globalWadir.nip.trim();
+        } else if (!wadir1Nuptk && gNuptk && wadir1Nama?.trim() === globalWadir.nama.trim()) {
+          wadir1Nuptk = gNuptk;
         }
       }
     }
@@ -420,14 +432,16 @@ export class DocumentSignatureService {
       approvalStatus: status,
       kaprodiNama,
       kaprodiJabatan,
-      kaprodiNip,
+      kaprodiNuptk,
+      kaprodiNip: kaprodiNuptk,
       kaprodiApprovedAt: toIso(approvalRow?.kaprodiApprovedAt ?? (status === 'DISAHKAN' ? activeSig?.signedAt : null)),
       kaprodiApprovedAtWITA: toWita(
         approvalRow?.kaprodiApprovedAt ?? (status === 'DISAHKAN' ? activeSig?.signedAt : null),
       ),
       wadir1Nama,
       wadir1Jabatan,
-      wadir1Nip,
+      wadir1Nuptk,
+      wadir1Nip: wadir1Nuptk,
       wadir1ApprovedAt: toIso(approvalRow?.wadir1ApprovedAt),
       wadir1ApprovedAtWITA: toWita(approvalRow?.wadir1ApprovedAt),
       verifyUuid,
@@ -1308,22 +1322,34 @@ export class DocumentSignatureService {
         const wadir1Date = typeof wadir1Step?.approvedAt === 'string' ? new Date(wadir1Step.approvedAt) : row.signedAt;
 
         const rawKaprodiNama = typeof kaprodiStep?.nama === 'string' ? kaprodiStep.nama : null;
-        const resolvedKaprodiNama =
-          isGenericOfficialPlaceholder(rawKaprodiNama) && globalKaprodi?.nama.trim()
-            ? globalKaprodi.nama.trim()
-            : rawKaprodiNama;
-        const rawKaprodiNip = typeof kaprodiStep?.nip === 'string' ? kaprodiStep.nip : null;
+        const useGlobalKaprodi = isGenericOfficialPlaceholder(rawKaprodiNama) && Boolean(globalKaprodi?.nama.trim());
+        const resolvedKaprodiNama = useGlobalKaprodi && globalKaprodi ? globalKaprodi.nama.trim() : rawKaprodiNama;
+        const rawKaprodiNip = cleanOfficialNuptk(
+          typeof kaprodiStep?.nuptk === 'string'
+            ? kaprodiStep.nuptk
+            : typeof kaprodiStep?.nip === 'string'
+              ? kaprodiStep.nip
+              : null,
+        );
+        const sameKaprodiAsGlobal =
+          Boolean(globalKaprodi?.nama.trim()) && resolvedKaprodiNama?.trim() === globalKaprodi?.nama.trim();
         const resolvedKaprodiNip =
-          rawKaprodiNip || (globalKaprodi?.nama.trim() && globalKaprodi.nip.trim() ? globalKaprodi.nip.trim() : null);
+          rawKaprodiNip || (useGlobalKaprodi || sameKaprodiAsGlobal ? cleanOfficialNuptk(globalKaprodi?.nuptk) : null);
 
         const rawWadir1Nama = typeof wadir1Step?.nama === 'string' ? wadir1Step.nama : row.signerNama;
-        const resolvedWadir1Nama =
-          isGenericOfficialPlaceholder(rawWadir1Nama) && globalWadir1?.nama.trim()
-            ? globalWadir1.nama.trim()
-            : rawWadir1Nama;
-        const rawWadir1Nip = typeof wadir1Step?.nip === 'string' ? wadir1Step.nip : null;
+        const useGlobalWadir1 = isGenericOfficialPlaceholder(rawWadir1Nama) && Boolean(globalWadir1?.nama.trim());
+        const resolvedWadir1Nama = useGlobalWadir1 && globalWadir1 ? globalWadir1.nama.trim() : rawWadir1Nama;
+        const rawWadir1Nip = cleanOfficialNuptk(
+          typeof wadir1Step?.nuptk === 'string'
+            ? wadir1Step.nuptk
+            : typeof wadir1Step?.nip === 'string'
+              ? wadir1Step.nip
+              : null,
+        );
+        const sameWadir1AsGlobal =
+          Boolean(globalWadir1?.nama.trim()) && resolvedWadir1Nama?.trim() === globalWadir1?.nama.trim();
         const resolvedWadir1Nip =
-          rawWadir1Nip || (globalWadir1?.nama.trim() && globalWadir1.nip.trim() ? globalWadir1.nip.trim() : null);
+          rawWadir1Nip || (useGlobalWadir1 || sameWadir1AsGlobal ? cleanOfficialNuptk(globalWadir1?.nuptk) : null);
 
         return [
           {
@@ -1335,6 +1361,7 @@ export class DocumentSignatureService {
                 ? kaprodiStep.jabatan
                 : globalKaprodi?.jabatan.trim() ||
                   (snapProdiNama ? `Ketua Program Studi ${snapProdiNama}` : 'Ketua Program Studi'),
+            nuptk: resolvedKaprodiNip,
             nip: resolvedKaprodiNip,
             approvedAtWITA:
               kaprodiDate && !Number.isNaN(kaprodiDate.getTime()) ? formatDateTimeInTimezone(kaprodiDate) : null,
@@ -1348,6 +1375,7 @@ export class DocumentSignatureService {
               typeof wadir1Step?.jabatan === 'string'
                 ? wadir1Step.jabatan
                 : (row.signerJabatan ?? globalWadir1?.jabatan.trim() ?? 'Wakil Direktur I Bidang Akademik'),
+            nuptk: resolvedWadir1Nip,
             nip: resolvedWadir1Nip,
             approvedAtWITA:
               wadir1Date && !Number.isNaN(wadir1Date.getTime())
@@ -1366,6 +1394,7 @@ export class DocumentSignatureService {
               ? globalWadir1.nama.trim()
               : row.signerNama,
           jabatan: row.signerJabatan,
+          nuptk: null,
           nip: null,
           approvedAtWITA: formatDateTimeInTimezone(row.signedAt),
           status: isRevoked ? 'REVOKED' : 'APPROVED',
@@ -1478,6 +1507,8 @@ export class DocumentSignatureService {
     const snapProdiId = typeof snap.programStudiId === 'number' ? snap.programStudiId : null;
     const snapProdiNama = typeof snap.prodi === 'string' ? snap.prodi : null;
     const globalKaprodi = snapProdiId ? pejabatGlobal.kaprodiByProdi[String(snapProdiId)] : undefined;
+    const gKaprodiNuptk = cleanOfficialNuptk(globalKaprodi?.nuptk);
+    const gWadir1Nuptk = cleanOfficialNuptk(pejabatGlobal.wadir1.nuptk);
     const pejabatFallback: SealedKhsSnapshotResult['pejabatFallback'] = {
       kaprodi: globalKaprodi?.nama.trim()
         ? {
@@ -1485,14 +1516,16 @@ export class DocumentSignatureService {
             jabatan:
               globalKaprodi.jabatan.trim() ||
               (snapProdiNama ? `Ketua Program Studi ${snapProdiNama}` : 'Ketua Program Studi'),
-            nip: globalKaprodi.nip.trim() || null,
+            nuptk: gKaprodiNuptk,
+            nip: gKaprodiNuptk,
           }
         : undefined,
       wadir1: pejabatGlobal.wadir1.nama.trim()
         ? {
             nama: pejabatGlobal.wadir1.nama.trim(),
             jabatan: pejabatGlobal.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
-            nip: pejabatGlobal.wadir1.nip.trim() || null,
+            nuptk: gWadir1Nuptk,
+            nip: gWadir1Nuptk,
           }
         : undefined,
     };
@@ -1657,12 +1690,12 @@ export class DocumentSignatureService {
 
   private static async lookupDosenByEmail(
     email: string | null | undefined,
-  ): Promise<{ nip: string | null; fullName: string | null }> {
-    if (!email) return { nip: null, fullName: null };
+  ): Promise<{ nuptk: string | null; fullName: string | null }> {
+    if (!email) return { nuptk: null, fullName: null };
     try {
       const [row] = await db
         .select({
-          nip: dosen.nip,
+          nuptk: dosen.nuptk,
           gelarDepan: dosen.gelarDepan,
           nama: dosen.nama,
           gelarBelakang: dosen.gelarBelakang,
@@ -1670,10 +1703,10 @@ export class DocumentSignatureService {
         .from(dosen)
         .where(sql`lower(${dosen.email}) = lower(${email})`)
         .limit(1);
-      if (!row) return { nip: null, fullName: null };
-      return { nip: row.nip ?? null, fullName: formatDosenFullName(row) };
+      if (!row) return { nuptk: null, fullName: null };
+      return { nuptk: cleanOfficialNuptk(row.nuptk), fullName: formatDosenFullName(row) };
     } catch {
-      return { nip: null, fullName: null };
+      return { nuptk: null, fullName: null };
     }
   }
 
@@ -1745,18 +1778,18 @@ export class DocumentSignatureService {
           userId: matchedUser?.id ?? null,
           nama: globalKaprodi.nama.trim(),
           jabatan: globalKaprodi.jabatan.trim() || defaultJabatan,
-          nip: globalKaprodi.nip.trim() || null,
+          nip: cleanOfficialNuptk(globalKaprodi.nuptk),
         };
       }
 
-      // Prioritas 2: Akun Kaprodi aktif + enrichment gelar & NIP dari tabel dosen
+      // Prioritas 2: Akun Kaprodi aktif + enrichment gelar & NUPTK dari tabel dosen
       if (matchedUser) {
         const dsn = await DocumentSignatureService.lookupDosenByEmail(matchedUser.email);
         return {
           userId: matchedUser.id,
           nama: dsn.fullName || matchedUser.nama,
           jabatan: defaultJabatan,
-          nip: dsn.nip,
+          nip: dsn.nuptk,
         };
       }
 
@@ -1806,18 +1839,18 @@ export class DocumentSignatureService {
           userId: wadir1?.id ?? null,
           nama: globalCfg.wadir1.nama.trim(),
           jabatan: globalCfg.wadir1.jabatan.trim() || 'Wakil Direktur I Bidang Akademik',
-          nip: globalCfg.wadir1.nip.trim() || null,
+          nip: cleanOfficialNuptk(globalCfg.wadir1.nuptk),
         };
       }
 
-      // Prioritas 2: Akun Wadir I aktif + enrichment gelar & NIP dari tabel dosen
+      // Prioritas 2: Akun Wadir I aktif + enrichment gelar & NUPTK dari tabel dosen
       if (!wadir1) return fallback;
       const dsn = await DocumentSignatureService.lookupDosenByEmail(wadir1.email);
       return {
         userId: wadir1.id,
         nama: dsn.fullName || wadir1.nama,
         jabatan: 'Wakil Direktur I Bidang Akademik',
-        nip: dsn.nip,
+        nip: dsn.nuptk,
       };
     } catch {
       return fallback;

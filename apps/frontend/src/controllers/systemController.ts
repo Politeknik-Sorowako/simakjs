@@ -64,7 +64,8 @@ export interface ChangelogSection {
 export interface PejabatSignerItem {
   dosenId: number | null;
   nama: string;
-  nip: string;
+  nuptk: string;
+  nip?: string;
   jabatan: string;
 }
 
