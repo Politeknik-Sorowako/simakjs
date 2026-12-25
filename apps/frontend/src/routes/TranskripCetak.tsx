@@ -67,7 +67,7 @@ export default function TranskripCetak() {
             const kaprodiNuptk = cleanNuptk(kaprodi?.nuptk ?? kaprodi?.nip);
 
             return (
-              <div class="text-[13px] text-slate-900">
+              <div id="print-area-transkrip" class="text-[13px] text-slate-900">
                 <div class="mb-3 text-center">
                   <h3 class="m-0 text-base font-bold uppercase tracking-widest text-slate-700">
                     TRANSKRIP NILAI AKADEMIK KUMULATIF
@@ -140,7 +140,7 @@ export default function TranskripCetak() {
                 </table>
 
                 {/* Blok Pengesahan Resmi 2 Pejabat (NUPTK) */}
-                <div class="mt-10 grid grid-cols-2 items-start gap-8 text-[12px] text-slate-800">
+                <div class="mt-10 grid grid-cols-2 items-start gap-8 break-inside-avoid text-[12px] text-slate-800">
                   <div class="text-center">
                     <p class="m-0">Mengetahui,</p>
                     <p class="m-0 font-semibold">{wadir1Jabatan}</p>
