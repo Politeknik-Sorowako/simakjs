@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import logoBawaan from '../assets/logo.png';
 import type { KopSurat } from '../controllers/systemController';
+import { formatDateTimeWita } from './format';
 
 export interface SealedKhsMataKuliah {
   kode: string;
@@ -27,6 +28,8 @@ export interface SealedKhsPdfInput {
   verifyUrl: string;
   docHash: string;
   signedAtWITA: string;
+  /** Tanggal/jam cetak (metadata tampilan, tidak ikut di-hash). */
+  printedAtWITA?: string;
   signerNama?: string | null;
   signerJabatan?: string | null;
   payloadSnapshot: Record<string, unknown>;
@@ -144,7 +147,11 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.setTextColor(90, 90, 95);
   const periodeNama = typeof snap.periodeNama === 'string' ? snap.periodeNama : String(snap.periodeId ?? '-');
   doc.text(`Periode Akademik: ${periodeNama}`, pageWidth / 2, y, { align: 'center' });
-  y += 8;
+  y += 4;
+  doc.setFontSize(7.5);
+  doc.setTextColor(110, 110, 115);
+  doc.text(`Tanggal Cetak: ${input.printedAtWITA ?? formatDateTimeWita()}`, pageWidth / 2, y, { align: 'center' });
+  y += 6;
 
   // --- Identitas Mahasiswa & Ringkasan ---
   const nama = String(snap.nama ?? '-');
@@ -157,8 +164,8 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.setFontSize(9);
   doc.setTextColor(29, 29, 31);
   const leftCol = [
-    ['Nama Mahasiswa', nama],
     ['NIM', nim],
+    ['Nama Mahasiswa', nama],
     ['Program Studi', `${prodi}${jenjang}`],
   ];
   const rightCol = [

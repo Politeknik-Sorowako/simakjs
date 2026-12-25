@@ -1,6 +1,6 @@
 import { useParams } from '@solidjs/router';
 import QRCode from 'qrcode';
-import { createEffect, createResource, createSignal, For, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -15,6 +15,7 @@ import { type KhsResponse, khsController } from '../controllers/khsController';
 import { mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { systemController } from '../controllers/systemController';
+import { formatDateTimeWita } from '../utils/format';
 import { generateSealedKhsPdf } from '../utils/khs-pdf';
 import { kopLogoDataUrl, loadPrintKop } from '../utils/print-kop';
 
@@ -72,6 +73,12 @@ export default function KhsCetak() {
   const auth = useAuth();
   const params = useParams();
   const [hasPrinted, setHasPrinted] = createSignal(false);
+  const [printedAt, setPrintedAt] = createSignal(formatDateTimeWita());
+  const refreshPrintedAt = () => setPrintedAt(formatDateTimeWita());
+  onMount(() => {
+    window.addEventListener('beforeprint', refreshPrintedAt);
+    onCleanup(() => window.removeEventListener('beforeprint', refreshPrintedAt));
+  });
   const [kop] = createResource(() => systemController.getKop().catch(() => null));
   const [pejabatGlobal] = createResource(() => systemController.getPejabatAkademik().catch(() => null));
   const [downloadingPdf, setDownloadingPdf] = createSignal(false);
@@ -199,6 +206,7 @@ export default function KhsCetak() {
     const sig = sigData();
     if (!data || !sig || sig.status !== 'DISAHKAN' || !sig.verifyUuid || !sig.verifyUrl) return;
     setDownloadingPdf(true);
+    refreshPrintedAt();
     try {
       const { kop: loadedKop } = await loadPrintKop();
       const logo = await kopLogoDataUrl(loadedKop);
@@ -219,6 +227,7 @@ export default function KhsCetak() {
         verifyUrl: sig.verifyUrl,
         docHash: sig.docHash ?? '',
         signedAtWITA: sig.wadir1ApprovedAtWITA ?? sig.kaprodiApprovedAtWITA ?? '-',
+        printedAtWITA: printedAt(),
         signerNama: sig.signerNama,
         signerJabatan: sig.signerJabatan,
         kop: loadedKop,
@@ -463,21 +472,22 @@ export default function KhsCetak() {
                   Kartu Hasil Studi (KHS) — Semester
                 </h3>
                 <p class="text-xs text-secondary-500">Periode Akademik: {periodeName()}</p>
+                <p class="text-[11px] text-secondary-500">Tanggal Cetak: {printedAt()}</p>
               </div>
 
               <div class="mt-4 grid grid-cols-2 gap-4 text-xs text-secondary-700">
                 <div>
                   <p>
+                    NIM: <span class="font-bold">{data().nim || '-'}</span>
+                  </p>
+                  <p>
                     Nama: <span class="font-bold text-secondary-900">{data().nama || '-'}</span>
                   </p>
                   <p>
-                    NIM: <span class="font-bold">{data().nim || '-'}</span>
+                    Program Studi: <span class="font-bold">{data().prodi || '-'}</span>
                   </p>
                 </div>
                 <div class="text-right">
-                  <p>
-                    Program Studi: <span class="font-bold">{data().prodi || '-'}</span>
-                  </p>
                   <p>
                     Semester: <span class="font-bold">{data().khs.semester ?? '-'}</span>
                   </p>
