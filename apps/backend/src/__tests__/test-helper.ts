@@ -38,6 +38,7 @@ import {
   feedbackComments,
   feedbackLikes,
   jenisAktivitasMbkm,
+  jenisTransaksi,
   kategoriBimbingan,
   kategoriKegiatanSkpi,
   kegiatanMahasiswaSkpi,
@@ -65,6 +66,10 @@ import {
   notifications,
   pasalPelanggaran,
   passwordResets,
+  paymentOrders,
+  paymentProviderConfig,
+  paymentStatementImports,
+  paymentStatementRows,
   pelanggaran,
   pelanggaranTindakLanjut,
   pelanggaranTindakLanjutPersetujuan,
@@ -83,6 +88,7 @@ import {
   presensiPraktikum,
   profilLulusan,
   programStudi,
+  rekeningPembayaran,
   rencanaEvaluasi,
   rencanaEvaluasiSubCpmk,
   rombelEnrollmentLog,
@@ -184,6 +190,12 @@ export async function clearDatabase() {
   await db.delete(anggotaAktivitasMbkm);
   await db.delete(aktivitasMbkm);
   await db.delete(jenisAktivitasMbkm);
+  await db.delete(paymentStatementRows);
+  await db.delete(paymentStatementImports);
+  await db.delete(paymentOrders);
+  await db.delete(rekeningPembayaran);
+  await db.delete(paymentProviderConfig);
+  await db.delete(jenisTransaksi);
   await db.delete(announcements);
   await db.delete(applicationTransferRequests);
   await db.delete(applicantStageProgress);

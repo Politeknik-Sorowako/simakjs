@@ -919,6 +919,25 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Keuangan & SPP
                   </A>
                 </Show>
+                <Show when={isAdmin() || isKeuangan()}>
+                  <A
+                    href="/keuangan/rekening"
+                    onClick={() => props.onClose()}
+                    activeClass="text-action-ondark font-semibold"
+                    inactiveClass="hover:text-white text-secondary-200"
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M3 10h18M5 6h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2zm4 8h4"
+                      />
+                    </svg>
+                    Rekening & Pembayaran
+                  </A>
+                </Show>
               </div>
             </Show>
           </div>

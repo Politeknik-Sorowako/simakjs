@@ -298,6 +298,73 @@ const DEFAULT_PARAMS: Record<string, { value: string; type: ParamType; descripti
     description:
       'Daftar nilai T akumulatif untuk Level 4: Coaching Mahasiswa + Sidang Komisi Disiplin (dipisahkan tanda koma, misal: 7,9)',
   },
+  // ─── Pembayaran UKT & PMB (konfigurasi dinamis non-secret) ──────────────
+  PAYMENT_PROVIDER: {
+    value: 'statement_import',
+    type: 'string',
+    description:
+      'Provider pembayaran aktif: statement_import | kopra_h2h | snap | mock | midtrans. Midtrans adalah fallback terakhir (nonaktif default).',
+  },
+  PAYMENT_VA_ENABLED: {
+    value: 'true',
+    type: 'boolean',
+    description: 'Kanal pembayaran Virtual Account aktif',
+  },
+  PAYMENT_QRIS_ENABLED: {
+    value: 'true',
+    type: 'boolean',
+    description: 'Kanal pembayaran QRIS aktif',
+  },
+  PAYMENT_CASHIER_ENABLED: {
+    value: 'true',
+    type: 'boolean',
+    description: 'Kanal pembayaran tunai/kasir aktif',
+  },
+  PAYMENT_WEBHOOK_ENABLED: {
+    value: 'false',
+    type: 'boolean',
+    description: 'Webhook realtime pembayaran aktif (aktifkan hanya bila API bank/provider siap)',
+  },
+  PAYMENT_VA_EXPIRY_HOURS: {
+    value: '24',
+    type: 'number',
+    description: 'Masa berlaku Virtual Account dalam jam (1–168)',
+  },
+  PAYMENT_QRIS_EXPIRY_MINUTES: {
+    value: '15',
+    type: 'number',
+    description: 'Masa berlaku QRIS dinamis dalam menit (1–1440)',
+  },
+  PAYMENT_MIN_NOMINAL: {
+    value: '1000',
+    type: 'number',
+    description: 'Batas bawah nominal pembayaran yang diterima (rupiah)',
+  },
+  PAYMENT_MAX_NOMINAL: {
+    value: '50000000',
+    type: 'number',
+    description: 'Batas atas nominal pembayaran (sanity, rupiah)',
+  },
+  PAYMENT_RECONCILE_TOLERANCE_RUPIAH: {
+    value: '0',
+    type: 'number',
+    description: 'Toleransi selisih nominal (rupiah) agar mutasi dianggap cocok (match)',
+  },
+  PAYMENT_STATEMENT_BATCH_SIZE: {
+    value: '50',
+    type: 'number',
+    description: 'Ukuran chunk pemrosesan impor mutasi CSV (1–500, mitigasi timeout 504)',
+  },
+  PAYMENT_CALLBACK_RETRY_MAX: {
+    value: '3',
+    type: 'number',
+    description: 'Maksimal percobaan ulang callback/webhook yang gagal (0–10)',
+  },
+  PAYMENT_ALERT_EMAIL: {
+    value: '',
+    type: 'string',
+    description: 'Email notifikasi mismatch/unmatched pembayaran (opsional)',
+  },
 };
 
 /** Parameter yang nilainya bersifat rahasia (di-mask pada respons API). */
@@ -327,7 +394,36 @@ export const ENV_ONLY_PARAM_KEYS: ReadonlySet<string> = new Set([
   'EMAIL_FROM',
   'TURNSTILE_SECRET_KEY',
   'GOOGLE_CLIENT_SECRET',
+  // Pembayaran UKT & PMB — kredensial provider (env-only)
+  'KOPRA_CLIENT_ID',
+  'KOPRA_CLIENT_SECRET',
+  'KOPRA_COMPANY_ID',
+  'KOPRA_MERCHANT_ID',
+  'SNAP_CLIENT_ID',
+  'SNAP_CLIENT_SECRET',
+  'SNAP_SIGNATURE_PUBLIC_KEY',
+  'PAYMENT_CALLBACK_HMAC_KEY',
+  'MIDTRANS_SERVER_KEY',
+  'MIDTRANS_CLIENT_KEY',
+  'MIDTRANS_IS_PRODUCTION',
 ]);
+
+const PAYMENT_PROVIDER_VALUES = ['statement_import', 'kopra_h2h', 'snap', 'mock', 'midtrans'] as const;
+const PAYMENT_BOOLEAN_KEYS = [
+  'PAYMENT_VA_ENABLED',
+  'PAYMENT_QRIS_ENABLED',
+  'PAYMENT_CASHIER_ENABLED',
+  'PAYMENT_WEBHOOK_ENABLED',
+] as const;
+const PAYMENT_NUMBER_RANGES: Record<string, { min: number; max: number; label: string }> = {
+  PAYMENT_VA_EXPIRY_HOURS: { min: 1, max: 168, label: 'Masa berlaku VA' },
+  PAYMENT_QRIS_EXPIRY_MINUTES: { min: 1, max: 1440, label: 'Masa berlaku QRIS' },
+  PAYMENT_MIN_NOMINAL: { min: 1, max: 1_000_000_000, label: 'Nominal minimum' },
+  PAYMENT_MAX_NOMINAL: { min: 1, max: 100_000_000_000, label: 'Nominal maksimum' },
+  PAYMENT_RECONCILE_TOLERANCE_RUPIAH: { min: 0, max: 100_000_000, label: 'Toleransi rekonsiliasi' },
+  PAYMENT_STATEMENT_BATCH_SIZE: { min: 1, max: 500, label: 'Ukuran batch impor mutasi' },
+  PAYMENT_CALLBACK_RETRY_MAX: { min: 0, max: 10, label: 'Retry maksimum callback' },
+};
 
 /** Konfigurasi ter-resolve untuk integrasi Neo Feeder PDDIKTI. */
 export interface FeederConfig {
@@ -788,6 +884,43 @@ export class SystemParameterService {
       if (normalized === 'true') return { ok: true, value: 'true' };
       if (normalized === 'false') return { ok: true, value: 'false' };
       return { ok: false, error: 'IZINKAN_BAYAR_KOMPEN_LEBIH_HARIAN harus bernilai true atau false' };
+    }
+    if (key === 'PAYMENT_PROVIDER') {
+      const normalized = value.trim().toLowerCase();
+      if ((PAYMENT_PROVIDER_VALUES as readonly string[]).includes(normalized)) {
+        return { ok: true, value: normalized };
+      }
+      return {
+        ok: false,
+        error: `PAYMENT_PROVIDER harus salah satu dari: ${PAYMENT_PROVIDER_VALUES.join(', ')}`,
+      };
+    }
+    if ((PAYMENT_BOOLEAN_KEYS as readonly string[]).includes(key)) {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'true') return { ok: true, value: 'true' };
+      if (normalized === 'false') return { ok: true, value: 'false' };
+      return { ok: false, error: `${key} harus bernilai true atau false` };
+    }
+    const paymentRange = PAYMENT_NUMBER_RANGES[key];
+    if (paymentRange) {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed) || parsed < paymentRange.min || parsed > paymentRange.max) {
+        return {
+          ok: false,
+          error: `${paymentRange.label} (${key}) harus berupa angka antara ${paymentRange.min} dan ${paymentRange.max}`,
+        };
+      }
+      return { ok: true, value: String(Math.floor(parsed)) };
+    }
+    if (key === 'PAYMENT_ALERT_EMAIL') {
+      const trimmed = value.trim();
+      if (trimmed.length > 255) {
+        return { ok: false, error: 'Email notifikasi pembayaran maksimal 255 karakter' };
+      }
+      if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+        return { ok: false, error: 'Format email notifikasi pembayaran tidak valid' };
+      }
+      return { ok: true, value: trimmed };
     }
     return { ok: true, value };
   }

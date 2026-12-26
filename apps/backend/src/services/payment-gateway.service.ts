@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
 import {
   angsuranTagihan,
@@ -10,6 +9,14 @@ import {
   users,
 } from '../models/schema';
 import { db } from '../utils/db';
+import {
+  type CallbackPayload,
+  getPaymentProviderById,
+  isMidtransProductionEnv,
+  type PaymentKategori,
+  resolvePaymentProvider,
+  resolvePaymentProviderContext,
+} from './payment-provider';
 
 export interface CreateOrderParams {
   kategori: 'ukt' | 'pmb_pendaftaran' | 'pmb_daftar_ulang';
@@ -26,14 +33,6 @@ export interface CreateOrderParams {
 }
 
 export class PaymentGatewayService {
-  private static isProduction(): boolean {
-    return process.env.MIDTRANS_IS_PRODUCTION === 'true';
-  }
-
-  private static getServerKey(): string {
-    return process.env.MIDTRANS_SERVER_KEY || '';
-  }
-
   /**
    * Format nomor order standar SIMAK:
    * UKT-YYYYMMDD-HHMMSS-XXXX atau PMB-YYYYMMDD-HHMMSS-XXXX
@@ -81,27 +80,33 @@ export class PaymentGatewayService {
     const orderId = this.generateOrderId(params.kategori);
     const expiredAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 jam expiry
 
+    const { provider, rekening } = await resolvePaymentProviderContext(params.kategori);
+
     let qrString: string | null = null;
     let vaNumber: string | null = null;
     let gatewayRef: string | null = null;
 
-    // Inisialisasi QRIS / VA jika online
+    // Inisialisasi QRIS / VA melalui provider abstraction
     if (params.metodePembayaran === 'qris') {
-      // Mock / Real Midtrans QRIS payload
-      gatewayRef = `MOCK-QRIS-${orderId}`;
-      qrString = `00020101021226600016ID.CO.POLTEK-SW011893600999${orderId}520458125303360540${params.nominal}5802ID5918POLITEKNIK SOROWAKO6008SOROWAKO6304`;
+      const qr = await provider.generateQRIS({
+        kategori: params.kategori,
+        nominal: params.nominal,
+        orderId,
+        expiredAt,
+      });
+      qrString = qr.qrString;
+      gatewayRef = qr.externalRef;
     } else if (params.metodePembayaran === 'va') {
-      const bank = (params.channelKode || 'bni').toLowerCase();
-      const bankPrefixes: Record<string, string> = {
-        bca: '12345',
-        bni: '8808',
-        bri: '7788',
-        mandiri: '8910',
-        permata: '8522',
-      };
-      const prefix = bankPrefixes[bank] || '8808';
-      vaNumber = `${prefix}${Date.now().toString().slice(-6)}${Math.floor(1000 + Math.random() * 9000)}`;
-      gatewayRef = `MOCK-VA-${bank.toUpperCase()}-${orderId}`;
+      const va = await provider.createVA({
+        kategori: params.kategori,
+        nominal: params.nominal,
+        orderId,
+        channelKode: params.channelKode,
+        merchantId: rekening?.merchantId ?? undefined,
+        expiredAt,
+      });
+      vaNumber = va.vaNumber;
+      gatewayRef = va.externalRef;
     }
 
     const [order] = await db
@@ -123,6 +128,9 @@ export class PaymentGatewayService {
         buktiBayarUrl: params.buktiBayarUrl || null,
         catatanPembayar: params.catatanPembayar || null,
         gatewayRef,
+        provider: provider.id,
+        rekeningId: rekening?.id ?? null,
+        externalRef: gatewayRef,
         expiredAt,
       })
       .returning();
@@ -153,12 +161,30 @@ export class PaymentGatewayService {
         createdAt: paymentOrders.createdAt,
         tagihanId: paymentOrders.tagihanId,
         applicationId: paymentOrders.applicationId,
+        provider: paymentOrders.provider,
+        rekeningId: paymentOrders.rekeningId,
+        externalRef: paymentOrders.externalRef,
       })
       .from(paymentOrders)
       .where(eq(paymentOrders.orderId, orderId))
       .limit(1);
 
-    return order || null;
+    if (!order) return null;
+
+    // Query status ke provider terkait (best-effort, tidak menggagalkan pembacaan status lokal).
+    let providerStatus: string | null = null;
+    try {
+      const provider =
+        getPaymentProviderById(order.provider) ?? (await resolvePaymentProvider(order.kategori as PaymentKategori));
+      if (order.externalRef) {
+        const result = await provider.queryStatus(order.externalRef);
+        providerStatus = result.status;
+      }
+    } catch {
+      providerStatus = null;
+    }
+
+    return { ...order, providerStatus };
   }
 
   /**
@@ -283,14 +309,27 @@ export class PaymentGatewayService {
       throw new Error('Invalid webhook payload: order_id is missing');
     }
 
-    // Verifikasi signature jika di production dan server key tersedia
-    const serverKey = this.getServerKey();
-    if (this.isProduction() && serverKey && signatureKey) {
-      const payloadString = `${orderId}${statusCode}${grossAmount}${serverKey}`;
-      const expectedSignature = crypto.createHash('sha512').update(payloadString).digest('hex');
-      if (signatureKey !== expectedSignature) {
-        throw new Error('Invalid signature key from payment gateway');
-      }
+    const [existingOrder] = await db
+      .select({ kategori: paymentOrders.kategori, provider: paymentOrders.provider })
+      .from(paymentOrders)
+      .where(eq(paymentOrders.orderId, orderId))
+      .limit(1);
+    const provider =
+      getPaymentProviderById(existingOrder?.provider) ??
+      (existingOrder
+        ? await resolvePaymentProvider(existingOrder.kategori as PaymentKategori)
+        : getPaymentProviderById('mock'));
+    const callbackPayload: CallbackPayload = {
+      ...body,
+      orderId,
+      status: transactionStatus,
+      signatureKey,
+      statusCode,
+      grossAmount,
+      fraudStatus,
+    };
+    if (provider && !provider.verifyCallback(callbackPayload)) {
+      throw new Error('Invalid signature key from payment gateway');
     }
 
     // Evaluasi status transaksi
@@ -315,7 +354,7 @@ export class PaymentGatewayService {
    * Endpoint Sandbox Simulator: Langsung selesaikan order untuk testing
    */
   static async simulateSuccess(orderId: string) {
-    if (process.env.NODE_ENV === 'production' || this.isProduction()) {
+    if (process.env.NODE_ENV === 'production' || isMidtransProductionEnv()) {
       throw new Error('Simulasi pembayaran dinonaktifkan pada lingkungan produksi');
     }
     return await this.settleOrder(orderId, undefined, 'Simulasi Pembayaran Berhasil (Sandbox Mode)');

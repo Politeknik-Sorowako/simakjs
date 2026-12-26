@@ -1,7 +1,22 @@
 import { Elysia } from 'elysia';
+import { JenisTransaksiController } from '../controllers/jenis-transaksi.controller';
 import { PaymentController } from '../controllers/payment.controller';
+import { RekeningPembayaranController } from '../controllers/rekening-pembayaran.controller';
+import { StatementImportController } from '../controllers/statement-import.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { createPaymentOrderSchema, manualProofSchema, verificationActionSchema } from '../schemas/payment.schema';
+import {
+  createJenisTransaksiSchema,
+  createRekeningSchema,
+  deleteJenisTransaksiSchema,
+  deleteRekeningSchema,
+  getJenisTransaksiSchema,
+  getRekeningSchema,
+  getStatementImportsSchema,
+  importStatementSchema,
+  updateJenisTransaksiSchema,
+  updateRekeningSchema,
+} from '../schemas/payment-master.schema';
 
 export const paymentRoutes = new Elysia({ prefix: '/payments' })
   .post('/webhook', PaymentController.webhook, {
@@ -44,4 +59,14 @@ export const financeRoutes = new Elysia({ prefix: '/keuangan' })
   })
   .get('/cash-flow/ledger', PaymentController.getCashFlowLedger, {
     detail: { tags: ['Keuangan'], summary: 'Buku besar Laporan Aliran Kas' },
-  });
+  })
+  .get('/rekening', RekeningPembayaranController.getAll, getRekeningSchema)
+  .post('/rekening', RekeningPembayaranController.create, createRekeningSchema)
+  .put('/rekening/:id', RekeningPembayaranController.update, updateRekeningSchema)
+  .delete('/rekening/:id', RekeningPembayaranController.delete, deleteRekeningSchema)
+  .post('/statement-import', StatementImportController.import, importStatementSchema)
+  .get('/statement-imports', StatementImportController.getImports, getStatementImportsSchema)
+  .get('/jenis-transaksi', JenisTransaksiController.getAll, getJenisTransaksiSchema)
+  .post('/jenis-transaksi', JenisTransaksiController.create, createJenisTransaksiSchema)
+  .put('/jenis-transaksi/:id', JenisTransaksiController.update, updateJenisTransaksiSchema)
+  .delete('/jenis-transaksi/:id', JenisTransaksiController.delete, deleteJenisTransaksiSchema);
