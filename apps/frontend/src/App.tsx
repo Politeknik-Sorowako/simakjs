@@ -68,6 +68,7 @@ const KelasKuliah = lazy(() => import('./routes/KelasKuliah'));
 const KelasMahasiswa = lazy(() => import('./routes/KelasMahasiswa'));
 const KeuanganDashboard = lazy(() => import('./routes/KeuanganDashboard'));
 const RekeningPembayaran = lazy(() => import('./routes/RekeningPembayaran'));
+const VaDanRekonsiliasi = lazy(() => import('./routes/VaDanRekonsiliasi'));
 const Khs = lazy(() => import('./routes/Khs'));
 const KhsCetak = lazy(() => import('./routes/KhsCetak'));
 const KartuUjianCetak = lazy(() => import('./routes/KartuUjianCetak'));
@@ -561,6 +562,14 @@ function AppContent() {
             element={
               <ProtectedRoute allowedRoles={['admin', 'keuangan']}>
                 <RekeningPembayaran />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/keuangan/va-rekonsiliasi"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'keuangan']}>
+                <VaDanRekonsiliasi />
               </ProtectedRoute>
             }
           />

@@ -1,14 +1,17 @@
-import { and, asc, desc, eq, ilike, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import {
   angsuranTagihan,
   applications,
   mahasiswa,
+  paymentCallbacks,
   paymentOrders,
+  paymentVaAllocations,
   tagihan,
   transaksiPembayaran,
   users,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { getNowDateString } from '../utils/timezone';
 import {
   type CallbackPayload,
   getPaymentProviderById,
@@ -18,6 +21,8 @@ import {
   resolvePaymentProviderContext,
 } from './payment-provider';
 import { SystemParameterService } from './system-parameter.service';
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface CreateOrderParams {
   kategori: 'ukt' | 'pmb_pendaftaran' | 'pmb_daftar_ulang';
@@ -221,109 +226,336 @@ export class PaymentGatewayService {
   }
 
   /**
+   * Pastikan order pembayaran idempoten untuk sebuah alokasi VA statis.
+   * - Reuse order pending milik identitas + kategori yang sama.
+   * - Bila sudah pernah lunas dan tidak ada tagihan baru (UKT) / pendaftaran sudah selesai (PMB),
+   *   kembalikan order lunas tersebut agar pemanggilan ganda tidak membuat order baru.
+   * - Selain itu buat order baru dari alokasi + tagihan aktif (UKT) atau application (PMB).
+   */
+  static async ensureOrderForAllocation(
+    tx: DbTransaction,
+    alloc: typeof paymentVaAllocations.$inferSelect,
+    nominal: number,
+    metode: 'va' | 'qris',
+  ) {
+    if (!Number.isFinite(nominal) || nominal <= 0) {
+      throw new Error('Nominal pembayaran harus lebih besar dari 0');
+    }
+    const roundedNominal = Math.round(nominal);
+    const isUkt = alloc.kategori === 'ukt';
+    if (isUkt && !alloc.mahasiswaId) {
+      throw new Error('Alokasi VA UKT tidak memiliki mahasiswa');
+    }
+    if (!isUkt && !alloc.applicationId) {
+      throw new Error('Alokasi VA PMB tidak memiliki pendaftaran');
+    }
+
+    const identityCondition = isUkt
+      ? eq(paymentOrders.mahasiswaId, alloc.mahasiswaId as number)
+      : eq(paymentOrders.applicationId, alloc.applicationId as number);
+    const vaCondition = or(eq(paymentOrders.vaNumber, alloc.vaNumber), isNull(paymentOrders.vaNumber));
+
+    let tagihanId: number | null = null;
+    if (isUkt) {
+      const [activeTagihan] = await tx
+        .select()
+        .from(tagihan)
+        .where(and(eq(tagihan.mahasiswaId, alloc.mahasiswaId as number), ne(tagihan.status, 'lunas')))
+        .orderBy(asc(tagihan.createdAt))
+        .limit(1);
+      if (!activeTagihan) {
+        const [paid] = await tx
+          .select()
+          .from(paymentOrders)
+          .where(
+            and(
+              eq(paymentOrders.kategori, alloc.kategori),
+              identityCondition,
+              eq(paymentOrders.vaNumber, alloc.vaNumber),
+              eq(paymentOrders.status, 'paid'),
+            ),
+          )
+          .orderBy(desc(paymentOrders.createdAt))
+          .limit(1);
+        if (paid) return paid;
+        throw new Error('Tagihan aktif untuk mahasiswa ini tidak ditemukan');
+      }
+      const sisaTagihan = Number(activeTagihan.nominal) - Number(activeTagihan.nominalTerbayar);
+      if (roundedNominal > sisaTagihan) {
+        throw new Error(`Nominal pembayaran melebihi sisa tagihan (Rp ${sisaTagihan.toLocaleString('id-ID')})`);
+      }
+      tagihanId = activeTagihan.id;
+    } else {
+      const [app] = await tx
+        .select({ id: applications.id })
+        .from(applications)
+        .where(eq(applications.id, alloc.applicationId as number))
+        .limit(1);
+      if (!app) throw new Error('Pendaftaran PMB tidak ditemukan');
+      const [paid] = await tx
+        .select()
+        .from(paymentOrders)
+        .where(and(eq(paymentOrders.kategori, alloc.kategori), identityCondition, eq(paymentOrders.status, 'paid')))
+        .orderBy(desc(paymentOrders.createdAt))
+        .limit(1);
+      if (paid) return paid;
+    }
+
+    const pendingConditions = [
+      eq(paymentOrders.kategori, alloc.kategori),
+      identityCondition,
+      eq(paymentOrders.status, 'pending'),
+      eq(paymentOrders.metodePembayaran, metode),
+      vaCondition,
+    ];
+    if (tagihanId !== null) {
+      pendingConditions.push(eq(paymentOrders.tagihanId, tagihanId));
+    }
+    const [pending] = await tx
+      .select()
+      .from(paymentOrders)
+      .where(and(...pendingConditions))
+      .orderBy(desc(paymentOrders.createdAt))
+      .limit(1);
+
+    if (pending) {
+      if (
+        pending.vaNumber !== alloc.vaNumber ||
+        pending.nominal !== roundedNominal ||
+        pending.rekeningId !== alloc.rekeningId
+      ) {
+        const [updatedPending] = await tx
+          .update(paymentOrders)
+          .set({
+            vaNumber: alloc.vaNumber,
+            nominal: roundedNominal,
+            rekeningId: pending.rekeningId ?? alloc.rekeningId,
+            provider: 'kopra_h2h',
+            gatewayRef: `VA-${alloc.vaNumber}`,
+            externalRef: `VA-${alloc.vaNumber}`,
+            updatedAt: new Date(),
+          })
+          .where(eq(paymentOrders.id, pending.id))
+          .returning();
+        return updatedPending;
+      }
+      return pending;
+    }
+
+    const orderId = PaymentGatewayService.generateOrderId(alloc.kategori);
+    const [created] = await tx
+      .insert(paymentOrders)
+      .values({
+        orderId,
+        kategori: alloc.kategori,
+        tagihanId,
+        applicationId: isUkt ? null : alloc.applicationId,
+        mahasiswaId: isUkt ? alloc.mahasiswaId : null,
+        nominal: roundedNominal,
+        metodePembayaran: metode,
+        channelKode: 'mandiri',
+        status: 'pending',
+        vaNumber: alloc.vaNumber,
+        provider: 'kopra_h2h',
+        rekeningId: alloc.rekeningId,
+        gatewayRef: `VA-${alloc.vaNumber}`,
+        externalRef: `VA-${alloc.vaNumber}`,
+      })
+      .returning();
+    return created;
+  }
+
+  /**
+   * Catat VA tak dikenal ke antrean rekonsiliasi (payment_callbacks status unmatched),
+   * best-effort dan idempoten per hari.
+   */
+  private static async recordUnmatchedVaCallback(
+    vaNumber: string,
+    nominal: number,
+    verifierId?: number,
+    catatan?: string,
+  ): Promise<void> {
+    try {
+      const today = getNowDateString();
+      const idempotencyKey = `va-unmatched:${vaNumber}:${today}:${Math.round(nominal)}`.slice(0, 150);
+      await db
+        .insert(paymentCallbacks)
+        .values({
+          idempotencyKey,
+          provider: null,
+          vaNumber,
+          nominal: Math.round(nominal),
+          status: 'unmatched',
+          rawPayload: {
+            vaNumber,
+            nominal,
+            verifierId: verifierId ?? null,
+            catatan: catatan ?? null,
+            reason: 'VA tidak terdaftar / belum dialokasikan',
+          },
+          signatureValid: false,
+          errorMessage: 'VA tidak terdaftar / belum dialokasikan',
+        })
+        .onConflictDoNothing();
+    } catch {
+      // Pencatatan antrean tidak boleh menutupi error utama VA tak dikenal.
+    }
+  }
+
+  /**
+   * Settlement dari nomor VA statis (entrypoint webhook / impor mutasi).
+   * Resolve payment_va_allocations → ensureOrderForAllocation → settleOrderInTx (atomik & idempoten).
+   */
+  static async settleByVaNumber(vaNumber: string, nominal: number, verifierId?: number, catatan?: string) {
+    const normalizedVa = String(vaNumber ?? '').trim();
+    const amount = Number(nominal);
+    if (!normalizedVa) throw new Error('Nomor VA wajib diisi');
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Nominal pembayaran harus lebih besar dari 0');
+    }
+
+    const activeAllocation = await db
+      .select()
+      .from(paymentVaAllocations)
+      .where(and(eq(paymentVaAllocations.vaNumber, normalizedVa), eq(paymentVaAllocations.status, 'active')))
+      .limit(1);
+    if (!activeAllocation[0]) {
+      await PaymentGatewayService.recordUnmatchedVaCallback(normalizedVa, amount, verifierId, catatan);
+      throw new Error('VA tidak terdaftar / belum dialokasikan');
+    }
+
+    return await db.transaction(async (tx) => {
+      const [alloc] = await tx
+        .select()
+        .from(paymentVaAllocations)
+        .where(and(eq(paymentVaAllocations.vaNumber, normalizedVa), eq(paymentVaAllocations.status, 'active')))
+        .limit(1);
+      if (!alloc) throw new Error('VA tidak terdaftar / belum dialokasikan');
+
+      const order = await PaymentGatewayService.ensureOrderForAllocation(tx, alloc, amount, 'va');
+      if (order.metodePembayaran === 'kasir' || order.metodePembayaran === 'transfer_manual') {
+        throw new Error('Metode ini memerlukan verifikasi manual admin');
+      }
+      return await PaymentGatewayService.settleOrderInTx(
+        tx,
+        order.orderId,
+        verifierId,
+        catatan ?? `Settlement VA ${normalizedVa}`,
+      );
+    });
+  }
+
+  /**
+   * Eksekusi penyelesaian pembayaran atomik di dalam transaksi yang sudah berjalan.
+   */
+  static async settleOrderInTx(tx: DbTransaction, orderId: string, verifierId?: number, catatanVerifikasi?: string) {
+    const [order] = await tx.select().from(paymentOrders).where(eq(paymentOrders.orderId, orderId)).limit(1);
+
+    if (!order) {
+      throw new Error(`Order pembayaran ${orderId} tidak ditemukan`);
+    }
+
+    if (order.status === 'paid') {
+      return order; // Idempoten jika sudah lunas
+    }
+
+    const now = new Date();
+
+    // 1. Update status order menjadi paid
+    const [updatedOrder] = await tx
+      .update(paymentOrders)
+      .set({
+        status: 'paid',
+        paidAt: now,
+        verifiedBy: verifierId || null,
+        verifiedAt: now,
+        catatanVerifikasi: catatanVerifikasi || 'Terverifikasi otomatis realtime',
+      })
+      .where(eq(paymentOrders.id, order.id))
+      .returning();
+
+    // 2. Jika kategori UKT -> Catat transaksi, alokasi angsuran, update status tagihan & mahasiswa
+    if (order.kategori === 'ukt' && order.tagihanId) {
+      const [tag] = await tx.select().from(tagihan).where(eq(tagihan.id, order.tagihanId)).limit(1);
+
+      if (tag) {
+        // Log transaksi_pembayaran
+        await tx.insert(transaksiPembayaran).values({
+          tagihanId: order.tagihanId,
+          nominalBayar: order.nominal,
+          petugasId: verifierId || null,
+          isVoid: false,
+          catatanKoreksi: `Order #${order.orderId} via ${order.metodePembayaran.toUpperCase()} ${order.channelKode || ''}`,
+        });
+
+        const currentTerbayar = Number(tag.nominalTerbayar) || 0;
+        const totalBill = Number(tag.nominal) || 0;
+        const newTerbayar = currentTerbayar + order.nominal;
+        const isFullyPaid = newTerbayar >= totalBill;
+        const determinedStatus = isFullyPaid ? 'lunas' : 'cicilan';
+
+        await tx
+          .update(tagihan)
+          .set({
+            nominalTerbayar: newTerbayar,
+            status: determinedStatus,
+            tanggalBayar: isFullyPaid ? now : null,
+          })
+          .where(eq(tagihan.id, order.tagihanId));
+
+        // Alokasikan pembayaran FIFO ke angsuran
+        const angsuran = await tx
+          .select()
+          .from(angsuranTagihan)
+          .where(eq(angsuranTagihan.tagihanId, order.tagihanId))
+          .orderBy(asc(angsuranTagihan.terminKe));
+
+        let sisa = order.nominal;
+        for (const ang of angsuran) {
+          if (sisa <= 0) break;
+          const sisaAng = Number(ang.nominal) - Number(ang.nominalTerbayar);
+          if (sisaAng <= 0) continue;
+          const alokasi = Math.min(sisa, sisaAng);
+          const angTerbayarBaru = Number(ang.nominalTerbayar) + alokasi;
+          const angStatus: 'belum_bayar' | 'cicilan' | 'lunas' =
+            angTerbayarBaru >= Number(ang.nominal) ? 'lunas' : 'cicilan';
+
+          await tx
+            .update(angsuranTagihan)
+            .set({ nominalTerbayar: angTerbayarBaru, status: angStatus })
+            .where(eq(angsuranTagihan.id, ang.id));
+
+          sisa -= alokasi;
+        }
+
+        // Otomatis aktifkan status mahasiswa jika lunas
+        if (isFullyPaid) {
+          await tx.update(mahasiswa).set({ status: 'aktif' }).where(eq(mahasiswa.id, tag.mahasiswaId));
+        }
+      }
+    }
+
+    // 3. Jika kategori PMB -> Update status application ke submitted
+    if (order.kategori.startsWith('pmb') && order.applicationId) {
+      if (order.kategori === 'pmb_pendaftaran') {
+        await tx.update(applications).set({ status: 'submitted' }).where(eq(applications.id, order.applicationId));
+      } else if (order.kategori === 'pmb_daftar_ulang') {
+        await tx
+          .update(applications)
+          .set({ isReRegistered: true, reRegisteredAt: now })
+          .where(eq(applications.id, order.applicationId));
+      }
+    }
+
+    return updatedOrder;
+  }
+
+  /**
    * Eksekusi penyelesaian pembayaran atomik (Settlement Handler)
    */
   static async settleOrder(orderId: string, verifierId?: number, catatanVerifikasi?: string) {
     return await db.transaction(async (tx) => {
-      const [order] = await tx.select().from(paymentOrders).where(eq(paymentOrders.orderId, orderId)).limit(1);
-
-      if (!order) {
-        throw new Error(`Order pembayaran ${orderId} tidak ditemukan`);
-      }
-
-      if (order.status === 'paid') {
-        return order; // Idempoten jika sudah lunas
-      }
-
-      const now = new Date();
-
-      // 1. Update status order menjadi paid
-      const [updatedOrder] = await tx
-        .update(paymentOrders)
-        .set({
-          status: 'paid',
-          paidAt: now,
-          verifiedBy: verifierId || null,
-          verifiedAt: now,
-          catatanVerifikasi: catatanVerifikasi || 'Terverifikasi otomatis realtime',
-        })
-        .where(eq(paymentOrders.id, order.id))
-        .returning();
-
-      // 2. Jika kategori UKT -> Catat transaksi, alokasi angsuran, update status tagihan & mahasiswa
-      if (order.kategori === 'ukt' && order.tagihanId) {
-        const [tag] = await tx.select().from(tagihan).where(eq(tagihan.id, order.tagihanId)).limit(1);
-
-        if (tag) {
-          // Log transaksi_pembayaran
-          await tx.insert(transaksiPembayaran).values({
-            tagihanId: order.tagihanId,
-            nominalBayar: order.nominal,
-            petugasId: verifierId || null,
-            isVoid: false,
-            catatanKoreksi: `Order #${order.orderId} via ${order.metodePembayaran.toUpperCase()} ${order.channelKode || ''}`,
-          });
-
-          const currentTerbayar = Number(tag.nominalTerbayar) || 0;
-          const totalBill = Number(tag.nominal) || 0;
-          const newTerbayar = currentTerbayar + order.nominal;
-          const isFullyPaid = newTerbayar >= totalBill;
-          const determinedStatus = isFullyPaid ? 'lunas' : 'cicilan';
-
-          await tx
-            .update(tagihan)
-            .set({
-              nominalTerbayar: newTerbayar,
-              status: determinedStatus,
-              tanggalBayar: isFullyPaid ? now : null,
-            })
-            .where(eq(tagihan.id, order.tagihanId));
-
-          // Alokasikan pembayaran FIFO ke angsuran
-          const angsuran = await tx
-            .select()
-            .from(angsuranTagihan)
-            .where(eq(angsuranTagihan.tagihanId, order.tagihanId))
-            .orderBy(asc(angsuranTagihan.terminKe));
-
-          let sisa = order.nominal;
-          for (const ang of angsuran) {
-            if (sisa <= 0) break;
-            const sisaAng = Number(ang.nominal) - Number(ang.nominalTerbayar);
-            if (sisaAng <= 0) continue;
-            const alokasi = Math.min(sisa, sisaAng);
-            const angTerbayarBaru = Number(ang.nominalTerbayar) + alokasi;
-            const angStatus: 'belum_bayar' | 'cicilan' | 'lunas' =
-              angTerbayarBaru >= Number(ang.nominal) ? 'lunas' : 'cicilan';
-
-            await tx
-              .update(angsuranTagihan)
-              .set({ nominalTerbayar: angTerbayarBaru, status: angStatus })
-              .where(eq(angsuranTagihan.id, ang.id));
-
-            sisa -= alokasi;
-          }
-
-          // Otomatis aktifkan status mahasiswa jika lunas
-          if (isFullyPaid) {
-            await tx.update(mahasiswa).set({ status: 'aktif' }).where(eq(mahasiswa.id, tag.mahasiswaId));
-          }
-        }
-      }
-
-      // 3. Jika kategori PMB -> Update status application ke submitted
-      if (order.kategori.startsWith('pmb') && order.applicationId) {
-        if (order.kategori === 'pmb_pendaftaran') {
-          await tx.update(applications).set({ status: 'submitted' }).where(eq(applications.id, order.applicationId));
-        } else if (order.kategori === 'pmb_daftar_ulang') {
-          await tx
-            .update(applications)
-            .set({ isReRegistered: true, reRegisteredAt: now })
-            .where(eq(applications.id, order.applicationId));
-        }
-      }
-
-      return updatedOrder;
+      return await PaymentGatewayService.settleOrderInTx(tx, orderId, verifierId, catatanVerifikasi);
     });
   }
 

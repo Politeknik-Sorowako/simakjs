@@ -103,3 +103,82 @@ export const deleteJenisTransaksiSchema = {
   detail: { tags: ['Keuangan'], summary: 'Hapus jenis transaksi' },
   params: t.Object({ id: t.Numeric() }),
 };
+
+export const getVaAllocationsSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Daftar alokasi Virtual Account statis' },
+  query: t.Optional(
+    t.Object({
+      search: t.Optional(t.String()),
+      status: t.Optional(t.Union([t.Literal('active'), t.Literal('released'), t.Literal('all')])),
+      kategori: t.Optional(t.Union([kategoriSchema, t.Literal('all')])),
+    }),
+  ),
+};
+
+export const createVaAllocationSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Tambah alokasi Virtual Account statis' },
+  body: t.Object({
+    vaNumber: t.String({ minLength: 6, maxLength: 64 }),
+    nim: t.Optional(t.Union([t.String({ maxLength: 50 }), t.Null()])),
+    noPendaftar: t.Optional(t.Union([t.String({ maxLength: 30 }), t.Null()])),
+    kategori: t.Optional(t.Union([kategoriSchema, t.Null()])),
+    rekeningId: t.Optional(t.Union([t.Number(), t.Null()])),
+  }),
+};
+
+export const importVaAllocationSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Impor massal mapping VA ↔ NIM/NoPendaftar' },
+  body: t.Object({
+    content: t.String({ minLength: 1, maxLength: 5_000_000 }),
+    fileName: t.Optional(t.String({ maxLength: 255 })),
+    rekeningId: t.Optional(t.Union([t.Number(), t.Null()])),
+    kategori: t.Optional(t.Union([kategoriSchema, t.Null()])),
+  }),
+};
+
+export const releaseVaAllocationSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Rilis (nonaktifkan) alokasi Virtual Account' },
+  params: t.Object({ id: t.Numeric() }),
+};
+
+export const getReconciliationSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Daftar rekonsiliasi harian per rekening' },
+  query: t.Optional(
+    t.Object({
+      tanggal: t.Optional(t.String()),
+      rekeningId: t.Optional(t.Numeric()),
+      status: t.Optional(
+        t.Union([t.Literal('matched'), t.Literal('unmatched'), t.Literal('mismatch'), t.Literal('all')]),
+      ),
+    }),
+  ),
+};
+
+export const runReconciliationSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Jalankan rekonsiliasi harian per rekening' },
+  body: t.Optional(
+    t.Object({
+      tanggal: t.Optional(t.String()),
+      rekeningId: t.Optional(t.Union([t.Number(), t.Null()])),
+    }),
+  ),
+};
+
+export const getReconciliationUnmatchedQueueSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Antrean transaksi belum cocok/mismatch' },
+};
+
+export const matchReconciliationRowSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Cocokkan manual baris mutasi ke order pembayaran' },
+  params: t.Object({ id: t.Numeric() }),
+  body: t.Optional(
+    t.Object({
+      orderId: t.Optional(t.Union([t.String({ maxLength: 60 }), t.Null()])),
+    }),
+  ),
+};
+
+export const unmatchReconciliationRowSchema = {
+  detail: { tags: ['Keuangan'], summary: 'Cabut kecocokan baris mutasi (unmatch)' },
+  params: t.Object({ id: t.Numeric() }),
+};
