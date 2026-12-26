@@ -967,6 +967,34 @@
       "when": 1790028000000,
       "tag": "0137_khs_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1790029000000,
+      "tag": "0138_payment_rekening_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1790030000000,
+      "tag": "0139_payment_orders_provider_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1790031000000,
+      "tag": "0140_jenis_transaksi",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1790032000000,
+      "tag": "0141_payment_statement_imports",
+      "breakpoints": true
     }
   ]
 }
