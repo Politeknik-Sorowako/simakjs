@@ -263,6 +263,61 @@ describe('PaymentGatewayService.settleByVaNumber — settlement terpadu UKT & PM
     expect(callbackItem).toBeTruthy();
     expect(callbackItem?.status).toBe('unmatched');
   });
+
+  it('tidak memakai ulang order pending manual/QRIS saat settle VA', async () => {
+    const { mhs, tag, rekening } = await seedUkt({ status: 'cuti' });
+    const stamp = Date.now();
+    const manualOrderId = `UKT-MANUAL-PENDING-${stamp}`;
+    await db.insert(paymentOrders).values({
+      orderId: manualOrderId,
+      kategori: 'ukt',
+      tagihanId: tag.id,
+      mahasiswaId: mhs.id,
+      nominal: 1_000_000,
+      metodePembayaran: 'kasir',
+      status: 'pending',
+      rekeningId: rekening.id,
+    });
+    const va = `8910${String(stamp).slice(-10)}01`;
+    await VaAllocationService.create({ vaNumber: va, nim: mhs.nim });
+
+    const settled = await PaymentGatewayService.settleByVaNumber(va, 1_000_000);
+    expect(settled.status).toBe('paid');
+    expect(settled.metodePembayaran).toBe('va');
+
+    const [manualOrder] = await db
+      .select()
+      .from(paymentOrders)
+      .where(eq(paymentOrders.orderId, manualOrderId))
+      .limit(1);
+    expect(manualOrder.status).toBe('pending');
+  });
+
+  it('settle VA PMB tidak menggandakan pembayaran jika pendaftaran sudah lunas via kanal lain', async () => {
+    const { application } = await seedPmb();
+    const existingOrderId = `PMB-PAID-QRIS-${Date.now()}`;
+    await db.insert(paymentOrders).values({
+      orderId: existingOrderId,
+      kategori: 'pmb_pendaftaran',
+      applicationId: application.id,
+      nominal: 250_000,
+      metodePembayaran: 'qris',
+      status: 'paid',
+      paidAt: new Date(),
+      provider: 'mock',
+    });
+    const va = `8920${String(Date.now()).slice(-10)}02`;
+    await VaAllocationService.create({ vaNumber: va, noPendaftar: application.noPendaftar as string });
+
+    const settled = await PaymentGatewayService.settleByVaNumber(va, 250_000);
+    expect(settled.status).toBe('paid');
+    expect(settled.orderId).toBe(existingOrderId);
+    const paidOrders = await db
+      .select()
+      .from(paymentOrders)
+      .where(and(eq(paymentOrders.applicationId, application.id), eq(paymentOrders.status, 'paid')));
+    expect(paidOrders).toHaveLength(1);
+  });
 });
 
 describe('Route /keuangan/va-allocations', () => {

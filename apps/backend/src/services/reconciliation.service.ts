@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   paymentCallbacks,
   paymentOrders,
@@ -301,7 +301,12 @@ export class ReconciliationService {
       })
       .from(paymentStatementRows)
       .innerJoin(paymentStatementImports, eq(paymentStatementRows.importId, paymentStatementImports.id))
-      .where(inArray(paymentStatementRows.classification, ['unmatched', 'mismatch']))
+      .where(
+        and(
+          inArray(paymentStatementRows.classification, ['unmatched', 'mismatch']),
+          or(isNull(paymentStatementRows.direction), ne(paymentStatementRows.direction, 'debit')),
+        ),
+      )
       .orderBy(desc(paymentStatementRows.createdAt))
       .limit(200);
 
@@ -386,6 +391,18 @@ export class ReconciliationService {
         `Nominal mutasi Rp ${row.nominal.toLocaleString('id-ID')} tidak cocok dengan order ${order.orderId} (Rp ${order.nominal.toLocaleString('id-ID')})`,
       );
     }
+    if (
+      order.status === 'pending' &&
+      (order.metodePembayaran === 'kasir' || order.metodePembayaran === 'transfer_manual')
+    ) {
+      throw new Error('Order metode manual tidak dapat di-settle otomatis; gunakan verifikasi admin');
+    }
+
+    // Settle lebih dulu sebelum menandai baris matched agar kegagalan settle tidak
+    // meninggalkan baris mutasi dalam status cocok padahal order belum lunas.
+    if (order.status === 'pending') {
+      await PaymentGatewayService.settleOrder(order.orderId, actorId, 'Dicocokkan manual dari mutasi bank');
+    }
 
     const [updatedRow] = await db
       .update(paymentStatementRows)
@@ -396,13 +413,6 @@ export class ReconciliationService {
       })
       .where(eq(paymentStatementRows.id, rowId))
       .returning();
-
-    if (order.status === 'pending') {
-      if (order.metodePembayaran === 'kasir' || order.metodePembayaran === 'transfer_manual') {
-        throw new Error('Order metode manual tidak dapat di-settle otomatis; gunakan verifikasi admin');
-      }
-      await PaymentGatewayService.settleOrder(order.orderId, actorId, 'Dicocokkan manual dari mutasi bank');
-    }
 
     return updatedRow;
   }

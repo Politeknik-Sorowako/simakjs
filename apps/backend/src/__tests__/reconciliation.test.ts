@@ -204,6 +204,47 @@ describe('ReconciliationService — matched/unmatched/mismatch', () => {
     expect(orderStillPaid.status).toBe('paid');
   });
 
+  it('match ke order manual gagal tanpa mengubah status baris mutasi', async () => {
+    const { mhs, tag, rekening } = await seedBase('RC5');
+    const tanggal = '2026-01-20';
+    const csv = ['tanggal,va_number,nominal,status', `${tanggal},8910000000000105,1000000,berhasil`].join('\n');
+    await StatementImportService.import(csv, rekening.id, 0, 'mutasi-manual-order.csv');
+    const [statementRow] = await db
+      .select()
+      .from(paymentStatementRows)
+      .where(eq(paymentStatementRows.vaNumber, '8910000000000105'))
+      .limit(1);
+
+    const [manualOrder] = await db
+      .insert(paymentOrders)
+      .values({
+        orderId: `UKT-KASIR-${Date.now()}`,
+        kategori: 'ukt',
+        tagihanId: tag.id,
+        mahasiswaId: mhs.id,
+        nominal: 1_000_000,
+        metodePembayaran: 'kasir',
+        status: 'pending',
+        vaNumber: '8910000000000105',
+        rekeningId: rekening.id,
+      })
+      .returning();
+
+    await expect(ReconciliationService.matchStatementRow(statementRow.id, manualOrder.orderId)).rejects.toThrow(
+      'metode manual',
+    );
+
+    const [rowAfter] = await db
+      .select()
+      .from(paymentStatementRows)
+      .where(eq(paymentStatementRows.id, statementRow.id))
+      .limit(1);
+    expect(rowAfter.classification).toBe('unmatched');
+    expect(rowAfter.matchedOrderId).toBeNull();
+    const [orderAfter] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, manualOrder.id)).limit(1);
+    expect(orderAfter.status).toBe('pending');
+  });
+
   it('VA tak dikenal via settleByVaNumber masuk antrean rekonsiliasi callback', async () => {
     await expect(PaymentGatewayService.settleByVaNumber('8999111222333444', 125_000)).rejects.toThrow(
       'VA tidak terdaftar',

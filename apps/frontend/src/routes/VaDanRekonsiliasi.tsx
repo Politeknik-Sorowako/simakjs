@@ -684,7 +684,7 @@ export default function VaDanRekonsiliasiPage() {
                                   <Button size="sm" variant="secondary" onClick={() => matchQueueItem(item)}>
                                     Cocokkan
                                   </Button>
-                                  <Show when={item.status === 'matched'}>
+                                  <Show when={item.matchedOrderId !== null}>
                                     <Button size="sm" variant="ghost" onClick={() => unmatchQueueItem(item)}>
                                       Unmatch
                                     </Button>

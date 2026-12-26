@@ -253,29 +253,7 @@ export class PaymentGatewayService {
     const identityCondition = isUkt
       ? eq(paymentOrders.mahasiswaId, alloc.mahasiswaId as number)
       : eq(paymentOrders.applicationId, alloc.applicationId as number);
-
-    const [pending] = await tx
-      .select()
-      .from(paymentOrders)
-      .where(and(eq(paymentOrders.kategori, alloc.kategori), identityCondition, eq(paymentOrders.status, 'pending')))
-      .orderBy(desc(paymentOrders.createdAt))
-      .limit(1);
-
-    if (pending) {
-      if (!pending.vaNumber) {
-        const [updatedPending] = await tx
-          .update(paymentOrders)
-          .set({
-            vaNumber: alloc.vaNumber,
-            rekeningId: pending.rekeningId ?? alloc.rekeningId,
-            updatedAt: new Date(),
-          })
-          .where(eq(paymentOrders.id, pending.id))
-          .returning();
-        return updatedPending;
-      }
-      return pending;
-    }
+    const vaCondition = or(eq(paymentOrders.vaNumber, alloc.vaNumber), isNull(paymentOrders.vaNumber));
 
     let tagihanId: number | null = null;
     if (isUkt) {
@@ -302,6 +280,10 @@ export class PaymentGatewayService {
         if (paid) return paid;
         throw new Error('Tagihan aktif untuk mahasiswa ini tidak ditemukan');
       }
+      const sisaTagihan = Number(activeTagihan.nominal) - Number(activeTagihan.nominalTerbayar);
+      if (roundedNominal > sisaTagihan) {
+        throw new Error(`Nominal pembayaran melebihi sisa tagihan (Rp ${sisaTagihan.toLocaleString('id-ID')})`);
+      }
       tagihanId = activeTagihan.id;
     } else {
       const [app] = await tx
@@ -313,17 +295,51 @@ export class PaymentGatewayService {
       const [paid] = await tx
         .select()
         .from(paymentOrders)
-        .where(
-          and(
-            eq(paymentOrders.kategori, alloc.kategori),
-            identityCondition,
-            eq(paymentOrders.vaNumber, alloc.vaNumber),
-            eq(paymentOrders.status, 'paid'),
-          ),
-        )
+        .where(and(eq(paymentOrders.kategori, alloc.kategori), identityCondition, eq(paymentOrders.status, 'paid')))
         .orderBy(desc(paymentOrders.createdAt))
         .limit(1);
       if (paid) return paid;
+    }
+
+    const pendingConditions = [
+      eq(paymentOrders.kategori, alloc.kategori),
+      identityCondition,
+      eq(paymentOrders.status, 'pending'),
+      eq(paymentOrders.metodePembayaran, metode),
+      vaCondition,
+    ];
+    if (tagihanId !== null) {
+      pendingConditions.push(eq(paymentOrders.tagihanId, tagihanId));
+    }
+    const [pending] = await tx
+      .select()
+      .from(paymentOrders)
+      .where(and(...pendingConditions))
+      .orderBy(desc(paymentOrders.createdAt))
+      .limit(1);
+
+    if (pending) {
+      if (
+        pending.vaNumber !== alloc.vaNumber ||
+        pending.nominal !== roundedNominal ||
+        pending.rekeningId !== alloc.rekeningId
+      ) {
+        const [updatedPending] = await tx
+          .update(paymentOrders)
+          .set({
+            vaNumber: alloc.vaNumber,
+            nominal: roundedNominal,
+            rekeningId: pending.rekeningId ?? alloc.rekeningId,
+            provider: 'kopra_h2h',
+            gatewayRef: `VA-${alloc.vaNumber}`,
+            externalRef: `VA-${alloc.vaNumber}`,
+            updatedAt: new Date(),
+          })
+          .where(eq(paymentOrders.id, pending.id))
+          .returning();
+        return updatedPending;
+      }
+      return pending;
     }
 
     const orderId = PaymentGatewayService.generateOrderId(alloc.kategori);
