@@ -3,9 +3,16 @@ import { and, eq } from 'drizzle-orm';
 import { paymentProviderConfig, rekeningPembayaran } from '../models/schema';
 import { db } from '../utils/db';
 import { parseRupiahAmount, parseStatementCsv, type StatementRow } from '../utils/payment-statement-csv';
+import { KopraWebhookProvider } from './payment-provider.kopra';
+import { MidtransProvider } from './payment-provider.midtrans';
+import { SnapProvider } from './payment-provider.snap';
+import { isProductionLike } from './payment-provider.utils';
 import { SystemParameterService } from './system-parameter.service';
 
 export type { StatementRow } from '../utils/payment-statement-csv';
+export { KopraH2hProvider, KopraWebhookProvider } from './payment-provider.kopra';
+export { MidtransProvider } from './payment-provider.midtrans';
+export { SnapProvider } from './payment-provider.snap';
 
 export type PaymentKategori = 'ukt' | 'pmb_pendaftaran' | 'pmb_daftar_ulang';
 export type PaymentProviderId = 'mock' | 'statement_import' | 'kopra_h2h' | 'snap' | 'midtrans';
@@ -165,6 +172,9 @@ export const StatementImportProvider: PaymentProvider = {
 
 registerPaymentProvider(MockProvider);
 registerPaymentProvider(StatementImportProvider);
+registerPaymentProvider(MidtransProvider);
+registerPaymentProvider(KopraWebhookProvider);
+registerPaymentProvider(SnapProvider);
 
 export interface PaymentProviderResolution {
   provider: PaymentProvider;
@@ -207,6 +217,9 @@ export async function resolvePaymentProviderContext(kategori: PaymentKategori): 
 
   const configured = ((await SystemParameterService.getRaw('PAYMENT_PROVIDER')) ?? '').trim();
   if (!configured) {
+    if (isProductionLike()) {
+      throw new Error('Provider pembayaran belum dikonfigurasi; fallback diam-diam ke mock dinonaktifkan di produksi');
+    }
     return { provider: MockProvider, rekening, config };
   }
   const provider = providers.get(configured as PaymentProviderId);
