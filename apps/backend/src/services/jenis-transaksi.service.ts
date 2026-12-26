@@ -65,21 +65,21 @@ function assertKelompok(value: string): JenisTransaksiKelompok {
 }
 
 export class JenisTransaksiService {
-  /** Pastikan seed bawaan sistem tersedia (idempoten). */
+  /** Pastikan seed bawaan sistem tersedia (idempoten, single batch insert). */
   static async ensureDefaults(): Promise<void> {
-    for (const item of SYSTEM_DEFAULTS) {
-      await db
-        .insert(jenisTransaksi)
-        .values({
+    await db
+      .insert(jenisTransaksi)
+      .values(
+        SYSTEM_DEFAULTS.map((item) => ({
           kode: item.kode,
           nama: item.nama,
           refType: item.refType,
           kelompok: item.kelompok,
           isSystem: true,
           isActive: true,
-        })
-        .onConflictDoNothing();
-    }
+        })),
+      )
+      .onConflictDoNothing();
   }
 
   static async getAll() {

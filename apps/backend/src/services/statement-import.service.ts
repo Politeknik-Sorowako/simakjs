@@ -1,4 +1,4 @@
-import { desc, eq, or } from 'drizzle-orm';
+import { desc, eq, inArray, or } from 'drizzle-orm';
 import { paymentOrders, paymentStatementImports, paymentStatementRows, rekeningPembayaran } from '../models/schema';
 import { db } from '../utils/db';
 import { parseStatementCsv } from '../utils/payment-statement-csv';
@@ -112,6 +112,43 @@ export class StatementImportService {
       const chunk = entries.slice(start, start + batchSize);
       const rowsToInsert: Array<typeof paymentStatementRows.$inferInsert> = [];
 
+      // Prefetch order terkait per chunk (hindari N+1 query per baris mutasi).
+      const identifiers = [
+        ...new Set(
+          chunk
+            .map((entry) => entry.row?.vaNumber)
+            .filter((value): value is string => typeof value === 'string' && value.trim() !== ''),
+        ),
+      ];
+      const orderByIdentifier = new Map<string, { id: number; orderId: string; nominal: number; status: string }>();
+      if (identifiers.length > 0) {
+        const matchedOrders = await db
+          .select({
+            id: paymentOrders.id,
+            orderId: paymentOrders.orderId,
+            nominal: paymentOrders.nominal,
+            status: paymentOrders.status,
+            vaNumber: paymentOrders.vaNumber,
+          })
+          .from(paymentOrders)
+          .where(or(inArray(paymentOrders.vaNumber, identifiers), inArray(paymentOrders.orderId, identifiers)))
+          .orderBy(desc(paymentOrders.createdAt));
+        for (const order of matchedOrders) {
+          const normalized = {
+            id: order.id,
+            orderId: order.orderId,
+            nominal: order.nominal,
+            status: order.status,
+          };
+          if (order.vaNumber && !orderByIdentifier.has(order.vaNumber)) {
+            orderByIdentifier.set(order.vaNumber, normalized);
+          }
+          if (!orderByIdentifier.has(order.orderId)) {
+            orderByIdentifier.set(order.orderId, normalized);
+          }
+        }
+      }
+
       for (const entry of chunk) {
         const rawRow = entry.raw;
         const baseResult: StatementImportRowResult = {
@@ -170,17 +207,7 @@ export class StatementImportService {
             classification = 'error';
             message = `Status mutasi tidak berhasil: ${row.status}`;
           } else {
-            const [order] = await db
-              .select({
-                id: paymentOrders.id,
-                orderId: paymentOrders.orderId,
-                nominal: paymentOrders.nominal,
-                status: paymentOrders.status,
-              })
-              .from(paymentOrders)
-              .where(or(eq(paymentOrders.vaNumber, row.vaNumber), eq(paymentOrders.orderId, row.vaNumber)))
-              .orderBy(desc(paymentOrders.createdAt))
-              .limit(1);
+            const order = orderByIdentifier.get(row.vaNumber);
 
             if (!order) {
               classification = 'unmatched';

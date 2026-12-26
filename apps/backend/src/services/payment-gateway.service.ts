@@ -171,17 +171,18 @@ export class PaymentGatewayService {
 
     if (!order) return null;
 
-    // Query status ke provider terkait (best-effort, tidak menggagalkan pembacaan status lokal).
+    // Query status ke provider terkait (best-effort) hanya untuk order yang masih pending,
+    // agar status terminal lokal (paid/expired/failed) tidak tertimpa status mock.
     let providerStatus: string | null = null;
-    try {
-      const provider =
-        getPaymentProviderById(order.provider) ?? (await resolvePaymentProvider(order.kategori as PaymentKategori));
-      if (order.externalRef) {
+    if (order.status === 'pending' && order.externalRef) {
+      try {
+        const provider =
+          getPaymentProviderById(order.provider) ?? (await resolvePaymentProvider(order.kategori as PaymentKategori));
         const result = await provider.queryStatus(order.externalRef);
         providerStatus = result.status;
+      } catch {
+        providerStatus = null;
       }
-    } catch {
-      providerStatus = null;
     }
 
     return { ...order, providerStatus };
