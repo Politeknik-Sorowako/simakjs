@@ -243,9 +243,16 @@ export default function RekeningPembayaranPage() {
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    setCsvFileName(file.name);
-    setCsvContent(await file.text());
-    setProgress(0);
+    try {
+      const text = await file.text();
+      setCsvFileName(file.name);
+      setCsvContent(text);
+      setProgress(0);
+    } catch (err: unknown) {
+      toast.showToast(err instanceof Error ? err.message : 'Gagal membaca berkas CSV', 'error');
+      setCsvFileName('');
+      setCsvContent('');
+    }
   };
 
   const submitImport = async (e: Event) => {
@@ -306,7 +313,7 @@ export default function RekeningPembayaranPage() {
         <Show when={tab() === 'rekening'}>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <p class="text-caption text-secondary-500 dark:text-secondary-400">
-              Satu rekening aktif per kategori. Nominal pembayaran masuk akan diarahkan ke rekening kategori terkait.
+              Satu rekening per kategori. Nominal pembayaran masuk akan diarahkan ke rekening kategori terkait.
             </p>
             <Button onClick={openCreateRekening}>Tambah Rekening</Button>
           </div>
@@ -513,7 +520,8 @@ export default function RekeningPembayaranPage() {
                       value={csvContent()}
                       onInput={(e) => {
                         setCsvContent(e.currentTarget.value);
-                        if (!csvFileName()) setCsvFileName('tempel.csv');
+                        setCsvFileName('tempel.csv');
+                        setProgress(0);
                       }}
                       placeholder="tanggal,va_number,nominal,status&#10;2026-01-15,8910123456,1500000,berhasil"
                       class="w-full rounded-xl border border-secondary-200 bg-white px-4 py-3 font-mono text-caption text-secondary-800 outline-none transition focus:border-action focus:ring-2 focus:ring-action-focus/20 dark:border-secondary-700 dark:bg-secondary-900 dark:text-secondary-100"

@@ -25,13 +25,13 @@ export const paymentRoutes = new Elysia({ prefix: '/payments' })
   .get('/orders/:orderId', PaymentController.getStatus, {
     detail: { tags: ['Pembayaran'], summary: 'Cek status order pembayaran' },
   })
-  .post('/orders/:orderId/simulate-success', PaymentController.simulateSuccess, {
-    detail: { tags: ['Pembayaran'], summary: 'Simulasikan pembayaran sukses (Sandbox Mode)' },
-  })
   .use(authMiddleware)
   .post('/orders', PaymentController.createOrder, {
     ...createPaymentOrderSchema,
     detail: { tags: ['Pembayaran'], summary: 'Buat order pembayaran baru (UKT / PMB)' },
+  })
+  .post('/orders/:orderId/simulate-success', PaymentController.simulateSuccess, {
+    detail: { tags: ['Pembayaran'], summary: 'Simulasikan pembayaran sukses (Sandbox Mode)' },
   })
   .post('/orders/:orderId/manual-proof', PaymentController.submitManualProof, {
     ...manualProofSchema,

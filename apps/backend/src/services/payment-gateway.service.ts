@@ -17,6 +17,7 @@ import {
   resolvePaymentProvider,
   resolvePaymentProviderContext,
 } from './payment-provider';
+import { SystemParameterService } from './system-parameter.service';
 
 export interface CreateOrderParams {
   kategori: 'ukt' | 'pmb_pendaftaran' | 'pmb_daftar_ulang';
@@ -53,6 +54,27 @@ export class PaymentGatewayService {
       throw new Error('Nominal pembayaran harus lebih besar dari 0');
     }
 
+    if (params.metodePembayaran === 'va' && !(await SystemParameterService.getBoolean('PAYMENT_VA_ENABLED'))) {
+      throw new Error('Kanal pembayaran Virtual Account sedang dinonaktifkan');
+    }
+    if (params.metodePembayaran === 'qris' && !(await SystemParameterService.getBoolean('PAYMENT_QRIS_ENABLED'))) {
+      throw new Error('Kanal pembayaran QRIS sedang dinonaktifkan');
+    }
+    if (params.metodePembayaran === 'kasir' && !(await SystemParameterService.getBoolean('PAYMENT_CASHIER_ENABLED'))) {
+      throw new Error('Kanal pembayaran tunai/kasir sedang dinonaktifkan');
+    }
+
+    const [minNominal, maxNominal] = await Promise.all([
+      SystemParameterService.getNumber('PAYMENT_MIN_NOMINAL'),
+      SystemParameterService.getNumber('PAYMENT_MAX_NOMINAL'),
+    ]);
+    if (minNominal > 0 && params.nominal < minNominal) {
+      throw new Error(`Nominal pembayaran minimal Rp ${minNominal.toLocaleString('id-ID')}`);
+    }
+    if (maxNominal > 0 && params.nominal > maxNominal) {
+      throw new Error(`Nominal pembayaran maksimal Rp ${maxNominal.toLocaleString('id-ID')}`);
+    }
+
     // Validasi eksistensi tagihan jika UKT
     if (params.kategori === 'ukt') {
       if (!params.tagihanId) {
@@ -78,7 +100,16 @@ export class PaymentGatewayService {
     }
 
     const orderId = this.generateOrderId(params.kategori);
-    const expiredAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 jam expiry
+    let expiredAt: Date;
+    if (params.metodePembayaran === 'qris') {
+      const minutes = await SystemParameterService.getNumber('PAYMENT_QRIS_EXPIRY_MINUTES');
+      const safeMinutes = Number.isFinite(minutes) && minutes > 0 ? minutes : 15;
+      expiredAt = new Date(Date.now() + safeMinutes * 60 * 1000);
+    } else {
+      const hours = await SystemParameterService.getNumber('PAYMENT_VA_EXPIRY_HOURS');
+      const safeHours = Number.isFinite(hours) && hours > 0 ? hours : 24;
+      expiredAt = new Date(Date.now() + safeHours * 60 * 60 * 1000);
+    }
 
     const { provider, rekening } = await resolvePaymentProviderContext(params.kategori);
 
@@ -161,6 +192,7 @@ export class PaymentGatewayService {
         createdAt: paymentOrders.createdAt,
         tagihanId: paymentOrders.tagihanId,
         applicationId: paymentOrders.applicationId,
+        userId: paymentOrders.userId,
         provider: paymentOrders.provider,
         rekeningId: paymentOrders.rekeningId,
         externalRef: paymentOrders.externalRef,
@@ -299,6 +331,10 @@ export class PaymentGatewayService {
    * Handle webhook callback dari Payment Gateway (Midtrans)
    */
   static async handleWebhook(body: Record<string, unknown>) {
+    if (!(await SystemParameterService.getBoolean('PAYMENT_WEBHOOK_ENABLED'))) {
+      throw new Error('Webhook pembayaran sedang dinonaktifkan (PAYMENT_WEBHOOK_ENABLED=false)');
+    }
+
     const orderId = String(body.order_id || '');
     const transactionStatus = String(body.transaction_status || '');
     const fraudStatus = String(body.fraud_status || 'accept');
@@ -311,7 +347,11 @@ export class PaymentGatewayService {
     }
 
     const [existingOrder] = await db
-      .select({ kategori: paymentOrders.kategori, provider: paymentOrders.provider })
+      .select({
+        kategori: paymentOrders.kategori,
+        provider: paymentOrders.provider,
+        nominal: paymentOrders.nominal,
+      })
       .from(paymentOrders)
       .where(eq(paymentOrders.orderId, orderId))
       .limit(1);
@@ -331,6 +371,12 @@ export class PaymentGatewayService {
     };
     if (provider && !provider.verifyCallback(callbackPayload)) {
       throw new Error('Invalid signature key from payment gateway');
+    }
+    if (existingOrder && grossAmount) {
+      const gross = Number(grossAmount);
+      if (!Number.isFinite(gross) || gross !== Number(existingOrder.nominal)) {
+        throw new Error('Nominal webhook tidak sesuai dengan order pembayaran');
+      }
     }
 
     // Evaluasi status transaksi

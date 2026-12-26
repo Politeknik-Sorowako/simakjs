@@ -1,4 +1,4 @@
-import { desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { paymentOrders, paymentStatementImports, paymentStatementRows, rekeningPembayaran } from '../models/schema';
 import { db } from '../utils/db';
 import { parseStatementCsv } from '../utils/payment-statement-csv';
@@ -80,7 +80,7 @@ export class StatementImportService {
     fileName?: string,
   ): Promise<StatementImportSummary> {
     const [rekening] = await db
-      .select({ id: rekeningPembayaran.id })
+      .select({ id: rekeningPembayaran.id, kategori: rekeningPembayaran.kategori })
       .from(rekeningPembayaran)
       .where(eq(rekeningPembayaran.id, rekeningId))
       .limit(1);
@@ -107,176 +107,196 @@ export class StatementImportService {
     let error = 0;
 
     const batchSize = await StatementImportService.getBatchSize();
+    const tolerance = Math.max(
+      0,
+      Math.floor((await SystemParameterService.getNumber('PAYMENT_RECONCILE_TOLERANCE_RUPIAH')) || 0),
+    );
 
-    for (let start = 0; start < entries.length; start += batchSize) {
-      const chunk = entries.slice(start, start + batchSize);
-      const rowsToInsert: Array<typeof paymentStatementRows.$inferInsert> = [];
+    try {
+      for (let start = 0; start < entries.length; start += batchSize) {
+        const chunk = entries.slice(start, start + batchSize);
+        const rowsToInsert: Array<typeof paymentStatementRows.$inferInsert> = [];
 
-      // Prefetch order terkait per chunk (hindari N+1 query per baris mutasi).
-      const identifiers = [
-        ...new Set(
-          chunk
-            .map((entry) => entry.row?.vaNumber)
-            .filter((value): value is string => typeof value === 'string' && value.trim() !== ''),
-        ),
-      ];
-      const orderByIdentifier = new Map<string, { id: number; orderId: string; nominal: number; status: string }>();
-      if (identifiers.length > 0) {
-        const matchedOrders = await db
-          .select({
-            id: paymentOrders.id,
-            orderId: paymentOrders.orderId,
-            nominal: paymentOrders.nominal,
-            status: paymentOrders.status,
-            vaNumber: paymentOrders.vaNumber,
-          })
-          .from(paymentOrders)
-          .where(or(inArray(paymentOrders.vaNumber, identifiers), inArray(paymentOrders.orderId, identifiers)))
-          .orderBy(desc(paymentOrders.createdAt));
-        for (const order of matchedOrders) {
-          const normalized = {
-            id: order.id,
-            orderId: order.orderId,
-            nominal: order.nominal,
-            status: order.status,
-          };
-          if (order.vaNumber && !orderByIdentifier.has(order.vaNumber)) {
-            orderByIdentifier.set(order.vaNumber, normalized);
-          }
-          if (!orderByIdentifier.has(order.orderId)) {
-            orderByIdentifier.set(order.orderId, normalized);
-          }
-        }
-      }
-
-      for (const entry of chunk) {
-        const rawRow = entry.raw;
-        const baseResult: StatementImportRowResult = {
-          row: entry.rowNumber,
-          tanggal: entry.row?.tanggal ?? rawRow.Tanggal ?? rawRow.tanggal ?? null,
-          vaNumber: entry.row?.vaNumber ?? rawRow['VA'] ?? rawRow['No VA'] ?? rawRow.va_number ?? null,
-          nominal: entry.row?.nominal ?? null,
-          direction: entry.row?.direction ?? null,
-          status: entry.row?.status ?? null,
-          berita: entry.row?.berita ?? null,
-          classification: 'error',
-          message: '',
-          matchedOrderId: null,
-        };
-
-        if (!entry.row) {
-          const message = entry.error ?? 'Baris tidak valid';
-          results.push({ ...baseResult, classification: 'error', message });
-          error += 1;
-          rowsToInsert.push({
-            importId: importRecord.id,
-            rowNumber: entry.rowNumber,
-            tanggal: null,
-            vaNumber: baseResult.vaNumber ?? null,
-            nominal: null,
-            direction: null,
-            rawStatus: null,
-            berita: null,
-            classification: 'error',
-            message,
-            matchedOrderId: null,
-          });
-          continue;
-        }
-
-        const row = entry.row;
-        const rowBase = {
-          ...baseResult,
-          tanggal: row.tanggal,
-          vaNumber: row.vaNumber,
-          nominal: row.nominal,
-          direction: row.direction,
-          status: row.status ?? null,
-          berita: row.berita ?? null,
-        };
-
-        try {
-          let classification: StatementClassification;
-          let message: string;
-          let matchedOrderId: number | null = null;
-
-          if (row.direction === 'debit') {
-            classification = 'unmatched';
-            message = 'Mutasi keluar (debit) bukan pembayaran masuk';
-          } else if (isFailedStatus(row.status)) {
-            classification = 'error';
-            message = `Status mutasi tidak berhasil: ${row.status}`;
-          } else {
-            const order = orderByIdentifier.get(row.vaNumber);
-
-            if (!order) {
-              classification = 'unmatched';
-              message = `Tidak ada order dengan VA/nomor ${row.vaNumber}`;
-            } else if (Number(order.nominal) !== row.nominal) {
-              classification = 'mismatch';
-              message = `Nominal mutasi Rp ${row.nominal.toLocaleString('id-ID')} berbeda dengan order ${order.orderId} (Rp ${Number(order.nominal).toLocaleString('id-ID')})`;
-              matchedOrderId = order.id;
-            } else {
-              classification = 'matched';
-              message = `Cocok dengan order ${order.orderId}`;
-              matchedOrderId = order.id;
+        // Prefetch order terkait per chunk (hindari N+1 query per baris mutasi).
+        const identifiers = [
+          ...new Set(
+            chunk
+              .map((entry) => entry.row?.vaNumber)
+              .filter((value): value is string => typeof value === 'string' && value.trim() !== ''),
+          ),
+        ];
+        const orderByIdentifier = new Map<string, { id: number; orderId: string; nominal: number; status: string }>();
+        if (identifiers.length > 0) {
+          const matchedOrders = await db
+            .select({
+              id: paymentOrders.id,
+              orderId: paymentOrders.orderId,
+              nominal: paymentOrders.nominal,
+              status: paymentOrders.status,
+              vaNumber: paymentOrders.vaNumber,
+            })
+            .from(paymentOrders)
+            .where(
+              and(
+                or(inArray(paymentOrders.vaNumber, identifiers), inArray(paymentOrders.orderId, identifiers)),
+                eq(paymentOrders.kategori, rekening.kategori),
+                or(isNull(paymentOrders.rekeningId), eq(paymentOrders.rekeningId, rekeningId)),
+              ),
+            )
+            .orderBy(desc(paymentOrders.createdAt));
+          for (const order of matchedOrders) {
+            const normalized = {
+              id: order.id,
+              orderId: order.orderId,
+              nominal: order.nominal,
+              status: order.status,
+            };
+            if (order.vaNumber && !orderByIdentifier.has(order.vaNumber)) {
+              orderByIdentifier.set(order.vaNumber, normalized);
+            }
+            if (!orderByIdentifier.has(order.orderId)) {
+              orderByIdentifier.set(order.orderId, normalized);
             }
           }
+        }
 
-          if (classification === 'matched') matched += 1;
-          else if (classification === 'unmatched') unmatched += 1;
-          else if (classification === 'mismatch') mismatch += 1;
-          else error += 1;
-
-          results.push({ ...rowBase, classification, message, matchedOrderId });
-          rowsToInsert.push({
-            importId: importRecord.id,
-            rowNumber: entry.rowNumber,
-            tanggal: row.tanggal,
-            vaNumber: row.vaNumber,
-            nominal: row.nominal,
-            direction: row.direction,
-            rawStatus: row.status ?? null,
-            berita: row.berita ?? null,
-            classification,
-            message,
-            matchedOrderId,
-          });
-        } catch (e: unknown) {
-          const message = e instanceof Error ? e.message : 'Gagal mencocokkan baris mutasi';
-          error += 1;
-          results.push({ ...rowBase, classification: 'error', message, matchedOrderId: null });
-          rowsToInsert.push({
-            importId: importRecord.id,
-            rowNumber: entry.rowNumber,
-            tanggal: row.tanggal,
-            vaNumber: row.vaNumber,
-            nominal: row.nominal,
-            direction: row.direction,
-            rawStatus: row.status ?? null,
-            berita: row.berita ?? null,
+        for (const entry of chunk) {
+          const rawRow = entry.raw;
+          const baseResult: StatementImportRowResult = {
+            row: entry.rowNumber,
+            tanggal: entry.row?.tanggal ?? rawRow.Tanggal ?? rawRow.tanggal ?? null,
+            vaNumber: entry.row?.vaNumber ?? rawRow['VA'] ?? rawRow['No VA'] ?? rawRow.va_number ?? null,
+            nominal: entry.row?.nominal ?? null,
+            direction: entry.row?.direction ?? null,
+            status: entry.row?.status ?? null,
+            berita: entry.row?.berita ?? null,
             classification: 'error',
-            message,
+            message: '',
             matchedOrderId: null,
-          });
+          };
+
+          if (!entry.row) {
+            const message = entry.error ?? 'Baris tidak valid';
+            results.push({ ...baseResult, classification: 'error', message });
+            error += 1;
+            rowsToInsert.push({
+              importId: importRecord.id,
+              rowNumber: entry.rowNumber,
+              tanggal: null,
+              vaNumber: baseResult.vaNumber ?? null,
+              nominal: null,
+              direction: null,
+              rawStatus: null,
+              berita: null,
+              classification: 'error',
+              message,
+              matchedOrderId: null,
+            });
+            continue;
+          }
+
+          const row = entry.row;
+          const rowBase = {
+            ...baseResult,
+            tanggal: row.tanggal,
+            vaNumber: row.vaNumber,
+            nominal: row.nominal,
+            direction: row.direction,
+            status: row.status ?? null,
+            berita: row.berita ?? null,
+          };
+
+          try {
+            let classification: StatementClassification;
+            let message: string;
+            let matchedOrderId: number | null = null;
+
+            if (row.direction === 'debit') {
+              classification = 'unmatched';
+              message = 'Mutasi keluar (debit) bukan pembayaran masuk';
+            } else if (isFailedStatus(row.status)) {
+              classification = 'error';
+              message = `Status mutasi tidak berhasil: ${row.status}`;
+            } else {
+              const order = orderByIdentifier.get(row.vaNumber);
+
+              if (!order) {
+                classification = 'unmatched';
+                message = `Tidak ada order dengan VA/nomor ${row.vaNumber}`;
+              } else if (order.status !== 'pending') {
+                classification = 'unmatched';
+                message = `Order ${order.orderId} berstatus ${order.status} (bukan kandidat settle)`;
+                matchedOrderId = order.id;
+              } else if (Math.abs(Number(order.nominal) - row.nominal) > tolerance) {
+                classification = 'mismatch';
+                message = `Nominal mutasi Rp ${row.nominal.toLocaleString('id-ID')} berbeda dengan order ${order.orderId} (Rp ${Number(order.nominal).toLocaleString('id-ID')})`;
+                matchedOrderId = order.id;
+              } else {
+                classification = 'matched';
+                message = `Cocok dengan order ${order.orderId}`;
+                matchedOrderId = order.id;
+              }
+            }
+
+            if (classification === 'matched') matched += 1;
+            else if (classification === 'unmatched') unmatched += 1;
+            else if (classification === 'mismatch') mismatch += 1;
+            else error += 1;
+
+            results.push({ ...rowBase, classification, message, matchedOrderId });
+            rowsToInsert.push({
+              importId: importRecord.id,
+              rowNumber: entry.rowNumber,
+              tanggal: row.tanggal,
+              vaNumber: row.vaNumber,
+              nominal: row.nominal,
+              direction: row.direction,
+              rawStatus: row.status ?? null,
+              berita: row.berita ?? null,
+              classification,
+              message,
+              matchedOrderId,
+            });
+          } catch (e: unknown) {
+            const message = e instanceof Error ? e.message : 'Gagal mencocokkan baris mutasi';
+            error += 1;
+            results.push({ ...rowBase, classification: 'error', message, matchedOrderId: null });
+            rowsToInsert.push({
+              importId: importRecord.id,
+              rowNumber: entry.rowNumber,
+              tanggal: row.tanggal,
+              vaNumber: row.vaNumber,
+              nominal: row.nominal,
+              direction: row.direction,
+              rawStatus: row.status ?? null,
+              berita: row.berita ?? null,
+              classification: 'error',
+              message,
+              matchedOrderId: null,
+            });
+          }
+        }
+
+        if (rowsToInsert.length > 0) {
+          await db.insert(paymentStatementRows).values(rowsToInsert);
         }
       }
 
-      if (rowsToInsert.length > 0) {
-        await db.insert(paymentStatementRows).values(rowsToInsert);
-      }
+      await db
+        .update(paymentStatementImports)
+        .set({
+          totalRows: entries.length,
+          matchedCount: matched,
+          unmatchedCount: unmatched,
+          mismatchCount: mismatch,
+          errorCount: error,
+        })
+        .where(eq(paymentStatementImports.id, importRecord.id));
+    } catch (e: unknown) {
+      // Kegagalan fatal (mis. DB error) tidak boleh meninggalkan riwayat impor parsial.
+      await db.delete(paymentStatementImports).where(eq(paymentStatementImports.id, importRecord.id));
+      throw e;
     }
-
-    await db
-      .update(paymentStatementImports)
-      .set({
-        totalRows: entries.length,
-        matchedCount: matched,
-        unmatchedCount: unmatched,
-        mismatchCount: mismatch,
-        errorCount: error,
-      })
-      .where(eq(paymentStatementImports.id, importRecord.id));
 
     return {
       importId: importRecord.id,
