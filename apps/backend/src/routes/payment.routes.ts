@@ -1,19 +1,30 @@
 import { Elysia } from 'elysia';
 import { JenisTransaksiController } from '../controllers/jenis-transaksi.controller';
 import { PaymentController } from '../controllers/payment.controller';
+import { ReconciliationController } from '../controllers/reconciliation.controller';
 import { RekeningPembayaranController } from '../controllers/rekening-pembayaran.controller';
 import { StatementImportController } from '../controllers/statement-import.controller';
+import { VaAllocationController } from '../controllers/va-allocation.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { createPaymentOrderSchema, manualProofSchema, verificationActionSchema } from '../schemas/payment.schema';
 import {
   createJenisTransaksiSchema,
   createRekeningSchema,
+  createVaAllocationSchema,
   deleteJenisTransaksiSchema,
   deleteRekeningSchema,
   getJenisTransaksiSchema,
+  getReconciliationSchema,
+  getReconciliationUnmatchedQueueSchema,
   getRekeningSchema,
   getStatementImportsSchema,
+  getVaAllocationsSchema,
   importStatementSchema,
+  importVaAllocationSchema,
+  matchReconciliationRowSchema,
+  releaseVaAllocationSchema,
+  runReconciliationSchema,
+  unmatchReconciliationRowSchema,
   updateJenisTransaksiSchema,
   updateRekeningSchema,
 } from '../schemas/payment-master.schema';
@@ -69,4 +80,17 @@ export const financeRoutes = new Elysia({ prefix: '/keuangan' })
   .get('/jenis-transaksi', JenisTransaksiController.getAll, getJenisTransaksiSchema)
   .post('/jenis-transaksi', JenisTransaksiController.create, createJenisTransaksiSchema)
   .put('/jenis-transaksi/:id', JenisTransaksiController.update, updateJenisTransaksiSchema)
-  .delete('/jenis-transaksi/:id', JenisTransaksiController.delete, deleteJenisTransaksiSchema);
+  .delete('/jenis-transaksi/:id', JenisTransaksiController.delete, deleteJenisTransaksiSchema)
+  .get('/va-allocations', VaAllocationController.getAll, getVaAllocationsSchema)
+  .post('/va-allocations/import', VaAllocationController.importCsv, importVaAllocationSchema)
+  .post('/va-allocations', VaAllocationController.create, createVaAllocationSchema)
+  .post('/va-allocations/:id/release', VaAllocationController.release, releaseVaAllocationSchema)
+  .get('/reconciliations', ReconciliationController.getList, getReconciliationSchema)
+  .post('/reconciliations/run', ReconciliationController.run, runReconciliationSchema)
+  .get(
+    '/reconciliations/unmatched-queue',
+    ReconciliationController.getUnmatchedQueue,
+    getReconciliationUnmatchedQueueSchema,
+  )
+  .post('/reconciliations/rows/:id/match', ReconciliationController.matchRow, matchReconciliationRowSchema)
+  .post('/reconciliations/rows/:id/unmatch', ReconciliationController.unmatchRow, unmatchReconciliationRowSchema);

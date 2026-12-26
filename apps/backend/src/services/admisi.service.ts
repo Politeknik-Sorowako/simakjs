@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto';
-import { and, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import {
   admissionSessionProdis,
   admissionSessions,
@@ -10,7 +10,7 @@ import {
   applications,
   documentRequirements,
   passwordResets,
-  paymentVirtualAccounts,
+  paymentOrders,
   periodeAkademik,
   programStudi,
   reRegistrationPayments,
@@ -723,124 +723,60 @@ export class AdmisiService {
     return db.select().from(vaBanks).where(eq(vaBanks.isActive, true)).orderBy(vaBanks.nama);
   }
 
+  /**
+   * @deprecated Pembuatan VA mock legacy dipensiunkan pada Sprint 2.
+   * PMB VA kini memakai alokasi VA statis (`payment_va_allocations`) dan
+   * settlement terpadu lewat `PaymentGatewayService.settleByVaNumber`.
+   */
   static async generateVA(applicationId: number, userId: number, vaBankId: number, userRole?: string) {
-    const isAdminOrStaff = userRole ? ['admin', 'pmb', 'panitia_pmb'].includes(userRole) : false;
-    const [app] = await db
-      .select()
-      .from(applications)
-      .where(
-        isAdminOrStaff
-          ? eq(applications.id, applicationId)
-          : and(eq(applications.id, applicationId), eq(applications.userId, userId)),
-      )
-      .limit(1);
-    if (!app) throw new Error('Pendaftaran tidak ditemukan');
-
-    // Cek apakah pembayaran sudah tuntas
-    const [existingPaidVA] = await db
-      .select()
-      .from(paymentVirtualAccounts)
-      .where(and(eq(paymentVirtualAccounts.applicationId, applicationId), eq(paymentVirtualAccounts.isPaid, true)))
-      .limit(1);
-    if (existingPaidVA) {
-      throw new Error('Biaya pendaftaran untuk pendaftaran ini sudah lunas.');
-    }
-
-    // Izinkan pembuatan / pembaruan VA jika status masih dalam proses awal
-    const allowedStatuses = ['draft', 'awaiting_payment', 'submitted', 'returned', 'documents_rejected'];
-    if (!allowedStatuses.includes(app.status)) {
-      throw new Error('Status pendaftaran tidak memungkinkan pembuatan tiket pembayaran.');
-    }
-
-    // Get fee from session_prodi
-    const [sp] = await db
-      .select({ biayaDaftar: admissionSessionProdis.biayaDaftar })
-      .from(admissionSessionProdis)
-      .where(
-        and(eq(admissionSessionProdis.sessionId, app.sessionId), eq(admissionSessionProdis.prodiId, app.prodiPilihan1)),
-      )
-      .limit(1);
-    const nominal = sp?.biayaDaftar ?? 150000;
-
-    // Get bank info
-    const [bank] = await db
-      .select({ id: vaBanks.id, kode: vaBanks.kode, nama: vaBanks.nama })
-      .from(vaBanks)
-      .where(eq(vaBanks.id, Number(vaBankId)))
-      .limit(1);
-    if (!bank) throw new Error('Bank tidak ditemukan atau tidak aktif');
-
-    // Generate VA number with retry to handle unique constraint
-    let vaNumber: string;
-    let attempts = 0;
-    const maxAttempts = 5;
-
-    do {
-      const uniq = String(Date.now()).slice(-6) + String(Math.floor(Math.random() * 100)).padStart(2, '0');
-      vaNumber = `988${uniq}${String(applicationId).padStart(4, '0')}`;
-      attempts++;
-
-      // Check if VA number already exists
-      const [existing] = await db
-        .select()
-        .from(paymentVirtualAccounts)
-        .where(eq(paymentVirtualAccounts.vaNumber, vaNumber))
-        .limit(1);
-
-      if (!existing) break;
-    } while (attempts < maxAttempts);
-
-    if (attempts >= maxAttempts) {
-      throw new Error('Gagal generate nomor VA, silakan coba lagi');
-    }
-
-    // Expire in 7 days
-    const expiredAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-
-    // Hapus / timpa VA pending sebelumnya agar tidak menumpuk
-    await db
-      .delete(paymentVirtualAccounts)
-      .where(and(eq(paymentVirtualAccounts.applicationId, applicationId), eq(paymentVirtualAccounts.isPaid, false)));
-
-    const [va] = await db
-      .insert(paymentVirtualAccounts)
-      .values({ applicationId, vaBankId: bank.id, vaNumber: vaNumber!, nominal, expiredAt })
-      .returning();
-
-    // Update app status jika masih draft
-    if (app.status === 'draft') {
-      await db.update(applications).set({ status: 'awaiting_payment' }).where(eq(applications.id, applicationId));
-    }
-
-    await db.insert(applicationLogs).values({
-      applicationId,
-      // biome-ignore lint/suspicious/noExplicitAny: Drizzle enum mismatch
-      statusTo: (app.status === 'draft' ? 'awaiting_payment' : app.status) as any,
-      message: `Tiket VA dibuat: ${vaNumber} (${bank.nama})`,
-      createdBy: userId,
-    });
-
-    return { ...va, bankKode: bank.kode, nama: bank.nama };
+    void applicationId;
+    void userId;
+    void vaBankId;
+    void userRole;
+    throw new Error(
+      'Pembuatan VA legacy (mock) sudah dipensiunkan. Gunakan alokasi VA statis dan settlement lewat nomor VA.',
+    );
   }
 
+  /**
+   * Status pembayaran PMB kini dibaca dari ledger terpadu `payment_orders`
+   * (bukan `payment_virtual_accounts` legacy).
+   */
   static async getPaymentStatus(applicationId: number) {
-    return db
+    const rows = await db
       .select({
-        id: paymentVirtualAccounts.id,
-        applicationId: paymentVirtualAccounts.applicationId,
-        vaBankId: paymentVirtualAccounts.vaBankId,
-        vaNumber: paymentVirtualAccounts.vaNumber,
-        nominal: paymentVirtualAccounts.nominal,
-        isPaid: paymentVirtualAccounts.isPaid,
-        paidAt: paymentVirtualAccounts.paidAt,
-        expiredAt: paymentVirtualAccounts.expiredAt,
-        createdAt: paymentVirtualAccounts.createdAt,
-        nama: vaBanks.nama,
-        kode: vaBanks.kode,
+        id: paymentOrders.id,
+        applicationId: paymentOrders.applicationId,
+        vaNumber: paymentOrders.vaNumber,
+        nominal: paymentOrders.nominal,
+        status: paymentOrders.status,
+        paidAt: paymentOrders.paidAt,
+        expiredAt: paymentOrders.expiredAt,
+        createdAt: paymentOrders.createdAt,
+        channelKode: paymentOrders.channelKode,
       })
-      .from(paymentVirtualAccounts)
-      .leftJoin(vaBanks, eq(paymentVirtualAccounts.vaBankId, vaBanks.id))
-      .where(eq(paymentVirtualAccounts.applicationId, applicationId))
-      .orderBy(paymentVirtualAccounts.createdAt);
+      .from(paymentOrders)
+      .where(
+        and(
+          eq(paymentOrders.applicationId, applicationId),
+          inArray(paymentOrders.kategori, ['pmb_pendaftaran', 'pmb_daftar_ulang']),
+        ),
+      )
+      .orderBy(desc(paymentOrders.createdAt));
+
+    return rows.map((row) => ({
+      id: row.id,
+      applicationId: row.applicationId,
+      vaBankId: null as number | null,
+      vaNumber: row.vaNumber,
+      nominal: row.nominal,
+      status: row.status,
+      isPaid: row.status === 'paid',
+      paidAt: row.paidAt,
+      expiredAt: row.expiredAt,
+      createdAt: row.createdAt,
+      nama: row.channelKode || 'Virtual Account',
+      kode: row.channelKode || 'va',
+    }));
   }
 }

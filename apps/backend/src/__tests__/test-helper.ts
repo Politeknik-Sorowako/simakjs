@@ -66,10 +66,13 @@ import {
   notifications,
   pasalPelanggaran,
   passwordResets,
+  paymentCallbacks,
   paymentOrders,
   paymentProviderConfig,
+  paymentReconciliations,
   paymentStatementImports,
   paymentStatementRows,
+  paymentVaAllocations,
   pelanggaran,
   pelanggaranTindakLanjut,
   pelanggaranTindakLanjutPersetujuan,
@@ -192,6 +195,9 @@ export async function clearDatabase() {
   await db.delete(jenisAktivitasMbkm);
   await db.delete(paymentStatementRows);
   await db.delete(paymentStatementImports);
+  await db.delete(paymentReconciliations);
+  await db.delete(paymentCallbacks);
+  await db.delete(paymentVaAllocations);
   await db.delete(paymentOrders);
   await db.delete(rekeningPembayaran);
   await db.delete(paymentProviderConfig);
