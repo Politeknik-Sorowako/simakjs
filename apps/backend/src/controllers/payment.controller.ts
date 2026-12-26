@@ -99,14 +99,24 @@ export class PaymentController {
     }
   }
 
-  static async simulateSuccess({
-    params,
-    set,
-  }: {
-    params: { orderId: string };
-    set: { status?: number | string };
-  }): Promise<Record<string, unknown>> {
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async simulateSuccess({ params, set, getCurrentUser }: AuthContext<any, any>): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
     try {
+      const order = await PaymentGatewayService.getOrderStatus(params.orderId);
+      if (!order) {
+        set.status = 404;
+        return { error: 'Order pembayaran tidak ditemukan' };
+      }
+      const isStaff = hasRole(user, ['admin', 'keuangan']);
+      if (!isStaff && order.userId !== user.id) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Anda hanya dapat mensimulasikan order sendiri.' };
+      }
       const result = await PaymentGatewayService.simulateSuccess(params.orderId);
       return { message: 'Simulasi pembayaran berhasil lunas', data: result };
     } catch (e: unknown) {

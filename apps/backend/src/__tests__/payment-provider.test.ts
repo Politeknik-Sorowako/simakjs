@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
+import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { app } from '../app';
 import {
@@ -78,12 +79,58 @@ describe('PaymentProvider — MockProvider', () => {
     expect(result.externalRef).toBe(`MOCK-VA-MANDIRI-${orderId}`);
     expect(result.vaNumber).toMatch(/^8910\d{10}$/);
   });
+
+  it('verifikasi callback fail-closed di production saat signature kosong', () => {
+    const originalEnv = process.env.NODE_ENV;
+    const originalProd = process.env.MIDTRANS_IS_PRODUCTION;
+    const originalKey = process.env.MIDTRANS_SERVER_KEY;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.MIDTRANS_IS_PRODUCTION = 'true';
+      process.env.MIDTRANS_SERVER_KEY = 'server-secret';
+      expect(
+        MockProvider.verifyCallback({
+          orderId: 'UKT-1',
+          status: 'settlement',
+          signatureKey: '',
+        }),
+      ).toBe(false);
+
+      const validSignature = crypto.createHash('sha512').update(`UKT-1200${'10000'}server-secret`).digest('hex');
+      expect(
+        MockProvider.verifyCallback({
+          orderId: 'UKT-1',
+          status: 'settlement',
+          signatureKey: validSignature,
+          statusCode: '200',
+          grossAmount: '10000',
+        }),
+      ).toBe(true);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+      if (originalProd === undefined) delete process.env.MIDTRANS_IS_PRODUCTION;
+      else process.env.MIDTRANS_IS_PRODUCTION = originalProd;
+      if (originalKey === undefined) delete process.env.MIDTRANS_SERVER_KEY;
+      else process.env.MIDTRANS_SERVER_KEY = originalKey;
+    }
+  });
 });
 
 describe('PaymentProvider — registry & StatementImportProvider', () => {
-  it('fallback ke mock saat belum ada konfigurasi rekening/provider', async () => {
+  it('memakai provider default statement_import saat belum ada konfigurasi', async () => {
+    const provider = await resolvePaymentProvider('ukt');
+    expect(provider.id).toBe('statement_import');
+  });
+
+  it('fallback ke mock saat PAYMENT_PROVIDER kosong', async () => {
+    await SystemParameterService.set('PAYMENT_PROVIDER', '');
     const provider = await resolvePaymentProvider('ukt');
     expect(provider.id).toBe('mock');
+  });
+
+  it('gagal eksplisit saat provider terkonfigurasi belum terdaftar', async () => {
+    await SystemParameterService.set('PAYMENT_PROVIDER', 'midtrans');
+    await expect(resolvePaymentProvider('ukt')).rejects.toThrow('belum diimplementasikan');
   });
 
   it('memilih provider berdasarkan rekening + payment_provider_config', async () => {
@@ -157,6 +204,16 @@ describe('RekeningService & route /keuangan/rekening', () => {
 
     const all = await RekeningService.getAll();
     expect(all).toHaveLength(2);
+
+    await db.insert(paymentOrders).values({
+      orderId: `UKT-REF-${Date.now()}`,
+      kategori: 'ukt',
+      nominal: 1000,
+      metodePembayaran: 'va',
+      status: 'pending',
+      rekeningId: createdUkt.id,
+    });
+    await expect(RekeningService.delete(createdUkt.id)).rejects.toThrow('sudah digunakan transaksi');
 
     await RekeningService.delete(createdPmb.id);
     expect(await RekeningService.getAll()).toHaveLength(1);
@@ -278,10 +335,50 @@ describe('StatementImportService — klasifikasi mutasi', () => {
       .where(eq(paymentStatementRows.importId, summary.importId));
     expect(stored).toHaveLength(5);
   });
+
+  it('tidak menganggap order non-pending sebagai kandidat settle dan memakai toleransi nominal', async () => {
+    await SystemParameterService.set('PAYMENT_RECONCILE_TOLERANCE_RUPIAH', '50000');
+    const rekening = await RekeningService.create({
+      kategori: 'ukt',
+      namaRekening: 'Rekening UKT',
+      nomorRekening: '111222333',
+      bank: 'Bank Mandiri',
+    });
+    await db.insert(paymentOrders).values([
+      {
+        orderId: 'UKT-IMPORT-PAID',
+        kategori: 'ukt',
+        nominal: 500_000,
+        metodePembayaran: 'va',
+        status: 'paid',
+        vaNumber: '8910200',
+      },
+      {
+        orderId: 'UKT-IMPORT-TOLERANSI',
+        kategori: 'ukt',
+        nominal: 300_000,
+        metodePembayaran: 'va',
+        status: 'pending',
+        vaNumber: '8910201',
+      },
+    ]);
+
+    const csv = [
+      'tanggal,va_number,nominal,status',
+      '2026-01-20,8910200,500000,berhasil',
+      '2026-01-20,8910201,320000,berhasil',
+    ].join('\n');
+    const summary = await StatementImportService.import(csv, rekening.id, 0, 'mutasi-2.csv');
+    expect(summary.matched).toBe(1);
+    expect(summary.unmatched).toBe(1);
+    expect(summary.results[0].message).toContain('paid');
+    expect(summary.results[1].classification).toBe('matched');
+  });
 });
 
 describe('JenisTransaksiService — master kategori dinamis', () => {
   it('menyediakan seed bawaan sistem, bisa menambah jenis baru, dan menolak hapus sistem', async () => {
+    await JenisTransaksiService.ensureDefaults();
     const defaults = await JenisTransaksiService.getAll();
     expect(defaults.map((d) => d.kode).sort()).toEqual(['pmb_daftar_ulang', 'pmb_pendaftaran', 'ukt']);
     expect(defaults.every((d) => d.isSystem)).toBe(true);
@@ -369,6 +466,48 @@ describe('PaymentGatewayService — provider mock tidak regresi', () => {
       .where(and(eq(paymentOrders.orderId, qrisOrder.orderId), eq(paymentOrders.status, 'paid')))
       .limit(1);
     expect(storedOrder).toBeTruthy();
+  });
+
+  it('menegakkan flag kanal dan batas nominal dari parameter global', async () => {
+    await SystemParameterService.set('PAYMENT_PROVIDER', 'mock');
+    const { mhs, tag } = await seedUkt();
+
+    await SystemParameterService.set('PAYMENT_QRIS_ENABLED', 'false');
+    await expect(
+      PaymentGatewayService.createOrder({
+        kategori: 'ukt',
+        nominal: 500_000,
+        metodePembayaran: 'qris',
+        tagihanId: tag.id,
+        mahasiswaId: mhs.id,
+      }),
+    ).rejects.toThrow('QRIS sedang dinonaktifkan');
+    await SystemParameterService.set('PAYMENT_QRIS_ENABLED', 'true');
+
+    await expect(
+      PaymentGatewayService.createOrder({
+        kategori: 'ukt',
+        nominal: 500,
+        metodePembayaran: 'qris',
+        tagihanId: tag.id,
+        mahasiswaId: mhs.id,
+      }),
+    ).rejects.toThrow('minimal');
+  });
+
+  it('menolak webhook saat PAYMENT_WEBHOOK_ENABLED=false dan mensimulasikan hanya oleh pemilik/staf', async () => {
+    await SystemParameterService.set('PAYMENT_WEBHOOK_ENABLED', 'false');
+    await expect(
+      PaymentGatewayService.handleWebhook({
+        order_id: 'UKT-ANY',
+        transaction_status: 'settlement',
+      }),
+    ).rejects.toThrow('dinonaktifkan');
+
+    const withoutToken = await app.handle(
+      new Request('http://localhost/payments/orders/UKT-ANY/simulate-success', { method: 'POST' }),
+    );
+    expect(withoutToken.status).toBe(401);
   });
 });
 

@@ -59,7 +59,7 @@ export const importStatementSchema = {
   body: t.Object({
     rekeningId: t.Number(),
     fileName: t.Optional(t.String({ maxLength: 255 })),
-    content: t.String({ minLength: 1 }),
+    content: t.String({ minLength: 1, maxLength: 5_000_000 }),
   }),
 };
 

@@ -83,7 +83,6 @@ export class JenisTransaksiService {
   }
 
   static async getAll() {
-    await JenisTransaksiService.ensureDefaults();
     return await db.select().from(jenisTransaksi).orderBy(jenisTransaksi.kelompok, jenisTransaksi.kode);
   }
 

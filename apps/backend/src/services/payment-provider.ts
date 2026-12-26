@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { paymentProviderConfig, rekeningPembayaran, systemSettings } from '../models/schema';
+import { paymentProviderConfig, rekeningPembayaran } from '../models/schema';
 import { db } from '../utils/db';
 import { parseRupiahAmount, parseStatementCsv, type StatementRow } from '../utils/payment-statement-csv';
+import { SystemParameterService } from './system-parameter.service';
 
 export type { StatementRow } from '../utils/payment-statement-csv';
 
@@ -81,12 +82,15 @@ export function isMidtransProductionEnv(): boolean {
  * Semua pembacaan env `MIDTRANS_*` dipusatkan di modul provider ini.
  */
 function verifyLegacyCallbackSignature(payload: CallbackPayload): boolean {
-  const isProduction = isMidtransProductionEnv();
-  const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
-  const signatureKey = String(payload.signatureKey ?? '');
-  if (!(isProduction && serverKey && signatureKey)) {
+  const nodeEnv = process.env.NODE_ENV;
+  const requireVerification = nodeEnv === 'production' || nodeEnv === 'staging' || isMidtransProductionEnv();
+  if (!requireVerification) {
     return true;
   }
+  const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
+  const signatureKey = String(payload.signatureKey ?? '');
+  // Fail-closed: di production tanpa server key / signature harus ditolak.
+  if (!serverKey || !signatureKey) return false;
   const orderId = String(payload.orderId ?? '');
   const statusCode = String(payload.statusCode ?? '');
   const grossAmount = String(payload.grossAmount ?? '');
@@ -170,53 +174,46 @@ export interface PaymentProviderResolution {
 
 /**
  * Resolusi provider: rekening_pembayaran(kategori) → payment_provider_config →
- * parameter global `PAYMENT_PROVIDER` (bila diset eksplisit di DB) → fallback mock.
+ * parameter global `PAYMENT_PROVIDER` (termasuk default) → fallback mock bila kosong.
+ * Provider yang dikonfigurasi tetapi belum terdaftar akan gagal eksplisit.
  */
 export async function resolvePaymentProviderContext(kategori: PaymentKategori): Promise<PaymentProviderResolution> {
   let rekening: typeof rekeningPembayaran.$inferSelect | null = null;
   let config: typeof paymentProviderConfig.$inferSelect | null = null;
 
-  try {
-    const [row] = await db
-      .select()
-      .from(rekeningPembayaran)
-      .where(and(eq(rekeningPembayaran.kategori, kategori), eq(rekeningPembayaran.isActive, true)))
-      .limit(1);
-    if (row) {
-      rekening = row;
-      if (row.providerId) {
-        const [cfg] = await db
-          .select()
-          .from(paymentProviderConfig)
-          .where(and(eq(paymentProviderConfig.id, row.providerId), eq(paymentProviderConfig.isActive, true)))
-          .limit(1);
-        if (cfg) {
-          config = cfg;
-          const provider = providers.get(cfg.provider);
-          if (provider) return { provider, rekening, config };
+  const [row] = await db
+    .select()
+    .from(rekeningPembayaran)
+    .where(and(eq(rekeningPembayaran.kategori, kategori), eq(rekeningPembayaran.isActive, true)))
+    .limit(1);
+  if (row) {
+    rekening = row;
+    if (row.providerId) {
+      const [cfg] = await db
+        .select()
+        .from(paymentProviderConfig)
+        .where(and(eq(paymentProviderConfig.id, row.providerId), eq(paymentProviderConfig.isActive, true)))
+        .limit(1);
+      if (cfg) {
+        config = cfg;
+        const provider = providers.get(cfg.provider);
+        if (!provider) {
+          throw new Error(`Provider pembayaran "${cfg.provider}" belum diimplementasikan`);
         }
+        return { provider, rekening, config };
       }
     }
-  } catch {
-    // Tabel konfigurasi belum tersedia / DB offline: lanjut ke fallback.
   }
 
-  try {
-    const [setting] = await db
-      .select({ value: systemSettings.value })
-      .from(systemSettings)
-      .where(eq(systemSettings.key, 'PAYMENT_PROVIDER'))
-      .limit(1);
-    const configured = setting?.value?.trim();
-    if (configured) {
-      const provider = providers.get(configured as PaymentProviderId);
-      if (provider) return { provider, rekening, config };
-    }
-  } catch {
-    // Abaikan kegagalan lookup parameter opsional.
+  const configured = ((await SystemParameterService.getRaw('PAYMENT_PROVIDER')) ?? '').trim();
+  if (!configured) {
+    return { provider: MockProvider, rekening, config };
   }
-
-  return { provider: MockProvider, rekening, config };
+  const provider = providers.get(configured as PaymentProviderId);
+  if (!provider) {
+    throw new Error(`Provider pembayaran "${configured}" belum diimplementasikan`);
+  }
+  return { provider, rekening, config };
 }
 
 export async function resolvePaymentProvider(kategori: PaymentKategori): Promise<PaymentProvider> {

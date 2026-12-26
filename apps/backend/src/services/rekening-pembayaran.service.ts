@@ -1,5 +1,5 @@
 import { and, eq, ne } from 'drizzle-orm';
-import { paymentProviderConfig, rekeningPembayaran } from '../models/schema';
+import { paymentOrders, paymentProviderConfig, rekeningPembayaran } from '../models/schema';
 import { db } from '../utils/db';
 import type { PaymentKategori } from './payment-provider';
 
@@ -179,6 +179,14 @@ export class RekeningService {
   static async delete(id: number) {
     const [existing] = await db.select().from(rekeningPembayaran).where(eq(rekeningPembayaran.id, id)).limit(1);
     if (!existing) throw new Error('Rekening pembayaran tidak ditemukan');
+    const [referencedOrder] = await db
+      .select({ id: paymentOrders.id })
+      .from(paymentOrders)
+      .where(eq(paymentOrders.rekeningId, id))
+      .limit(1);
+    if (referencedOrder) {
+      throw new Error('Rekening sudah digunakan transaksi pembayaran; nonaktifkan saja agar riwayat tetap terjaga');
+    }
     const [deleted] = await db.delete(rekeningPembayaran).where(eq(rekeningPembayaran.id, id)).returning();
     return deleted;
   }
