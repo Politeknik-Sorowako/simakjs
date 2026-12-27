@@ -440,6 +440,88 @@ describe('POST /payments/webhook — webhook realtime publik', () => {
     expect(callbacks[0].status).toBe('unmatched');
   });
 
+  it('menolak providerHint mock pada webhook publik (tidak boleh bypass signature)', async () => {
+    const va = '8910000000007010';
+    const { tag } = await seedUktVa(va, 1_000_000);
+    process.env.PAYMENT_CALLBACK_HMAC_KEY = 'hmac-global-secret';
+    const timestamp = new Date().toISOString();
+    const rawBody = JSON.stringify({
+      virtualAccountNo: va,
+      amount: { value: '1000000.00', currency: 'IDR' },
+      paymentRequestId: 'PAYREQ-HINT-MOCK',
+      paymentStatus: 'SUCCESS',
+    });
+    const signature = signSnapBody(rawBody, 'hmac-global-secret', timestamp);
+    const response = await app.handle(
+      new Request('http://localhost/payments/webhook?provider=mock', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-SIGNATURE': signature,
+          'X-TIMESTAMP': timestamp,
+        },
+        body: rawBody,
+      }),
+    );
+    expect(response.status).toBe(400);
+    const [tagAfter] = await db.select().from(tagihan).where(eq(tagihan.id, tag.id)).limit(1);
+    expect(tagAfter.status).toBe('belum_bayar');
+  });
+
+  it('mengizinkan retry callback yang sebelumnya gagal (status failed) tanpa mengulang yang sukses', async () => {
+    const va = '8910000000007011';
+    const { tag } = await seedUktVa(va, 1_000_000);
+    process.env.SNAP_CLIENT_ID = 'snap-client';
+    process.env.SNAP_CLIENT_SECRET = 'snap-secret';
+
+    // Buat kondisi gagal sementara: tagihan sementara ditandai lunas sehingga tidak ada tagihan aktif.
+    await db.update(tagihan).set({ status: 'lunas' }).where(eq(tagihan.id, tag.id));
+
+    const timestamp = new Date().toISOString();
+    const rawBody = JSON.stringify({
+      virtualAccountNo: va,
+      paymentRequestId: 'PAYREQ-RETRY-1',
+      amount: { value: '1000000.00', currency: 'IDR' },
+      paymentStatus: 'SUCCESS',
+    });
+    const signature = signSnapBody(rawBody, 'snap-secret', timestamp);
+    const send = () =>
+      app.handle(
+        new Request('http://localhost/payments/webhook', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SIGNATURE': signature,
+            'X-TIMESTAMP': timestamp,
+            'X-EXTERNAL-ID': 'EXT-RETRY-1',
+          },
+          body: rawBody,
+        }),
+      );
+
+    const first = await send();
+    expect(first.status).toBe(400);
+    const [failedCallback] = await db.select().from(paymentCallbacks).where(eq(paymentCallbacks.vaNumber, va));
+    expect(failedCallback.status).toBe('failed');
+
+    // Pulihkan tagihan sehingga retry dengan idempotency key sama dapat diproses.
+    await db.update(tagihan).set({ status: 'belum_bayar', nominalTerbayar: 0 }).where(eq(tagihan.id, tag.id));
+
+    const retried = await send();
+    expect(retried.status).toBe(200);
+    const retriedBody = (await retried.json()) as { data: { status: string; duplicate?: boolean } };
+    expect(retriedBody.data.status).toBe('processed');
+    expect(retriedBody.data.duplicate).toBeUndefined();
+
+    const [tagAfter] = await db.select().from(tagihan).where(eq(tagihan.id, tag.id)).limit(1);
+    expect(tagAfter.status).toBe('lunas');
+    const callbacks = await db.select().from(paymentCallbacks).where(eq(paymentCallbacks.vaNumber, va));
+    expect(callbacks).toHaveLength(1);
+    expect(callbacks[0].status).toBe('processed');
+    const trx = await db.select().from(transaksiPembayaran).where(eq(transaksiPembayaran.tagihanId, tag.id));
+    expect(trx).toHaveLength(1);
+  });
+
   it('menolak saat PAYMENT_WEBHOOK_ENABLED=false', async () => {
     await SystemParameterService.set('PAYMENT_WEBHOOK_ENABLED', 'false');
     const response = await app.handle(

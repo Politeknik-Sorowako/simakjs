@@ -67,7 +67,6 @@ export interface PaymentWebhookResult {
   idempotencyKey?: string;
 }
 
-const MIDTRANS_SUCCESS_STATUS = new Set(['settlement', 'capture']);
 const GENERIC_SUCCESS_STATUS = new Set([
   'success',
   'sukses',
@@ -748,6 +747,9 @@ export class PaymentGatewayService {
     if (hint) {
       const provider = getPaymentProviderById(hint);
       if (!provider) throw new Error(`Provider pembayaran "${hint}" tidak dikenal`);
+      if (provider.id === 'mock' || provider.id === 'statement_import') {
+        throw new Error(`Provider pembayaran "${hint}" tidak diizinkan untuk verifikasi webhook`);
+      }
       return [provider];
     }
 
@@ -1012,7 +1014,7 @@ export class PaymentGatewayService {
       body,
     );
 
-    const [callbackRecord] = await db
+    const [insertedCallback] = await db
       .insert(paymentCallbacks)
       .values({
         idempotencyKey,
@@ -1027,9 +1029,11 @@ export class PaymentGatewayService {
       .onConflictDoNothing()
       .returning();
 
+    let callbackRecord = insertedCallback;
     if (!callbackRecord) {
       const [existingCallback] = await db
         .select({
+          id: paymentCallbacks.id,
           status: paymentCallbacks.status,
           orderId: paymentCallbacks.orderId,
           vaNumber: paymentCallbacks.vaNumber,
@@ -1037,16 +1041,39 @@ export class PaymentGatewayService {
         .from(paymentCallbacks)
         .where(eq(paymentCallbacks.idempotencyKey, idempotencyKey))
         .limit(1);
-      return {
-        received: true,
-        duplicate: true,
-        status: 'duplicate',
-        provider: verifiedProvider.id,
-        orderId: existingCallback?.orderId ?? (normalized.orderId || undefined),
-        vaNumber: existingCallback?.vaNumber ?? (normalized.vaNumber || undefined),
-        transactionStatus: normalized.rawStatus,
-        idempotencyKey,
-      };
+
+      // Callback yang sebelumnya gagal (mis. error transien) boleh diproses ulang
+      // saat provider mengirim retry; callback sukses/unmatched/mismatch tetap idempoten.
+      if (existingCallback && existingCallback.status === 'failed') {
+        const [retried] = await db
+          .update(paymentCallbacks)
+          .set({
+            status: 'received',
+            errorMessage: null,
+            processedAt: null,
+            signatureValid: true,
+            rawPayload: body,
+            orderId: normalized.orderId || null,
+            vaNumber: normalized.vaNumber || null,
+            nominal: normalized.nominal ?? null,
+          })
+          .where(and(eq(paymentCallbacks.id, existingCallback.id), eq(paymentCallbacks.status, 'failed')))
+          .returning();
+        callbackRecord = retried;
+      }
+
+      if (!callbackRecord) {
+        return {
+          received: true,
+          duplicate: true,
+          status: 'duplicate',
+          provider: verifiedProvider.id,
+          orderId: existingCallback?.orderId ?? (normalized.orderId || undefined),
+          vaNumber: existingCallback?.vaNumber ?? (normalized.vaNumber || undefined),
+          transactionStatus: normalized.rawStatus,
+          idempotencyKey,
+        };
+      }
     }
 
     const finishCallback = async (

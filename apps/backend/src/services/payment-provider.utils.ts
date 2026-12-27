@@ -102,6 +102,10 @@ export function collectRawBodyCandidates(
   return [...new Set(candidates)];
 }
 
+function isHexOnly(value: string): boolean {
+  return value.length > 0 && /^[0-9a-fA-F]+$/.test(value);
+}
+
 export function matchesAnySignature(expectedValues: string[], actual: string): boolean {
   const normalizedActual = actual.trim();
   if (!normalizedActual) return false;
@@ -110,7 +114,10 @@ export function matchesAnySignature(expectedValues: string[], actual: string): b
     if (!expected) continue;
     // Bandingkan tanpa short-circuit agar waktu pemeriksaan tidak membocorkan bentuk match.
     if (constantTimeEqual(expected, normalizedActual)) matched = true;
-    if (constantTimeEqual(expected.toLowerCase(), normalizedActual.toLowerCase())) matched = true;
+    // Hanya signature heksadesimal yang boleh case-insensitive; base64 bersifat case-sensitive.
+    if (isHexOnly(expected) && isHexOnly(normalizedActual)) {
+      if (constantTimeEqual(expected.toLowerCase(), normalizedActual.toLowerCase())) matched = true;
+    }
   }
   return matched;
 }
@@ -135,10 +142,6 @@ export function formatIsoWithOffset(date: Date, offsetHours: number, withMillise
   const hours = String(Math.floor(abs)).padStart(2, '0');
   const minutes = String(Math.round((abs - Math.floor(abs)) * 60)).padStart(2, '0');
   return `${base}${sign}${hours}:${minutes}`;
-}
-
-export function formatDateOnlyPlusOffset(date: Date, offsetHours: number): string {
-  return formatIsoWithOffset(date, offsetHours, false);
 }
 
 export function normalizePrivateKey(raw: string): string {

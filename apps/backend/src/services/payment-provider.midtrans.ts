@@ -45,12 +45,13 @@ function buildCustomExpiry(expiredAt: Date): Record<string, unknown> | undefined
   return {
     order_time: formatMidtransOrderTime(new Date()),
     expiry_duration: durationMinutes,
+    unit: 'minute',
   };
 }
 
 function formatMidtransOrderTime(date: Date): string {
-  // Midtrans Core API memakai format "YYYY-MM-DD HH:mm:ss +0800".
-  const iso = formatIsoWithOffset(date, 8);
+  // Midtrans Core API mensyaratkan custom_expiry.order_time dalam zona GMT+7 (+0700).
+  const iso = formatIsoWithOffset(date, 7);
   const datePart = iso.slice(0, 10);
   const timePart = iso.slice(11, 19);
   const offset = iso.slice(19).replace(':', '');

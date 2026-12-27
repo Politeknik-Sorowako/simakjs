@@ -157,6 +157,9 @@ describe('MidtransProvider — API nyata & verifikasi callback', () => {
         gross_amount: 1_250_000,
       });
       expect(vaRequest?.body?.bank_transfer).toEqual({ bank: 'bca' });
+      const customExpiry = vaRequest?.body?.custom_expiry as Record<string, unknown> | undefined;
+      expect(customExpiry?.unit).toBe('minute');
+      expect(String(customExpiry?.order_time ?? '')).toMatch(/\+0700$/);
       const qrisRequest = requests.find((item) => item.body?.payment_type === 'qris');
       expect(qrisRequest).toBeTruthy();
     } finally {

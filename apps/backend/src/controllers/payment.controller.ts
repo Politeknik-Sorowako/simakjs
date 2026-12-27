@@ -128,10 +128,16 @@ export class PaymentController {
         }
       }
 
-      const providerHintRaw = query?.provider ?? query?.providerId;
+      const requestUrl = request ? new URL(request.url) : null;
+      const providerHintRaw =
+        query?.provider ??
+        query?.providerId ??
+        requestUrl?.searchParams.get('provider') ??
+        requestUrl?.searchParams.get('providerId') ??
+        undefined;
       const providerHint =
         typeof providerHintRaw === 'string' && providerHintRaw.trim() ? providerHintRaw.trim() : undefined;
-      const path = request ? new URL(request.url).pathname : '/payments/webhook';
+      const path = requestUrl ? requestUrl.pathname : '/payments/webhook';
 
       const result = await PaymentGatewayService.handleWebhook(payload, {
         rawBody,
