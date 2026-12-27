@@ -31,6 +31,7 @@ import {
 
 export const paymentRoutes = new Elysia({ prefix: '/payments' })
   .post('/webhook', PaymentController.webhook, {
+    parse: 'text',
     detail: { tags: ['Pembayaran'], summary: 'Webhook notifikasi pembayaran payment gateway' },
   })
   .get('/orders/:orderId', PaymentController.getStatus, {

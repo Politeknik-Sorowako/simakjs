@@ -5,7 +5,9 @@ import {
   mahasiswa,
   paymentCallbacks,
   paymentOrders,
+  paymentProviderConfig,
   paymentVaAllocations,
+  rekeningPembayaran,
   tagihan,
   transaksiPembayaran,
   users,
@@ -17,9 +19,18 @@ import {
   getPaymentProviderById,
   isMidtransProductionEnv,
   type PaymentKategori,
+  type PaymentProvider,
   resolvePaymentProvider,
   resolvePaymentProviderContext,
 } from './payment-provider';
+import {
+  getHeader,
+  normalizeHeaders,
+  readObjectField,
+  readStringField,
+  roundRupiah,
+  sha256Hex,
+} from './payment-provider.utils';
 import { SystemParameterService } from './system-parameter.service';
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -36,6 +47,160 @@ export interface CreateOrderParams {
   mahasiswaId?: number;
   catatanPembayar?: string;
   buktiBayarUrl?: string;
+}
+
+export interface PaymentWebhookContext {
+  rawBody?: string;
+  headers?: Record<string, string | string[] | undefined> | Headers;
+  providerHint?: string | null;
+  path?: string;
+}
+
+export interface PaymentWebhookResult {
+  received: true;
+  status: 'processed' | 'duplicate' | 'unmatched' | 'mismatch' | 'ignored';
+  duplicate?: boolean;
+  provider?: string;
+  orderId?: string;
+  transactionStatus?: string;
+  vaNumber?: string;
+  idempotencyKey?: string;
+}
+
+const GENERIC_SUCCESS_STATUS = new Set([
+  'success',
+  'sukses',
+  'settlement',
+  'settled',
+  'paid',
+  'paid_success',
+  'completed',
+  'complete',
+  'capture',
+  'berhasil',
+  'lunas',
+  '00',
+]);
+const GENERIC_EXPIRE_STATUS = new Set(['expire', 'expired', 'kedaluwarsa', '04']);
+const GENERIC_FAIL_STATUS = new Set([
+  'fail',
+  'failed',
+  'deny',
+  'denied',
+  'cancel',
+  'cancelled',
+  'canceled',
+  'gagal',
+  'ditolak',
+  'batal',
+  '05',
+  '06',
+]);
+const WEBHOOK_CONTAINER_KEYS = [
+  'additionalInfo',
+  'virtualAccountData',
+  'paymentRequest',
+  'amount',
+  'totalAmount',
+  'paidAmount',
+  'trxAmount',
+  'billDetails',
+];
+function readWebhookField(body: Record<string, unknown>, keys: string[]): string {
+  const direct = readStringField(body, keys);
+  if (direct) return direct;
+  for (const containerKey of WEBHOOK_CONTAINER_KEYS) {
+    const nested = readObjectField(body, containerKey);
+    if (!nested) continue;
+    const value = readStringField(nested, keys);
+    if (value) return value;
+  }
+  return '';
+}
+
+function parseWebhookAmountValue(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number' || typeof value === 'string') return roundRupiah(value);
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const objectValue = value as Record<string, unknown>;
+    const nested = readStringField(objectValue, ['value', 'total', 'amount', 'nominal']);
+    if (nested) return roundRupiah(nested);
+  }
+  return null;
+}
+
+function extractWebhookNominal(body: Record<string, unknown>): number | null {
+  const keys = [
+    'nominal',
+    'gross_amount',
+    'grossAmount',
+    'amount',
+    'totalAmount',
+    'total_amount',
+    'paidAmount',
+    'paid_amount',
+    'trxAmount',
+    'trx_amount',
+  ];
+  for (const key of keys) {
+    if (key in body) {
+      const parsed = parseWebhookAmountValue(body[key]);
+      if (parsed !== null) return parsed;
+    }
+  }
+  for (const containerKey of WEBHOOK_CONTAINER_KEYS) {
+    const nested = readObjectField(body, containerKey);
+    if (!nested) continue;
+    const nestedAmount = parseWebhookAmountValue(nested);
+    if (nestedAmount !== null) return nestedAmount;
+    for (const key of ['value', 'amount', 'total', 'nominal']) {
+      const parsed = parseWebhookAmountValue(nested[key]);
+      if (parsed !== null) return parsed;
+    }
+  }
+  return null;
+}
+
+function extractWebhookVaNumber(body: Record<string, unknown>): string {
+  const direct = readWebhookField(body, [
+    'vaNumber',
+    'va_number',
+    'virtualAccountNo',
+    'virtual_account_no',
+    'virtualAccount',
+    'virtual_account',
+  ]);
+  if (direct) return direct.replace(/\s+/g, '');
+  const vaNumbers = body.va_numbers;
+  if (Array.isArray(vaNumbers)) {
+    for (const item of vaNumbers) {
+      if (item === null || typeof item !== 'object') continue;
+      const entry = item as Record<string, unknown>;
+      const value = readStringField(entry, ['va_number', 'vaNumber', 'virtualAccountNo']);
+      if (value) return value.replace(/\s+/g, '');
+    }
+  }
+  const billKey = readWebhookField(body, ['bill_key', 'billKey']);
+  const billerCode = readWebhookField(body, ['biller_code', 'billerCode']);
+  if (billKey) return (billerCode ? `${billerCode}${billKey}` : billKey).replace(/\s+/g, '');
+  return '';
+}
+
+function classifyGenericWebhookStatus(rawStatus: string): 'settle' | 'fail' | 'expire' | 'none' {
+  const normalized = rawStatus.trim().toLowerCase();
+  if (!normalized) return 'none';
+  if (GENERIC_SUCCESS_STATUS.has(normalized)) return 'settle';
+  if (GENERIC_EXPIRE_STATUS.has(normalized)) return 'expire';
+  if (GENERIC_FAIL_STATUS.has(normalized)) return 'fail';
+  return 'none';
+}
+
+interface NormalizedWebhookPayload {
+  orderId: string;
+  vaNumber: string;
+  nominal: number | null;
+  rawStatus: string;
+  action: 'settle' | 'fail' | 'expire' | 'none';
 }
 
 export class PaymentGatewayService {
@@ -237,6 +402,7 @@ export class PaymentGatewayService {
     alloc: typeof paymentVaAllocations.$inferSelect,
     nominal: number,
     metode: 'va' | 'qris',
+    providerId: 'kopra_h2h' | 'snap' | 'midtrans' = 'kopra_h2h',
   ) {
     if (!Number.isFinite(nominal) || nominal <= 0) {
       throw new Error('Nominal pembayaran harus lebih besar dari 0');
@@ -330,7 +496,7 @@ export class PaymentGatewayService {
             vaNumber: alloc.vaNumber,
             nominal: roundedNominal,
             rekeningId: pending.rekeningId ?? alloc.rekeningId,
-            provider: 'kopra_h2h',
+            provider: providerId,
             gatewayRef: `VA-${alloc.vaNumber}`,
             externalRef: `VA-${alloc.vaNumber}`,
             updatedAt: new Date(),
@@ -356,7 +522,7 @@ export class PaymentGatewayService {
         channelKode: 'mandiri',
         status: 'pending',
         vaNumber: alloc.vaNumber,
-        provider: 'kopra_h2h',
+        provider: providerId,
         rekeningId: alloc.rekeningId,
         gatewayRef: `VA-${alloc.vaNumber}`,
         externalRef: `VA-${alloc.vaNumber}`,
@@ -406,7 +572,13 @@ export class PaymentGatewayService {
    * Settlement dari nomor VA statis (entrypoint webhook / impor mutasi).
    * Resolve payment_va_allocations → ensureOrderForAllocation → settleOrderInTx (atomik & idempoten).
    */
-  static async settleByVaNumber(vaNumber: string, nominal: number, verifierId?: number, catatan?: string) {
+  static async settleByVaNumber(
+    vaNumber: string,
+    nominal: number,
+    verifierId?: number,
+    catatan?: string,
+    providerId: 'kopra_h2h' | 'snap' | 'midtrans' = 'kopra_h2h',
+  ) {
     const normalizedVa = String(vaNumber ?? '').trim();
     const amount = Number(nominal);
     if (!normalizedVa) throw new Error('Nomor VA wajib diisi');
@@ -432,7 +604,7 @@ export class PaymentGatewayService {
         .limit(1);
       if (!alloc) throw new Error('VA tidak terdaftar / belum dialokasikan');
 
-      const order = await PaymentGatewayService.ensureOrderForAllocation(tx, alloc, amount, 'va');
+      const order = await PaymentGatewayService.ensureOrderForAllocation(tx, alloc, amount, 'va', providerId);
       if (order.metodePembayaran === 'kasir' || order.metodePembayaran === 'transfer_manual') {
         throw new Error('Metode ini memerlukan verifikasi manual admin');
       }
@@ -559,74 +731,536 @@ export class PaymentGatewayService {
     });
   }
 
+  private static async resolveWebhookProviderCandidates(
+    body: Record<string, unknown>,
+    headers: Record<string, string>,
+    context: PaymentWebhookContext,
+    existingOrder: typeof paymentOrders.$inferSelect | null,
+    vaNumberInput: string,
+  ): Promise<PaymentProvider[]> {
+    const candidates: PaymentProvider[] = [];
+    const push = (provider: PaymentProvider | null | undefined) => {
+      if (provider && !candidates.some((item) => item.id === provider.id)) candidates.push(provider);
+    };
+
+    const hint = (context.providerHint ?? getHeader(headers, 'x-payment-provider') ?? '').trim().toLowerCase();
+    if (hint) {
+      const provider = getPaymentProviderById(hint);
+      if (!provider) throw new Error(`Provider pembayaran "${hint}" tidak dikenal`);
+      if (provider.id === 'mock' || provider.id === 'statement_import') {
+        throw new Error(`Provider pembayaran "${hint}" tidak diizinkan untuk verifikasi webhook`);
+      }
+      return [provider];
+    }
+
+    let orderProvider: PaymentProvider | null = existingOrder?.provider
+      ? getPaymentProviderById(existingOrder.provider)
+      : null;
+    if (!orderProvider && vaNumberInput) {
+      const [allocation] = await db
+        .select({ provider: paymentProviderConfig.provider })
+        .from(paymentVaAllocations)
+        .leftJoin(rekeningPembayaran, eq(paymentVaAllocations.rekeningId, rekeningPembayaran.id))
+        .leftJoin(paymentProviderConfig, eq(rekeningPembayaran.providerId, paymentProviderConfig.id))
+        .where(eq(paymentVaAllocations.vaNumber, vaNumberInput))
+        .limit(1);
+      if (allocation?.provider) orderProvider = getPaymentProviderById(allocation.provider);
+    }
+
+    const hasSnapHeaders =
+      Boolean(getHeader(headers, 'x-signature')) ||
+      Boolean(getHeader(headers, 'x-timestamp')) ||
+      Boolean(getHeader(headers, 'x-partner-id')) ||
+      Boolean(getHeader(headers, 'channel-id'));
+    const isMidtransShape =
+      !hasSnapHeaders &&
+      ('signature_key' in body ||
+        'transaction_status' in body ||
+        ('order_id' in body && ('gross_amount' in body || 'status_code' in body)));
+
+    if (isMidtransShape) {
+      if (orderProvider && orderProvider.id === 'midtrans') return [orderProvider];
+      // Callback bergaya Midtrans selalu diverifikasi dengan MidtransProvider
+      // (fail-closed) agar provider mock/legacy tidak bisa meloloskan signature palsu.
+      push(getPaymentProviderById('midtrans'));
+      return candidates;
+    }
+
+    if (orderProvider && orderProvider.id !== 'mock' && orderProvider.id !== 'statement_import') {
+      push(orderProvider);
+    }
+
+    const snapConfigured = Boolean(
+      process.env.SNAP_CLIENT_SECRET || process.env.SNAP_SIGNATURE_PUBLIC_KEY || process.env.SNAP_CLIENT_ID,
+    );
+    const kopraConfigured = Boolean(
+      process.env.KOPRA_CLIENT_SECRET || process.env.KOPRA_CLIENT_ID || process.env.KOPRA_WEBHOOK_SECRET,
+    );
+    if (snapConfigured) push(getPaymentProviderById('snap'));
+    if (kopraConfigured) push(getPaymentProviderById('kopra_h2h'));
+    if (candidates.length === 0 || (orderProvider && candidates.length === 1)) {
+      const looksKopra = 'trxId' in body || 'va_number' in body || Boolean(getHeader(headers, 'x-callback-signature'));
+      const looksSnap =
+        'virtualAccountNo' in body ||
+        'partnerServiceId' in body ||
+        'originalPartnerReferenceNo' in body ||
+        Boolean(getHeader(headers, 'x-partner-id')) ||
+        Boolean(getHeader(headers, 'channel-id'));
+      // Tetap sertakan kedua adapter bank direct: signature tetap diverifikasi
+      // kriptografis oleh masing-masing provider sebelum salah satu diterima.
+      if (looksKopra && !looksSnap) {
+        push(getPaymentProviderById('kopra_h2h'));
+        push(getPaymentProviderById('snap'));
+      } else {
+        push(getPaymentProviderById('snap'));
+        push(getPaymentProviderById('kopra_h2h'));
+      }
+    }
+    return candidates;
+  }
+
+  private static normalizeWebhookPayload(providerId: string, body: Record<string, unknown>): NormalizedWebhookPayload {
+    const orderId = readWebhookField(body, [
+      'order_id',
+      'orderId',
+      'trxId',
+      'trx_id',
+      'originalPartnerReferenceNo',
+      'partnerReferenceNo',
+      'merchantOrderId',
+      'merchant_order_id',
+    ]);
+    const vaNumber = extractWebhookVaNumber(body);
+    const nominal = extractWebhookNominal(body);
+    const rawStatus = readWebhookField(body, [
+      'transaction_status',
+      'transactionStatus',
+      'paymentStatus',
+      'latestTransactionStatus',
+      'status',
+      'paymentFlagStatus',
+    ]);
+
+    if (providerId === 'midtrans') {
+      const status = rawStatus.toLowerCase();
+      const fraudStatus = (readWebhookField(body, ['fraud_status', 'fraudStatus']) || 'accept').toLowerCase();
+      const action: NormalizedWebhookPayload['action'] =
+        (status === 'capture' && fraudStatus === 'accept') || status === 'settlement'
+          ? 'settle'
+          : status === 'cancel' || status === 'deny'
+            ? 'fail'
+            : status === 'expire'
+              ? 'expire'
+              : 'none';
+      return {
+        orderId,
+        vaNumber,
+        nominal,
+        rawStatus: status || (action === 'settle' ? 'settlement' : 'pending'),
+        action,
+      };
+    }
+
+    if (!rawStatus && vaNumber && nominal !== null && nominal > 0) {
+      // Notifikasi pembayaran VA (mis. SNAP transfer-va/payment) tanpa field status eksplisit
+      // dianggap sukses setelah signature terverifikasi.
+      return { orderId, vaNumber, nominal, rawStatus: 'settlement', action: 'settle' };
+    }
+    const action = classifyGenericWebhookStatus(rawStatus);
+    return {
+      orderId,
+      vaNumber,
+      nominal,
+      rawStatus: rawStatus || (action === 'settle' ? 'settlement' : 'pending'),
+      action,
+    };
+  }
+
+  private static buildWebhookIdempotencyKey(
+    providerId: string,
+    normalized: NormalizedWebhookPayload,
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+  ): string {
+    const explicit =
+      readWebhookField(body, [
+        'paymentRequestId',
+        'payment_request_id',
+        'originalExternalId',
+        'original_external_id',
+        'externalId',
+        'external_id',
+        'transactionId',
+        'transaction_id',
+        'trxId',
+        'trx_id',
+      ]) || getHeader(headers, 'x-external-id');
+    const statusPart = normalized.rawStatus || normalized.action;
+    const base = explicit
+      ? `${providerId}:${explicit}:${statusPart}`
+      : `${providerId}:${normalized.orderId || normalized.vaNumber || 'unknown'}:${statusPart}:${normalized.nominal ?? ''}`;
+    if (base.length <= 150) return base;
+    return `${base.slice(0, 100)}:${sha256Hex(base).slice(0, 40)}`;
+  }
+
+  private static classifyWebhookProcessingError(message: string): 'unmatched' | 'mismatch' | 'failed' {
+    const lower = message.toLowerCase();
+    if (lower.includes('va tidak terdaftar') || lower.includes('belum dialokasikan')) return 'unmatched';
+    if (lower.includes('nominal') || lower.includes('melebihi sisa tagihan') || lower.includes('tidak sesuai')) {
+      return 'mismatch';
+    }
+    return 'failed';
+  }
+
   /**
-   * Handle webhook callback dari Payment Gateway (Midtrans)
+   * Handle webhook callback realtime dari provider pembayaran (Midtrans, SNAP, Kopra H2H).
+   * Alur: verifikasi signature -> idempotensi (payment_callbacks.idempotency_key) ->
+   * settlement (settleOrder / settleByVaNumber) -> catat hasil callback.
    */
-  static async handleWebhook(body: Record<string, unknown>) {
+  static async handleWebhook(
+    body: Record<string, unknown>,
+    context: PaymentWebhookContext = {},
+  ): Promise<PaymentWebhookResult> {
     if (!(await SystemParameterService.getBoolean('PAYMENT_WEBHOOK_ENABLED'))) {
       throw new Error('Webhook pembayaran sedang dinonaktifkan (PAYMENT_WEBHOOK_ENABLED=false)');
     }
 
-    const orderId = String(body.order_id || '');
-    const transactionStatus = String(body.transaction_status || '');
-    const fraudStatus = String(body.fraud_status || 'accept');
-    const statusCode = String(body.status_code || '');
-    const grossAmount = String(body.gross_amount || '');
-    const signatureKey = String(body.signature_key || '');
+    const headers = normalizeHeaders(context.headers);
+    const rawBody = context.rawBody;
+    const orderIdInput = readWebhookField(body, [
+      'order_id',
+      'orderId',
+      'trxId',
+      'trx_id',
+      'originalPartnerReferenceNo',
+      'partnerReferenceNo',
+      'merchantOrderId',
+      'merchant_order_id',
+    ]);
+    const vaNumberInput = extractWebhookVaNumber(body);
+    const nominalInput = extractWebhookNominal(body);
 
-    if (!orderId) {
-      throw new Error('Invalid webhook payload: order_id is missing');
+    let existingOrder: typeof paymentOrders.$inferSelect | null = null;
+    if (orderIdInput) {
+      const [row] = await db.select().from(paymentOrders).where(eq(paymentOrders.orderId, orderIdInput)).limit(1);
+      existingOrder = row ?? null;
+    }
+    if (!existingOrder && vaNumberInput) {
+      const [row] = await db
+        .select()
+        .from(paymentOrders)
+        .where(eq(paymentOrders.vaNumber, vaNumberInput))
+        .orderBy(desc(paymentOrders.createdAt))
+        .limit(1);
+      existingOrder = row ?? null;
     }
 
-    const [existingOrder] = await db
-      .select({
-        kategori: paymentOrders.kategori,
-        provider: paymentOrders.provider,
-        nominal: paymentOrders.nominal,
-      })
-      .from(paymentOrders)
-      .where(eq(paymentOrders.orderId, orderId))
-      .limit(1);
-    const provider =
-      getPaymentProviderById(existingOrder?.provider) ??
-      (existingOrder
-        ? await resolvePaymentProvider(existingOrder.kategori as PaymentKategori)
-        : getPaymentProviderById('mock'));
+    const candidates = await PaymentGatewayService.resolveWebhookProviderCandidates(
+      body,
+      headers,
+      context,
+      existingOrder,
+      vaNumberInput,
+    );
+    if (candidates.length === 0) {
+      throw new Error('Provider pembayaran webhook tidak dapat ditentukan');
+    }
+
+    const rawStatus = readWebhookField(body, [
+      'transaction_status',
+      'transactionStatus',
+      'paymentStatus',
+      'latestTransactionStatus',
+      'status',
+      'paymentFlagStatus',
+    ]);
+    const signatureFromBody = readWebhookField(body, ['signature_key', 'signatureKey', 'signature']);
     const callbackPayload: CallbackPayload = {
       ...body,
-      orderId,
-      status: transactionStatus,
-      signatureKey,
-      statusCode,
-      grossAmount,
-      fraudStatus,
+      orderId: orderIdInput,
+      order_id: body.order_id,
+      status: rawStatus,
+      vaNumber: vaNumberInput || undefined,
+      signatureKey:
+        signatureFromBody ||
+        getHeader(headers, 'x-signature') ||
+        getHeader(headers, 'x-callback-signature') ||
+        undefined,
+      signature_key: body.signature_key,
+      statusCode: readWebhookField(body, ['status_code', 'statusCode']) || undefined,
+      grossAmount: readWebhookField(body, ['gross_amount', 'grossAmount']) || undefined,
+      fraudStatus: readWebhookField(body, ['fraud_status', 'fraudStatus']) || 'accept',
+      rawBody: rawBody ?? undefined,
+      headers: Object.fromEntries(Object.entries(headers)),
+      callbackPath: context.path || '/payments/webhook',
     };
-    if (provider && !provider.verifyCallback(callbackPayload)) {
-      throw new Error('Invalid signature key from payment gateway');
+
+    let verifiedProvider: PaymentProvider | null = null;
+    for (const candidate of candidates) {
+      if (candidate.verifyCallback(callbackPayload)) {
+        verifiedProvider = candidate;
+        break;
+      }
     }
-    if (existingOrder && grossAmount) {
-      const gross = Number(grossAmount);
-      if (!Number.isFinite(gross) || gross !== Number(existingOrder.nominal)) {
-        throw new Error('Nominal webhook tidak sesuai dengan order pembayaran');
+    if (!verifiedProvider) {
+      throw new Error('Invalid signature webhook pembayaran');
+    }
+
+    const normalized = PaymentGatewayService.normalizeWebhookPayload(verifiedProvider.id, body);
+    const idempotencyKey = PaymentGatewayService.buildWebhookIdempotencyKey(
+      verifiedProvider.id,
+      normalized,
+      headers,
+      body,
+    );
+
+    const [insertedCallback] = await db
+      .insert(paymentCallbacks)
+      .values({
+        idempotencyKey,
+        provider: verifiedProvider.id,
+        orderId: normalized.orderId || null,
+        vaNumber: normalized.vaNumber || null,
+        nominal: normalized.nominal ?? null,
+        status: 'received',
+        rawPayload: body,
+        signatureValid: true,
+      })
+      .onConflictDoNothing()
+      .returning();
+
+    let callbackRecord = insertedCallback;
+    if (!callbackRecord) {
+      const [existingCallback] = await db
+        .select({
+          id: paymentCallbacks.id,
+          status: paymentCallbacks.status,
+          orderId: paymentCallbacks.orderId,
+          vaNumber: paymentCallbacks.vaNumber,
+        })
+        .from(paymentCallbacks)
+        .where(eq(paymentCallbacks.idempotencyKey, idempotencyKey))
+        .limit(1);
+
+      // Callback yang sebelumnya gagal (mis. error transien) boleh diproses ulang
+      // saat provider mengirim retry; callback sukses/unmatched/mismatch tetap idempoten.
+      if (existingCallback && existingCallback.status === 'failed') {
+        const [retried] = await db
+          .update(paymentCallbacks)
+          .set({
+            status: 'received',
+            errorMessage: null,
+            processedAt: null,
+            signatureValid: true,
+            rawPayload: body,
+            orderId: normalized.orderId || null,
+            vaNumber: normalized.vaNumber || null,
+            nominal: normalized.nominal ?? null,
+          })
+          .where(and(eq(paymentCallbacks.id, existingCallback.id), eq(paymentCallbacks.status, 'failed')))
+          .returning();
+        callbackRecord = retried;
+      }
+
+      if (!callbackRecord) {
+        return {
+          received: true,
+          duplicate: true,
+          status: 'duplicate',
+          provider: verifiedProvider.id,
+          orderId: existingCallback?.orderId ?? (normalized.orderId || undefined),
+          vaNumber: existingCallback?.vaNumber ?? (normalized.vaNumber || undefined),
+          transactionStatus: normalized.rawStatus,
+          idempotencyKey,
+        };
       }
     }
 
-    // Evaluasi status transaksi
-    if ((transactionStatus === 'capture' && fraudStatus === 'accept') || transactionStatus === 'settlement') {
-      return await this.settleOrder(orderId, undefined, `Webhook settlement (${transactionStatus})`);
-    } else if (transactionStatus === 'cancel' || transactionStatus === 'deny') {
+    const finishCallback = async (
+      status: string,
+      extra: {
+        orderId?: string | null;
+        vaNumber?: string | null;
+        nominal?: number | null;
+        errorMessage?: string | null;
+      } = {},
+    ) => {
       await db
-        .update(paymentOrders)
-        .set({ status: 'failed', catatanVerifikasi: `Pembayaran dibatalkan gateway (${transactionStatus})` })
-        .where(eq(paymentOrders.orderId, orderId));
-    } else if (transactionStatus === 'expire') {
-      await db
-        .update(paymentOrders)
-        .set({ status: 'expired', catatanVerifikasi: 'Waktu pembayaran kadaluarsa' })
-        .where(eq(paymentOrders.orderId, orderId));
-    }
+        .update(paymentCallbacks)
+        .set({
+          status,
+          errorMessage: extra.errorMessage ?? null,
+          processedAt: new Date(),
+          orderId: extra.orderId ?? callbackRecord.orderId,
+          vaNumber: extra.vaNumber ?? callbackRecord.vaNumber,
+          nominal: extra.nominal ?? callbackRecord.nominal,
+        })
+        .where(eq(paymentCallbacks.id, callbackRecord.id));
+    };
 
-    return { received: true, orderId, transactionStatus };
+    const baseResult = {
+      received: true as const,
+      provider: verifiedProvider.id,
+      orderId: normalized.orderId || existingOrder?.orderId || undefined,
+      transactionStatus: normalized.rawStatus,
+      vaNumber: normalized.vaNumber || undefined,
+      idempotencyKey,
+    };
+
+    try {
+      if (normalized.action === 'settle') {
+        const isMidtransCallback = verifiedProvider.id === 'midtrans';
+        if (isMidtransCallback || (!normalized.vaNumber && normalized.orderId)) {
+          const order = normalized.orderId
+            ? (await db.select().from(paymentOrders).where(eq(paymentOrders.orderId, normalized.orderId)).limit(1))[0]
+            : existingOrder;
+          if (!order) {
+            const errorMessage = `Order pembayaran ${normalized.orderId || '-'} tidak ditemukan`;
+            await finishCallback('unmatched', { errorMessage });
+            return { ...baseResult, status: 'unmatched' };
+          }
+          if (order.metodePembayaran === 'kasir' || order.metodePembayaran === 'transfer_manual') {
+            const errorMessage = 'Metode ini memerlukan verifikasi manual admin';
+            await finishCallback('failed', { errorMessage, orderId: order.orderId, nominal: order.nominal });
+            throw new Error(errorMessage);
+          }
+          if (normalized.nominal !== null && Math.round(normalized.nominal) !== Number(order.nominal)) {
+            const errorMessage = `Nominal webhook (${normalized.nominal}) tidak sesuai dengan order pembayaran (${order.nominal})`;
+            await finishCallback('mismatch', {
+              errorMessage,
+              orderId: order.orderId,
+              nominal: normalized.nominal,
+            });
+            return {
+              ...baseResult,
+              orderId: order.orderId,
+              status: 'mismatch',
+            };
+          }
+          const settled = await this.settleOrder(
+            order.orderId,
+            undefined,
+            `Webhook settlement (${normalized.rawStatus})`,
+          );
+          await finishCallback('processed', {
+            orderId: settled.orderId,
+            vaNumber: settled.vaNumber,
+            nominal: settled.nominal,
+          });
+          return {
+            ...baseResult,
+            orderId: settled.orderId,
+            vaNumber: settled.vaNumber ?? undefined,
+            status: 'processed',
+          };
+        }
+
+        if (normalized.vaNumber) {
+          if (normalized.nominal === null || normalized.nominal <= 0) {
+            const errorMessage = 'Nominal pembayaran pada webhook tidak valid';
+            await finishCallback('mismatch', { errorMessage });
+            return { ...baseResult, status: 'mismatch' };
+          }
+          const [allocation] = await db
+            .select({ id: paymentVaAllocations.id })
+            .from(paymentVaAllocations)
+            .where(
+              and(eq(paymentVaAllocations.vaNumber, normalized.vaNumber), eq(paymentVaAllocations.status, 'active')),
+            )
+            .limit(1);
+          if (!allocation) {
+            const errorMessage = 'VA tidak terdaftar / belum dialokasikan';
+            await finishCallback('unmatched', { errorMessage });
+            return { ...baseResult, status: 'unmatched' };
+          }
+          const settlementProvider: 'kopra_h2h' | 'snap' | 'midtrans' =
+            verifiedProvider.id === 'snap' || verifiedProvider.id === 'midtrans' ? verifiedProvider.id : 'kopra_h2h';
+          const settled = await this.settleByVaNumber(
+            normalized.vaNumber,
+            normalized.nominal,
+            undefined,
+            `Webhook settlement (${normalized.rawStatus})`,
+            settlementProvider,
+          );
+          await finishCallback('processed', {
+            orderId: settled.orderId,
+            vaNumber: normalized.vaNumber,
+            nominal: settled.nominal,
+          });
+          return {
+            ...baseResult,
+            orderId: settled.orderId,
+            vaNumber: normalized.vaNumber,
+            status: 'processed',
+          };
+        }
+
+        if (normalized.orderId) {
+          const [order] = await db
+            .select()
+            .from(paymentOrders)
+            .where(eq(paymentOrders.orderId, normalized.orderId))
+            .limit(1);
+          if (!order) {
+            const errorMessage = `Order pembayaran ${normalized.orderId} tidak ditemukan`;
+            await finishCallback('unmatched', { errorMessage });
+            return { ...baseResult, status: 'unmatched' };
+          }
+          if (order.metodePembayaran === 'kasir' || order.metodePembayaran === 'transfer_manual') {
+            const errorMessage = 'Metode ini memerlukan verifikasi manual admin';
+            await finishCallback('failed', { errorMessage });
+            throw new Error(errorMessage);
+          }
+          if (normalized.nominal !== null && Math.round(normalized.nominal) !== Number(order.nominal)) {
+            const errorMessage = `Nominal webhook (${normalized.nominal}) tidak sesuai dengan order pembayaran (${order.nominal})`;
+            await finishCallback('mismatch', { errorMessage });
+            return { ...baseResult, status: 'mismatch' };
+          }
+          const settled = await this.settleOrder(
+            order.orderId,
+            undefined,
+            `Webhook settlement (${normalized.rawStatus})`,
+          );
+          await finishCallback('processed', { orderId: settled.orderId, nominal: settled.nominal });
+          return { ...baseResult, orderId: settled.orderId, status: 'processed' };
+        }
+
+        const errorMessage = 'Identitas pembayaran (orderId/VA) tidak ditemukan pada webhook';
+        await finishCallback('unmatched', { errorMessage });
+        return { ...baseResult, status: 'unmatched' };
+      }
+
+      if (normalized.action === 'fail' || normalized.action === 'expire') {
+        const targetOrderId = normalized.orderId || existingOrder?.orderId || '';
+        if (targetOrderId) {
+          const targetStatus = normalized.action === 'expire' ? 'expired' : 'failed';
+          await db
+            .update(paymentOrders)
+            .set({
+              status: targetStatus,
+              catatanVerifikasi:
+                normalized.action === 'expire'
+                  ? 'Waktu pembayaran kadaluarsa'
+                  : `Pembayaran dibatalkan gateway (${normalized.rawStatus})`,
+            })
+            .where(and(eq(paymentOrders.orderId, targetOrderId), ne(paymentOrders.status, 'paid')));
+        }
+        await finishCallback('processed', { errorMessage: normalized.rawStatus });
+        return { ...baseResult, status: 'processed' };
+      }
+
+      await finishCallback('processed');
+      return { ...baseResult, status: 'ignored' };
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : 'Unknown error';
+      const classified = PaymentGatewayService.classifyWebhookProcessingError(message);
+      if (classified !== 'failed') {
+        await finishCallback(classified, { errorMessage: message });
+        return { ...baseResult, status: classified };
+      }
+      await finishCallback('failed', { errorMessage: message });
+      throw e;
+    }
   }
 
   /**

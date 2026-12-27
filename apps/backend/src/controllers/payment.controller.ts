@@ -84,18 +84,73 @@ export class PaymentController {
 
   static async webhook({
     body,
+    headers,
+    query,
+    request,
     set,
   }: {
     body: unknown;
+    headers?: Record<string, string | string[] | undefined> | Headers;
+    query?: Record<string, unknown>;
+    request?: Request;
     set: { status?: number | string };
   }): Promise<Record<string, unknown>> {
     try {
-      const payload = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-      const result = await PaymentGatewayService.handleWebhook(payload);
+      let rawBody: string | undefined;
+      let payload: Record<string, unknown> = {};
+
+      if (typeof body === 'string') {
+        rawBody = body;
+        if (body.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              payload = parsed as Record<string, unknown>;
+            } else {
+              set.status = 400;
+              return { error: 'Payload webhook harus berupa objek JSON' };
+            }
+          } catch {
+            set.status = 400;
+            return { error: 'Payload webhook bukan JSON yang valid' };
+          }
+        }
+      } else if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+        payload = body as Record<string, unknown>;
+        rawBody = JSON.stringify(payload);
+        if (request) {
+          try {
+            const raw = await request.clone().text();
+            if (raw.trim().length > 0) rawBody = raw;
+          } catch {
+            // Request stream sudah dikonsumsi parser; pakai serialisasi body.
+          }
+        }
+      }
+
+      const requestUrl = request ? new URL(request.url) : null;
+      const providerHintRaw =
+        query?.provider ??
+        query?.providerId ??
+        requestUrl?.searchParams.get('provider') ??
+        requestUrl?.searchParams.get('providerId') ??
+        undefined;
+      const providerHint =
+        typeof providerHintRaw === 'string' && providerHintRaw.trim() ? providerHintRaw.trim() : undefined;
+      const path = requestUrl ? requestUrl.pathname : '/payments/webhook';
+
+      const result = await PaymentGatewayService.handleWebhook(payload, {
+        rawBody,
+        headers,
+        providerHint,
+        path,
+      });
       return { status: 'ok', data: result };
     } catch (e: unknown) {
-      set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal memproses webhook' };
+      const message = e instanceof Error ? e.message : 'Gagal memproses webhook';
+      const isSignatureError = /signature|tanda tangan|timestamp/i.test(message);
+      set.status = isSignatureError ? 401 : 400;
+      return { error: message };
     }
   }
 

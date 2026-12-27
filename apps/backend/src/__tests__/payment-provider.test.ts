@@ -128,9 +128,17 @@ describe('PaymentProvider — registry & StatementImportProvider', () => {
     expect(provider.id).toBe('mock');
   });
 
-  it('gagal eksplisit saat provider terkonfigurasi belum terdaftar', async () => {
+  it('memilih provider Midtrans nyata saat PAYMENT_PROVIDER=midtrans', async () => {
     await SystemParameterService.set('PAYMENT_PROVIDER', 'midtrans');
-    await expect(resolvePaymentProvider('ukt')).rejects.toThrow('belum diimplementasikan');
+    const provider = await resolvePaymentProvider('ukt');
+    expect(provider.id).toBe('midtrans');
+  });
+
+  it('memilih provider Snap/Kopra sesuai konfigurasi', async () => {
+    await SystemParameterService.set('PAYMENT_PROVIDER', 'snap');
+    expect((await resolvePaymentProvider('ukt')).id).toBe('snap');
+    await SystemParameterService.set('PAYMENT_PROVIDER', 'kopra_h2h');
+    expect((await resolvePaymentProvider('ukt')).id).toBe('kopra_h2h');
   });
 
   it('memilih provider berdasarkan rekening + payment_provider_config', async () => {
