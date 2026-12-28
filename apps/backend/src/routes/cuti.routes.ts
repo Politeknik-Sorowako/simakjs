@@ -11,6 +11,7 @@ import {
   inputCutiSchema,
   lampiranCutiParamsSchema,
   listLampiranCutiSchema,
+  perpanjangCutiSchema,
   updateCutiSchema,
   uploadLampiranCutiSchema,
 } from '../schemas/cuti.schema';
@@ -28,5 +29,6 @@ export const cutiRoutes = new Elysia({ prefix: '/cuti' })
   .get('/:id/lampiran/:lampiranId/file', CutiController.downloadLampiran, lampiranCutiParamsSchema)
   .delete('/:id/lampiran/:lampiranId', CutiController.deleteLampiran, lampiranCutiParamsSchema)
   .put('/:id/approve', CutiController.approve, approveCutiSchema)
+  .put('/:id/perpanjang', CutiController.perpanjang, perpanjangCutiSchema)
   .put('/:id/aktif-kembali', CutiController.aktifKembali, aktifKembaliSchema)
   .delete('/:id', CutiController.delete, deleteCutiSchema);

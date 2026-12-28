@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
 import { LampiranManager, PendingLampiranFiles } from '../components/lampiran/LampiranManager';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
@@ -12,7 +12,16 @@ import { TableLoadingFallback } from '../components/ui/TableLoadingFallback';
 import { Tabs } from '../components/ui/Tabs';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { CutiRequest, cutiController, LampiranStatus, MahasiswaCuti } from '../controllers/cutiController';
+import {
+  buildSemesterOptions,
+  CutiRequest,
+  cutiController,
+  formatSemesterLabel,
+  hitungDurasiSemester,
+  LampiranStatus,
+  MahasiswaCuti,
+  nextSemesterCode,
+} from '../controllers/cutiController';
 import { Mahasiswa, mahasiswaController } from '../controllers/mahasiswaController';
 import { periodeAkademikController } from '../controllers/periodeAkademikController';
 import { usePagination } from '../hooks/usePagination';
@@ -23,22 +32,35 @@ type Tab = 'input' | 'approval' | 'aktif';
 export default function ManajemenCuti() {
   const toast = useToast();
   const auth = useAuth();
-  const role = () => auth.user()?.role || '';
 
-  const tabs: { key: Tab; label: string; visible: boolean }[] = [
-    { key: 'input', label: 'Input Cuti', visible: role() === 'admin' || role() === 'prodi' },
-    { key: 'approval', label: 'Persetujuan Cuti', visible: role() !== 'mahasiswa' && role() !== 'guest' },
-    {
-      key: 'aktif',
-      label: 'Aktifkan Kembali',
-      visible: role() === 'admin' || role() === 'prodi' || role() === 'dosen',
-    },
-  ];
+  const isAdminOrProdi = () => auth.hasRole(['super_admin', 'admin', 'prodi', 'kaprodi']);
+  const canManageActivation = () => auth.hasRole(['super_admin', 'admin', 'prodi', 'kaprodi', 'dosen']);
 
-  const visibleTabs = () => tabs.filter((t) => t.visible);
-  const [activeTab, setActiveTab] = createSignal<Tab>(visibleTabs()[0]?.key || 'input');
+  const visibleTabs = () => {
+    const list: { key: Tab; label: string; visible: boolean }[] = [
+      { key: 'input', label: 'Input Cuti', visible: isAdminOrProdi() },
+      { key: 'approval', label: 'Persetujuan Cuti', visible: !auth.hasRole(['mahasiswa', 'guest']) },
+      {
+        key: 'aktif',
+        label: 'Aktifkan Kembali',
+        visible: canManageActivation(),
+      },
+    ];
+    return list.filter((t) => t.visible);
+  };
+  const [activeTab, setActiveTab] = createSignal<Tab>(visibleTabs()[0]?.key || 'approval');
+  let initialTabSynced = false;
+  createEffect(() => {
+    if (!auth.user()) return;
+    const tabs = visibleTabs();
+    if (tabs.length === 0) return;
+    if (!initialTabSynced || !tabs.some((t) => t.key === activeTab())) {
+      initialTabSynced = true;
+      setActiveTab(tabs[0].key);
+    }
+  });
 
-  const [periodes] = createResource(() => periodeAkademikController.getAll(undefined, 1, 50));
+  const [periodes] = createResource(() => periodeAkademikController.getAll(undefined, 1, 100));
 
   const getStatusBadge = (status: string) => {
     const map: Record<string, { bg: string; text: string; label: string }> = {
@@ -147,12 +169,42 @@ export default function ManajemenCuti() {
     }
   };
 
-  const hitungSemesterBerakhir = (mulai: string) => {
-    if (!mulai || mulai.length < 5) return '';
-    const tahun = parseInt(mulai.slice(0, 4));
-    const semester = parseInt(mulai.slice(4));
-    if (semester === 1) return `${tahun}2`;
-    return `${tahun + 1}1`;
+  const hitungSemesterBerakhir = (mulai: string) => nextSemesterCode(mulai);
+
+  const semesterOptions = () =>
+    buildSemesterOptions(periodes()?.data, [
+      inputPeriodeId(),
+      semesterMulaiCuti(),
+      semesterBerakhirCuti(),
+      apprSemesterMulai(),
+      apprSemesterBerakhir(),
+      extendCurrentEnd(),
+      extendNewEnd(),
+    ]);
+
+  const berakhirSemesterOptions = (mulai: string) => {
+    const all = semesterOptions();
+    if (!mulai) return all;
+    return all.filter((opt) => opt.id >= mulai).sort((a, b) => a.id.localeCompare(b.id));
+  };
+
+  const getPeriodeName = (kode?: string | null) => {
+    if (!kode) return '-';
+    const found = periodes()?.data?.find((p) => p.id === kode);
+    return found ? `${found.nama} (${found.id})` : formatSemesterLabel(kode);
+  };
+
+  const getSemesterMasukKembali = (cuti?: CutiRequest | null) => {
+    if (!cuti) return '';
+    const end = cuti.semesterBerakhirCuti || cuti.semesterMulaiCuti || cuti.periodeId;
+    return nextSemesterCode(end);
+  };
+
+  const isJatuhTempoMasukKembali = (cuti?: CutiRequest | null, selectedPeriode?: string) => {
+    if (!cuti || cuti.status !== 'disetujui_prodi') return false;
+    const end = cuti.semesterBerakhirCuti || cuti.semesterMulaiCuti || cuti.periodeId;
+    const compareTarget = selectedPeriode || periodes()?.data?.find((p) => p.aktif)?.id || '';
+    return !!compareTarget && !!end && compareTarget > end;
   };
 
   const openFormModal = async () => {
@@ -183,9 +235,11 @@ export default function ManajemenCuti() {
   const openEditModal = async (mhs: Mahasiswa, cutiRecord: CutiRequest) => {
     setEditingCutiId(cutiRecord.id);
     setSelectedMhs(mhs);
+    const mulai = cutiRecord.semesterMulaiCuti || cutiRecord.periodeId;
+    const berakhir = cutiRecord.semesterBerakhirCuti || hitungSemesterBerakhir(mulai);
     setInputPeriodeId(cutiRecord.periodeId);
-    setSemesterMulaiCuti(cutiRecord.semesterMulaiCuti || cutiRecord.periodeId);
-    setSemesterBerakhirCuti(cutiRecord.semesterBerakhirCuti || '');
+    setSemesterMulaiCuti(mulai);
+    setSemesterBerakhirCuti(berakhir);
     setAutoBerakhir(false);
     setAlasan(cutiRecord.alasan);
     setNoSuratIzin(cutiRecord.noSuratIzin || '');
@@ -266,6 +320,8 @@ export default function ManajemenCuti() {
 
       setShowInputModal(false);
       refetchInput();
+      refetchAktif();
+      refetchApprovals();
     } catch (e: unknown) {
       setInputError((e as Error).message || 'Gagal menyimpan data cuti.');
     } finally {
@@ -274,24 +330,31 @@ export default function ManajemenCuti() {
   };
 
   const handleDeleteCuti = async (id: number, nama: string) => {
-    if (!confirm(`Batalkan cuti mahasiswa"${nama}"? Data cuti akan dihapus dan status kembali aktif.`)) return;
+    if (!confirm(`Batalkan cuti mahasiswa "${nama}"? Data cuti akan dihapus dan status kembali aktif.`)) return;
     try {
       await cutiController.delete(id);
-      toast.showToast(`Cuti"${nama}" berhasil dibatalkan.`, 'success');
+      toast.showToast(`Cuti "${nama}" berhasil dibatalkan.`, 'success');
       refetchInput();
+      refetchAktif();
+      refetchApprovals();
     } catch (e: unknown) {
       toast.showToast((e as Error).message || 'Gagal membatalkan cuti.', 'error');
     }
   };
 
   const handleAktifKembaliFromInput = async (id: number, nama: string) => {
-    if (!confirm(`Aktifkan kembali mahasiswa"${nama}"?`)) return;
+    if (!confirm(`Proses mahasiswa "${nama}" untuk aktif kuliah kembali?`)) return;
+    setProcessing(id);
     try {
       await cutiController.aktifKembali(id);
-      toast.showToast(`"${nama}" berhasil diaktifkan kembali.`, 'success');
+      toast.showToast(`Mahasiswa "${nama}" berhasil diproses aktif kembali.`, 'success');
       refetchInput();
+      refetchAktif();
+      refetchApprovals();
     } catch (e: unknown) {
-      toast.showToast((e as Error).message || 'Gagal.', 'error');
+      toast.showToast((e as Error).message || 'Gagal mengaktifkan kembali.', 'error');
+    } finally {
+      setProcessing(null);
     }
   };
 
@@ -358,6 +421,8 @@ export default function ManajemenCuti() {
   const [apprCatatan, setApprCatatan] = createSignal('');
   const [apprNoSurat, setApprNoSurat] = createSignal('');
   const [apprTglSurat, setApprTglSurat] = createSignal('');
+  const [apprSemesterMulai, setApprSemesterMulai] = createSignal('');
+  const [apprSemesterBerakhir, setApprSemesterBerakhir] = createSignal('');
   const [apprError, setApprError] = createSignal('');
   const [apprSubmitting, setApprSubmitting] = createSignal(false);
 
@@ -365,8 +430,11 @@ export default function ManajemenCuti() {
     setSelectedRequest(req);
     setActionType(type);
     setApprCatatan('');
-    setApprNoSurat('');
-    setApprTglSurat('');
+    setApprNoSurat(req.noSuratIzin || '');
+    setApprTglSurat(req.tanggalSuratIzin || getTodayString());
+    const mulai = req.semesterMulaiCuti || req.periodeId;
+    setApprSemesterMulai(mulai);
+    setApprSemesterBerakhir(req.semesterBerakhirCuti || hitungSemesterBerakhir(mulai));
     setApprError('');
     setShowApprModal(true);
   };
@@ -376,9 +444,14 @@ export default function ManajemenCuti() {
     const req = selectedRequest();
     if (!req) return;
 
-    if (actionType() === 'approve' && (role() === 'admin' || role() === 'prodi')) {
+    const isFinalStep = req.status === 'disetujui_keuangan' && isAdminOrProdi();
+    if (actionType() === 'approve' && isFinalStep) {
       if (!apprNoSurat().trim() || !apprTglSurat()) {
         setApprError('Nomor dan tanggal surat izin cuti wajib diisi.');
+        return;
+      }
+      if (apprSemesterMulai() && apprSemesterBerakhir() && apprSemesterBerakhir() < apprSemesterMulai()) {
+        setApprError('Semester berakhir cuti tidak boleh sebelum semester mulai.');
         return;
       }
     }
@@ -391,6 +464,8 @@ export default function ManajemenCuti() {
         catatan: apprCatatan(),
         noSuratIzin: apprNoSurat() || undefined,
         tanggalSuratIzin: apprTglSurat() || undefined,
+        semesterMulaiCuti: isFinalStep ? apprSemesterMulai() || undefined : undefined,
+        semesterBerakhirCuti: isFinalStep ? apprSemesterBerakhir() || undefined : undefined,
       });
       toast.showToast(
         actionType() === 'approve' ? 'Pengajuan cuti berhasil disetujui.' : 'Pengajuan cuti ditolak.',
@@ -398,6 +473,8 @@ export default function ManajemenCuti() {
       );
       setShowApprModal(false);
       refetchApprovals();
+      refetchInput();
+      refetchAktif();
     } catch (e: unknown) {
       setApprError((e as Error).message || 'Gagal memproses persetujuan.');
     } finally {
@@ -406,10 +483,9 @@ export default function ManajemenCuti() {
   };
 
   const canApprove = (req: CutiRequest) => {
-    const r = role();
-    if (r === 'dosen' && req.status === 'pending') return true;
-    if (r === 'keuangan' && req.status === 'disetujui_pa') return true;
-    if ((r === 'admin' || r === 'prodi') && req.status === 'disetujui_keuangan') return true;
+    if (auth.hasRole(['dosen']) && req.status === 'pending') return true;
+    if (auth.hasRole(['keuangan']) && req.status === 'disetujui_pa') return true;
+    if (isAdminOrProdi() && req.status === 'disetujui_keuangan') return true;
     return false;
   };
 
@@ -466,6 +542,93 @@ export default function ManajemenCuti() {
 
   const [processing, setProcessing] = createSignal<number | null>(null);
 
+  // Modal Perpanjang Cuti
+  const [showExtendModal, setShowExtendModal] = createSignal(false);
+  const [extendTargetMhs, setExtendTargetMhs] = createSignal<Mahasiswa | null>(null);
+  const [extendTargetCuti, setExtendTargetCuti] = createSignal<CutiRequest | null>(null);
+  const [extendNewEnd, setExtendNewEnd] = createSignal('');
+  const [extendNoSurat, setExtendNoSurat] = createSignal('');
+  const [extendTglSurat, setExtendTglSurat] = createSignal('');
+  const [extendCatatan, setExtendCatatan] = createSignal('');
+  const [extendSkFile, setExtendSkFile] = createSignal<File | null>(null);
+  const [extendError, setExtendError] = createSignal('');
+  const [extendSubmitting, setExtendSubmitting] = createSignal(false);
+
+  const extendCurrentStart = () => {
+    const cuti = extendTargetCuti();
+    return cuti?.semesterMulaiCuti || cuti?.periodeId || '';
+  };
+
+  const extendCurrentEnd = () => {
+    const cuti = extendTargetCuti();
+    return cuti?.semesterBerakhirCuti || cuti?.semesterMulaiCuti || cuti?.periodeId || '';
+  };
+
+  const extendSemesterOptions = () => {
+    const currEnd = extendCurrentEnd();
+    if (!currEnd) return [];
+    return semesterOptions()
+      .filter((opt) => opt.id > currEnd)
+      .sort((a, b) => a.id.localeCompare(b.id));
+  };
+
+  const openExtendModal = (mhs: Mahasiswa, cutiRecord: CutiRequest) => {
+    const currEnd = cutiRecord.semesterBerakhirCuti || cutiRecord.semesterMulaiCuti || cutiRecord.periodeId;
+    setExtendTargetMhs(mhs);
+    setExtendTargetCuti(cutiRecord);
+    setExtendNewEnd(nextSemesterCode(currEnd));
+    setExtendNoSurat(cutiRecord.noSuratIzin || '');
+    setExtendTglSurat(cutiRecord.tanggalSuratIzin || getTodayString());
+    setExtendCatatan('');
+    setExtendSkFile(null);
+    setExtendError('');
+    setShowExtendModal(true);
+  };
+
+  const handleSaveExtend = async (e: Event) => {
+    e.preventDefault();
+    const cuti = extendTargetCuti();
+    const mhs = extendTargetMhs();
+    if (!cuti || !mhs) return;
+    if (!extendNewEnd()) {
+      setExtendError('Pilih semester berakhir cuti yang baru.');
+      return;
+    }
+
+    setExtendSubmitting(true);
+    setExtendError('');
+    try {
+      await cutiController.perpanjang(cuti.id, {
+        semesterBerakhirBaru: extendNewEnd(),
+        noSuratIzin: extendNoSurat().trim() || undefined,
+        tanggalSuratIzin: extendTglSurat() || undefined,
+        catatan: extendCatatan().trim() || undefined,
+      });
+
+      const skFile = extendSkFile();
+      if (skFile) {
+        try {
+          await cutiController.uploadLampiran(cuti.id, skFile, 'sk', 'SK Perpanjangan Cuti');
+        } catch {
+          toast.showToast('Masa cuti diperpanjang, namun gagal mengunggah berkas SK baru.', 'error');
+        }
+      }
+
+      toast.showToast(
+        `Masa cuti "${mhs.nama}" berhasil diperpanjang sampai ${getPeriodeName(extendNewEnd())}.`,
+        'success',
+      );
+      setShowExtendModal(false);
+      refetchInput();
+      refetchAktif();
+      refetchApprovals();
+    } catch (e: unknown) {
+      setExtendError((e as Error).message || 'Gagal memperpanjang masa cuti.');
+    } finally {
+      setExtendSubmitting(false);
+    }
+  };
+
   const getStatusCuti = (item: MahasiswaCuti) => item.pengajuanCuti?.[0]?.status || '-';
   const getPeriodeCuti = (item: MahasiswaCuti) =>
     item.pengajuanCuti?.[0]?.periodeAkademik?.nama || item.pengajuanCuti?.[0]?.periodeId || '-';
@@ -477,12 +640,14 @@ export default function ManajemenCuti() {
   };
 
   const handleAktifKembali = async (id: number, nama: string) => {
-    if (!confirm(`Aktifkan kembali mahasiswa"${nama}" dari status cuti?`)) return;
+    if (!confirm(`Proses mahasiswa "${nama}" untuk aktif kuliah kembali dari status cuti?`)) return;
     setProcessing(id);
     try {
       await cutiController.aktifKembali(id);
-      toast.showToast(`Mahasiswa"${nama}" berhasil diaktifkan kembali.`, 'success');
+      toast.showToast(`Mahasiswa "${nama}" berhasil diaktifkan kembali.`, 'success');
       refetchAktif();
+      refetchInput();
+      refetchApprovals();
     } catch (e: unknown) {
       toast.showToast((e as Error).message || 'Gagal mengaktifkan kembali.', 'error');
     } finally {
@@ -560,24 +725,40 @@ export default function ManajemenCuti() {
               >
                 {(item) => {
                   const cutiRecord = item.pengajuanCuti?.[0];
+                  const semMasuk = () => getSemesterMasukKembali(cutiRecord);
+                  const jatuhTempo = () => isJatuhTempoMasukKembali(cutiRecord, inputPeriode());
                   return (
                     <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
                       <td class="px-6 py-4 font-mono text-sm font-semibold text-secondary-600">{item.nim}</td>
                       <td class="px-6 py-4 font-medium text-secondary-800 dark:text-white">{item.nama}</td>
                       <td class="px-6 py-4">
-                        {cutiRecord ? (
-                          getStatusBadge(cutiRecord.status)
-                        ) : (
-                          <span class="text-xs text-secondary-400">Tidak ada record</span>
-                        )}
+                        <div class="flex flex-col items-start gap-1">
+                          {cutiRecord ? (
+                            getStatusBadge(cutiRecord.status)
+                          ) : (
+                            <span class="text-xs text-secondary-400">Tidak ada record</span>
+                          )}
+                          <Show when={jatuhTempo()}>
+                            <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                              Jatuh Tempo Masuk ({semMasuk()})
+                            </span>
+                          </Show>
+                        </div>
                       </td>
-                      <td class="px-6 py-4 text-secondary-700">
+                      <td class="px-6 py-4 text-secondary-700 dark:text-secondary-200">
                         {cutiRecord?.periodeAkademik?.nama || cutiRecord?.periodeId || '-'}
                       </td>
-                      <td class="px-6 py-4 text-sm text-secondary-500">
-                        {cutiRecord?.semesterMulaiCuti && cutiRecord?.semesterBerakhirCuti
-                          ? `${cutiRecord.semesterMulaiCuti} - ${cutiRecord.semesterBerakhirCuti}`
-                          : cutiRecord?.semesterMulaiCuti || '-'}
+                      <td class="px-6 py-4 text-sm text-secondary-600 dark:text-secondary-300">
+                        <div>
+                          {cutiRecord?.semesterMulaiCuti && cutiRecord?.semesterBerakhirCuti
+                            ? `${cutiRecord.semesterMulaiCuti} - ${cutiRecord.semesterBerakhirCuti}`
+                            : cutiRecord?.semesterMulaiCuti || cutiRecord?.periodeId || '-'}
+                        </div>
+                        <Show when={semMasuk()}>
+                          <div class="text-xs text-secondary-400 mt-0.5">
+                            Masuk kembali: {getPeriodeName(semMasuk())}
+                          </div>
+                        </Show>
                       </td>
                       <td class="px-6 py-4 text-sm text-secondary-500">
                         <Show when={cutiRecord?.noSuratIzin} fallback={<span class="text-secondary-300">-</span>}>
@@ -594,10 +775,15 @@ export default function ManajemenCuti() {
                         </Show>
                       </td>
                       <td class="px-6 py-4">
-                        <div class="flex items-center gap-2">
-                          <Show when={cutiRecord && (role() === 'admin' || role() === 'prodi')}>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <Show when={cutiRecord && isAdminOrProdi()}>
                             <Button variant="secondary" size="sm" onClick={() => openEditModal(item, cutiRecord!)}>
                               Edit
+                            </Button>
+                          </Show>
+                          <Show when={cutiRecord?.status === 'disetujui_prodi' && isAdminOrProdi()}>
+                            <Button variant="secondary" size="sm" onClick={() => openExtendModal(item, cutiRecord!)}>
+                              Perpanjang Cuti
                             </Button>
                           </Show>
                           <Show
@@ -617,9 +803,14 @@ export default function ManajemenCuti() {
                             <Button
                               variant="primary"
                               size="sm"
+                              disabled={processing() === cutiRecord!.id}
                               onClick={() => handleAktifKembaliFromInput(cutiRecord!.id, item.nama)}
                             >
-                              Kembalikan
+                              {processing() === cutiRecord!.id
+                                ? 'Memproses...'
+                                : jatuhTempo()
+                                  ? 'Proses Masuk Kembali'
+                                  : 'Aktifkan Kembali'}
                             </Button>
                           </Show>
                         </div>
@@ -788,37 +979,64 @@ export default function ManajemenCuti() {
                   </tr>
                 }
               >
-                {(item) => (
-                  <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
-                    <td class="px-6 py-4 font-mono text-sm font-semibold text-secondary-600">{item.nim}</td>
-                    <td class="px-6 py-4 font-medium text-secondary-800 dark:text-white">{item.nama}</td>
-                    <td class="px-6 py-4 text-secondary-500">{item.programStudi?.nama || '-'}</td>
-                    <td class="px-6 py-4 text-secondary-700">{getPeriodeCuti(item)}</td>
-                    <td class="px-6 py-4 text-secondary-700">{getRentangCuti(item)}</td>
-                    <td class="px-6 py-4">
-                      <Show
-                        when={getStatusCuti(item) === 'disetujui_prodi'}
-                        fallback={
-                          <span class="text-xs text-secondary-400 italic">
-                            {getStatusCuti(item) === 'kembali_aktif' ? 'Sudah aktif' : 'Belum disetujui final'}
+                {(item) => {
+                  const cuti = item.pengajuanCuti?.[0];
+                  const semMasuk = () => getSemesterMasukKembali(cuti);
+                  const jatuhTempo = () => isJatuhTempoMasukKembali(cuti, aktifPeriode());
+                  return (
+                    <tr class="hover:bg-secondary-50/50 transition-colors dark:hover:bg-secondary-800/50">
+                      <td class="px-6 py-4 font-mono text-sm font-semibold text-secondary-600">{item.nim}</td>
+                      <td class="px-6 py-4 font-medium text-secondary-800 dark:text-white">{item.nama}</td>
+                      <td class="px-6 py-4 text-secondary-500">{item.programStudi?.nama || '-'}</td>
+                      <td class="px-6 py-4 text-secondary-700 dark:text-secondary-200">{getPeriodeCuti(item)}</td>
+                      <td class="px-6 py-4 text-secondary-700 dark:text-secondary-200">
+                        <div>{getRentangCuti(item)}</div>
+                        <Show when={semMasuk()}>
+                          <div class="text-xs text-secondary-400 mt-0.5">
+                            Masuk kembali: {getPeriodeName(semMasuk())}
+                          </div>
+                        </Show>
+                        <Show when={jatuhTempo()}>
+                          <span class="inline-block mt-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                            Jatuh Tempo Masuk ({semMasuk()})
                           </span>
-                        }
-                      >
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => {
-                            const cuti = item.pengajuanCuti?.[0];
-                            if (cuti) handleAktifKembali(cuti.id, item.nama);
-                          }}
-                          disabled={processing() === item.pengajuanCuti?.[0]?.id}
+                        </Show>
+                      </td>
+                      <td class="px-6 py-4">
+                        <Show
+                          when={getStatusCuti(item) === 'disetujui_prodi'}
+                          fallback={
+                            <span class="text-xs text-secondary-400 italic">
+                              {getStatusCuti(item) === 'kembali_aktif' ? 'Sudah aktif' : 'Belum disetujui final'}
+                            </span>
+                          }
                         >
-                          {processing() === item.pengajuanCuti?.[0]?.id ? 'Memproses...' : 'Aktifkan Kembali'}
-                        </Button>
-                      </Show>
-                    </td>
-                  </tr>
-                )}
+                          <div class="flex flex-wrap items-center gap-2">
+                            <Show when={cuti && isAdminOrProdi()}>
+                              <Button variant="secondary" size="sm" onClick={() => openExtendModal(item, cuti!)}>
+                                Perpanjang Cuti
+                              </Button>
+                            </Show>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => {
+                                if (cuti) handleAktifKembali(cuti.id, item.nama);
+                              }}
+                              disabled={processing() === cuti?.id}
+                            >
+                              {processing() === cuti?.id
+                                ? 'Memproses...'
+                                : jatuhTempo()
+                                  ? 'Proses Masuk Kembali'
+                                  : 'Aktifkan Kembali'}
+                            </Button>
+                          </div>
+                        </Show>
+                      </td>
+                    </tr>
+                  );
+                }}
               </For>
             </Table>
             <Pagination
@@ -878,51 +1096,97 @@ export default function ManajemenCuti() {
             </Show>
           </div>
 
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-semibold text-secondary-700">Periode Cuti</label>
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">Periode Cuti</label>
               <select
                 class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
                 value={inputPeriodeId()}
-                onChange={(e) => setInputPeriodeId(e.currentTarget.value)}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  setInputPeriodeId(val);
+                  if (!editingCutiId() && val) {
+                    setSemesterMulaiCuti(val);
+                    if (autoBerakhir() || (semesterBerakhirCuti() && semesterBerakhirCuti() < val)) {
+                      setSemesterBerakhirCuti(hitungSemesterBerakhir(val));
+                    }
+                  }
+                }}
               >
                 <option value="">-- Pilih Periode --</option>
-                <For each={periodes()?.data}>{(p) => <option value={p.id}>{p.nama}</option>}</For>
+                <For each={periodes()?.data}>
+                  {(p) => (
+                    <option value={p.id}>
+                      {p.nama} ({p.id}){p.aktif ? ' — Aktif' : ''}
+                    </option>
+                  )}
+                </For>
               </select>
             </div>
             <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-semibold text-secondary-700">Semester Mulai Cuti</label>
-              <Input
-                placeholder="Contoh: 20241"
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Semester Mulai Cuti
+              </label>
+              <select
+                class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
                 value={semesterMulaiCuti()}
-                onInput={(e) => {
+                onChange={(e) => {
                   const val = e.currentTarget.value;
                   setSemesterMulaiCuti(val);
-                  if (autoBerakhir()) setSemesterBerakhirCuti(hitungSemesterBerakhir(val));
+                  if (!val) return;
+                  if (autoBerakhir() || !semesterBerakhirCuti() || semesterBerakhirCuti() < val) {
+                    setSemesterBerakhirCuti(hitungSemesterBerakhir(val));
+                  }
                 }}
-              />
+              >
+                <option value="">-- Pilih Semester Mulai --</option>
+                <For each={semesterOptions()}>{(opt) => <option value={opt.id}>{opt.label}</option>}</For>
+              </select>
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-semibold text-secondary-700">Semester Berakhir Cuti</label>
-              <Input
-                placeholder="Otomatis 2 semester"
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Semester Berakhir Cuti
+              </label>
+              <select
+                class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
                 value={semesterBerakhirCuti()}
-                onInput={(e) => {
+                onChange={(e) => {
                   setSemesterBerakhirCuti(e.currentTarget.value);
                   setAutoBerakhir(false);
                 }}
-              />
-              <span class="text-xs text-secondary-400">
-                {semesterBerakhirCuti() || !semesterMulaiCuti()
-                  ? 'Default 2 semester (otomatis). Ubah untuk manual.'
-                  : `Dikosongkan → otomatis ${hitungSemesterBerakhir(semesterMulaiCuti())} (2 semester).`}
-              </span>
+              >
+                <option value="">-- Otomatis 2 Semester --</option>
+                <For each={berakhirSemesterOptions(semesterMulaiCuti())}>
+                  {(opt) => <option value={opt.id}>{opt.label}</option>}
+                </For>
+              </select>
+              <Show
+                when={semesterMulaiCuti()}
+                fallback={<span class="text-xs text-secondary-400">Default 2 semester (otomatis).</span>}
+              >
+                <span class="text-xs text-secondary-500 dark:text-secondary-300">
+                  Durasi:{' '}
+                  <strong>
+                    {hitungDurasiSemester(
+                      semesterMulaiCuti(),
+                      semesterBerakhirCuti() || hitungSemesterBerakhir(semesterMulaiCuti()),
+                    )}{' '}
+                    semester
+                  </strong>{' '}
+                  · Masuk kembali:{' '}
+                  <strong>
+                    {getPeriodeName(
+                      nextSemesterCode(semesterBerakhirCuti() || hitungSemesterBerakhir(semesterMulaiCuti())),
+                    )}
+                  </strong>
+                </span>
+              </Show>
             </div>
             <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-semibold text-secondary-700">Tanggal Surat Izin</label>
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">Tanggal Surat Izin</label>
               <Input
                 type="date"
                 value={tanggalSuratIzin()}
@@ -1017,9 +1281,9 @@ export default function ManajemenCuti() {
         <div class="flex flex-col gap-4">
           <LampiranManager
             items={viewLampiranItems()}
-            readonly={role() !== 'admin' && role() !== 'prodi'}
+            readonly={!isAdminOrProdi()}
             onDelete={
-              role() === 'admin' || role() === 'prodi'
+              isAdminOrProdi()
                 ? async (lampiranId) => {
                     if (viewLampiranCutiId()) {
                       await cutiController.deleteLampiran(viewLampiranCutiId()!, lampiranId);
@@ -1045,6 +1309,108 @@ export default function ManajemenCuti() {
         </div>
       </Modal>
 
+      {/* ===================== MODAL PERPANJANG CUTI ===================== */}
+      <Modal show={showExtendModal()} onClose={() => setShowExtendModal(false)} title="Perpanjang Masa Cuti Mahasiswa">
+        <form onSubmit={handleSaveExtend} class="flex flex-col gap-4">
+          <Show when={extendError()}>
+            <div class="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-100 dark:bg-red-900/30 dark:text-red-400">
+              {extendError()}
+            </div>
+          </Show>
+
+          <div class="p-3 bg-action-50 dark:bg-secondary-800/70 border border-brand-200 dark:border-secondary-700 rounded-lg text-sm">
+            <div class="font-semibold text-action">{extendTargetMhs()?.nama}</div>
+            <div class="text-xs text-secondary-600 dark:text-secondary-300 mt-0.5">
+              NIM: {extendTargetMhs()?.nim} · Rentang Cuti Saat Ini:{' '}
+              <strong>
+                {extendCurrentStart()} – {extendCurrentEnd()}
+              </strong>{' '}
+              ({hitungDurasiSemester(extendCurrentStart(), extendCurrentEnd())} semester)
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+              Perpanjang Sampai Semester Berakhir Baru
+            </label>
+            <select
+              class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+              value={extendNewEnd()}
+              onChange={(e) => setExtendNewEnd(e.currentTarget.value)}
+            >
+              <For each={extendSemesterOptions()}>
+                {(opt) => (
+                  <option value={opt.id}>
+                    {opt.label} (+{hitungDurasiSemester(nextSemesterCode(extendCurrentEnd()), opt.id)} semester)
+                  </option>
+                )}
+              </For>
+            </select>
+            <Show when={extendNewEnd()}>
+              <div class="rounded-lg bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 px-3 py-2 text-xs text-secondary-600 dark:text-secondary-300 mt-1">
+                Total masa cuti baru:{' '}
+                <strong>
+                  {hitungDurasiSemester(extendCurrentStart(), extendNewEnd())} semester ({extendCurrentStart()} –{' '}
+                  {extendNewEnd()})
+                </strong>{' '}
+                · Jadwal masuk kuliah kembali: <strong>{getPeriodeName(nextSemesterCode(extendNewEnd()))}</strong>
+              </div>
+            </Show>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="flex flex-col gap-1.5">
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Nomor SK Perpanjangan Cuti
+              </label>
+              <Input
+                placeholder="Nomor SK baru (opsional)..."
+                value={extendNoSurat()}
+                onInput={(e) => setExtendNoSurat(e.currentTarget.value)}
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">Tanggal SK</label>
+              <Input type="date" value={extendTglSurat()} onInput={(e) => setExtendTglSurat(e.currentTarget.value)} />
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+              Unggah Surat SK Perpanjangan (Opsional)
+            </label>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={(e) => setExtendSkFile(e.currentTarget.files?.[0] || null)}
+              class="w-full text-xs text-secondary-600 dark:text-secondary-300 file:mr-3 file:rounded-full file:border-0 file:bg-action file:px-3.5 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:opacity-90"
+            />
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+              Alasan / Catatan Perpanjangan
+            </label>
+            <textarea
+              rows={2}
+              class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+              placeholder="Misal: Perpanjangan cuti 1 semester karena masa pemulihan kesehatan..."
+              value={extendCatatan()}
+              onInput={(e) => setExtendCatatan(e.currentTarget.value)}
+            />
+          </div>
+
+          <div class="flex justify-end gap-2 mt-2">
+            <Button variant="secondary" onClick={() => setShowExtendModal(false)} type="button">
+              Batal
+            </Button>
+            <Button type="submit" disabled={extendSubmitting()}>
+              {extendSubmitting() ? 'Menyimpan...' : 'Simpan Perpanjangan'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       {/* ===================== MODAL PERSETUJUAN ===================== */}
       <Modal
         show={showApprModal()}
@@ -1067,9 +1433,47 @@ export default function ManajemenCuti() {
             </div>
           </div>
 
-          <Show when={actionType() === 'approve' && (role() === 'admin' || role() === 'prodi')}>
+          <Show
+            when={actionType() === 'approve' && selectedRequest()?.status === 'disetujui_keuangan' && isAdminOrProdi()}
+          >
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="flex flex-col gap-1.5">
+                <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                  Semester Mulai Cuti
+                </label>
+                <select
+                  class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+                  value={apprSemesterMulai()}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value;
+                    setApprSemesterMulai(val);
+                    if (val && (!apprSemesterBerakhir() || apprSemesterBerakhir() < val)) {
+                      setApprSemesterBerakhir(hitungSemesterBerakhir(val));
+                    }
+                  }}
+                >
+                  <For each={semesterOptions()}>{(opt) => <option value={opt.id}>{opt.label}</option>}</For>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                  Semester Berakhir Cuti
+                </label>
+                <select
+                  class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+                  value={apprSemesterBerakhir()}
+                  onChange={(e) => setApprSemesterBerakhir(e.currentTarget.value)}
+                >
+                  <For each={berakhirSemesterOptions(apprSemesterMulai())}>
+                    {(opt) => <option value={opt.id}>{opt.label}</option>}
+                  </For>
+                </select>
+              </div>
+            </div>
             <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-semibold text-secondary-700">Nomor Surat Izin Cuti</label>
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Nomor Surat Izin Cuti
+              </label>
               <Input
                 placeholder="misal: 123/DIR/CUTI/2024"
                 value={apprNoSurat()}
@@ -1077,7 +1481,9 @@ export default function ManajemenCuti() {
               />
             </div>
             <div class="flex flex-col gap-1.5">
-              <label class="text-sm font-semibold text-secondary-700">Tanggal Surat Izin Cuti</label>
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Tanggal Surat Izin Cuti
+              </label>
               <Input type="date" value={apprTglSurat()} onInput={(e) => setApprTglSurat(e.currentTarget.value)} />
             </div>
           </Show>

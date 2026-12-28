@@ -1101,7 +1101,7 @@ function AppContent() {
           <Route
             path="/manajemen-cuti"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'dosen', 'prodi', 'keuangan']}>
+              <ProtectedRoute allowedRoles={['super_admin', 'admin', 'kaprodi', 'dosen', 'prodi', 'keuangan']}>
                 <ManajemenCuti />
               </ProtectedRoute>
             }
