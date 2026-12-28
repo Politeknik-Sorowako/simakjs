@@ -21,14 +21,20 @@ export interface CreateCutiDto {
   mahasiswaId: number;
   periodeId: string;
   alasan: string;
+  semesterMulaiCuti?: string;
+  semesterBerakhirCuti?: string;
 }
 
 export class CutiService {
   static hitungSemesterBerakhir(mulai: string): string {
-    const tahun = parseInt(mulai.slice(0, 4));
-    const semester = parseInt(mulai.slice(4));
+    const tahun = parseInt(mulai.slice(0, 4), 10);
+    const semester = parseInt(mulai.slice(4), 10);
     if (semester === 1) return `${tahun}2`;
     return `${tahun + 1}1`;
+  }
+
+  static hitungSemesterBerikutnya(kode: string): string {
+    return CutiService.hitungSemesterBerakhir(kode);
   }
 
   static async create(data: CreateCutiDto) {
@@ -40,6 +46,12 @@ export class CutiService {
       throw new Error('Anda sudah mengajukan cuti pada periode akademik ini.');
     }
 
+    const semesterMulai = data.semesterMulaiCuti || data.periodeId;
+    const semesterBerakhir = data.semesterBerakhirCuti || CutiService.hitungSemesterBerakhir(semesterMulai);
+    if (semesterBerakhir < semesterMulai) {
+      throw new Error('Semester berakhir tidak boleh sebelum semester mulai.');
+    }
+
     const [newCuti] = await db
       .insert(pengajuanCuti)
       .values({
@@ -47,6 +59,8 @@ export class CutiService {
         periodeId: data.periodeId,
         alasan: data.alasan,
         status: 'pending',
+        semesterMulaiCuti: semesterMulai,
+        semesterBerakhirCuti: semesterBerakhir,
       })
       .returning();
 
@@ -107,6 +121,9 @@ export class CutiService {
 
     const semesterMulai = data.semesterMulaiCuti || data.periodeId;
     const semesterBerakhir = data.semesterBerakhirCuti || CutiService.hitungSemesterBerakhir(semesterMulai);
+    if (semesterBerakhir < semesterMulai) {
+      throw new Error('Semester berakhir tidak boleh sebelum semester mulai.');
+    }
 
     const [newCuti] = await db
       .insert(pengajuanCuti)
@@ -187,6 +204,27 @@ export class CutiService {
       conditions.push(or(like(mahasiswa.nama, `%${params.search}%`), like(mahasiswa.nim, `%${params.search}%`))!);
     }
 
+    if (params.periodeId) {
+      // Hanya tampilkan mahasiswa cuti pada periode mulai cuti dan periode-periode sesudahnya
+      // (termasuk semester jatuh tempo masuk kembali kuliah selama belum diaktifkan kembali).
+      // Jangan tampilkan mahasiswa pada semester sebelum masa mulai cutinya.
+      conditions.push(
+        sql`(
+          NOT EXISTS (
+            SELECT 1 FROM pengajuan_cuti pc_any
+            WHERE pc_any.mahasiswa_id = ${mahasiswa.id}
+              AND pc_any.status = 'disetujui_prodi'
+          )
+          OR EXISTS (
+            SELECT 1 FROM pengajuan_cuti pc
+            WHERE pc.mahasiswa_id = ${mahasiswa.id}
+              AND pc.status = 'disetujui_prodi'
+              AND COALESCE(pc.semester_mulai_cuti, pc.periode_id) <= ${params.periodeId}
+          )
+        )`,
+      );
+    }
+
     const mahasiswaData = await db.query.mahasiswa.findMany({
       where: and(...conditions),
       limit,
@@ -196,12 +234,14 @@ export class CutiService {
         programStudi: true,
         dosenPa: true,
         pengajuanCuti: {
-          where: (table, { eq: eqFn }) => (params.periodeId ? eqFn(table.periodeId, params.periodeId) : undefined),
           with: {
             periodeAkademik: true,
             lampiran: lampiranMeta,
           },
-          orderBy: [desc(pengajuanCuti.createdAt)],
+          orderBy: [
+            sql`CASE WHEN ${pengajuanCuti.status} = 'disetujui_prodi' THEN 0 ELSE 1 END`,
+            desc(pengajuanCuti.createdAt),
+          ],
           limit: 1,
         },
       },
@@ -240,13 +280,15 @@ export class CutiService {
 
   static async approve(
     id: number,
-    role: string,
+    roles: string | string[],
     userRefId: number | null,
     payload: {
       action: 'approve' | 'reject';
       catatan?: string;
       noSuratIzin?: string;
       tanggalSuratIzin?: string;
+      semesterMulaiCuti?: string;
+      semesterBerakhirCuti?: string;
     },
   ) {
     const cuti = await this.getById(id);
@@ -254,32 +296,44 @@ export class CutiService {
       throw new Error('Pengajuan cuti tidak ditemukan.');
     }
 
+    const roleSet = new Set(Array.isArray(roles) ? roles : [roles]);
+    const isFinalApprover =
+      roleSet.has('super_admin') || roleSet.has('admin') || roleSet.has('prodi') || roleSet.has('kaprodi');
+    const isFinanceApprover = roleSet.has('keuangan');
+    const isPaApprover = roleSet.has('dosen');
+
     let nextStatus = cuti.status;
+    let nextMulai = cuti.semesterMulaiCuti;
+    let nextBerakhir = cuti.semesterBerakhirCuti;
 
     if (payload.action === 'reject') {
       nextStatus = 'ditolak';
-    } else {
-      if (role === 'dosen') {
-        if (cuti.status !== 'pending') {
-          throw new Error('Hanya pengajuan berstatus PENDING yang dapat disetujui Dosen PA.');
-        }
-        nextStatus = 'disetujui_pa';
-      } else if (role === 'keuangan') {
-        if (cuti.status !== 'disetujui_pa') {
-          throw new Error('Hanya pengajuan berstatus DISETUJUI DOSEN PA yang dapat diverifikasi Keuangan.');
-        }
-        nextStatus = 'disetujui_keuangan';
-      } else if (role === 'admin' || role === 'prodi') {
-        if (cuti.status !== 'disetujui_keuangan') {
-          throw new Error('Hanya pengajuan berstatus DISETUJUI KEUANGAN yang dapat disetujui Prodi/Admin.');
-        }
-        if (!payload.noSuratIzin || !payload.tanggalSuratIzin) {
-          throw new Error('Nomor surat dan tanggal surat izin cuti wajib diisi.');
-        }
-        nextStatus = 'disetujui_prodi';
-      } else {
-        throw new Error('Role Anda tidak memiliki akses untuk persetujuan ini.');
+    } else if (cuti.status === 'pending' && isPaApprover) {
+      if (userRefId && cuti.mahasiswa?.dosenPaId && cuti.mahasiswa.dosenPaId !== userRefId && !isFinalApprover) {
+        throw new Error('Anda bukan Dosen PA dari mahasiswa ini.');
       }
+      nextStatus = 'disetujui_pa';
+    } else if (cuti.status === 'disetujui_pa' && isFinanceApprover) {
+      nextStatus = 'disetujui_keuangan';
+    } else if (cuti.status === 'disetujui_keuangan' && isFinalApprover) {
+      if (!payload.noSuratIzin || !payload.tanggalSuratIzin) {
+        throw new Error('Nomor surat dan tanggal surat izin cuti wajib diisi.');
+      }
+      nextMulai = payload.semesterMulaiCuti || cuti.semesterMulaiCuti || cuti.periodeId;
+      nextBerakhir =
+        payload.semesterBerakhirCuti || cuti.semesterBerakhirCuti || CutiService.hitungSemesterBerakhir(nextMulai);
+      if (nextBerakhir < nextMulai) {
+        throw new Error('Semester berakhir tidak boleh sebelum semester mulai.');
+      }
+      nextStatus = 'disetujui_prodi';
+    } else if (isPaApprover && !isFinanceApprover && !isFinalApprover) {
+      throw new Error('Hanya pengajuan berstatus PENDING yang dapat disetujui Dosen PA.');
+    } else if (isFinanceApprover && !isFinalApprover) {
+      throw new Error('Hanya pengajuan berstatus DISETUJUI DOSEN PA yang dapat diverifikasi Keuangan.');
+    } else if (isFinalApprover) {
+      throw new Error('Hanya pengajuan berstatus DISETUJUI KEUANGAN yang dapat disetujui Prodi/Admin.');
+    } else {
+      throw new Error('Role Anda tidak memiliki akses untuk persetujuan ini.');
     }
 
     const [updated] = await db
@@ -289,6 +343,8 @@ export class CutiService {
         catatan: payload.catatan || cuti.catatan,
         noSuratIzin: payload.noSuratIzin || cuti.noSuratIzin,
         tanggalSuratIzin: payload.tanggalSuratIzin ? payload.tanggalSuratIzin : cuti.tanggalSuratIzin,
+        semesterMulaiCuti: nextMulai,
+        semesterBerakhirCuti: nextBerakhir,
         updatedAt: new Date(),
       })
       .where(eq(pengajuanCuti.id, id))

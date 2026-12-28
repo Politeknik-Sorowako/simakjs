@@ -221,6 +221,135 @@ describe('Modul Cuti & Mahasiswa Keluar', () => {
       // 5. Cek status mahasiswa diperbarui
       const [mhsDb] = await db.select().from(mahasiswa).where(eq(mahasiswa.id, mhsId));
       expect(mhsDb.status).toBe('cuti');
+      expect(finalData.semesterMulaiCuti).toBe(testPeriodId);
+      expect(finalData.semesterBerakhirCuti).toBe('20242');
+    });
+
+    it('Filter periode pada daftar mahasiswa cuti: tidak tampil sebelum cuti, tetap tampil beserta record pada semester kembali masuk (kasus 22301040: 20252-20261 -> 20262)', async () => {
+      await db.insert(periodeAkademik).values([
+        { id: '20251', nama: '2025/2026 Ganjil', aktif: false },
+        { id: '20252', nama: '2025/2026 Genap', aktif: false },
+        { id: '20261', nama: '2026/2027 Ganjil', aktif: false },
+        { id: '20262', nama: '2026/2027 Genap', aktif: false },
+      ]);
+
+      const [mhsTarget] = await db
+        .insert(mahasiswa)
+        .values({
+          nim: '22301040',
+          nama: 'ENGHEL QUEEN',
+          email: 'enghel@test.com',
+          programStudiId: prodiId,
+          dosenPaId: dosenId,
+          status: 'aktif',
+          namaIbuKandung: 'Ibu Enghel',
+          nik: '1234567890223010',
+          jenisKelamin: 'P',
+          tanggalLahir: '2004-05-10',
+        })
+        .returning();
+
+      // Admin mencatat cuti 2 semester: 20252 s/d 20261 (jadwal masuk kembali: 20262)
+      const inputRes = await app.handle(
+        new Request('http://localhost/cuti/input', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            mahasiswaId: mhsTarget.id,
+            periodeId: '20252',
+            semesterMulaiCuti: '20252',
+            semesterBerakhirCuti: '20261',
+            alasan: 'Tidak hadir karena sakit lebih dari 176 jam',
+            noSuratIzin: 'SK/CUTI/2026/014',
+            tanggalSuratIzin: '2026-02-12',
+          }),
+        }),
+      );
+      expect(inputRes.status).toBe(201);
+      const createdCuti = (await inputRes.json()) as { id: number };
+
+      // 1. Pada semester sebelum pengajuan cuti (20251) -> TIDAK ditampilkan
+      const beforeRes = await app.handle(
+        new Request('http://localhost/cuti/mahasiswa-cuti?periodeId=20251', {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(beforeRes.status).toBe(200);
+      const beforeJson = (await beforeRes.json()) as {
+        data: Array<{ nim: string }>;
+        meta: { total: number };
+      };
+      expect(beforeJson.data.some((m) => m.nim === '22301040')).toBe(false);
+      expect(beforeJson.meta.total).toBe(0);
+
+      // 2. Pada semester cuti ke-1 (20252) & ke-2 (20261) -> Tampil lengkap dengan record pengajuanCuti
+      for (const pid of ['20252', '20261']) {
+        const duringRes = await app.handle(
+          new Request(`http://localhost/cuti/mahasiswa-cuti?periodeId=${pid}`, {
+            headers: { Authorization: `Bearer ${adminToken}` },
+          }),
+        );
+        expect(duringRes.status).toBe(200);
+        const duringJson = (await duringRes.json()) as {
+          data: Array<{ nim: string; pengajuanCuti: Array<{ id: number; status: string }> }>;
+        };
+        const found = duringJson.data.find((m) => m.nim === '22301040');
+        expect(found).toBeDefined();
+        expect(found?.pengajuanCuti).toHaveLength(1);
+        expect(found?.pengajuanCuti[0].id).toBe(createdCuti.id);
+        expect(found?.pengajuanCuti[0].status).toBe('disetujui_prodi');
+      }
+
+      // 3. Pada semester masuk kembali (20262) -> Tetap tampil lengkap dengan record cuti aktif agar tombol Aktifkan Kembali muncul
+      const returnRes = await app.handle(
+        new Request('http://localhost/cuti/mahasiswa-cuti?periodeId=20262', {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(returnRes.status).toBe(200);
+      const returnJson = (await returnRes.json()) as {
+        data: Array<{
+          nim: string;
+          pengajuanCuti: Array<{
+            id: number;
+            status: string;
+            semesterMulaiCuti: string;
+            semesterBerakhirCuti: string;
+          }>;
+        }>;
+      };
+      const foundOnReturn = returnJson.data.find((m) => m.nim === '22301040');
+      expect(foundOnReturn).toBeDefined();
+      expect(foundOnReturn?.pengajuanCuti).toHaveLength(1);
+      expect(foundOnReturn?.pengajuanCuti[0].id).toBe(createdCuti.id);
+      expect(foundOnReturn?.pengajuanCuti[0].status).toBe('disetujui_prodi');
+      expect(foundOnReturn?.pengajuanCuti[0].semesterMulaiCuti).toBe('20252');
+      expect(foundOnReturn?.pengajuanCuti[0].semesterBerakhirCuti).toBe('20261');
+
+      // 4. Eksekusi proses masuk kembali kuliah (PUT /cuti/:id/aktif-kembali)
+      const activateRes = await app.handle(
+        new Request(`http://localhost/cuti/${createdCuti.id}/aktif-kembali`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      expect(activateRes.status).toBe(200);
+
+      // 5. Status mahasiswa kembali 'aktif' dan tidak lagi berada di antrean mahasiswa cuti pada 20262
+      const [mhsAfter] = await db.select().from(mahasiswa).where(eq(mahasiswa.id, mhsTarget.id));
+      expect(mhsAfter.status).toBe('aktif');
+
+      const afterActivateRes = await app.handle(
+        new Request('http://localhost/cuti/mahasiswa-cuti?periodeId=20262', {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }),
+      );
+      const afterJson = (await afterActivateRes.json()) as { data: Array<{ nim: string }>; meta: { total: number } };
+      expect(afterJson.data.some((m) => m.nim === '22301040')).toBe(false);
+      expect(afterJson.meta.total).toBe(0);
     });
   });
 

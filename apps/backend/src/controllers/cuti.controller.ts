@@ -4,7 +4,7 @@ import { CutiService } from '../services/cuti.service';
 import { LampiranStatusService } from '../services/lampiran-status.service';
 import { db } from '../utils/db';
 import { lampiranFilePath } from '../utils/lampiran-storage';
-import { hasRole } from '../utils/role';
+import { getRoles, hasRole } from '../utils/role';
 import { canDownloadLampiranMahasiswa, canViewLampiranMahasiswa } from '../utils/status-mahasiswa-access';
 import { AuthContext } from '../utils/types';
 
@@ -42,6 +42,8 @@ export class CutiController {
         mahasiswaId,
         periodeId: body.periodeId,
         alasan: body.alasan,
+        semesterMulaiCuti: body.semesterMulaiCuti,
+        semesterBerakhirCuti: body.semesterBerakhirCuti,
       });
       set.status = 201;
       return data;
@@ -58,7 +60,7 @@ export class CutiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi'])) {
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat menginput cuti mahasiswa.' };
     }
@@ -102,7 +104,7 @@ export class CutiController {
         return { data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0 } };
       }
       filterMhsId = myMhsId;
-    } else if (hasRole(user, ['dosen'])) {
+    } else if (hasRole(user, ['dosen']) && !hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'keuangan'])) {
       const myDsnId = await CutiController.getDosenIdByEmail(user.email);
       if (!myDsnId) {
         return { data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0 } };
@@ -169,7 +171,7 @@ export class CutiController {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
-    } else if (hasRole(user, ['dosen'])) {
+    } else if (hasRole(user, ['dosen']) && !hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'keuangan'])) {
       const myDsnId = await CutiController.getDosenIdByEmail(user.email);
       if (myDsnId !== data.mahasiswa?.dosenPaId) {
         set.status = 403;
@@ -187,7 +189,7 @@ export class CutiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi'])) {
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat mengedit data cuti.' };
     }
@@ -225,7 +227,7 @@ export class CutiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi'])) {
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat mengunggah lampiran.' };
     }
@@ -286,7 +288,7 @@ export class CutiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'prodi'])) {
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat menghapus lampiran.' };
     }
@@ -314,18 +316,20 @@ export class CutiController {
     let userRefId: number | null = null;
     if (hasRole(user, ['dosen'])) {
       userRefId = await CutiController.getDosenIdByEmail(user.email);
-      if (!userRefId) {
+      if (!userRefId && !hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'keuangan'])) {
         set.status = 403;
         return { error: 'Profil dosen Anda tidak ditemukan.' };
       }
     }
 
     try {
-      const data = await CutiService.approve(parseInt(params.id), user.role, userRefId, {
+      const data = await CutiService.approve(parseInt(params.id), getRoles(user), userRefId, {
         action: body.action,
         catatan: body.catatan,
         noSuratIzin: body.noSuratIzin,
         tanggalSuratIzin: body.tanggalSuratIzin,
+        semesterMulaiCuti: body.semesterMulaiCuti,
+        semesterBerakhirCuti: body.semesterBerakhirCuti,
       });
       return data;
     } catch (e: unknown) {
@@ -363,7 +367,7 @@ export class CutiController {
       return { error: 'Silakan login terlebih dahulu' };
     }
 
-    const isAdmin = hasRole(user, ['admin', 'prodi']);
+    const isAdmin = hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi']);
     let filterMhsId: number | undefined = undefined;
 
     if (hasRole(user, ['mahasiswa'])) {

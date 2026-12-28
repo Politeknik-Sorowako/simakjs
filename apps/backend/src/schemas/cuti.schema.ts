@@ -1,5 +1,7 @@
 import { t } from 'elysia';
 
+const semesterPattern = '^\\d{4}[12]$';
+
 export const createCutiSchema = {
   detail: {
     tags: ['Cuti'],
@@ -7,8 +9,10 @@ export const createCutiSchema = {
     description: 'Mengajukan cuti akademik baru (Hanya diakses Mahasiswa).',
   },
   body: t.Object({
-    periodeId: t.String({ default: '20241' }),
+    periodeId: t.String({ default: '20241', pattern: semesterPattern }),
     alasan: t.String({ default: 'Alasan pribadi/keluarga' }),
+    semesterMulaiCuti: t.Optional(t.String({ pattern: semesterPattern })),
+    semesterBerakhirCuti: t.Optional(t.String({ pattern: semesterPattern })),
   }),
 };
 
@@ -20,10 +24,10 @@ export const inputCutiSchema = {
   },
   body: t.Object({
     mahasiswaId: t.Numeric(),
-    periodeId: t.String(),
+    periodeId: t.String({ pattern: semesterPattern }),
     alasan: t.String(),
-    semesterMulaiCuti: t.Optional(t.String()),
-    semesterBerakhirCuti: t.Optional(t.String()),
+    semesterMulaiCuti: t.Optional(t.String({ pattern: semesterPattern })),
+    semesterBerakhirCuti: t.Optional(t.String({ pattern: semesterPattern })),
     noSuratIzin: t.Optional(t.String()),
     tanggalSuratIzin: t.Optional(t.String()),
   }),
@@ -71,6 +75,8 @@ export const approveCutiSchema = {
     catatan: t.Optional(t.String()),
     noSuratIzin: t.Optional(t.String()),
     tanggalSuratIzin: t.Optional(t.String()),
+    semesterMulaiCuti: t.Optional(t.String({ pattern: semesterPattern })),
+    semesterBerakhirCuti: t.Optional(t.String({ pattern: semesterPattern })),
   }),
 };
 
@@ -96,8 +102,6 @@ export const aktifKembaliSchema = {
     id: t.Numeric(),
   }),
 };
-
-const semesterPattern = '^\\d{4}[12]$';
 
 export const updateCutiSchema = {
   detail: {
