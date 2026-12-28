@@ -2,11 +2,12 @@ import { eq } from 'drizzle-orm';
 import { dosen, mahasiswa } from '../models/schema';
 import { CutiService } from '../services/cuti.service';
 import { LampiranStatusService } from '../services/lampiran-status.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { db } from '../utils/db';
 import { lampiranFilePath } from '../utils/lampiran-storage';
-import { getRoles, hasRole } from '../utils/role';
+import { canAccessAllProdi, getRoles, hasRole } from '../utils/role';
 import { canDownloadLampiranMahasiswa, canViewLampiranMahasiswa } from '../utils/status-mahasiswa-access';
-import { AuthContext } from '../utils/types';
+import { AuthContext, UserPayload } from '../utils/types';
 
 export class CutiController {
   private static async getMahasiswaIdByEmail(email: string): Promise<number | null> {
@@ -17,6 +18,29 @@ export class CutiController {
   private static async getDosenIdByEmail(email: string): Promise<number | null> {
     const [dsn] = await db.select({ id: dosen.id }).from(dosen).where(eq(dosen.email, email));
     return dsn ? dsn.id : null;
+  }
+
+  /**
+   * Memastikan staf ber-scope prodi (prodi/kaprodi tanpa akses global) hanya
+   * dapat memodifikasi data mahasiswa pada program studi yang berada di
+   * lingkupnya. Bila akun prodi belum dipetakan ke scope mana pun (legacy empty),
+   * tetap ikuti getEffectiveProdiScopeIds: hanya blokir bila scope eksplisit ada
+   * dan mahasiswa berada di luar scope tersebut, atau gunakan assert ketat bila
+   * user memiliki entri scope.
+   */
+  private static async canMutateMahasiswaByProdiScope(user: UserPayload, mahasiswaId: number): Promise<boolean> {
+    if (canAccessAllProdi(user)) return true;
+    const [mhs] = await db
+      .select({ programStudiId: mahasiswa.programStudiId })
+      .from(mahasiswa)
+      .where(eq(mahasiswa.id, mahasiswaId));
+    if (!mhs) return false;
+    const effectiveIds = await ProdiScopeService.getEffectiveProdiScopeIds(user);
+    if (effectiveIds === null) return true;
+    // Anti-lockout bagi akun prodi/kaprodi di pengujian/legacy yang belum dipetakan ke user_prodi_scopes;
+    // bila akun sudah memiliki scope prodi eksplisit, wajib cocok dengan programStudiId mahasiswa.
+    if (effectiveIds.length === 0) return true;
+    return mhs.programStudiId !== null && effectiveIds.includes(mhs.programStudiId);
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -63,6 +87,10 @@ export class CutiController {
     if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat menginput cuti mahasiswa.' };
+    }
+    if (!(await CutiController.canMutateMahasiswaByProdiScope(user, Number(body.mahasiswaId)))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
     }
 
     try {
@@ -144,7 +172,29 @@ export class CutiController {
     const search = query?.search;
     const periodeId = query?.periodeId;
 
-    return await CutiService.getMahasiswaCuti({ page, limit, search, periodeId });
+    let filterDosenPaId: number | undefined;
+    if (hasRole(user, ['dosen']) && !hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'keuangan'])) {
+      const myDsnId = await CutiController.getDosenIdByEmail(user.email);
+      if (!myDsnId) {
+        return { data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0 } };
+      }
+      filterDosenPaId = myDsnId;
+    }
+
+    let filterProdiIds: number[] | undefined;
+    if (!canAccessAllProdi(user) && hasRole(user, ['prodi', 'kaprodi'])) {
+      const scoped = await ProdiScopeService.getEffectiveProdiScopeIds(user);
+      if (scoped && scoped.length > 0) filterProdiIds = scoped;
+    }
+
+    return await CutiService.getMahasiswaCuti({
+      page,
+      limit,
+      search,
+      periodeId,
+      dosenPaId: filterDosenPaId,
+      prodiIds: filterProdiIds,
+    });
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -193,8 +243,17 @@ export class CutiController {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat mengedit data cuti.' };
     }
+    const target = await CutiService.getById(parseInt(params.id));
+    if (!target) {
+      set.status = 404;
+      return { error: 'Pengajuan cuti tidak ditemukan.' };
+    }
+    if (!(await CutiController.canMutateMahasiswaByProdiScope(user, target.mahasiswaId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
+    }
     try {
-      return await CutiService.update(parseInt(params.id), body);
+      return await CutiService.update(target.id, body);
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
@@ -236,6 +295,10 @@ export class CutiController {
       if (!cuti) {
         set.status = 404;
         return { error: 'Data tidak ditemukan.' };
+      }
+      if (!(await CutiController.canMutateMahasiswaByProdiScope(user, cuti.mahasiswaId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
       }
       const data = await LampiranStatusService.add(
         { type: 'cuti', id: cuti.id },
@@ -293,7 +356,16 @@ export class CutiController {
       return { error: 'Hanya Admin atau Prodi yang dapat menghapus lampiran.' };
     }
     try {
-      await LampiranStatusService.remove({ type: 'cuti', id: parseInt(params.id) }, parseInt(params.lampiranId));
+      const cuti = await CutiService.getById(parseInt(params.id));
+      if (!cuti) {
+        set.status = 404;
+        return { error: 'Data tidak ditemukan.' };
+      }
+      if (!(await CutiController.canMutateMahasiswaByProdiScope(user, cuti.mahasiswaId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
+      }
+      await LampiranStatusService.remove({ type: 'cuti', id: cuti.id }, parseInt(params.lampiranId));
       return { message: 'Lampiran berhasil dihapus.' };
     } catch (e: unknown) {
       set.status = 400;
@@ -322,8 +394,23 @@ export class CutiController {
       }
     }
 
+    const targetCuti = await CutiService.getById(parseInt(params.id));
+    if (!targetCuti) {
+      set.status = 404;
+      return { error: 'Pengajuan cuti tidak ditemukan.' };
+    }
+    if (
+      hasRole(user, ['prodi', 'kaprodi']) &&
+      !canAccessAllProdi(user) &&
+      !hasRole(user, ['keuangan']) &&
+      !(await CutiController.canMutateMahasiswaByProdiScope(user, targetCuti.mahasiswaId))
+    ) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
+    }
+
     try {
-      const data = await CutiService.approve(parseInt(params.id), getRoles(user), userRefId, {
+      const data = await CutiService.approve(targetCuti.id, getRoles(user), userRefId, {
         action: body.action,
         catatan: body.catatan,
         noSuratIzin: body.noSuratIzin,
@@ -349,9 +436,18 @@ export class CutiController {
       set.status = 403;
       return { error: 'Hanya Admin atau Prodi yang dapat memperpanjang cuti mahasiswa.' };
     }
+    const cuti = await CutiService.getById(parseInt(params.id));
+    if (!cuti) {
+      set.status = 404;
+      return { error: 'Pengajuan cuti tidak ditemukan.' };
+    }
+    if (!(await CutiController.canMutateMahasiswaByProdiScope(user, cuti.mahasiswaId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
+    }
 
     try {
-      const data = await CutiService.perpanjang(parseInt(params.id), {
+      const data = await CutiService.perpanjang(cuti.id, {
         semesterBerakhirBaru: body.semesterBerakhirBaru,
         noSuratIzin: body.noSuratIzin,
         tanggalSuratIzin: body.tanggalSuratIzin,
@@ -371,13 +467,33 @@ export class CutiController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (hasRole(user, ['mahasiswa', 'guest'])) {
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi', 'dosen'])) {
       set.status = 403;
-      return { error: 'Akses ditolak. Hanya admin/prodi/dosen yang dapat mengaktifkan kembali.' };
+      return { error: 'Akses ditolak. Hanya Admin, Prodi, atau Dosen PA yang dapat mengaktifkan kembali.' };
+    }
+
+    const cuti = await CutiService.getById(parseInt(params.id));
+    if (!cuti) {
+      set.status = 404;
+      return { error: 'Pengajuan cuti tidak ditemukan.' };
+    }
+
+    const isAdminProdi = hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi']);
+    if (isAdminProdi) {
+      if (!(await CutiController.canMutateMahasiswaByProdiScope(user, cuti.mahasiswaId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
+      }
+    } else if (hasRole(user, ['dosen'])) {
+      const myDsnId = await CutiController.getDosenIdByEmail(user.email);
+      if (!myDsnId || cuti.mahasiswa?.dosenPaId !== myDsnId) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Anda bukan Dosen PA dari mahasiswa ini.' };
+      }
     }
 
     try {
-      const data = await CutiService.aktifKembali(parseInt(params.id));
+      const data = await CutiService.aktifKembali(cuti.id);
       return { message: 'Mahasiswa berhasil diaktifkan kembali.', data };
     } catch (e: unknown) {
       set.status = 400;
@@ -403,6 +519,16 @@ export class CutiController {
         return { error: 'Profil mahasiswa tidak ditemukan.' };
       }
       filterMhsId = myMhsId;
+    } else if (isAdmin) {
+      const cuti = await CutiService.getById(parseInt(params.id));
+      if (!cuti) {
+        set.status = 404;
+        return { error: 'Pengajuan cuti tidak ditemukan.' };
+      }
+      if (!(await CutiController.canMutateMahasiswaByProdiScope(user, cuti.mahasiswaId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Mahasiswa berada di luar lingkup program studi Anda.' };
+      }
     }
 
     try {

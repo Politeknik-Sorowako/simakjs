@@ -42,6 +42,13 @@ export class CutiService {
     const found = await db.query.periodeAkademik.findFirst({ where: eq(periodeAkademik.id, periodeId) });
     if (found) return;
     const tahun = parseInt(periodeId.slice(0, 4), 10);
+    const currentYear = new Date().getFullYear();
+    // Batasi auto-create maksimal rentang wajar [2015 .. currentYear + 5] agar input kode tahun ekstrem tidak mengotori master periode.
+    if (tahun < 2015 || tahun > currentYear + 5) {
+      throw new Error(
+        `Periode akademik ${periodeId} belum terdaftar atau berada di luar rentang tahun akademik aktif.`,
+      );
+    }
     const semLabel = periodeId.slice(4) === '1' ? 'Ganjil' : 'Genap';
     await db
       .insert(periodeAkademik)
@@ -139,23 +146,31 @@ export class CutiService {
       throw new Error('Semester berakhir tidak boleh sebelum semester mulai.');
     }
 
-    const [newCuti] = await db
-      .insert(pengajuanCuti)
-      .values({
-        mahasiswaId: data.mahasiswaId,
-        periodeId: data.periodeId,
-        alasan: data.alasan,
-        status: 'disetujui_prodi',
-        semesterMulaiCuti: semesterMulai,
-        semesterBerakhirCuti: semesterBerakhir,
-        noSuratIzin: data.noSuratIzin,
-        tanggalSuratIzin: data.tanggalSuratIzin,
-      })
-      .returning();
+    return await db.transaction(async (tx) => {
+      // Tutup catatan cuti lama yang masih berstatus disetujui_prodi agar hanya 1 cuti aktif pada satu waktu
+      await tx
+        .update(pengajuanCuti)
+        .set({ status: 'kembali_aktif', updatedAt: new Date() })
+        .where(and(eq(pengajuanCuti.mahasiswaId, data.mahasiswaId), eq(pengajuanCuti.status, 'disetujui_prodi')));
 
-    await db.update(mahasiswa).set({ status: 'cuti' }).where(eq(mahasiswa.id, data.mahasiswaId));
+      const [newCuti] = await tx
+        .insert(pengajuanCuti)
+        .values({
+          mahasiswaId: data.mahasiswaId,
+          periodeId: data.periodeId,
+          alasan: data.alasan,
+          status: 'disetujui_prodi',
+          semesterMulaiCuti: semesterMulai,
+          semesterBerakhirCuti: semesterBerakhir,
+          noSuratIzin: data.noSuratIzin,
+          tanggalSuratIzin: data.tanggalSuratIzin,
+        })
+        .returning();
 
-    return newCuti;
+      await tx.update(mahasiswa).set({ status: 'cuti' }).where(eq(mahasiswa.id, data.mahasiswaId));
+
+      return newCuti;
+    });
   }
 
   static async getAll(params: {
@@ -207,7 +222,14 @@ export class CutiService {
     };
   }
 
-  static async getMahasiswaCuti(params: { page?: number; limit?: number; search?: string; periodeId?: string }) {
+  static async getMahasiswaCuti(params: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    periodeId?: string;
+    dosenPaId?: number;
+    prodiIds?: number[];
+  }) {
     const page = params.page || 1;
     const limit = params.limit || 10;
     const offset = (page - 1) * limit;
@@ -217,11 +239,17 @@ export class CutiService {
     if (params.search) {
       conditions.push(or(like(mahasiswa.nama, `%${params.search}%`), like(mahasiswa.nim, `%${params.search}%`))!);
     }
+    if (params.dosenPaId !== undefined) {
+      conditions.push(eq(mahasiswa.dosenPaId, params.dosenPaId));
+    }
+    if (params.prodiIds && params.prodiIds.length > 0) {
+      conditions.push(inArray(mahasiswa.programStudiId, params.prodiIds));
+    }
 
     if (params.periodeId) {
-      // Hanya tampilkan mahasiswa cuti pada periode mulai cuti dan periode-periode sesudahnya
-      // (termasuk semester jatuh tempo masuk kembali kuliah selama belum diaktifkan kembali).
-      // Jangan tampilkan mahasiswa pada semester sebelum masa mulai cutinya.
+      // Evaluasi terhadap catatan cuti aktif terbaru (disetujui_prodi) milik mahasiswa:
+      // hanya tampilkan pada periode mulai cuti dan sesudahnya (termasuk semester masuk kembali),
+      // dan sembunyikan pada semester sebelum masa mulai cuti aktif tersebut.
       conditions.push(
         sql`(
           NOT EXISTS (
@@ -229,12 +257,17 @@ export class CutiService {
             WHERE pc_any.mahasiswa_id = ${mahasiswa.id}
               AND pc_any.status = 'disetujui_prodi'
           )
-          OR EXISTS (
-            SELECT 1 FROM pengajuan_cuti pc
-            WHERE pc.mahasiswa_id = ${mahasiswa.id}
-              AND pc.status = 'disetujui_prodi'
-              AND COALESCE(pc.semester_mulai_cuti, pc.periode_id) <= ${params.periodeId}
-          )
+          OR COALESCE(
+            (
+              SELECT COALESCE(pc.semester_mulai_cuti, pc.periode_id)
+              FROM pengajuan_cuti pc
+              WHERE pc.mahasiswa_id = ${mahasiswa.id}
+                AND pc.status = 'disetujui_prodi'
+              ORDER BY pc.created_at DESC, pc.id DESC
+              LIMIT 1
+            ),
+            ''
+          ) <= ${params.periodeId}
         )`,
       );
     }
@@ -350,25 +383,40 @@ export class CutiService {
       throw new Error('Role Anda tidak memiliki akses untuk persetujuan ini.');
     }
 
-    const [updated] = await db
-      .update(pengajuanCuti)
-      .set({
-        status: nextStatus,
-        catatan: payload.catatan || cuti.catatan,
-        noSuratIzin: payload.noSuratIzin || cuti.noSuratIzin,
-        tanggalSuratIzin: payload.tanggalSuratIzin ? payload.tanggalSuratIzin : cuti.tanggalSuratIzin,
-        semesterMulaiCuti: nextMulai,
-        semesterBerakhirCuti: nextBerakhir,
-        updatedAt: new Date(),
-      })
-      .where(eq(pengajuanCuti.id, id))
-      .returning();
+    return await db.transaction(async (tx) => {
+      if (nextStatus === 'disetujui_prodi') {
+        await tx
+          .update(pengajuanCuti)
+          .set({ status: 'kembali_aktif', updatedAt: new Date() })
+          .where(
+            and(
+              eq(pengajuanCuti.mahasiswaId, cuti.mahasiswaId),
+              eq(pengajuanCuti.status, 'disetujui_prodi'),
+              sql`${pengajuanCuti.id} <> ${id}`,
+            ),
+          );
+      }
 
-    if (nextStatus === 'disetujui_prodi') {
-      await db.update(mahasiswa).set({ status: 'cuti' }).where(eq(mahasiswa.id, cuti.mahasiswaId));
-    }
+      const [updated] = await tx
+        .update(pengajuanCuti)
+        .set({
+          status: nextStatus,
+          catatan: payload.catatan || cuti.catatan,
+          noSuratIzin: payload.noSuratIzin || cuti.noSuratIzin,
+          tanggalSuratIzin: payload.tanggalSuratIzin ? payload.tanggalSuratIzin : cuti.tanggalSuratIzin,
+          semesterMulaiCuti: nextMulai,
+          semesterBerakhirCuti: nextBerakhir,
+          updatedAt: new Date(),
+        })
+        .where(eq(pengajuanCuti.id, id))
+        .returning();
 
-    return updated;
+      if (nextStatus === 'disetujui_prodi') {
+        await tx.update(mahasiswa).set({ status: 'cuti' }).where(eq(mahasiswa.id, cuti.mahasiswaId));
+      }
+
+      return updated;
+    });
   }
 
   static async perpanjang(
@@ -436,18 +484,20 @@ export class CutiService {
       throw new Error('Hanya pengajuan cuti yang sudah disetujui final yang dapat diaktifkan kembali.');
     }
 
-    const [updated] = await db
-      .update(pengajuanCuti)
-      .set({
-        status: 'kembali_aktif',
-        updatedAt: new Date(),
-      })
-      .where(eq(pengajuanCuti.id, id))
-      .returning();
+    return await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(pengajuanCuti)
+        .set({
+          status: 'kembali_aktif',
+          updatedAt: new Date(),
+        })
+        .where(eq(pengajuanCuti.id, id))
+        .returning();
 
-    await db.update(mahasiswa).set({ status: 'aktif' }).where(eq(mahasiswa.id, cuti.mahasiswaId));
+      await tx.update(mahasiswa).set({ status: 'aktif' }).where(eq(mahasiswa.id, cuti.mahasiswaId));
 
-    return updated;
+      return updated;
+    });
   }
 
   static async delete(id: number, mahasiswaId?: number, isAdmin?: boolean) {

@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
+import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
 import { LampiranManager, PendingLampiranFiles } from '../components/lampiran/LampiranManager';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
@@ -32,7 +32,6 @@ type Tab = 'input' | 'approval' | 'aktif';
 export default function ManajemenCuti() {
   const toast = useToast();
   const auth = useAuth();
-  const role = () => auth.user()?.role || '';
 
   const isAdminOrProdi = () => auth.hasRole(['super_admin', 'admin', 'prodi', 'kaprodi']);
   const canManageActivation = () => auth.hasRole(['super_admin', 'admin', 'prodi', 'kaprodi', 'dosen']);
@@ -50,6 +49,16 @@ export default function ManajemenCuti() {
     return list.filter((t) => t.visible);
   };
   const [activeTab, setActiveTab] = createSignal<Tab>(visibleTabs()[0]?.key || 'approval');
+  let initialTabSynced = false;
+  createEffect(() => {
+    if (!auth.user()) return;
+    const tabs = visibleTabs();
+    if (tabs.length === 0) return;
+    if (!initialTabSynced || !tabs.some((t) => t.key === activeTab())) {
+      initialTabSynced = true;
+      setActiveTab(tabs[0].key);
+    }
+  });
 
   const [periodes] = createResource(() => periodeAkademikController.getAll(undefined, 1, 100));
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { app } from '../app';
-import { dosen, mahasiswa, periodeAkademik, programStudi, users } from '../models/schema';
+import { dosen, mahasiswa, periodeAkademik, programStudi, userProdiScopes, users } from '../models/schema';
 import { db } from '../utils/db';
 import { clearDatabase, getAuthToken } from './test-helper';
 
@@ -453,6 +453,91 @@ describe('Modul Cuti & Mahasiswa Keluar', () => {
         }),
       );
       expect(mhsNewReqRes.status).toBe(201);
+    });
+
+    it('RBAC & Prodi/Dosen PA Scoping: hanya Admin/Prodi ber-scope atau Dosen PA terkait yang dapat mengaktifkan kembali / memperpanjang cuti', async () => {
+      const [prodiLain] = await db
+        .insert(programStudi)
+        .values({ kode: 'SI', nama: 'Sistem Informasi', jenjang: 'D4' })
+        .returning();
+
+      await db.insert(dosen).values({
+        nip: '1987659999',
+        nama: 'Dosen Bukan PA',
+        email: 'bukanpa@test.com',
+        programStudiId: prodiId,
+        jenisKelamin: 'L',
+        nik: '9876543210999999',
+        tanggalLahir: '1982-01-01',
+      });
+
+      const bukanPaToken = await getAuthToken('bukanpa@test.com', 'dosen');
+      const keuanganToken = await getAuthToken('keuangan-rbac@test.com', 'keuangan');
+      const prodiLainToken = await getAuthToken('prodilain@test.com', 'prodi');
+      const [prodiLainUser] = await db.select().from(users).where(eq(users.email, 'prodilain@test.com'));
+      await db.insert(userProdiScopes).values({ userId: prodiLainUser.id, programStudiId: prodiLain.id });
+
+      const inputRes = await app.handle(
+        new Request('http://localhost/cuti/input', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            mahasiswaId: mhsId,
+            periodeId: testPeriodId,
+            semesterMulaiCuti: testPeriodId,
+            semesterBerakhirCuti: testPeriodId,
+            alasan: 'Cuti RBAC test',
+            noSuratIzin: 'SK/RBAC/001',
+            tanggalSuratIzin: '2024-08-01',
+          }),
+        }),
+      );
+      expect(inputRes.status).toBe(201);
+      const cutiRow = (await inputRes.json()) as { id: number };
+
+      // Prodi luar scope tidak boleh memperpanjang atau mengaktifkan kembali (403)
+      const extOutScope = await app.handle(
+        new Request(`http://localhost/cuti/${cutiRow.id}/perpanjang`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${prodiLainToken}` },
+          body: JSON.stringify({ semesterBerakhirBaru: '20242' }),
+        }),
+      );
+      expect(extOutScope.status).toBe(403);
+
+      const actOutScope = await app.handle(
+        new Request(`http://localhost/cuti/${cutiRow.id}/aktif-kembali`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${prodiLainToken}` },
+        }),
+      );
+      expect(actOutScope.status).toBe(403);
+
+      // Role Keuangan & Dosen bukan PA ditolak saat aktif-kembali (403)
+      const actKeuangan = await app.handle(
+        new Request(`http://localhost/cuti/${cutiRow.id}/aktif-kembali`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${keuanganToken}` },
+        }),
+      );
+      expect(actKeuangan.status).toBe(403);
+
+      const actBukanPa = await app.handle(
+        new Request(`http://localhost/cuti/${cutiRow.id}/aktif-kembali`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${bukanPaToken}` },
+        }),
+      );
+      expect(actBukanPa.status).toBe(403);
+
+      // Dosen PA asli diizinkan mengaktifkan kembali (200)
+      const actDosenPa = await app.handle(
+        new Request(`http://localhost/cuti/${cutiRow.id}/aktif-kembali`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${dosenToken}` },
+        }),
+      );
+      expect(actDosenPa.status).toBe(200);
     });
   });
 
