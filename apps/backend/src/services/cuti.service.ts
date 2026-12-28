@@ -1,5 +1,5 @@
 import { and, count, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
-import { mahasiswa, pengajuanCuti } from '../models/schema';
+import { mahasiswa, pengajuanCuti, periodeAkademik } from '../models/schema';
 import { db } from '../utils/db';
 import { LampiranStatusService } from './lampiran-status.service';
 
@@ -37,7 +37,20 @@ export class CutiService {
     return CutiService.hitungSemesterBerakhir(kode);
   }
 
+  private static async ensurePeriodeExists(periodeId: string) {
+    if (!/^\d{4}[12]$/.test(periodeId)) return;
+    const found = await db.query.periodeAkademik.findFirst({ where: eq(periodeAkademik.id, periodeId) });
+    if (found) return;
+    const tahun = parseInt(periodeId.slice(0, 4), 10);
+    const semLabel = periodeId.slice(4) === '1' ? 'Ganjil' : 'Genap';
+    await db
+      .insert(periodeAkademik)
+      .values({ id: periodeId, nama: `${tahun}/${tahun + 1} ${semLabel}`, aktif: false })
+      .onConflictDoNothing();
+  }
+
   static async create(data: CreateCutiDto) {
+    await CutiService.ensurePeriodeExists(data.periodeId);
     const existing = await db.query.pengajuanCuti.findFirst({
       where: and(eq(pengajuanCuti.mahasiswaId, data.mahasiswaId), eq(pengajuanCuti.periodeId, data.periodeId)),
     });
@@ -111,6 +124,7 @@ export class CutiService {
     noSuratIzin?: string;
     tanggalSuratIzin?: string;
   }) {
+    await CutiService.ensurePeriodeExists(data.periodeId);
     const existing = await db.query.pengajuanCuti.findFirst({
       where: and(eq(pengajuanCuti.mahasiswaId, data.mahasiswaId), eq(pengajuanCuti.periodeId, data.periodeId)),
     });
@@ -353,6 +367,61 @@ export class CutiService {
     if (nextStatus === 'disetujui_prodi') {
       await db.update(mahasiswa).set({ status: 'cuti' }).where(eq(mahasiswa.id, cuti.mahasiswaId));
     }
+
+    return updated;
+  }
+
+  static async perpanjang(
+    id: number,
+    payload: {
+      semesterBerakhirBaru: string;
+      noSuratIzin?: string | null;
+      tanggalSuratIzin?: string | null;
+      catatan?: string | null;
+    },
+  ) {
+    const cuti = await this.getById(id);
+    if (!cuti) {
+      throw new Error('Pengajuan cuti tidak ditemukan.');
+    }
+
+    if (cuti.status !== 'disetujui_prodi') {
+      throw new Error('Hanya cuti yang sedang aktif (disetujui final) yang dapat diperpanjang.');
+    }
+
+    const mulaiEfektif = cuti.semesterMulaiCuti || cuti.periodeId;
+    const berakhirSaatIni = cuti.semesterBerakhirCuti || mulaiEfektif;
+
+    if (payload.semesterBerakhirBaru <= berakhirSaatIni) {
+      throw new Error(
+        `Semester berakhir baru (${payload.semesterBerakhirBaru}) harus setelah semester berakhir saat ini (${berakhirSaatIni}).`,
+      );
+    }
+
+    const catatanGabungan = payload.catatan?.trim()
+      ? cuti.catatan
+        ? `${cuti.catatan}\n[Perpanjangan ${berakhirSaatIni} → ${payload.semesterBerakhirBaru}]: ${payload.catatan.trim()}`
+        : `[Perpanjangan ${berakhirSaatIni} → ${payload.semesterBerakhirBaru}]: ${payload.catatan.trim()}`
+      : cuti.catatan;
+
+    const [updated] = await db
+      .update(pengajuanCuti)
+      .set({
+        semesterMulaiCuti: mulaiEfektif,
+        semesterBerakhirCuti: payload.semesterBerakhirBaru,
+        noSuratIzin:
+          payload.noSuratIzin !== undefined && payload.noSuratIzin !== null ? payload.noSuratIzin : cuti.noSuratIzin,
+        tanggalSuratIzin:
+          payload.tanggalSuratIzin !== undefined && payload.tanggalSuratIzin !== null
+            ? payload.tanggalSuratIzin
+            : cuti.tanggalSuratIzin,
+        catatan: catatanGabungan,
+        updatedAt: new Date(),
+      })
+      .where(eq(pengajuanCuti.id, id))
+      .returning();
+
+    await db.update(mahasiswa).set({ status: 'cuti' }).where(eq(mahasiswa.id, cuti.mahasiswaId));
 
     return updated;
   }

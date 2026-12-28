@@ -351,6 +351,109 @@ describe('Modul Cuti & Mahasiswa Keluar', () => {
       expect(afterJson.data.some((m) => m.nim === '22301040')).toBe(false);
       expect(afterJson.meta.total).toBe(0);
     });
+
+    it('Harus berhasil memperpanjang masa cuti aktif via PUT /cuti/:id/perpanjang dan menolak semester berakhir yang tidak maju', async () => {
+      await db.insert(periodeAkademik).values([
+        { id: '20252', nama: '2025/2026 Genap', aktif: false },
+        { id: '20261', nama: '2026/2027 Ganjil', aktif: false },
+        { id: '20262', nama: '2026/2027 Genap', aktif: false },
+      ]);
+
+      // 1. Input cuti 1 semester (20252 - 20252)
+      const inputRes = await app.handle(
+        new Request('http://localhost/cuti/input', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            mahasiswaId: mhsId,
+            periodeId: '20252',
+            semesterMulaiCuti: '20252',
+            semesterBerakhirCuti: '20252',
+            alasan: 'Cuti awal 1 semester',
+            noSuratIzin: 'SK/CUTI/2025/001',
+            tanggalSuratIzin: '2025-08-01',
+          }),
+        }),
+      );
+      expect(inputRes.status).toBe(201);
+      const cutiAwal = (await inputRes.json()) as { id: number };
+
+      // 2. Gagal bila semesterBerakhirBaru <= semesterBerakhirCuti saat ini
+      const invalidExtRes = await app.handle(
+        new Request(`http://localhost/cuti/${cutiAwal.id}/perpanjang`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            semesterBerakhirBaru: '20252',
+          }),
+        }),
+      );
+      expect(invalidExtRes.status).toBe(400);
+
+      // 3. Berhasil perpanjang sampai 20261 disertai SK baru & catatan
+      const extRes = await app.handle(
+        new Request(`http://localhost/cuti/${cutiAwal.id}/perpanjang`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            semesterBerakhirBaru: '20261',
+            noSuratIzin: 'SK/CUTI-EXT/2026/002',
+            tanggalSuratIzin: '2026-01-15',
+            catatan: 'Perpanjangan pemulihan kesehatan',
+          }),
+        }),
+      );
+      expect(extRes.status).toBe(200);
+      const extJson = (await extRes.json()) as {
+        data: { semesterMulaiCuti: string; semesterBerakhirCuti: string; noSuratIzin: string; catatan: string };
+      };
+      expect(extJson.data.semesterMulaiCuti).toBe('20252');
+      expect(extJson.data.semesterBerakhirCuti).toBe('20261');
+      expect(extJson.data.noSuratIzin).toBe('SK/CUTI-EXT/2026/002');
+      expect(extJson.data.catatan).toContain('20252 → 20261');
+
+      // 4. Mahasiswa tidak boleh memanggil endpoint perpanjang admin langsung (403)
+      const mhsExtRes = await app.handle(
+        new Request(`http://localhost/cuti/${cutiAwal.id}/perpanjang`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${mhsToken}`,
+          },
+          body: JSON.stringify({
+            semesterBerakhirBaru: '20262',
+          }),
+        }),
+      );
+      expect(mhsExtRes.status).toBe(403);
+
+      // 5. Mahasiswa dapat mengajukan pengajuan perpanjangan cuti baru untuk semester berikutnya (auto-ensure periode 20271)
+      const mhsNewReqRes = await app.handle(
+        new Request('http://localhost/cuti', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${mhsToken}`,
+          },
+          body: JSON.stringify({
+            periodeId: '20271',
+            semesterMulaiCuti: '20271',
+            semesterBerakhirCuti: '20271',
+            alasan: 'Perpanjangan masa cuti akademik',
+          }),
+        }),
+      );
+      expect(mhsNewReqRes.status).toBe(201);
+    });
   });
 
   describe('Mahasiswa Keluar (Keluar, DO, dll.)', () => {

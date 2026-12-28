@@ -339,6 +339,32 @@ export class CutiController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async perpanjang({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi'])) {
+      set.status = 403;
+      return { error: 'Hanya Admin atau Prodi yang dapat memperpanjang cuti mahasiswa.' };
+    }
+
+    try {
+      const data = await CutiService.perpanjang(parseInt(params.id), {
+        semesterBerakhirBaru: body.semesterBerakhirBaru,
+        noSuratIzin: body.noSuratIzin,
+        tanggalSuratIzin: body.tanggalSuratIzin,
+        catatan: body.catatan,
+      });
+      return { message: 'Masa cuti mahasiswa berhasil diperpanjang.', data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memperpanjang cuti' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async aktifKembali({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {

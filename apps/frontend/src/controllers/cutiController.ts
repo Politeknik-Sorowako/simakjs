@@ -74,7 +74,7 @@ export function buildSemesterOptions(
   if (seedCodes.length > 0) {
     const highest = [...seedCodes].sort().at(-1)!;
     let cursor = highest;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       cursor = nextSemesterCode(cursor);
       if (cursor && !map.has(cursor)) {
         map.set(cursor, formatSemesterLabel(cursor));
@@ -207,6 +207,21 @@ export const cutiController = {
     },
   ): Promise<CutiRequest> {
     return fetchApi<CutiRequest>(`/cuti/${id}/approve`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async perpanjang(
+    id: number,
+    data: {
+      semesterBerakhirBaru: string;
+      noSuratIzin?: string | null;
+      tanggalSuratIzin?: string | null;
+      catatan?: string | null;
+    },
+  ): Promise<{ message: string; data: CutiRequest }> {
+    return fetchApi<{ message: string; data: CutiRequest }>(`/cuti/${id}/perpanjang`, {
       method: 'PUT',
       body: JSON.stringify(data),
     });

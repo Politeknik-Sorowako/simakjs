@@ -169,6 +169,8 @@ export default function ManajemenCuti() {
       semesterBerakhirCuti(),
       apprSemesterMulai(),
       apprSemesterBerakhir(),
+      extendCurrentEnd(),
+      extendNewEnd(),
     ]);
 
   const berakhirSemesterOptions = (mulai: string) => {
@@ -531,6 +533,93 @@ export default function ManajemenCuti() {
 
   const [processing, setProcessing] = createSignal<number | null>(null);
 
+  // Modal Perpanjang Cuti
+  const [showExtendModal, setShowExtendModal] = createSignal(false);
+  const [extendTargetMhs, setExtendTargetMhs] = createSignal<Mahasiswa | null>(null);
+  const [extendTargetCuti, setExtendTargetCuti] = createSignal<CutiRequest | null>(null);
+  const [extendNewEnd, setExtendNewEnd] = createSignal('');
+  const [extendNoSurat, setExtendNoSurat] = createSignal('');
+  const [extendTglSurat, setExtendTglSurat] = createSignal('');
+  const [extendCatatan, setExtendCatatan] = createSignal('');
+  const [extendSkFile, setExtendSkFile] = createSignal<File | null>(null);
+  const [extendError, setExtendError] = createSignal('');
+  const [extendSubmitting, setExtendSubmitting] = createSignal(false);
+
+  const extendCurrentStart = () => {
+    const cuti = extendTargetCuti();
+    return cuti?.semesterMulaiCuti || cuti?.periodeId || '';
+  };
+
+  const extendCurrentEnd = () => {
+    const cuti = extendTargetCuti();
+    return cuti?.semesterBerakhirCuti || cuti?.semesterMulaiCuti || cuti?.periodeId || '';
+  };
+
+  const extendSemesterOptions = () => {
+    const currEnd = extendCurrentEnd();
+    if (!currEnd) return [];
+    return semesterOptions()
+      .filter((opt) => opt.id > currEnd)
+      .sort((a, b) => a.id.localeCompare(b.id));
+  };
+
+  const openExtendModal = (mhs: Mahasiswa, cutiRecord: CutiRequest) => {
+    const currEnd = cutiRecord.semesterBerakhirCuti || cutiRecord.semesterMulaiCuti || cutiRecord.periodeId;
+    setExtendTargetMhs(mhs);
+    setExtendTargetCuti(cutiRecord);
+    setExtendNewEnd(nextSemesterCode(currEnd));
+    setExtendNoSurat(cutiRecord.noSuratIzin || '');
+    setExtendTglSurat(cutiRecord.tanggalSuratIzin || getTodayString());
+    setExtendCatatan('');
+    setExtendSkFile(null);
+    setExtendError('');
+    setShowExtendModal(true);
+  };
+
+  const handleSaveExtend = async (e: Event) => {
+    e.preventDefault();
+    const cuti = extendTargetCuti();
+    const mhs = extendTargetMhs();
+    if (!cuti || !mhs) return;
+    if (!extendNewEnd()) {
+      setExtendError('Pilih semester berakhir cuti yang baru.');
+      return;
+    }
+
+    setExtendSubmitting(true);
+    setExtendError('');
+    try {
+      await cutiController.perpanjang(cuti.id, {
+        semesterBerakhirBaru: extendNewEnd(),
+        noSuratIzin: extendNoSurat().trim() || undefined,
+        tanggalSuratIzin: extendTglSurat() || undefined,
+        catatan: extendCatatan().trim() || undefined,
+      });
+
+      const skFile = extendSkFile();
+      if (skFile) {
+        try {
+          await cutiController.uploadLampiran(cuti.id, skFile, 'sk', 'SK Perpanjangan Cuti');
+        } catch {
+          toast.showToast('Masa cuti diperpanjang, namun gagal mengunggah berkas SK baru.', 'error');
+        }
+      }
+
+      toast.showToast(
+        `Masa cuti "${mhs.nama}" berhasil diperpanjang sampai ${getPeriodeName(extendNewEnd())}.`,
+        'success',
+      );
+      setShowExtendModal(false);
+      refetchInput();
+      refetchAktif();
+      refetchApprovals();
+    } catch (e: unknown) {
+      setExtendError((e as Error).message || 'Gagal memperpanjang masa cuti.');
+    } finally {
+      setExtendSubmitting(false);
+    }
+  };
+
   const getStatusCuti = (item: MahasiswaCuti) => item.pengajuanCuti?.[0]?.status || '-';
   const getPeriodeCuti = (item: MahasiswaCuti) =>
     item.pengajuanCuti?.[0]?.periodeAkademik?.nama || item.pengajuanCuti?.[0]?.periodeId || '-';
@@ -681,6 +770,11 @@ export default function ManajemenCuti() {
                           <Show when={cutiRecord && isAdminOrProdi()}>
                             <Button variant="secondary" size="sm" onClick={() => openEditModal(item, cutiRecord!)}>
                               Edit
+                            </Button>
+                          </Show>
+                          <Show when={cutiRecord?.status === 'disetujui_prodi' && isAdminOrProdi()}>
+                            <Button variant="secondary" size="sm" onClick={() => openExtendModal(item, cutiRecord!)}>
+                              Perpanjang Cuti
                             </Button>
                           </Show>
                           <Show
@@ -908,20 +1002,27 @@ export default function ManajemenCuti() {
                             </span>
                           }
                         >
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => {
-                              if (cuti) handleAktifKembali(cuti.id, item.nama);
-                            }}
-                            disabled={processing() === cuti?.id}
-                          >
-                            {processing() === cuti?.id
-                              ? 'Memproses...'
-                              : jatuhTempo()
-                                ? 'Proses Masuk Kembali'
-                                : 'Aktifkan Kembali'}
-                          </Button>
+                          <div class="flex flex-wrap items-center gap-2">
+                            <Show when={cuti && isAdminOrProdi()}>
+                              <Button variant="secondary" size="sm" onClick={() => openExtendModal(item, cuti!)}>
+                                Perpanjang Cuti
+                              </Button>
+                            </Show>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => {
+                                if (cuti) handleAktifKembali(cuti.id, item.nama);
+                              }}
+                              disabled={processing() === cuti?.id}
+                            >
+                              {processing() === cuti?.id
+                                ? 'Memproses...'
+                                : jatuhTempo()
+                                  ? 'Proses Masuk Kembali'
+                                  : 'Aktifkan Kembali'}
+                            </Button>
+                          </div>
                         </Show>
                       </td>
                     </tr>
@@ -1197,6 +1298,108 @@ export default function ManajemenCuti() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* ===================== MODAL PERPANJANG CUTI ===================== */}
+      <Modal show={showExtendModal()} onClose={() => setShowExtendModal(false)} title="Perpanjang Masa Cuti Mahasiswa">
+        <form onSubmit={handleSaveExtend} class="flex flex-col gap-4">
+          <Show when={extendError()}>
+            <div class="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-100 dark:bg-red-900/30 dark:text-red-400">
+              {extendError()}
+            </div>
+          </Show>
+
+          <div class="p-3 bg-action-50 dark:bg-secondary-800/70 border border-brand-200 dark:border-secondary-700 rounded-lg text-sm">
+            <div class="font-semibold text-action">{extendTargetMhs()?.nama}</div>
+            <div class="text-xs text-secondary-600 dark:text-secondary-300 mt-0.5">
+              NIM: {extendTargetMhs()?.nim} · Rentang Cuti Saat Ini:{' '}
+              <strong>
+                {extendCurrentStart()} – {extendCurrentEnd()}
+              </strong>{' '}
+              ({hitungDurasiSemester(extendCurrentStart(), extendCurrentEnd())} semester)
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+              Perpanjang Sampai Semester Berakhir Baru
+            </label>
+            <select
+              class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+              value={extendNewEnd()}
+              onChange={(e) => setExtendNewEnd(e.currentTarget.value)}
+            >
+              <For each={extendSemesterOptions()}>
+                {(opt) => (
+                  <option value={opt.id}>
+                    {opt.label} (+{hitungDurasiSemester(nextSemesterCode(extendCurrentEnd()), opt.id)} semester)
+                  </option>
+                )}
+              </For>
+            </select>
+            <Show when={extendNewEnd()}>
+              <div class="rounded-lg bg-secondary-50 dark:bg-secondary-800/60 border border-secondary-200 dark:border-secondary-700 px-3 py-2 text-xs text-secondary-600 dark:text-secondary-300 mt-1">
+                Total masa cuti baru:{' '}
+                <strong>
+                  {hitungDurasiSemester(extendCurrentStart(), extendNewEnd())} semester ({extendCurrentStart()} –{' '}
+                  {extendNewEnd()})
+                </strong>{' '}
+                · Jadwal masuk kuliah kembali: <strong>{getPeriodeName(nextSemesterCode(extendNewEnd()))}</strong>
+              </div>
+            </Show>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="flex flex-col gap-1.5">
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Nomor SK Perpanjangan Cuti
+              </label>
+              <Input
+                placeholder="Nomor SK baru (opsional)..."
+                value={extendNoSurat()}
+                onInput={(e) => setExtendNoSurat(e.currentTarget.value)}
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">Tanggal SK</label>
+              <Input type="date" value={extendTglSurat()} onInput={(e) => setExtendTglSurat(e.currentTarget.value)} />
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+              Unggah Surat SK Perpanjangan (Opsional)
+            </label>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={(e) => setExtendSkFile(e.currentTarget.files?.[0] || null)}
+              class="w-full text-xs text-secondary-600 dark:text-secondary-300 file:mr-3 file:rounded-full file:border-0 file:bg-action file:px-3.5 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:opacity-90"
+            />
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+              Alasan / Catatan Perpanjangan
+            </label>
+            <textarea
+              rows={2}
+              class="w-full rounded-lg border border-secondary-300 bg-white px-3 py-2 text-secondary-800 outline-none focus:border-action focus:ring-1 focus:ring-action-focus dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+              placeholder="Misal: Perpanjangan cuti 1 semester karena masa pemulihan kesehatan..."
+              value={extendCatatan()}
+              onInput={(e) => setExtendCatatan(e.currentTarget.value)}
+            />
+          </div>
+
+          <div class="flex justify-end gap-2 mt-2">
+            <Button variant="secondary" onClick={() => setShowExtendModal(false)} type="button">
+              Batal
+            </Button>
+            <Button type="submit" disabled={extendSubmitting()}>
+              {extendSubmitting() ? 'Menyimpan...' : 'Simpan Perpanjangan'}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       {/* ===================== MODAL PERSETUJUAN ===================== */}

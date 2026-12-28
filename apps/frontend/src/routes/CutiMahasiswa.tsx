@@ -22,6 +22,7 @@ export default function CutiMahasiswa() {
   const toast = useToast();
   const { page, limit, setPage, setLimit, resetPage } = usePagination();
   const [showModal, setShowModal] = createSignal(false);
+  const [isPerpanjangMode, setIsPerpanjangMode] = createSignal(false);
   const [periodeId, setPeriodeId] = createSignal('');
   const [semesterBerakhirCuti, setSemesterBerakhirCuti] = createSignal('');
   const [alasan, setAlasan] = createSignal('');
@@ -77,12 +78,23 @@ export default function CutiMahasiswa() {
 
   const handleOpenModal = () => {
     setErrorMsg('');
+    setIsPerpanjangMode(false);
     setAlasan('');
     // default to active period or first period
     const active = periodes()?.data?.find((p) => p.aktif);
     const defaultPeriode = active?.id || periodes()?.data?.[0]?.id || '';
     setPeriodeId(defaultPeriode);
     setSemesterBerakhirCuti(defaultPeriode ? nextSemesterCode(defaultPeriode) : '');
+    setShowModal(true);
+  };
+
+  const handleOpenPerpanjangModal = (prevEndCode: string) => {
+    setErrorMsg('');
+    setIsPerpanjangMode(true);
+    const startExtension = nextSemesterCode(prevEndCode);
+    setPeriodeId(startExtension);
+    setSemesterBerakhirCuti(startExtension);
+    setAlasan(`Perpanjangan masa cuti akademik setelah semester ${prevEndCode}: `);
     setShowModal(true);
   };
 
@@ -286,11 +298,18 @@ export default function CutiMahasiswa() {
                       {new Date(item.createdAt).toLocaleDateString('id-ID')}
                     </td>
                     <td class="px-6 py-4">
-                      <Show when={item.status === 'pending'}>
-                        <Button variant="danger" size="sm" onClick={() => handleDelete(item.id)}>
-                          Batal
-                        </Button>
-                      </Show>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <Show when={item.status === 'pending'}>
+                          <Button variant="danger" size="sm" onClick={() => handleDelete(item.id)}>
+                            Batal
+                          </Button>
+                        </Show>
+                        <Show when={item.status === 'disetujui_prodi'}>
+                          <Button variant="secondary" size="sm" onClick={() => handleOpenPerpanjangModal(endCode)}>
+                            Ajukan Perpanjangan
+                          </Button>
+                        </Show>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -337,7 +356,11 @@ export default function CutiMahasiswa() {
         </div>
       </Modal>
 
-      <Modal show={showModal()} onClose={() => setShowModal(false)} title="Ajukan Cuti Akademik">
+      <Modal
+        show={showModal()}
+        onClose={() => setShowModal(false)}
+        title={isPerpanjangMode() ? 'Ajukan Perpanjangan Cuti Akademik' : 'Ajukan Cuti Akademik'}
+      >
         <form onSubmit={handleSave} class="flex flex-col gap-4">
           <Show when={errorMsg()}>
             <div class="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-100 dark:bg-red-900/30 dark:text-red-400">
@@ -358,13 +381,7 @@ export default function CutiMahasiswa() {
                 }}
               >
                 <option value="">-- Pilih Periode --</option>
-                <For each={periodes()?.data}>
-                  {(p) => (
-                    <option value={p.id}>
-                      {p.nama} ({p.id}) {p.aktif ? '— Aktif' : ''}
-                    </option>
-                  )}
-                </For>
+                <For each={semesterOptions()}>{(opt) => <option value={opt.id}>{opt.label}</option>}</For>
               </select>
             </div>
 

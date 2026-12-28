@@ -103,6 +103,23 @@ export const aktifKembaliSchema = {
   }),
 };
 
+export const perpanjangCutiSchema = {
+  detail: {
+    tags: ['Cuti'],
+    summary: 'Perpanjang Masa Cuti Mahasiswa',
+    description: 'Memperpanjang masa semester berakhir cuti pada pengajuan cuti yang sedang aktif (disetujui_prodi).',
+  },
+  params: t.Object({
+    id: t.Numeric(),
+  }),
+  body: t.Object({
+    semesterBerakhirBaru: t.String({ pattern: semesterPattern }),
+    noSuratIzin: t.Optional(t.Union([t.String({ maxLength: 100 }), t.Null()])),
+    tanggalSuratIzin: t.Optional(t.Union([t.String(), t.Null()])),
+    catatan: t.Optional(t.Union([t.String(), t.Null()])),
+  }),
+};
+
 export const updateCutiSchema = {
   detail: {
     tags: ['Cuti'],
