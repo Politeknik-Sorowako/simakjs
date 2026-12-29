@@ -641,32 +641,166 @@ export class LaporanNilaiSemesterService {
     }
 
     // ---------- 5. Tren IPS antar periode ----------
-    const trenRows = await db
-      .select({
-        periodeId: kelasKuliah.periodeId,
-        totalSks: sql<string>`COALESCE(SUM(${mataKuliah.sksTotal}), 0)`.as('total_sks'),
-        totalMutu: sql<string>`COALESCE(SUM(CAST(${krs.nilaiIndeks} AS numeric) * ${mataKuliah.sksTotal}), 0)`.as(
-          'total_mutu',
-        ),
-      })
-      .from(krs)
-      .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
-      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
-      .where(
-        and(
-          inArray(krs.mahasiswaId, studentIds),
-          sql`${kelasKuliah.periodeId} <= ${periodeId}`,
-          eq(krs.isApproved, true),
-          eq(krs.useInGpa, true),
-          isNotNull(krs.nilaiIndeks),
-          hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
-        ),
-      )
-      .groupBy(kelasKuliah.periodeId)
-      .orderBy(kelasKuliah.periodeId);
+    const isSemesterFiltered = semesterMk !== undefined || tanpaSemester;
+    const matchesSemesterFilter = (sem: number | null) =>
+      tanpaSemester ? sem === null : semesterMk === undefined || sem === semesterMk;
 
     const periodeNames = await db.select({ id: periodeAkademik.id, nama: periodeAkademik.nama }).from(periodeAkademik);
     const periodeNameMap = new Map(periodeNames.map((p) => [p.id, p.nama]));
+
+    let trenIpsList: Array<{ periodeId: string; periodeNama: string; ips: number; sks: number }> = [];
+    if (!isSemesterFiltered) {
+      const trenRows = await db
+        .select({
+          periodeId: kelasKuliah.periodeId,
+          totalSks: sql<string>`COALESCE(SUM(${mataKuliah.sksTotal}), 0)`.as('total_sks'),
+          totalMutu: sql<string>`COALESCE(SUM(CAST(${krs.nilaiIndeks} AS numeric) * ${mataKuliah.sksTotal}), 0)`.as(
+            'total_mutu',
+          ),
+        })
+        .from(krs)
+        .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+        .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+        .where(
+          and(
+            inArray(krs.mahasiswaId, studentIds),
+            sql`${kelasKuliah.periodeId} <= ${periodeId}`,
+            eq(krs.isApproved, true),
+            eq(krs.useInGpa, true),
+            isNotNull(krs.nilaiIndeks),
+            hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
+          ),
+        )
+        .groupBy(kelasKuliah.periodeId)
+        .orderBy(kelasKuliah.periodeId);
+
+      trenIpsList = trenRows.map((row) => {
+        const sks = Number.parseInt(row.totalSks, 10) || 0;
+        const mutuRaw = String(row.totalMutu ?? '0');
+        return {
+          periodeId: row.periodeId,
+          periodeNama: periodeNameMap.get(row.periodeId) ?? row.periodeId,
+          ips: sks > 0 ? roundRatioHalfUp(mutuRaw, sks, 2) : 0,
+          sks,
+        };
+      });
+    } else {
+      // Saat filter semester MK aktif, tren antar-periode dihitung khusus dari
+      // perolehan nilai MK pada semester MK tersebut lintas kohort prodi.
+      const histStudentConditions: SQL[] = [];
+      if (programStudiId) {
+        histStudentConditions.push(eq(mahasiswa.programStudiId, programStudiId));
+      } else if (programStudiIds && programStudiIds.length > 0) {
+        histStudentConditions.push(inArray(mahasiswa.programStudiId, programStudiIds));
+      }
+      if (angkatan) histStudentConditions.push(eq(mahasiswa.angkatan, angkatan));
+      if (search && search.trim()) {
+        const term = `%${search.trim()}%`;
+        const searchCond = or(ilike(mahasiswa.nim, term), ilike(mahasiswa.nama, term));
+        if (searchCond) histStudentConditions.push(searchCond);
+      }
+
+      const histRows = await db
+        .select({
+          periodeId: kelasKuliah.periodeId,
+          programStudiId: mahasiswa.programStudiId,
+          angkatan: mahasiswa.angkatan,
+          mataKuliahId: mataKuliah.id,
+          kodeMk: mataKuliah.kode,
+          sksTotal: mataKuliah.sksTotal,
+          nilaiIndeks: krs.nilaiIndeks,
+        })
+        .from(krs)
+        .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
+        .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+        .innerJoin(mahasiswa, eq(krs.mahasiswaId, mahasiswa.id))
+        .where(
+          and(
+            sql`${kelasKuliah.periodeId} <= ${periodeId}`,
+            eq(krs.isApproved, true),
+            eq(krs.useInGpa, true),
+            isNotNull(krs.nilaiIndeks),
+            histStudentConditions.length > 0 ? and(...histStudentConditions) : undefined,
+            hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
+          ),
+        )
+        .orderBy(kelasKuliah.periodeId);
+
+      // Lengkapi peta kurikulum angkatan historis yang belum ada di baseStudents.
+      const histProdiIds = [
+        ...new Set(histRows.map((r) => r.programStudiId).filter((id): id is number => id !== null)),
+      ];
+      const allBindings =
+        histProdiIds.length > 0
+          ? await db
+              .select({
+                programStudiId: angkatanKurikulum.programStudiId,
+                angkatan: angkatanKurikulum.angkatan,
+                kurikulumId: angkatanKurikulum.kurikulumId,
+              })
+              .from(angkatanKurikulum)
+              .where(and(inArray(angkatanKurikulum.programStudiId, histProdiIds), eq(angkatanKurikulum.isActive, true)))
+          : bindings;
+
+      const allKurikulumIds = [...new Set(allBindings.map((b) => b.kurikulumId))];
+      const missingKurikulumIds = allKurikulumIds.filter((kid) => !kurikulumIds.includes(kid));
+      if (missingKurikulumIds.length > 0) {
+        const extraRows = await db
+          .select({
+            kurikulumId: kurikulumMataKuliah.kurikulumId,
+            mataKuliahId: kurikulumMataKuliah.mataKuliahId,
+            semester: kurikulumMataKuliah.semester,
+          })
+          .from(kurikulumMataKuliah)
+          .where(inArray(kurikulumMataKuliah.kurikulumId, missingKurikulumIds));
+        for (const row of extraRows) {
+          semesterMkByKurikulum.set(`${row.kurikulumId}:${row.mataKuliahId}`, row.semester);
+        }
+      }
+
+      const histSemesterMaps = buildSemesterMkMaps(
+        allBindings,
+        [...semesterMkByKurikulum.entries()].map(([key, semester]) => {
+          const [kurikulumId, mataKuliahId] = key.split(':').map((v) => Number.parseInt(v, 10));
+          return { kurikulumId, mataKuliahId, semester };
+        }),
+        [...semesterMkByProdi.entries()].map(([key, semester]) => {
+          const [pId, mataKuliahId] = key.split(':').map((v) => Number.parseInt(v, 10));
+          return { programStudiId: pId, mataKuliahId, semester };
+        }),
+      );
+
+      const aggByPeriode = new Map<string, { sks: number; mutuRat: typeof ZERO_RATIONAL }>();
+      for (const row of histRows) {
+        if (row.programStudiId === null || !isValidNumericValue(row.nilaiIndeks)) continue;
+        const resolved = resolveSemesterMk(
+          {
+            programStudiId: row.programStudiId,
+            angkatan: row.angkatan,
+            mataKuliahId: row.mataKuliahId,
+            kodeMk: row.kodeMk,
+          },
+          histSemesterMaps,
+        );
+        if (!matchesSemesterFilter(resolved.semester)) continue;
+        const current = aggByPeriode.get(row.periodeId) ?? { sks: 0, mutuRat: ZERO_RATIONAL };
+        current.sks += row.sksTotal;
+        current.mutuRat = addRational(
+          current.mutuRat,
+          mulRational(toRational(row.nilaiIndeks), toRational(row.sksTotal)),
+        );
+        aggByPeriode.set(row.periodeId, current);
+      }
+
+      trenIpsList = [...aggByPeriode.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([pId, agg]) => ({
+          periodeId: pId,
+          periodeNama: periodeNameMap.get(pId) ?? pId,
+          ips: agg.sks > 0 ? roundRationalHalfUp(divRational(agg.mutuRat, toRational(agg.sks)), 2) : 0,
+          sks: agg.sks,
+        }));
+    }
 
     // ---------- 6. Status yudisium & nomor semester ----------
     const yudisiumRows = await db
@@ -1053,13 +1187,28 @@ export class LaporanNilaiSemesterService {
           const kelasRef = kelasRefMap.get(student.mahasiswaId);
           const kelasGroup =
             kelasRef ?? (groupRows.length > 0 ? deriveKelasLabel(groupRows.map((r) => r.namaKelas)) : student.kelas);
+          const groupNilai = mataKuliahList.map(
+            (mk) => byKey.get(mk.key) ?? { mkKey: mk.key, angka: null, huruf: null, indeks: null },
+          );
+          const groupSebaranCounter = new Map<string, number>();
+          for (const item of groupNilai) {
+            if (!item.huruf) continue;
+            groupSebaranCounter.set(item.huruf, (groupSebaranCounter.get(item.huruf) ?? 0) + 1);
+          }
+          const groupSebaran = daftarHuruf.map((h) => ({
+            huruf: h.huruf,
+            jumlah: groupSebaranCounter.get(h.huruf) ?? 0,
+          }));
+          for (const [huruf, jumlah] of groupSebaranCounter) {
+            if (!groupSebaran.some((s) => s.huruf === huruf)) groupSebaran.push({ huruf, jumlah });
+          }
+
           return {
             ...student,
             kelas: kelasGroup,
-            // Hanya MK milik kelompok ini agar matriks tidak melebar.
-            nilai: mataKuliahList.map(
-              (mk) => byKey.get(mk.key) ?? { mkKey: mk.key, angka: null, huruf: null, indeks: null },
-            ),
+            // Hanya MK & sebaran huruf milik kelompok ini agar matriks dan ekspor per semester akurat.
+            nilai: groupNilai,
+            sebaran: groupSebaran,
           };
         })
         .sort((a, b) => a.nim.localeCompare(b.nim));
@@ -1116,28 +1265,52 @@ export class LaporanNilaiSemesterService {
     });
 
     // ---------- 10. Ringkasan & grafik ----------
-    const countStatus = (status: StatusSemesterNilai) => students.filter((s) => s.statusSemester === status).length;
+    const visibleStudentIds = isSemesterFiltered
+      ? new Set(kelompokList.flatMap((k) => k.mahasiswa.map((m) => m.mahasiswaId)))
+      : null;
+    const summaryStudents = visibleStudentIds ? students.filter((s) => visibleStudentIds.has(s.mahasiswaId)) : students;
 
-    const totalMahasiswa = students.length;
+    const countStatus = (status: StatusSemesterNilai) =>
+      summaryStudents.filter((s) => s.statusSemester === status).length;
+
+    const totalMahasiswa = summaryStudents.length;
     const rataRataIps =
       totalMahasiswa > 0
         ? computeAverage(
-            students.map((s) => s.ips),
+            summaryStudents.map((s) => s.ips),
             2,
           )
         : 0;
     const rataRataIpk =
       totalMahasiswa > 0
         ? computeAverage(
-            students.map((s) => s.ipk),
+            summaryStudents.map((s) => s.ipk),
             2,
           )
         : 0;
 
+    // Sebaran huruf mutu dihitung khusus dari perolehan nilai MK yang lolos filter
+    // semester MK aktif agar sinkron 100% dengan tabel kelompok & modal drill-down.
+    const filteredSebaranCounter = new Map<string, number>();
+    for (const student of baseStudents) {
+      const perMk = selectedKrsByStudent.get(student.id);
+      if (!perMk) continue;
+      for (const row of perMk.values()) {
+        if (!rowVisible(row)) continue;
+        if (hanyaDirilis && !isNilaiReleased(row.isLocked, row.isWithheld)) continue;
+        const huruf = normalisasiHuruf(row.nilaiHuruf);
+        if (!huruf) continue;
+        filteredSebaranCounter.set(huruf, (filteredSebaranCounter.get(huruf) ?? 0) + 1);
+      }
+    }
+
     const sebaranTotal = daftarHuruf.map((h) => ({
       huruf: h.huruf,
-      jumlah: students.reduce((sum, s) => sum + (s.sebaran.find((item) => item.huruf === h.huruf)?.jumlah ?? 0), 0),
+      jumlah: filteredSebaranCounter.get(h.huruf) ?? 0,
     }));
+    for (const [huruf, jumlah] of filteredSebaranCounter) {
+      if (!sebaranTotal.some((s) => s.huruf === huruf)) sebaranTotal.push({ huruf, jumlah });
+    }
 
     // Ringkasan dihitung dari seluruh warning sebelum dipotong, agar badge UI
     // tidak undercount saat hasil melebihi batas payload.
@@ -1177,16 +1350,7 @@ export class LaporanNilaiSemesterService {
           label: t.label,
           buckets: t.rekapIps.buckets.map((b) => ({ label: b.label, jumlah: b.jumlah })),
         })),
-        trenIps: trenRows.map((row) => {
-          const sks = Number.parseInt(row.totalSks, 10) || 0;
-          const mutuRaw = String(row.totalMutu ?? '0');
-          return {
-            periodeId: row.periodeId,
-            periodeNama: periodeNameMap.get(row.periodeId) ?? row.periodeId,
-            ips: sks > 0 ? roundRatioHalfUp(mutuRaw, sks, 2) : 0,
-            sks,
-          };
-        }),
+        trenIps: trenIpsList,
       },
       warnings: warningsFinal,
       warningCounts,

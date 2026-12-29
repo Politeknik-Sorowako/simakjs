@@ -359,6 +359,8 @@ describe('LaporanNilaiSemesterService', () => {
 
     const semua = await LaporanNilaiSemesterService.getLaporan({ periodeId: '20261', programStudiId: prodiId });
     expect(semua.kelompok.map((k) => k.semesterMk)).toEqual([1, 2]);
+    expect(semua.summary.sebaranHuruf.find((s) => s.huruf === 'A')?.jumlah).toBe(1);
+    expect(semua.summary.sebaranHuruf.find((s) => s.huruf === 'B')?.jumlah).toBe(1);
 
     const smt2 = await LaporanNilaiSemesterService.getLaporan({
       periodeId: '20261',
@@ -369,6 +371,92 @@ describe('LaporanNilaiSemesterService', () => {
     expect(smt2.kelompok[0].semesterMk).toBe(2);
     expect(smt2.kelompok[0].mataKuliah.map((mk) => mk.kode)).toEqual(['102PF2T']);
     expect(smt2.kelompok[0].mahasiswa[0].nilai.map((n) => n.huruf)).toEqual(['B']);
+    expect(smt2.kelompok[0].mahasiswa[0].sebaran.find((s) => s.huruf === 'A')?.jumlah).toBe(0);
+    expect(smt2.kelompok[0].mahasiswa[0].sebaran.find((s) => s.huruf === 'B')?.jumlah).toBe(1);
+    expect(smt2.summary.sebaranHuruf.find((s) => s.huruf === 'A')?.jumlah).toBe(0);
+    expect(smt2.summary.sebaranHuruf.find((s) => s.huruf === 'B')?.jumlah).toBe(1);
+  });
+
+  it('memfilter grafik trenIps dan sebaranHuruf lintas periode sesuai semesterMk dan tanpaSemester', async () => {
+    const mhs2025 = await seedMahasiswa('22502021', 'Kohort 2025', '2025');
+    const mhs2026 = await seedMahasiswa('22602021', 'Kohort 2026', '2026');
+
+    const [mkSmt1] = await db
+      .insert(mataKuliah)
+      .values({ kode: '101PF1T', nama: 'BHI 1', sksTotal: 3, programStudiId: prodiId })
+      .returning();
+    const [mkSmt2] = await db
+      .insert(mataKuliah)
+      .values({ kode: '201PF2T', nama: 'K3L 2', sksTotal: 2, programStudiId: prodiId })
+      .returning();
+    const [mkUnknown] = await db
+      .insert(mataKuliah)
+      .values({ kode: 'X99PF1T', nama: 'MK Tanpa Semester', sksTotal: 1, programStudiId: prodiId })
+      .returning();
+
+    const [kelasSmt1_20251] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mkSmt1.id, periodeId: '20251', namaKelas: '1A', isLocked: true })
+      .returning();
+    const [kelasSmt1_20261] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mkSmt1.id, periodeId: '20261', namaKelas: '1A', isLocked: true })
+      .returning();
+    const [kelasSmt2_20261] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mkSmt2.id, periodeId: '20261', namaKelas: '2A', isLocked: true })
+      .returning();
+    const [kelasUnknown_20261] = await db
+      .insert(kelasKuliah)
+      .values({ mataKuliahId: mkUnknown.id, periodeId: '20261', namaKelas: '2A', isLocked: true })
+      .returning();
+
+    await seedKurikulum({ semesterByKode: { '101PF1T': 1, '201PF2T': 2 }, angkatanBinding: '2026' });
+
+    // Kohort 2025 mengambil MK Smt 1 pada 20251 (nilai B = 3.00) & MK Smt 2 + Unknown pada 20261 (C = 2.00 & E = 0.00)
+    await seedNilai(mhs2025.id, kelasSmt1_20251.id, { huruf: 'B', indeks: '3.00' });
+    await seedNilai(mhs2025.id, kelasSmt2_20261.id, { huruf: 'C', indeks: '2.00' });
+    await seedNilai(mhs2025.id, kelasUnknown_20261.id, { huruf: 'E', indeks: '0.00' });
+
+    // Kohort 2026 mengambil MK Smt 1 pada 20261 (nilai A = 4.00)
+    await seedNilai(mhs2026.id, kelasSmt1_20261.id, { huruf: 'A', indeks: '4.00' });
+
+    // 1. Filter Semester 1: tren 20251 = 3.00 (Kohort 2025) → 20261 = 4.00 (Kohort 2026); sebaran hanya A=1
+    const smt1 = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      semesterMk: 1,
+    });
+    expect(smt1.summary.totalMahasiswa).toBe(1);
+    expect(smt1.summary.sebaranHuruf.find((s) => s.huruf === 'A')?.jumlah).toBe(1);
+    expect(smt1.summary.sebaranHuruf.find((s) => s.huruf === 'C')?.jumlah).toBe(0);
+    expect(smt1.summary.sebaranHuruf.find((s) => s.huruf === 'E')?.jumlah).toBe(0);
+    expect(smt1.grafik.trenIps).toEqual([
+      { periodeId: '20251', periodeNama: 'Ganjil 2025/2026', ips: 3, sks: 3 },
+      { periodeId: '20261', periodeNama: 'Ganjil 2026/2027', ips: 4, sks: 3 },
+    ]);
+
+    // 2. Filter Semester 2: tren hanya 20261 = 2.00; sebaran hanya C=1
+    const smt2 = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      semesterMk: 2,
+    });
+    expect(smt2.summary.totalMahasiswa).toBe(1);
+    expect(smt2.summary.sebaranHuruf.find((s) => s.huruf === 'C')?.jumlah).toBe(1);
+    expect(smt2.summary.sebaranHuruf.find((s) => s.huruf === 'A')?.jumlah).toBe(0);
+    expect(smt2.grafik.trenIps).toEqual([{ periodeId: '20261', periodeNama: 'Ganjil 2026/2027', ips: 2, sks: 2 }]);
+
+    // 3. Filter Tanpa Semester: tren hanya 20261 = 0.00; sebaran hanya E=1
+    const tanpaSmt = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      tanpaSemester: true,
+    });
+    expect(tanpaSmt.summary.totalMahasiswa).toBe(1);
+    expect(tanpaSmt.summary.sebaranHuruf.find((s) => s.huruf === 'E')?.jumlah).toBe(1);
+    expect(tanpaSmt.summary.sebaranHuruf.find((s) => s.huruf === 'A')?.jumlah).toBe(0);
+    expect(tanpaSmt.grafik.trenIps).toEqual([{ periodeId: '20261', periodeNama: 'Ganjil 2026/2027', ips: 0, sks: 1 }]);
   });
 
   it('IPS identik dengan KHS walau ada MK belum bernilai', async () => {
