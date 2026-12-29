@@ -115,12 +115,28 @@ export class DosenPengajarService {
       throw new Error('Dosen sudah di-plot pada kelas ini.');
     }
 
+    let resolvedSks = data.sksBebanMengajar;
+    if (resolvedSks === undefined) {
+      const [kelasRow] = await db
+        .select({ sksTotal: mataKuliah.sksTotal })
+        .from(kelasKuliah)
+        .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+        .where(eq(kelasKuliah.id, data.kelasKuliahId))
+        .limit(1);
+      if (!kelasRow) {
+        throw new Error('Kelas kuliah tidak ditemukan.');
+      }
+      resolvedSks = kelasRow.sksTotal;
+    } else if (resolvedSks < 0 || resolvedSks > 24) {
+      throw new Error('Beban mengajar (SKS) harus antara 0 sampai 24 SKS.');
+    }
+
     const [newPlotting] = await db
       .insert(dosenPengajarKelas)
       .values({
         dosenId: data.dosenId,
         kelasKuliahId: data.kelasKuliahId,
-        sksBebanMengajar: data.sksBebanMengajar,
+        sksBebanMengajar: resolvedSks,
         idPddikti: data.idPddikti,
       })
       .returning();

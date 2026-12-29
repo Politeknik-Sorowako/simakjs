@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const dosenPengajarBody = t.Object({
   dosenId: t.Integer({ default: 1 }),
   kelasKuliahId: t.Integer({ default: 1 }),
-  sksBebanMengajar: t.Optional(t.Integer({ default: 3 })),
+  sksBebanMengajar: t.Optional(t.Integer({ minimum: 0, maximum: 24 })),
   idPddikti: t.Optional(t.String()),
 });
 

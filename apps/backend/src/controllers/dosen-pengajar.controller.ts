@@ -42,7 +42,7 @@ export class DosenPengajarController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -63,7 +63,7 @@ export class DosenPengajarController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }

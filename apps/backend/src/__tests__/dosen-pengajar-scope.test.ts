@@ -249,4 +249,65 @@ describe('Dosen Pengajar & Kelas Kuliah Scoping (/dosen-pengajar & /kelas-kuliah
       expect(body.meta.total).toBe(0);
     });
   });
+
+  describe('POST /dosen-pengajar default SKS & manual override', () => {
+    it('mengisi sksBebanMengajar otomatis dari sksTotal mata kuliah bila tidak dikirim, dan menghormati nilai manual', async () => {
+      const [prodi] = await db.select().from(programStudi).limit(1);
+      const [mk2Sks] = await db
+        .insert(mataKuliah)
+        .values({
+          kode: 'MK-2SKS',
+          nama: 'Fisika Terapan',
+          sksTotal: 2,
+          programStudiId: prodi.id,
+        })
+        .returning();
+
+      const [kelas2Sks] = await db
+        .insert(kelasKuliah)
+        .values({
+          mataKuliahId: mk2Sks.id,
+          periodeId: '20241',
+          namaKelas: '1B',
+        })
+        .returning();
+
+      // 1. Tanpa sksBebanMengajar -> default mengikuti sksTotal MK (2 SKS, bukan 3)
+      const resDefault = await app.handle(
+        new Request('http://localhost/dosen-pengajar', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            dosenId: dosenAId,
+            kelasKuliahId: kelas2Sks.id,
+          }),
+        }),
+      );
+      expect(resDefault.status).toBe(201);
+      const createdDefault = await resDefault.json();
+      expect(createdDefault.sksBebanMengajar).toBe(2);
+
+      // 2. Dengan sksBebanMengajar manual (mis. team teaching 1 SKS) -> tetap 1 SKS
+      const resManual = await app.handle(
+        new Request('http://localhost/dosen-pengajar', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({
+            dosenId: dosenBId,
+            kelasKuliahId: kelas2Sks.id,
+            sksBebanMengajar: 1,
+          }),
+        }),
+      );
+      expect(resManual.status).toBe(201);
+      const createdManual = await resManual.json();
+      expect(createdManual.sksBebanMengajar).toBe(1);
+    });
+  });
 });
