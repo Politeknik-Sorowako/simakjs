@@ -80,13 +80,16 @@ export default function Rps() {
   };
 
   // RPS Data
-  const [rps, { refetch: refetchRps }] = createResource(
+  const [rpsRes, { refetch: refetchRps }] = createResource(
     () => ({ mkId: selectedMk(), periodeId: selectedPeriode() }),
     ({ mkId, periodeId }) => {
       if (!mkId || !periodeId) return Promise.resolve(null);
       return rpsController.getRps(mkId, periodeId);
     },
   );
+  const rps = () => rpsRes()?.rps ?? null;
+  // Mode baca-saja: staf non-pengampu tetap dapat membaca RPS tetapi tidak mengubah.
+  const canEdit = () => rpsRes()?.canEdit === true;
 
   // Sorting state for topik table
   const [sortBy, setSortBy] = createSignal('pertemuanKe');
@@ -386,9 +389,16 @@ export default function Rps() {
     <MainLayout>
       <div class="flex flex-col gap-6">
         <div>
-          <h1 class="text-2xl font-extrabold text-secondary-800 dark:text-white">
-            Rencana Pembelajaran Semester (RPS)
-          </h1>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-2xl font-extrabold text-secondary-800 dark:text-white">
+              Rencana Pembelajaran Semester (RPS)
+            </h1>
+            <Show when={!rpsRes.loading && rpsRes() && !canEdit()}>
+              <span class="inline-flex items-center rounded-full border border-secondary-200 bg-secondary-50 px-2.5 py-1 text-[11px] font-semibold text-secondary-600 dark:border-secondary-700 dark:bg-secondary-800 dark:text-secondary-300">
+                Mode Baca Saja
+              </span>
+            </Show>
+          </div>
           <p class="text-sm text-secondary-500 dark:text-secondary-200">
             Susun rencana ajar mingguan, topik pertemuan, dan metode evaluasi penilaian
           </p>
@@ -482,7 +492,7 @@ export default function Rps() {
         </Show>
 
         {/* Copy RPS Section */}
-        <Show when={selectedMk() > 0 && selectedPeriode()}>
+        <Show when={selectedMk() > 0 && selectedPeriode() && !rpsRes.loading && canEdit()}>
           <div class="bg-white dark:bg-secondary-900 p-4 rounded-xl border border-secondary-100 dark:border-secondary-800 flex items-center justify-between gap-3">
             <div>
               <h3 class="text-sm font-bold text-secondary-700 dark:text-secondary-200">
@@ -498,20 +508,20 @@ export default function Rps() {
 
         {/* Main Content Area */}
         <Show when={selectedMk() > 0 && selectedPeriode() !== ''}>
-          <Show when={rps.loading || classes.loading}>
+          <Show when={rpsRes.loading || classes.loading}>
             <div class="flex items-center justify-center py-10 text-secondary-400">
               <div class="w-6 h-6 border-2 border-action border-t-transparent rounded-full animate-spin mr-2" />
               <span class="text-sm">Memuat data...</span>
             </div>
           </Show>
-          <Show when={!(rps.loading || classes.loading)}>
+          <Show when={!(rpsRes.loading || classes.loading)}>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* RPS Header and Topics */}
               <div class="lg:col-span-2 flex flex-col gap-6">
                 <div class="bg-white dark:bg-secondary-900 p-6 rounded-xl border border-secondary-100 dark:border-secondary-800 flex flex-col gap-4">
                   <div class="flex justify-between items-start border-b border-secondary-100 dark:border-secondary-800 pb-4">
                     <h2 class="text-lg font-bold text-secondary-800 dark:text-white">Deskripsi & CPL</h2>
-                    <Show when={rps()}>
+                    <Show when={rps() && canEdit()}>
                       <Button variant="secondary" onClick={openEditRpsHeader}>
                         Edit Deskripsi
                       </Button>
@@ -522,7 +532,9 @@ export default function Rps() {
                       <p class="text-sm text-secondary-500 dark:text-secondary-200 mb-4">
                         RPS belum disusun untuk mata kuliah & periode ini.
                       </p>
-                      <Button onClick={handleCreateRps}>Buat RPS Baru</Button>
+                      <Show when={canEdit()}>
+                        <Button onClick={handleCreateRps}>Buat RPS Baru</Button>
+                      </Show>
                     </div>
                   </Show>
                   <Show when={rps()}>
@@ -545,7 +557,9 @@ export default function Rps() {
                   <div class="bg-white dark:bg-secondary-900 p-6 rounded-xl border border-secondary-100 dark:border-secondary-800 flex flex-col gap-4">
                     <div class="flex justify-between items-center">
                       <h2 class="text-lg font-bold text-secondary-800 dark:text-white">Rencana Pertemuan Mingguan</h2>
-                      <Button onClick={openAddTopik}>+ Tambah Pertemuan</Button>
+                      <Show when={canEdit()}>
+                        <Button onClick={openAddTopik}>+ Tambah Pertemuan</Button>
+                      </Show>
                     </div>
                     <Table
                       headers={[
@@ -561,12 +575,12 @@ export default function Rps() {
                           Topik Pembahasan
                         </SortableHeader>,
                         'Metode',
-                        'Aksi',
+                        ...(canEdit() ? ['Aksi'] : []),
                       ]}
                     >
                       <Show when={!rps()?.topik || rps()?.topik?.length === 0}>
                         <tr>
-                          <td colspan="4" class="p-6 text-center text-secondary-500">
+                          <td colspan={canEdit() ? 4 : 3} class="p-6 text-center text-secondary-500">
                             Belum ada topik pertemuan.
                           </td>
                         </tr>
@@ -588,14 +602,16 @@ export default function Rps() {
                             <td class="px-6 py-4 text-sm text-secondary-700 dark:text-secondary-200">
                               {t.metode || '-'}
                             </td>
-                            <td class="px-6 py-4 text-sm space-x-1">
-                              <Button variant="secondary" onClick={() => openEditTopik(t)}>
-                                Edit
-                              </Button>
-                              <Button variant="danger" onClick={() => handleDeleteTopik(t.id)}>
-                                Hapus
-                              </Button>
-                            </td>
+                            <Show when={canEdit()}>
+                              <td class="px-6 py-4 text-sm space-x-1">
+                                <Button variant="secondary" onClick={() => openEditTopik(t)}>
+                                  Edit
+                                </Button>
+                                <Button variant="danger" onClick={() => handleDeleteTopik(t.id)}>
+                                  Hapus
+                                </Button>
+                              </td>
+                            </Show>
                           </tr>
                         )}
                       </For>
@@ -617,7 +633,9 @@ export default function Rps() {
                 <div class="bg-white dark:bg-secondary-900 p-6 rounded-xl border border-secondary-100 dark:border-secondary-800 flex flex-col gap-4">
                   <div class="flex justify-between items-center border-b border-secondary-100 dark:border-secondary-800 pb-4">
                     <h2 class="text-lg font-bold text-secondary-800 dark:text-white">Rencana Evaluasi</h2>
-                    <Button onClick={openAddEval}>+ Tambah</Button>
+                    <Show when={canEdit()}>
+                      <Button onClick={openAddEval}>+ Tambah</Button>
+                    </Show>
                   </div>
                   <div class="flex flex-col gap-3">
                     <Show when={rencanaEvals()?.length === 0}>
@@ -634,14 +652,16 @@ export default function Rps() {
                               <div class="text-xs text-secondary-500 mt-1">{item.deskripsi}</div>
                             </Show>
                           </div>
-                          <div class="flex gap-1 ml-2">
-                            <Button variant="secondary" onClick={() => openEditEval(item)}>
-                              Edit
-                            </Button>
-                            <Button variant="danger" onClick={() => handleDeleteEval(item.id)}>
-                              Hapus
-                            </Button>
-                          </div>
+                          <Show when={canEdit()}>
+                            <div class="flex gap-1 ml-2">
+                              <Button variant="secondary" onClick={() => openEditEval(item)}>
+                                Edit
+                              </Button>
+                              <Button variant="danger" onClick={() => handleDeleteEval(item.id)}>
+                                Hapus
+                              </Button>
+                            </div>
+                          </Show>
                         </div>
                       )}
                     </For>

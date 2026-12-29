@@ -139,6 +139,7 @@ const ELEVATED_ROLES = [
   'wadir3',
   'direktur',
   'calon_mahasiswa',
+  'instruktur',
 ];
 
 const tokenCache = new Map<string, string>();
@@ -326,6 +327,7 @@ export async function getAuthToken(
     | 'wadir3'
     | 'direktur'
     | 'calon_mahasiswa'
+    | 'instruktur'
     | 'guest',
 ) {
   const cacheKey = `${email}:${role}`;
