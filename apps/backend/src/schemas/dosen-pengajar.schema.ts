@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const dosenPengajarBody = t.Object({
   dosenId: t.Integer({ default: 1 }),
   kelasKuliahId: t.Integer({ default: 1 }),
-  sksBebanMengajar: t.Optional(t.Integer({ default: 3 })),
+  sksBebanMengajar: t.Optional(t.Integer({ minimum: 0, maximum: 24 })),
   idPddikti: t.Optional(t.String()),
 });
 
@@ -98,7 +98,16 @@ export const createDosenPengajarSchema = {
       createdAt: t.Union([t.Date(), t.Null()], { default: null }),
       updatedAt: t.Union([t.Date(), t.Null()], { default: null }),
     }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    401: t.Object({
+      error: t.String(),
+    }),
     403: t.Object({
+      error: t.String(),
+    }),
+    404: t.Object({
       error: t.String(),
     }),
   },
@@ -116,6 +125,12 @@ export const deleteDosenPengajarSchema = {
   response: {
     200: t.Object({
       message: t.String(),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    401: t.Object({
+      error: t.String(),
     }),
     403: t.Object({
       error: t.String(),

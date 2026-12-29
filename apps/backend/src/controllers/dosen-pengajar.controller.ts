@@ -1,6 +1,7 @@
 import { DosenPengajarService } from '../services/dosen-pengajar.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { getDosenIdByEmail } from '../utils/dosen-scope';
-import { hasRole } from '../utils/role';
+import { canAccessAllProdi, hasRole } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
 export class DosenPengajarController {
@@ -42,11 +43,31 @@ export class DosenPengajarController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
     try {
+      if (!canAccessAllProdi(user)) {
+        const kelasProdiId = await DosenPengajarService.getKelasProdiId(body.kelasKuliahId);
+        if (kelasProdiId === undefined) {
+          set.status = 404;
+          return { error: 'Kelas kuliah tidak ditemukan.' };
+        }
+        if (hasRole(user, ['prodi', 'kaprodi'])) {
+          const scopeIds = await ProdiScopeService.getEffectiveProdiScopeIds(user);
+          if (scopeIds !== null && (kelasProdiId === null || !scopeIds.includes(kelasProdiId))) {
+            set.status = 403;
+            return { error: 'Akses ditolak. Kelas kuliah berada di luar lingkup program studi Anda.' };
+          }
+        } else if (hasRole(user, ['dosen'])) {
+          const userDosenId = await getDosenIdByEmail(user.email);
+          if (!userDosenId || userDosenId !== body.dosenId) {
+            set.status = 403;
+            return { error: 'Akses ditolak.' };
+          }
+        }
+      }
       const newPlotting = await DosenPengajarService.create(body);
       set.status = 201;
       return newPlotting;
@@ -63,11 +84,36 @@ export class DosenPengajarController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen', 'prodi'])) {
+    if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'prodi', 'kaprodi'])) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
-    const deleted = await DosenPengajarService.delete(parseInt(params.id));
+    const plottingId = parseInt(params.id, 10);
+    if (Number.isNaN(plottingId)) {
+      set.status = 400;
+      return { error: 'ID plotting tidak valid' };
+    }
+    if (!canAccessAllProdi(user)) {
+      const ctx = await DosenPengajarService.getPlottingContext(plottingId);
+      if (!ctx) {
+        set.status = 404;
+        return { error: 'Data tidak ditemukan' };
+      }
+      if (hasRole(user, ['prodi', 'kaprodi'])) {
+        const scopeIds = await ProdiScopeService.getEffectiveProdiScopeIds(user);
+        if (scopeIds !== null && (ctx.programStudiId === null || !scopeIds.includes(ctx.programStudiId))) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Kelas kuliah berada di luar lingkup program studi Anda.' };
+        }
+      } else if (hasRole(user, ['dosen'])) {
+        const userDosenId = await getDosenIdByEmail(user.email);
+        if (!userDosenId || userDosenId !== ctx.dosenId) {
+          set.status = 403;
+          return { error: 'Akses ditolak.' };
+        }
+      }
+    }
+    const deleted = await DosenPengajarService.delete(plottingId);
     if (!deleted) {
       set.status = 404;
       return { error: 'Data tidak ditemukan' };

@@ -104,6 +104,34 @@ export class DosenPengajarService {
     };
   }
 
+  static async getKelasProdiId(kelasKuliahId: number): Promise<number | null | undefined> {
+    const [row] = await db
+      .select({ programStudiId: mataKuliah.programStudiId })
+      .from(kelasKuliah)
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(eq(kelasKuliah.id, kelasKuliahId))
+      .limit(1);
+    return row ? row.programStudiId : undefined;
+  }
+
+  static async getPlottingContext(
+    id: number,
+  ): Promise<{ id: number; dosenId: number; kelasKuliahId: number; programStudiId: number | null } | null> {
+    const [row] = await db
+      .select({
+        id: dosenPengajarKelas.id,
+        dosenId: dosenPengajarKelas.dosenId,
+        kelasKuliahId: dosenPengajarKelas.kelasKuliahId,
+        programStudiId: mataKuliah.programStudiId,
+      })
+      .from(dosenPengajarKelas)
+      .innerJoin(kelasKuliah, eq(dosenPengajarKelas.kelasKuliahId, kelasKuliah.id))
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(eq(dosenPengajarKelas.id, id))
+      .limit(1);
+    return row || null;
+  }
+
   static async create(data: CreateDosenPengajarDto) {
     const existing = await db.query.dosenPengajarKelas.findFirst({
       where: and(
@@ -115,12 +143,29 @@ export class DosenPengajarService {
       throw new Error('Dosen sudah di-plot pada kelas ini.');
     }
 
+    const [kelasRow] = await db
+      .select({ sksTotal: mataKuliah.sksTotal })
+      .from(kelasKuliah)
+      .innerJoin(mataKuliah, eq(kelasKuliah.mataKuliahId, mataKuliah.id))
+      .where(eq(kelasKuliah.id, data.kelasKuliahId))
+      .limit(1);
+    if (!kelasRow) {
+      throw new Error('Kelas kuliah tidak ditemukan.');
+    }
+
+    let resolvedSks = data.sksBebanMengajar;
+    if (resolvedSks === undefined) {
+      resolvedSks = kelasRow.sksTotal;
+    } else if (resolvedSks < 0 || resolvedSks > 24) {
+      throw new Error('Beban mengajar (SKS) harus antara 0 sampai 24 SKS.');
+    }
+
     const [newPlotting] = await db
       .insert(dosenPengajarKelas)
       .values({
         dosenId: data.dosenId,
         kelasKuliahId: data.kelasKuliahId,
-        sksBebanMengajar: data.sksBebanMengajar,
+        sksBebanMengajar: resolvedSks,
         idPddikti: data.idPddikti,
       })
       .returning();

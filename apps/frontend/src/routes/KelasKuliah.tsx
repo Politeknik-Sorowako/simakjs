@@ -50,9 +50,10 @@ export default function KelasKuliah() {
       header: 'SKS Mengajar',
       accessor: (row: Record<string, unknown>) => {
         const dosenList = row.dosenPengajarKelas as { sksBebanMengajar?: number | null }[] | undefined;
+        const fallbackSks = (row.mataKuliah as { sksTotal?: number } | null | undefined)?.sksTotal ?? 0;
         return (
           dosenList
-            ?.map((d) => d.sksBebanMengajar)
+            ?.map((d) => d.sksBebanMengajar ?? fallbackSks)
             .filter((v) => v !== undefined)
             .join('; ') || '-'
         );
@@ -101,7 +102,7 @@ export default function KelasKuliah() {
       mataKuliahController.getAll(undefined, 1, 1000, undefined, undefined, undefined, undefined, prodiId || undefined),
   );
   const [periodes] = createResource(() => periodeAkademikController.getAll(undefined, 1, 100));
-  const [dosens] = createResource(() => dosenController.getAll(undefined, 1, 100));
+  const [dosens] = createResource(() => dosenController.getAll(undefined, 1, 1000));
 
   // Reset matkulId when prodi changes and matkuls refetch
   createEffect(() => {
@@ -142,8 +143,20 @@ export default function KelasKuliah() {
   // Plot Dosen State
   const [showPlotModal, setShowPlotModal] = createSignal(false);
   const [plotKelasId, setPlotKelasId] = createSignal<number>(0);
+  const [plotKelasInfo, setPlotKelasInfo] = createSignal<{ label: string; sksMk: number } | null>(null);
   const [plotDosenId, setPlotDosenId] = createSignal<number>(0);
-  const [plotSks, setPlotSks] = createSignal(3);
+  const [plotSks, setPlotSks] = createSignal('0');
+
+  const resolveDefaultPlotSks = (item: IKelas): number => {
+    if (typeof item.mataKuliah?.sksTotal === 'number') {
+      return item.mataKuliah.sksTotal;
+    }
+    const matchedMk = matkuls()?.data?.find((m) => m.id === item.mataKuliahId);
+    if (typeof matchedMk?.sksTotal === 'number') {
+      return matchedMk.sksTotal;
+    }
+    return 0;
+  };
 
   const openAddModal = () => {
     setEditId(null);
@@ -166,10 +179,15 @@ export default function KelasKuliah() {
   };
 
   const openPlotModal = (item: IKelas) => {
+    const defaultSks = resolveDefaultPlotSks(item);
     setPlotKelasId(item.id);
+    setPlotKelasInfo({
+      label: `${item.namaKelas} — ${item.mataKuliah?.nama || '-'} (${item.mataKuliah?.kode || '-'})`,
+      sksMk: defaultSks,
+    });
     const firstDosen = dosens()?.data?.[0]?.id || 0;
     setPlotDosenId(firstDosen);
-    setPlotSks(3);
+    setPlotSks(String(defaultSks));
     setErrorMsg('');
     setShowPlotModal(true);
   };
@@ -202,18 +220,33 @@ export default function KelasKuliah() {
   const handlePlot = async (e: Event) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!plotDosenId() || Number(plotDosenId()) <= 0) {
+      const msg = 'Silakan pilih dosen pengampu terlebih dahulu.';
+      setErrorMsg(msg);
+      toast.showToast(msg, 'error');
+      return;
+    }
+    const rawSks = plotSks().trim();
+    const parsedSks = rawSks === '' ? Number.NaN : Number(rawSks);
+    if (!Number.isInteger(parsedSks) || parsedSks < 0 || parsedSks > 24) {
+      const msg = 'Beban mengajar (SKS) harus berupa bilangan bulat antara 0 sampai 24.';
+      setErrorMsg(msg);
+      toast.showToast(msg, 'error');
+      return;
+    }
     try {
       await dosenPengajarController.create({
         dosenId: Number(plotDosenId()),
         kelasKuliahId: Number(plotKelasId()),
-        sksBebanMengajar: Number(plotSks()),
+        sksBebanMengajar: parsedSks,
       });
       setShowPlotModal(false);
       toast.showToast('Dosen berhasil di-plot ke kelas', 'success');
       refetch();
     } catch (e: unknown) {
-      setErrorMsg((e as Error).message || 'Gagal melakukan plotting dosen');
-      toast.showToast((e as Error).message || 'Gagal melakukan plotting dosen', 'error');
+      const message = e instanceof Error ? e.message : 'Gagal melakukan plotting dosen';
+      setErrorMsg(message);
+      toast.showToast(message, 'error');
     }
   };
 
@@ -493,7 +526,7 @@ export default function KelasKuliah() {
                       <For each={item.dosenPengajarKelas}>
                         {(dp) => (
                           <span class="inline-flex items-center gap-1 bg-action-50 text-action border border-brand-100 rounded px-2 py-0.5 text-xs font-semibold dark:bg-brand-900/30 dark:text-white dark:border-brand-800">
-                            {dp.dosen?.nama} ({dp.sksBebanMengajar || 0} SKS)
+                            {dp.dosen?.nama} ({dp.sksBebanMengajar ?? item.mataKuliah?.sksTotal ?? 0} SKS)
                             <button
                               onClick={() => handleUnplot(dp.id)}
                               class="text-red-500 hover:text-red-700 font-bold ml-1 text-sm focus:outline-none"
@@ -605,19 +638,35 @@ export default function KelasKuliah() {
                 {errorMsg()}
               </div>
             </Show>
+            <Show when={plotKelasInfo()}>
+              {(info) => (
+                <div class="rounded-xl border border-secondary-200/80 bg-secondary-50/70 px-3.5 py-2.5 text-xs text-secondary-700 dark:border-secondary-800 dark:bg-secondary-800/40 dark:text-secondary-200">
+                  <div class="font-semibold">{info().label}</div>
+                  <div class="mt-0.5 text-secondary-500 dark:text-secondary-400">
+                    SKS Mata Kuliah: <span class="font-semibold">{info().sksMk} SKS</span> (dapat disesuaikan manual)
+                  </div>
+                </div>
+              )}
+            </Show>
             <SearchableSelect
               label="Dosen Pengampu"
               value={plotDosenId()}
               onChange={(val) => setPlotDosenId(Number(val))}
-              options={dosens()?.data.map((d) => ({ label: `${d.nip} - ${d.nama}`, value: d.id })) || []}
+              options={
+                dosens()?.data.map((d) => ({ label: `${d.nip ? `${d.nip} - ` : ''}${d.nama}`, value: d.id })) || []
+              }
               placeholder="Cari Dosen..."
             />
             <Input
               type="number"
+              min={0}
+              max={24}
+              step={1}
+              required
               label="Beban Mengajar (SKS)"
               value={plotSks()}
-              onInput={(e) => setPlotSks(Number(e.currentTarget.value))}
-              placeholder="Contoh: 3"
+              onInput={(e) => setPlotSks(e.currentTarget.value)}
+              placeholder={`Default SKS MK: ${plotKelasInfo()?.sksMk ?? 0}`}
             />
             <div class="flex justify-end gap-2 border-t dark:border-secondary-800 pt-4">
               <Button type="button" variant="secondary" onClick={() => setShowPlotModal(false)}>
