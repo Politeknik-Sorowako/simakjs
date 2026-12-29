@@ -393,7 +393,7 @@ export default function Rps() {
             <h1 class="text-2xl font-extrabold text-secondary-800 dark:text-white">
               Rencana Pembelajaran Semester (RPS)
             </h1>
-            <Show when={rpsRes() && !canEdit()}>
+            <Show when={!rpsRes.loading && rpsRes() && !canEdit()}>
               <span class="inline-flex items-center rounded-full border border-secondary-200 bg-secondary-50 px-2.5 py-1 text-[11px] font-semibold text-secondary-600 dark:border-secondary-700 dark:bg-secondary-800 dark:text-secondary-300">
                 Mode Baca Saja
               </span>
@@ -492,7 +492,7 @@ export default function Rps() {
         </Show>
 
         {/* Copy RPS Section */}
-        <Show when={selectedMk() > 0 && selectedPeriode() && canEdit()}>
+        <Show when={selectedMk() > 0 && selectedPeriode() && !rpsRes.loading && canEdit()}>
           <div class="bg-white dark:bg-secondary-900 p-4 rounded-xl border border-secondary-100 dark:border-secondary-800 flex items-center justify-between gap-3">
             <div>
               <h3 class="text-sm font-bold text-secondary-700 dark:text-secondary-200">

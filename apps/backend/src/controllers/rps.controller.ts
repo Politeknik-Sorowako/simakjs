@@ -5,8 +5,9 @@ import {
   getRpsMataKuliah,
   getTopikRpsMataKuliah,
   guardMkScope,
+  RPS_EDITOR_ROLES,
 } from '../utils/dosen-scope';
-import { hasRole } from '../utils/role';
+import { hasRole, isStaff } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
 export class RpsController {
@@ -32,6 +33,14 @@ export class RpsController {
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async getRps({ query, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!isStaff(user)) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
     const mkId = query?.mataKuliahId ? parseInt(query.mataKuliahId) : undefined;
     const periodeId = query?.periodeId;
     if (!mkId || !periodeId) {
@@ -52,7 +61,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -73,7 +82,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -100,7 +109,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -124,7 +133,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -151,7 +160,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -172,7 +181,16 @@ export class RpsController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async getRencanaEvaluasi({ query, set }: AuthContext): Promise<any> {
+  static async getRencanaEvaluasi({ query, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!isStaff(user)) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
     const mkId = query?.mataKuliahId ? parseInt(query.mataKuliahId) : undefined;
     if (!mkId) {
       set.status = 400;
@@ -189,7 +207,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -215,7 +233,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -247,7 +265,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -298,7 +316,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -319,7 +337,16 @@ export class RpsController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
-  static async getEvaluasiSubCpmk({ params }: AuthContext): Promise<any> {
+  static async getEvaluasiSubCpmk({ params, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!isStaff(user)) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
     // Baca-saja: pemetaan Sub-CPMK ke rencana evaluasi boleh dilihat staf.
     const evaluasiId = parseInt(params.id);
     return await RpsService.getEvaluasiSubCpmk(evaluasiId);
@@ -332,7 +359,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
@@ -357,7 +384,7 @@ export class RpsController {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
     }
-    if (!hasRole(user, ['admin', 'dosen'])) {
+    if (!hasRole(user, RPS_EDITOR_ROLES)) {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
