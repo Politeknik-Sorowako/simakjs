@@ -101,6 +101,25 @@ export async function guardMkScope(
   return null;
 }
 
+/**
+ * True bila user boleh mengubah data MK (privileged, atau dosen/instruktur
+ * pengampu MK tersebut). Dipakai untuk mode baca-saja: user non-pengampu
+ * tetap boleh MEMBACA RPS, tetapi tidak boleh mengubah.
+ */
+export async function canEditMkScope(
+  user: UserPayload | null | undefined,
+  mataKuliahId: number,
+  periodeId?: string,
+): Promise<boolean> {
+  if (!user) return false;
+  if (isPrivilegedScope(user)) return true;
+  const dosenId = await getDosenIdByEmail(user.email);
+  if (!dosenId) return false;
+  return periodeId
+    ? isDosenTeachesMkInPeriode(dosenId, mataKuliahId, periodeId)
+    : isDosenTeachesMk(dosenId, mataKuliahId);
+}
+
 export async function getRpsMataKuliah(rpsId: number): Promise<{ mataKuliahId: number; periodeId: string } | null> {
   const row = await db.query.rps.findFirst({ where: eq(rps.id, rpsId) });
   return row ? { mataKuliahId: row.mataKuliahId, periodeId: row.periodeId } : null;

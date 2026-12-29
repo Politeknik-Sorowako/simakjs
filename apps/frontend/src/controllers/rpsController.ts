@@ -22,6 +22,11 @@ export interface Rps {
   topik?: RpsTopik[];
 }
 
+export interface RpsAccessResponse {
+  rps: Rps | null;
+  canEdit: boolean;
+}
+
 export interface RencanaEvaluasi {
   id: number;
   mataKuliahId: number;
@@ -45,8 +50,8 @@ export interface RpsSource {
 }
 
 export const rpsController = {
-  async getRps(mataKuliahId: number, periodeId: string): Promise<Rps | null> {
-    return fetchApi<Rps | null>(`/rps?mataKuliahId=${mataKuliahId}&periodeId=${periodeId}`);
+  async getRps(mataKuliahId: number, periodeId: string): Promise<RpsAccessResponse> {
+    return fetchApi<RpsAccessResponse>(`/rps?mataKuliahId=${mataKuliahId}&periodeId=${periodeId}`);
   },
 
   async createRps(data: Omit<Rps, 'id'>): Promise<Rps> {
