@@ -98,7 +98,16 @@ export const createDosenPengajarSchema = {
       createdAt: t.Union([t.Date(), t.Null()], { default: null }),
       updatedAt: t.Union([t.Date(), t.Null()], { default: null }),
     }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    401: t.Object({
+      error: t.String(),
+    }),
     403: t.Object({
+      error: t.String(),
+    }),
+    404: t.Object({
       error: t.String(),
     }),
   },
@@ -116,6 +125,12 @@ export const deleteDosenPengajarSchema = {
   response: {
     200: t.Object({
       message: t.String(),
+    }),
+    400: t.Object({
+      error: t.String(),
+    }),
+    401: t.Object({
+      error: t.String(),
     }),
     403: t.Object({
       error: t.String(),

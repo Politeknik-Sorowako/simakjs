@@ -50,9 +50,10 @@ export default function KelasKuliah() {
       header: 'SKS Mengajar',
       accessor: (row: Record<string, unknown>) => {
         const dosenList = row.dosenPengajarKelas as { sksBebanMengajar?: number | null }[] | undefined;
+        const fallbackSks = (row.mataKuliah as { sksTotal?: number } | null | undefined)?.sksTotal ?? 0;
         return (
           dosenList
-            ?.map((d) => d.sksBebanMengajar)
+            ?.map((d) => d.sksBebanMengajar ?? fallbackSks)
             .filter((v) => v !== undefined)
             .join('; ') || '-'
         );
@@ -219,6 +220,12 @@ export default function KelasKuliah() {
   const handlePlot = async (e: Event) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!plotDosenId() || Number(plotDosenId()) <= 0) {
+      const msg = 'Silakan pilih dosen pengampu terlebih dahulu.';
+      setErrorMsg(msg);
+      toast.showToast(msg, 'error');
+      return;
+    }
     const rawSks = plotSks().trim();
     const parsedSks = rawSks === '' ? Number.NaN : Number(rawSks);
     if (!Number.isInteger(parsedSks) || parsedSks < 0 || parsedSks > 24) {
