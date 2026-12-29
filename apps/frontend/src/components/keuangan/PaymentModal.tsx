@@ -107,6 +107,12 @@ export function PaymentModal(props: PaymentModalProps) {
     }
   };
 
+  const qrImageSrc = () => {
+    const raw = (activeOrder()?.qrString || activeOrder()?.orderId || '').trim();
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(raw)}`;
+  };
+
   const handleSubmitProof = async () => {
     if (!activeOrder()) return;
     if (!proofUrl()) {
@@ -188,11 +194,7 @@ export function PaymentModal(props: PaymentModalProps) {
                 <div class="flex flex-col items-center text-center p-4">
                   <div class="bg-white p-3 rounded-2xl border-2 border-dashed border-secondary-300 dark:border-secondary-600 shadow-sm inline-block mb-3">
                     {/* QR Code SVG / Placeholder with real standard format */}
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(activeOrder()?.qrString || activeOrder()!.orderId)}`}
-                      alt="QRIS Code"
-                      class="w-48 h-48 rounded-lg"
-                    />
+                    <img src={qrImageSrc()} alt="QRIS Code" class="w-48 h-48 rounded-lg" />
                   </div>
                   <div class="text-xs text-secondary-500 max-w-sm">
                     Buka aplikasi e-wallet (GoPay, OVO, ShopeePay, DANA) atau Mobile Banking (BCA, Mandiri, BRI, BNI),

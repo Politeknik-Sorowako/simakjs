@@ -84,29 +84,94 @@ export class PaymentController {
 
   static async webhook({
     body,
+    headers,
+    query,
+    request,
     set,
   }: {
     body: unknown;
+    headers?: Record<string, string | string[] | undefined> | Headers;
+    query?: Record<string, unknown>;
+    request?: Request;
     set: { status?: number | string };
   }): Promise<Record<string, unknown>> {
     try {
-      const payload = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-      const result = await PaymentGatewayService.handleWebhook(payload);
+      let rawBody: string | undefined;
+      let payload: Record<string, unknown> = {};
+
+      if (typeof body === 'string') {
+        rawBody = body;
+        if (body.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              payload = parsed as Record<string, unknown>;
+            } else {
+              set.status = 400;
+              return { error: 'Payload webhook harus berupa objek JSON' };
+            }
+          } catch {
+            set.status = 400;
+            return { error: 'Payload webhook bukan JSON yang valid' };
+          }
+        }
+      } else if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+        payload = body as Record<string, unknown>;
+        rawBody = JSON.stringify(payload);
+        if (request) {
+          try {
+            const raw = await request.clone().text();
+            if (raw.trim().length > 0) rawBody = raw;
+          } catch {
+            // Request stream sudah dikonsumsi parser; pakai serialisasi body.
+          }
+        }
+      }
+
+      const requestUrl = request ? new URL(request.url) : null;
+      const providerHintRaw =
+        query?.provider ??
+        query?.providerId ??
+        requestUrl?.searchParams.get('provider') ??
+        requestUrl?.searchParams.get('providerId') ??
+        undefined;
+      const providerHint =
+        typeof providerHintRaw === 'string' && providerHintRaw.trim() ? providerHintRaw.trim() : undefined;
+      const path = requestUrl ? requestUrl.pathname : '/payments/webhook';
+
+      const result = await PaymentGatewayService.handleWebhook(payload, {
+        rawBody,
+        headers,
+        providerHint,
+        path,
+      });
       return { status: 'ok', data: result };
     } catch (e: unknown) {
-      set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal memproses webhook' };
+      const message = e instanceof Error ? e.message : 'Gagal memproses webhook';
+      const isSignatureError = /signature|tanda tangan|timestamp/i.test(message);
+      set.status = isSignatureError ? 401 : 400;
+      return { error: message };
     }
   }
 
-  static async simulateSuccess({
-    params,
-    set,
-  }: {
-    params: { orderId: string };
-    set: { status?: number | string };
-  }): Promise<Record<string, unknown>> {
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement
+  static async simulateSuccess({ params, set, getCurrentUser }: AuthContext<any, any>): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
     try {
+      const order = await PaymentGatewayService.getOrderStatus(params.orderId);
+      if (!order) {
+        set.status = 404;
+        return { error: 'Order pembayaran tidak ditemukan' };
+      }
+      const isStaff = hasRole(user, ['admin', 'keuangan']);
+      if (!isStaff && order.userId !== user.id) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Anda hanya dapat mensimulasikan order sendiri.' };
+      }
       const result = await PaymentGatewayService.simulateSuccess(params.orderId);
       return { message: 'Simulasi pembayaran berhasil lunas', data: result };
     } catch (e: unknown) {

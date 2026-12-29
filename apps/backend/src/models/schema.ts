@@ -4676,6 +4676,97 @@ export const tugasAkhirNilaiDetailRelations = relations(tugasAkhirNilaiDetail, (
   }),
 }));
 
+// ────────────────────────────────────────────────────────────────────────────
+// PAYMENT MASTER DATA: REKENING, PROVIDER CONFIG, JENIS TRANSAKSI, MUTASI
+// ────────────────────────────────────────────────────────────────────────────
+
+export const paymentKategoriEnum = pgEnum('payment_kategori', ['ukt', 'pmb_pendaftaran', 'pmb_daftar_ulang']);
+export const paymentProviderTypeEnum = pgEnum('payment_provider_type', [
+  'kopra_h2h',
+  'snap',
+  'midtrans',
+  'statement_import',
+  'mock',
+]);
+
+export const paymentProviderConfig = pgTable(
+  'payment_provider_config',
+  {
+    id: serial('id').primaryKey(),
+    provider: paymentProviderTypeEnum('provider').notNull(),
+    baseUrl: varchar('base_url', { length: 255 }),
+    clientId: varchar('client_id', { length: 150 }),
+    configJson: jsonb('config_json').$type<Record<string, unknown>>().default({}).notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    providerUniqueIdx: uniqueIndex('payment_provider_config_provider_uidx').on(t.provider),
+  }),
+);
+
+export const rekeningPembayaran = pgTable(
+  'rekening_pembayaran',
+  {
+    id: serial('id').primaryKey(),
+    kategori: paymentKategoriEnum('kategori').notNull(),
+    namaRekening: varchar('nama_rekening', { length: 150 }).notNull(),
+    nomorRekening: varchar('nomor_rekening', { length: 50 }).notNull(),
+    bank: varchar('bank', { length: 100 }).notNull(),
+    merchantId: varchar('merchant_id', { length: 100 }),
+    vaPrefix: varchar('va_prefix', { length: 30 }),
+    providerId: integer('provider_id').references(() => paymentProviderConfig.id, { onDelete: 'set null' }),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    kategoriUniqueIdx: uniqueIndex('rekening_pembayaran_kategori_uidx').on(t.kategori),
+    activeIdx: index('rekening_pembayaran_active_idx').on(t.isActive),
+  }),
+);
+
+export const paymentProviderConfigRelations = relations(paymentProviderConfig, ({ many }) => ({
+  rekening: many(rekeningPembayaran),
+}));
+
+export const rekeningPembayaranRelations = relations(rekeningPembayaran, ({ one }) => ({
+  providerConfig: one(paymentProviderConfig, {
+    fields: [rekeningPembayaran.providerId],
+    references: [paymentProviderConfig.id],
+  }),
+}));
+
+export const jenisTransaksi = pgTable(
+  'jenis_transaksi',
+  {
+    id: serial('id').primaryKey(),
+    kode: varchar('kode', { length: 30 }).notNull(),
+    nama: varchar('nama', { length: 100 }).notNull(),
+    refType: varchar('ref_type', { length: 20 }).default('none').notNull(), // 'tagihan' | 'application' | 'mahasiswa' | 'none'
+    kelompok: varchar('kelompok', { length: 20 }).default('lainnya').notNull(), // 'ukt' | 'pmb' | 'lainnya'
+    isSystem: boolean('is_system').default(false).notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    kodeUniqueIdx: uniqueIndex('jenis_transaksi_kode_uidx').on(t.kode),
+    refTypeIdx: index('jenis_transaksi_ref_type_idx').on(t.refType),
+    kelompokIdx: index('jenis_transaksi_kelompok_idx').on(t.kelompok),
+  }),
+);
+
 // UNIFIED ONLINE & MANUAL PAYMENT ORDERS (UKT & PMB)
 export const paymentOrders = pgTable('payment_orders', {
   id: serial('id').primaryKey(),
@@ -4698,6 +4789,9 @@ export const paymentOrders = pgTable('payment_orders', {
   verifiedAt: timestamp('verified_at'),
   catatanVerifikasi: text('catatan_verifikasi'),
   gatewayRef: varchar('gateway_ref', { length: 100 }),
+  provider: paymentProviderTypeEnum('provider'),
+  rekeningId: integer('rekening_id').references(() => rekeningPembayaran.id, { onDelete: 'set null' }),
+  externalRef: varchar('external_ref', { length: 150 }),
   paidAt: timestamp('paid_at'),
   expiredAt: timestamp('expired_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -4727,5 +4821,174 @@ export const paymentOrdersRelations = relations(paymentOrders, ({ one }) => ({
   verifier: one(users, {
     fields: [paymentOrders.verifiedBy],
     references: [users.id],
+  }),
+  rekening: one(rekeningPembayaran, {
+    fields: [paymentOrders.rekeningId],
+    references: [rekeningPembayaran.id],
+  }),
+}));
+
+export const paymentStatementImports = pgTable('payment_statement_imports', {
+  id: serial('id').primaryKey(),
+  rekeningId: integer('rekening_id').references(() => rekeningPembayaran.id, { onDelete: 'set null' }),
+  fileName: varchar('file_name', { length: 255 }),
+  totalRows: integer('total_rows').default(0).notNull(),
+  matchedCount: integer('matched_count').default(0).notNull(),
+  unmatchedCount: integer('unmatched_count').default(0).notNull(),
+  mismatchCount: integer('mismatch_count').default(0).notNull(),
+  errorCount: integer('error_count').default(0).notNull(),
+  importedBy: integer('imported_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const paymentStatementRows = pgTable(
+  'payment_statement_rows',
+  {
+    id: serial('id').primaryKey(),
+    importId: integer('import_id')
+      .notNull()
+      .references(() => paymentStatementImports.id, { onDelete: 'cascade' }),
+    rowNumber: integer('row_number').notNull(),
+    tanggal: varchar('tanggal', { length: 20 }),
+    vaNumber: varchar('va_number', { length: 100 }),
+    nominal: integer('nominal'),
+    direction: varchar('direction', { length: 20 }),
+    rawStatus: varchar('raw_status', { length: 50 }),
+    berita: text('berita'),
+    classification: varchar('classification', { length: 20 }).notNull(), // matched | unmatched | mismatch | error
+    message: text('message'),
+    matchedOrderId: integer('matched_order_id').references(() => paymentOrders.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    importIdx: index('payment_statement_rows_import_idx').on(t.importId),
+    classificationIdx: index('payment_statement_rows_classification_idx').on(t.classification),
+  }),
+);
+
+export const paymentStatementRowsRelations = relations(paymentStatementRows, ({ one }) => ({
+  import: one(paymentStatementImports, {
+    fields: [paymentStatementRows.importId],
+    references: [paymentStatementImports.id],
+  }),
+  matchedOrder: one(paymentOrders, {
+    fields: [paymentStatementRows.matchedOrderId],
+    references: [paymentOrders.id],
+  }),
+}));
+
+export const paymentStatementImportsRelations = relations(paymentStatementImports, ({ one, many }) => ({
+  rekening: one(rekeningPembayaran, {
+    fields: [paymentStatementImports.rekeningId],
+    references: [rekeningPembayaran.id],
+  }),
+  importer: one(users, {
+    fields: [paymentStatementImports.importedBy],
+    references: [users.id],
+  }),
+  rows: many(paymentStatementRows),
+}));
+
+// ────────────────────────────────────────────────────────────────────────────
+// STATIC VA ALLOCATIONS, CALLBACK LOG & DAILY RECONCILIATION
+// ────────────────────────────────────────────────────────────────────────────
+
+export const paymentVaAllocations = pgTable(
+  'payment_va_allocations',
+  {
+    id: serial('id').primaryKey(),
+    vaNumber: varchar('va_number', { length: 64 }).notNull(),
+    mahasiswaId: integer('mahasiswa_id').references(() => mahasiswa.id, { onDelete: 'set null' }),
+    applicationId: integer('application_id').references(() => applications.id, { onDelete: 'set null' }),
+    kategori: paymentKategoriEnum('kategori').notNull(),
+    rekeningId: integer('rekening_id').references(() => rekeningPembayaran.id, { onDelete: 'set null' }),
+    status: varchar('status', { length: 20 }).default('active').notNull(), // active | released
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    vaUniqueIdx: uniqueIndex('payment_va_allocations_va_number_uidx').on(t.vaNumber),
+    mahasiswaIdx: index('payment_va_allocations_mahasiswa_idx').on(t.mahasiswaId),
+    applicationIdx: index('payment_va_allocations_application_idx').on(t.applicationId),
+    statusIdx: index('payment_va_allocations_status_idx').on(t.status),
+    rekeningIdx: index('payment_va_allocations_rekening_idx').on(t.rekeningId),
+  }),
+);
+
+export const paymentVaAllocationsRelations = relations(paymentVaAllocations, ({ one }) => ({
+  mahasiswa: one(mahasiswa, {
+    fields: [paymentVaAllocations.mahasiswaId],
+    references: [mahasiswa.id],
+  }),
+  application: one(applications, {
+    fields: [paymentVaAllocations.applicationId],
+    references: [applications.id],
+  }),
+  rekening: one(rekeningPembayaran, {
+    fields: [paymentVaAllocations.rekeningId],
+    references: [rekeningPembayaran.id],
+  }),
+}));
+
+export const paymentCallbacks = pgTable(
+  'payment_callbacks',
+  {
+    id: serial('id').primaryKey(),
+    idempotencyKey: varchar('idempotency_key', { length: 150 }).notNull(),
+    provider: paymentProviderTypeEnum('provider'),
+    orderId: varchar('order_id', { length: 60 }),
+    vaNumber: varchar('va_number', { length: 64 }),
+    nominal: integer('nominal'),
+    status: varchar('status', { length: 20 }).default('received').notNull(), // received | processed | unmatched | mismatch | failed
+    rawPayload: jsonb('raw_payload').$type<Record<string, unknown>>().default({}).notNull(),
+    signatureValid: boolean('signature_valid').default(false).notNull(),
+    errorMessage: text('error_message'),
+    processedAt: timestamp('processed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    idempotencyKeyIdx: uniqueIndex('payment_callbacks_idempotency_key_uidx').on(t.idempotencyKey),
+    orderIdx: index('payment_callbacks_order_idx').on(t.orderId),
+    vaNumberIdx: index('payment_callbacks_va_number_idx').on(t.vaNumber),
+    statusIdx: index('payment_callbacks_status_idx').on(t.status),
+  }),
+);
+
+export const paymentReconciliations = pgTable(
+  'payment_reconciliations',
+  {
+    id: serial('id').primaryKey(),
+    rekeningId: integer('rekening_id').references(() => rekeningPembayaran.id, { onDelete: 'set null' }),
+    tanggal: date('tanggal', { mode: 'string' }).notNull(),
+    saldoAwal: integer('saldo_awal').default(0).notNull(),
+    totalMasuk: integer('total_masuk').default(0).notNull(),
+    totalKeluar: integer('total_keluar').default(0).notNull(),
+    totalSistem: integer('total_sistem').default(0).notNull(),
+    selisih: integer('selisih').default(0).notNull(),
+    matchedCount: integer('matched_count').default(0).notNull(),
+    unmatchedCount: integer('unmatched_count').default(0).notNull(),
+    mismatchCount: integer('mismatch_count').default(0).notNull(),
+    status: varchar('status', { length: 20 }).default('unmatched').notNull(), // matched | unmatched | mismatch
+    catatan: text('catatan'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    rekeningTanggalIdx: uniqueIndex('payment_reconciliations_rekening_tanggal_uidx').on(t.rekeningId, t.tanggal),
+    tanggalIdx: index('payment_reconciliations_tanggal_idx').on(t.tanggal),
+    statusIdx: index('payment_reconciliations_status_idx').on(t.status),
+  }),
+);
+
+export const paymentReconciliationsRelations = relations(paymentReconciliations, ({ one }) => ({
+  rekening: one(rekeningPembayaran, {
+    fields: [paymentReconciliations.rekeningId],
+    references: [rekeningPembayaran.id],
   }),
 }));

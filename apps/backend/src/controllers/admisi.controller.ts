@@ -636,8 +636,9 @@ export class AdmisiController {
       set.status = 201;
       return { message: 'VA berhasil digenerate', data: va };
     } catch (e: unknown) {
-      set.status = 400;
-      return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+      const message = e instanceof Error ? e.message : 'Gagal memproses permintaan';
+      set.status = message.includes('dipensiunkan') ? 410 : 400;
+      return { error: message };
     }
   }
 

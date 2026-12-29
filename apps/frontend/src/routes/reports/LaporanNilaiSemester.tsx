@@ -578,6 +578,12 @@ export default function LaporanNilaiSemester() {
 
   const hurufList = createMemo(() => laporan()?.meta.daftarHuruf.map((h) => h.huruf) ?? []);
 
+  const activeSemesterLabel = createMemo(() => {
+    if (tanpaSemester()) return 'Tanpa Semester';
+    if (semesterMk()) return `Semester ${semesterMk()}`;
+    return 'Semua Semester';
+  });
+
   const grafikBucketLabels = createMemo(() => {
     const first = laporan()?.kelompok[0];
     return first ? first.rekapIps.buckets.map((b) => b.label) : [];
@@ -675,6 +681,20 @@ export default function LaporanNilaiSemester() {
     laporan();
     setHurufDrill(null);
     setIpsDrill(null);
+  });
+
+  // Reset filter semester MK bila periode/prodi baru tidak lagi memuat opsi semester tersebut.
+  createEffect(() => {
+    const data = laporan();
+    if (!data || laporan.loading) return;
+    if (tanpaSemester() && !data.meta.adaSemesterTidakDiketahui) {
+      setTanpaSemester(false);
+      return;
+    }
+    const currentSem = semesterMk();
+    if (currentSem && !data.meta.daftarSemesterMk.includes(Number(currentSem))) {
+      setSemesterMk('');
+    }
   });
 
   const handleExport = async (format: 'excel' | 'pdf') => {
@@ -1233,9 +1253,14 @@ export default function LaporanNilaiSemester() {
                 <Show when={tab() === 'grafik'}>
                   <div role="tabpanel" id="panel-grafik" aria-labelledby="tab-grafik" class="grid gap-4 lg:grid-cols-2">
                     <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-4">
-                      <h3 class="mb-3 text-sm font-semibold text-secondary-900 dark:text-white">
-                        Distribusi IPS per Semester MK
-                      </h3>
+                      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="text-sm font-semibold text-secondary-900 dark:text-white">
+                          Distribusi IPS per Semester MK
+                        </h3>
+                        <span class="rounded-full bg-secondary-100 px-2.5 py-0.5 text-[11px] font-medium text-secondary-600 dark:bg-secondary-800 dark:text-secondary-300">
+                          {activeSemesterLabel()}
+                        </span>
+                      </div>
                       <Show
                         when={grafikBucketLabels().length > 0}
                         fallback={<p class="text-xs text-secondary-500">Belum ada data IPS.</p>}
@@ -1288,10 +1313,19 @@ export default function LaporanNilaiSemester() {
                       </Show>
                     </div>
                     <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-4">
-                      <h3 class="mb-3 text-sm font-semibold text-secondary-900 dark:text-white">Tren Rata-rata IPS</h3>
+                      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="text-sm font-semibold text-secondary-900 dark:text-white">Tren Rata-rata IPS</h3>
+                        <span class="rounded-full bg-secondary-100 px-2.5 py-0.5 text-[11px] font-medium text-secondary-600 dark:bg-secondary-800 dark:text-secondary-300">
+                          {activeSemesterLabel()}
+                        </span>
+                      </div>
                       <Show
                         when={data().grafik.trenIps.length > 0}
-                        fallback={<p class="text-xs text-secondary-500">Belum ada riwayat IPS.</p>}
+                        fallback={
+                          <p class="text-xs text-secondary-500">
+                            Belum ada riwayat IPS untuk {activeSemesterLabel().toLowerCase()}.
+                          </p>
+                        }
                       >
                         <LineChart
                           labels={data().grafik.trenIps.map((t) => t.periodeNama)}
@@ -1301,7 +1335,7 @@ export default function LaporanNilaiSemester() {
                           stepSizeY={0.5}
                           datasets={[
                             {
-                              label: 'IPS',
+                              label: semesterMk() || tanpaSemester() ? `IPS (${activeSemesterLabel()})` : 'IPS',
                               data: data().grafik.trenIps.map((t) => t.ips),
                               borderColor: '#0066cc',
                               backgroundColor: 'rgba(0, 102, 204, 0.12)',
@@ -1313,10 +1347,19 @@ export default function LaporanNilaiSemester() {
                       </Show>
                     </div>
                     <div class="rounded-2xl border border-secondary-200/80 dark:border-secondary-800 bg-white dark:bg-secondary-900 p-4 lg:col-span-2">
-                      <h3 class="mb-3 text-sm font-semibold text-secondary-900 dark:text-white">Sebaran Huruf Mutu</h3>
+                      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="text-sm font-semibold text-secondary-900 dark:text-white">Sebaran Huruf Mutu</h3>
+                        <span class="rounded-full bg-secondary-100 px-2.5 py-0.5 text-[11px] font-medium text-secondary-600 dark:bg-secondary-800 dark:text-secondary-300">
+                          {activeSemesterLabel()}
+                        </span>
+                      </div>
                       <Show
                         when={data().summary.sebaranHuruf.some((s) => s.jumlah > 0)}
-                        fallback={<p class="text-xs text-secondary-500">Belum ada nilai huruf.</p>}
+                        fallback={
+                          <p class="text-xs text-secondary-500">
+                            Belum ada nilai huruf untuk {activeSemesterLabel().toLowerCase()}.
+                          </p>
+                        }
                       >
                         <BarChart
                           labels={hurufChart().labels}

@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from '@solidjs/router';
-import { createResource, createSignal, For, Show } from 'solid-js';
+import { createResource, createSignal, Show } from 'solid-js';
 import { PaymentModal } from '../components/keuangan/PaymentModal';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
@@ -11,34 +11,16 @@ export default function AdmisiPembayaran() {
   const navigate = useNavigate();
   const toast = useToast();
 
-  const [selectedBank, setSelectedBank] = createSignal<number | null>(null);
-  const [generating, setGenerating] = createSignal(false);
   const [showPaymentModal, setShowPaymentModal] = createSignal(false);
 
   const [app, { refetch: refetchApp }] = createResource(
     () => Number(params.id),
     (id) => admisiController.getApplicationDetail(id).then((r) => r.data),
   );
-  const [banks] = createResource(() => admisiController.getActiveBanks());
   const [paymentStatus, { refetch: refetchPaymentStatus }] = createResource(
     () => Number(params.id),
     (id) => admisiController.getPaymentStatus(id).then((r) => r.data),
   );
-
-  const handleGenerateLegacyVA = async () => {
-    if (!selectedBank()) return;
-    setGenerating(true);
-    try {
-      await admisiController.generateVA(Number(params.id), selectedBank()!);
-      refetchPaymentStatus();
-      refetchApp();
-      toast.showToast('Tiket Virtual Account berhasil diterbitkan/diperbarui!', 'success');
-    } catch (err: unknown) {
-      toast.showToast((err as Error).message, 'error');
-    } finally {
-      setGenerating(false);
-    }
-  };
 
   const existingVA = () => {
     const ps = paymentStatus();
@@ -144,60 +126,6 @@ export default function AdmisiPembayaran() {
               </div>
             )}
           </Show>
-
-          {/* SECONDARY / ALTERNATIVE MANUAL BANK VA */}
-          <div class="bg-white dark:bg-secondary-800/40 border border-secondary-200 dark:border-secondary-700 rounded-3xl p-5 mb-6">
-            <h2 class="font-semibold text-sm text-secondary-800 dark:text-secondary-200 mb-2">
-              Kanal Bank Manual Terdaftar
-            </h2>
-            <p class="text-xs text-secondary-500 mb-4">
-              Pilih bank mitra apabila ingin menggenerate tiket VA konvensional:
-            </p>
-            <div class="grid gap-3">
-              <For each={banks()?.data || []}>
-                {(bank) => (
-                  <div
-                    onClick={() => setSelectedBank(bank.id)}
-                    class={`flex items-center justify-between p-3.5 rounded-2xl border-2 cursor-pointer transition-colors ${
-                      selectedBank() === bank.id
-                        ? 'border-action bg-action-50 dark:bg-action/20'
-                        : 'border-secondary-200 dark:border-secondary-700 hover:border-brand-300'
-                    }`}
-                  >
-                    <div class="flex items-center gap-3">
-                      <div
-                        class={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                          selectedBank() === bank.id ? 'border-action' : 'border-secondary-300'
-                        }`}
-                      >
-                        {selectedBank() === bank.id && <div class="w-2.5 h-2.5 rounded-full bg-action" />}
-                      </div>
-                      <div>
-                        <span class="font-medium text-sm">{bank.nama}</span>
-                        {bank.isMidtrans && (
-                          <span class="text-[10px] ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 rounded-full font-semibold">
-                            Otomatis
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span class="text-xs text-secondary-400 font-mono">Kode: {bank.kode}</span>
-                  </div>
-                )}
-              </For>
-            </div>
-
-            <div class="flex justify-end gap-3 mt-4 pt-4 border-t border-secondary-100 dark:border-secondary-800">
-              <Button
-                variant="secondary"
-                onClick={handleGenerateLegacyVA}
-                disabled={!selectedBank() || generating()}
-                class="rounded-full text-xs"
-              >
-                {generating() ? 'Memproses...' : 'Generate Tiket Bank Manual'}
-              </Button>
-            </div>
-          </div>
         </Show>
 
         {/* PAYMENT MODAL (UNIFIED ONLINE CHECKOUT) */}
