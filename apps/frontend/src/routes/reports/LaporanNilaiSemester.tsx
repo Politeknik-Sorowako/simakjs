@@ -683,6 +683,20 @@ export default function LaporanNilaiSemester() {
     setIpsDrill(null);
   });
 
+  // Reset filter semester MK bila periode/prodi baru tidak lagi memuat opsi semester tersebut.
+  createEffect(() => {
+    const data = laporan();
+    if (!data || laporan.loading) return;
+    if (tanpaSemester() && !data.meta.adaSemesterTidakDiketahui) {
+      setTanpaSemester(false);
+      return;
+    }
+    const currentSem = semesterMk();
+    if (currentSem && !data.meta.daftarSemesterMk.includes(Number(currentSem))) {
+      setSemesterMk('');
+    }
+  });
+
   const handleExport = async (format: 'excel' | 'pdf') => {
     const data = laporan();
     if (!data) {

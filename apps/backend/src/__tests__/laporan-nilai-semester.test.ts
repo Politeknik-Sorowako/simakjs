@@ -489,6 +489,16 @@ describe('LaporanNilaiSemesterService', () => {
     expect(barisLaporan?.sksSemester).toBe(5);
     expect(barisLaporan?.ips).toBe(2.4);
     expect(barisLaporan?.jumlahMkNilai).toBe(1);
+    expect(laporan.grafik.trenIps).toEqual([{ periodeId: '20261', periodeNama: 'Ganjil 2026/2027', ips: 2.4, sks: 5 }]);
+
+    const laporanSmt1 = await LaporanNilaiSemesterService.getLaporan({
+      periodeId: '20261',
+      programStudiId: prodiId,
+      semesterMk: 1,
+    });
+    expect(laporanSmt1.grafik.trenIps).toEqual([
+      { periodeId: '20261', periodeNama: 'Ganjil 2026/2027', ips: 2.4, sks: 5 },
+    ]);
   });
 
   it('menolak periode yang tidak ada', async () => {

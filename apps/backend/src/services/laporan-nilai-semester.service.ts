@@ -654,9 +654,10 @@ export class LaporanNilaiSemesterService {
         .select({
           periodeId: kelasKuliah.periodeId,
           totalSks: sql<string>`COALESCE(SUM(${mataKuliah.sksTotal}), 0)`.as('total_sks'),
-          totalMutu: sql<string>`COALESCE(SUM(CAST(${krs.nilaiIndeks} AS numeric) * ${mataKuliah.sksTotal}), 0)`.as(
-            'total_mutu',
-          ),
+          totalMutu:
+            sql<string>`COALESCE(SUM(CASE WHEN ${krs.nilaiIndeks} IS NOT NULL THEN CAST(${krs.nilaiIndeks} AS numeric) * ${mataKuliah.sksTotal} ELSE 0 END), 0)`.as(
+              'total_mutu',
+            ),
         })
         .from(krs)
         .innerJoin(kelasKuliah, eq(krs.kelasKuliahId, kelasKuliah.id))
@@ -667,7 +668,6 @@ export class LaporanNilaiSemesterService {
             sql`${kelasKuliah.periodeId} <= ${periodeId}`,
             eq(krs.isApproved, true),
             eq(krs.useInGpa, true),
-            isNotNull(krs.nilaiIndeks),
             hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
           ),
         )
@@ -719,7 +719,6 @@ export class LaporanNilaiSemesterService {
             sql`${kelasKuliah.periodeId} <= ${periodeId}`,
             eq(krs.isApproved, true),
             eq(krs.useInGpa, true),
-            isNotNull(krs.nilaiIndeks),
             histStudentConditions.length > 0 ? and(...histStudentConditions) : undefined,
             hanyaDirilis ? and(eq(kelasKuliah.isLocked, true), eq(krs.isWithheld, false)) : undefined,
           ),
@@ -772,7 +771,7 @@ export class LaporanNilaiSemesterService {
 
       const aggByPeriode = new Map<string, { sks: number; mutuRat: typeof ZERO_RATIONAL }>();
       for (const row of histRows) {
-        if (row.programStudiId === null || !isValidNumericValue(row.nilaiIndeks)) continue;
+        if (row.programStudiId === null) continue;
         const resolved = resolveSemesterMk(
           {
             programStudiId: row.programStudiId,
@@ -785,10 +784,12 @@ export class LaporanNilaiSemesterService {
         if (!matchesSemesterFilter(resolved.semester)) continue;
         const current = aggByPeriode.get(row.periodeId) ?? { sks: 0, mutuRat: ZERO_RATIONAL };
         current.sks += row.sksTotal;
-        current.mutuRat = addRational(
-          current.mutuRat,
-          mulRational(toRational(row.nilaiIndeks), toRational(row.sksTotal)),
-        );
+        if (isValidNumericValue(row.nilaiIndeks)) {
+          current.mutuRat = addRational(
+            current.mutuRat,
+            mulRational(toRational(row.nilaiIndeks), toRational(row.sksTotal)),
+          );
+        }
         aggByPeriode.set(row.periodeId, current);
       }
 
