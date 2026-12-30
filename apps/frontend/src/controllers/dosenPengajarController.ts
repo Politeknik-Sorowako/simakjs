@@ -14,6 +14,69 @@ export interface DosenPengajar {
   kelasKuliah?: KelasKuliah | null;
 }
 
+export type TeachingCoursePeran = 'pengajar' | 'instruktur_praktikum' | 'pengajar_dan_instruktur' | 'referensi';
+
+export interface TeachingCourseKelasItem {
+  kelasKuliahId: number;
+  namaKelas: string;
+  peran: TeachingCoursePeran;
+  sksBebanMengajar: number | null;
+  bapCount: number;
+}
+
+export interface TeachingCourseRpsSummary {
+  rpsId: number | null;
+  deskripsi: string | null;
+  topikCount: number;
+  evaluasiCount: number;
+  previewTopik: string[];
+}
+
+export interface TeachingCourseCatalogItem {
+  key: string;
+  mataKuliahId: number;
+  periodeId: string;
+  isTeaching: boolean;
+  canEditRps: boolean;
+  isCrossProdi: boolean;
+  mataKuliah: {
+    id: number;
+    kode: string;
+    nama: string;
+    sksTotal: number;
+    sksTatapMuka: number | null;
+    sksPraktek: number | null;
+  };
+  programStudi: {
+    id: number;
+    kode: string;
+    nama: string;
+    jenjang: string;
+  } | null;
+  periode: {
+    id: string;
+    nama: string;
+    aktif: boolean;
+  } | null;
+  pengampuNames: string[];
+  kelasList: TeachingCourseKelasItem[];
+  rpsSummary: TeachingCourseRpsSummary;
+}
+
+export interface TeachingCourseCatalogResponse {
+  summary: {
+    totalMyCourses: number;
+    uniqueProdiCount: number;
+    uniquePeriodeCount: number;
+    myRpsReadyCount: number;
+  };
+  facets: {
+    periodes: Array<{ id: string; nama: string; aktif: boolean }>;
+    prodis: Array<{ id: number; kode: string; nama: string; jenjang: string }>;
+  };
+  items: TeachingCourseCatalogItem[];
+}
+
 export const dosenPengajarController = {
   async getAll(
     kelasKuliahId?: number,
@@ -45,5 +108,24 @@ export const dosenPengajarController = {
     return fetchApi<{ message: string }>(`/dosen-pengajar/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  async getMyCourses(params?: {
+    scope?: 'mine' | 'catalog';
+    periodeId?: string;
+    programStudiId?: number;
+    search?: string;
+    rpsFilter?: 'all' | 'ready' | 'empty';
+    dosenId?: number;
+  }): Promise<TeachingCourseCatalogResponse> {
+    const sp = new URLSearchParams();
+    if (params?.scope) sp.append('scope', params.scope);
+    if (params?.periodeId) sp.append('periodeId', params.periodeId);
+    if (params?.programStudiId) sp.append('programStudiId', String(params.programStudiId));
+    if (params?.search) sp.append('search', params.search);
+    if (params?.rpsFilter) sp.append('rpsFilter', params.rpsFilter);
+    if (params?.dosenId) sp.append('dosenId', String(params.dosenId));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return fetchApi<TeachingCourseCatalogResponse>(`/dosen-pengajar/my-courses${qs}`);
   },
 };

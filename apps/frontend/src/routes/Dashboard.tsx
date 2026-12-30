@@ -317,7 +317,7 @@ function DosenWidgets() {
             </svg>
           }
           color="brand"
-          href="/kelas-kuliah"
+          href="/mata-kuliah-diampu"
         />
         <StatCard
           title="Mahasiswa Bimbingan"
@@ -367,12 +367,20 @@ function DosenWidgets() {
               </span>
             </Show>
           </div>
-          <a
-            href="/jurnal-presensi"
-            class="text-caption font-bold text-action dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 underline"
-          >
-            Isi BAP & Presensi →
-          </a>
+          <div class="flex items-center gap-4 flex-wrap">
+            <a
+              href="/mata-kuliah-diampu"
+              class="text-caption font-bold text-action dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 underline"
+            >
+              Eksplor MK &amp; RPS Lintas Periode →
+            </a>
+            <a
+              href="/jurnal-presensi"
+              class="text-caption font-bold text-action dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 underline"
+            >
+              Isi BAP &amp; Presensi →
+            </a>
+          </div>
         </div>
         <Show
           when={!kelasDiampu.loading}

@@ -295,7 +295,7 @@ export class RpsController {
         set.status = 401;
         return { error: 'Silakan login terlebih dahulu' };
       }
-      if (!hasRole(user, ['admin', 'dosen', 'instruktur', 'prodi', 'super_admin'])) {
+      if (!hasRole(user, ['admin', 'dosen', 'instruktur', 'prodi', 'kaprodi', 'super_admin'])) {
         set.status = 403;
         return { error: 'Akses ditolak.' };
       }
