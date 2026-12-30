@@ -20,11 +20,17 @@ export async function getDosenIdByEmail(email?: string | null): Promise<number |
 }
 
 export async function getDosenAllowedKelasIds(dosenId: number): Promise<number[]> {
-  const rows = await db
-    .select({ kelasKuliahId: dosenPengajarKelas.kelasKuliahId })
-    .from(dosenPengajarKelas)
-    .where(eq(dosenPengajarKelas.dosenId, dosenId));
-  return rows.map((r) => r.kelasKuliahId);
+  const [pengajarRows, rombelRows] = await Promise.all([
+    db
+      .select({ kelasKuliahId: dosenPengajarKelas.kelasKuliahId })
+      .from(dosenPengajarKelas)
+      .where(eq(dosenPengajarKelas.dosenId, dosenId)),
+    db
+      .select({ kelasKuliahId: rombelPraktikum.kelasKuliahId })
+      .from(rombelPraktikum)
+      .where(eq(rombelPraktikum.instrukturId, dosenId)),
+  ]);
+  return [...new Set([...pengajarRows.map((r) => r.kelasKuliahId), ...rombelRows.map((r) => r.kelasKuliahId)])];
 }
 
 export async function isDosenTeachesKelas(dosenId: number, kelasKuliahId: number): Promise<boolean> {
@@ -33,7 +39,14 @@ export async function isDosenTeachesKelas(dosenId: number, kelasKuliahId: number
     .from(dosenPengajarKelas)
     .where(and(eq(dosenPengajarKelas.dosenId, dosenId), eq(dosenPengajarKelas.kelasKuliahId, kelasKuliahId)))
     .limit(1);
-  return rows.length > 0;
+  if (rows.length > 0) return true;
+
+  const rombelRows = await db
+    .select({ id: rombelPraktikum.id })
+    .from(rombelPraktikum)
+    .where(and(eq(rombelPraktikum.instrukturId, dosenId), eq(rombelPraktikum.kelasKuliahId, kelasKuliahId)))
+    .limit(1);
+  return rombelRows.length > 0;
 }
 
 export async function isDosenTeachesMk(dosenId: number, mataKuliahId: number): Promise<boolean> {

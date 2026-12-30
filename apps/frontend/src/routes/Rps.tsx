@@ -1,4 +1,4 @@
-import { useSearchParams } from '@solidjs/router';
+import { A, useSearchParams } from '@solidjs/router';
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
 import { Button } from '../components/ui/Button';
@@ -10,6 +10,8 @@ import { RichMarkdownEditor } from '../components/ui/RichMarkdownEditor';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { Table } from '../components/ui/Table';
+import { useAuth } from '../contexts/AuthContext';
+import { dosenPengajarController } from '../controllers/dosenPengajarController';
 import { kelasKuliahController } from '../controllers/kelasKuliahController';
 import { kurikulumController } from '../controllers/kurikulumController';
 import { mataKuliahController } from '../controllers/mataKuliahController';
@@ -19,8 +21,9 @@ import { RencanaEvaluasi, RpsSource, RpsTopik, rpsController } from '../controll
 import { usePagination } from '../hooks/usePagination';
 
 export default function Rps() {
+  const auth = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { page, limit, setPage, setLimit, resetPage } = usePagination();
+  const { page, limit, setPage, setLimit } = usePagination();
 
   // Dropdown options
   const [prodis] = createResource(() => prodiController.getAll(undefined, 1, 100));
@@ -39,18 +42,49 @@ export default function Rps() {
   const [selectedKurikulum, setSelectedKurikulum] = createSignal<number | undefined>(undefined);
   const [selectedMk, setSelectedMk] = createSignal<number>(0);
 
+  // Quick-picker portfolio for teaching lecturers/instructors (cross-prodi & cross-periode)
+  const isTeachingRole = () => auth.hasRole(['dosen', 'instruktur']);
+  const [myTeachingCatalog] = createResource(
+    () => (isTeachingRole() ? 'mine' : null),
+    async () => {
+      try {
+        return await dosenPengajarController.getMyCourses({ scope: 'mine' });
+      } catch {
+        return null;
+      }
+    },
+  );
+
+  // Fallback MK detail lookup when selected directly via URL or Quick-Picker without Kurikulum dropdown
+  const [directMkDetail] = createResource(
+    () => (selectedMk() > 0 ? selectedMk() : null),
+    async (mkId) => {
+      if (!mkId) return null;
+      try {
+        return await mataKuliahController.getById(mkId);
+      } catch {
+        return null;
+      }
+    },
+  );
+
   // Auto-select period: URL params take priority, otherwise use active period
+  let didAutoOpenCopy = false;
   createEffect(() => {
     const periodes = allPeriodes();
     if (!periodes || periodes.length === 0) return;
 
-    const urlMkId = searchParams.mataKuliahId ? parseInt(searchParams.mataKuliahId) : undefined;
-    const urlPeriodeId = searchParams.periodeId;
+    const urlMkId = searchParams.mataKuliahId ? parseInt(String(searchParams.mataKuliahId), 10) : undefined;
+    const urlPeriodeId = searchParams.periodeId ? String(searchParams.periodeId) : undefined;
 
     if (urlMkId && urlPeriodeId) {
-      // URL params take priority (from /kelas-kuliah RPS button)
+      // URL params take priority (from /kelas-kuliah or /mata-kuliah-diampu RPS button)
       setSelectedMk(urlMkId);
       setSelectedPeriode(urlPeriodeId);
+      if (searchParams.openCopy === '1' && !didAutoOpenCopy) {
+        didAutoOpenCopy = true;
+        queueMicrotask(() => openCopyModal());
+      }
     } else if (!selectedPeriode()) {
       // If no period selected yet, default to active
       const active = periodes.find((p) => p.aktif);
@@ -76,7 +110,15 @@ export default function Rps() {
     const mkId = selectedMk();
     if (!mkId) return '';
     const kmk = mkOptions().find((k) => k.mataKuliahId === mkId);
-    return kmk ? `${kmk.mataKuliah?.kode} - ${kmk.mataKuliah?.nama}` : `MK #${mkId}`;
+    if (kmk?.mataKuliah) {
+      return `${kmk.mataKuliah.kode} - ${kmk.mataKuliah.nama}`;
+    }
+    const direct = directMkDetail();
+    if (direct && direct.id === mkId) {
+      const prodiPrefix = direct.programStudi?.nama ? ` (${direct.programStudi.nama})` : '';
+      return `${direct.kode} - ${direct.nama}${prodiPrefix}`;
+    }
+    return `MK #${mkId}`;
   };
 
   // RPS Data
@@ -388,21 +430,64 @@ export default function Rps() {
   return (
     <MainLayout>
       <div class="flex flex-col gap-6">
-        <div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <h1 class="text-2xl font-extrabold text-secondary-800 dark:text-white">
-              Rencana Pembelajaran Semester (RPS)
-            </h1>
-            <Show when={!rpsRes.loading && rpsRes() && !canEdit()}>
-              <span class="inline-flex items-center rounded-full border border-secondary-200 bg-secondary-50 px-2.5 py-1 text-[11px] font-semibold text-secondary-600 dark:border-secondary-700 dark:bg-secondary-800 dark:text-secondary-300">
-                Mode Baca Saja
-              </span>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-2xl font-extrabold text-secondary-800 dark:text-white">
+                Rencana Pembelajaran Semester (RPS)
+              </h1>
+              <Show when={!rpsRes.loading && rpsRes() && !canEdit()}>
+                <span class="inline-flex items-center rounded-full border border-secondary-200 bg-secondary-50 px-2.5 py-1 text-[11px] font-semibold text-secondary-600 dark:border-secondary-700 dark:bg-secondary-800 dark:text-secondary-300">
+                  Mode Baca Saja
+                </span>
+              </Show>
+            </div>
+            <p class="text-sm text-secondary-500 dark:text-secondary-200">
+              Susun rencana ajar mingguan, topik pertemuan, dan metode evaluasi penilaian
+            </p>
+          </div>
+          <A
+            href="/mata-kuliah-diampu"
+            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#0066cc] text-white hover:bg-[#0071e3] transition-all active:scale-95 self-start sm:self-auto"
+          >
+            Eksplor MK Diampu Lintas Prodi &amp; Semester →
+          </A>
+        </div>
+
+        {/* Quick-Picker for Teaching Courses across Prodi & Periode */}
+        <Show when={isTeachingRole() && (myTeachingCatalog()?.items?.length || 0) > 0}>
+          <div class="bg-white dark:bg-secondary-900 p-4 rounded-xl border border-secondary-100 dark:border-secondary-800 flex flex-col md:flex-row md:items-end gap-3">
+            <div class="flex-1">
+              <SearchableSelect
+                label="Pilih Cepat dari Mata Kuliah yang Anda Ampu (Lintas Prodi & Lintas Periode)"
+                value={selectedMk() && selectedPeriode() ? `${selectedMk()}:${selectedPeriode()}` : ''}
+                placeholder="-- Lompat langsung ke MK & Semester yang Anda ampu tanpa pilih Kurikulum --"
+                options={(myTeachingCatalog()?.items || []).map((it) => ({
+                  label: `[${it.periode?.nama || it.periodeId} · ${it.programStudi?.jenjang || ''} ${it.programStudi?.nama || '-'}] ${it.mataKuliah.kode} - ${it.mataKuliah.nama} (${it.rpsSummary.rpsId ? `${it.rpsSummary.topikCount} Topik RPS` : 'Belum Ada RPS'})`,
+                  value: it.key,
+                }))}
+                onChange={(val) => {
+                  const str = String(val || '');
+                  if (!str.includes(':')) return;
+                  const [mkRaw, perId] = str.split(':');
+                  const mkNum = Number(mkRaw);
+                  const matched = myTeachingCatalog()?.items.find((it) => it.key === str);
+                  setSelectedPeriode(perId);
+                  if (matched?.programStudi?.id) {
+                    setSelectedProdi(matched.programStudi.id);
+                  }
+                  setSelectedMk(mkNum);
+                  setSearchParams({ mataKuliahId: String(mkNum), periodeId: perId }, { replace: true });
+                }}
+              />
+            </div>
+            <Show when={selectedMk() > 0}>
+              <div class="text-xs text-secondary-500 dark:text-secondary-300 md:pb-2.5 shrink-0">
+                Terpilih: <strong class="text-secondary-800 dark:text-white">{selectedMkLabel()}</strong>
+              </div>
             </Show>
           </div>
-          <p class="text-sm text-secondary-500 dark:text-secondary-200">
-            Susun rencana ajar mingguan, topik pertemuan, dan metode evaluasi penilaian
-          </p>
-        </div>
+        </Show>
 
         {/* Cascading Filter Selection */}
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 bg-white dark:bg-secondary-900 p-4 rounded-xl border border-secondary-100 dark:border-secondary-800">

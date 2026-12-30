@@ -88,6 +88,7 @@ const Mahasiswa = lazy(() => import('./routes/Mahasiswa'));
 const MahasiswaKeluar = lazy(() => import('./routes/MahasiswaKeluar'));
 const ManajemenCuti = lazy(() => import('./routes/ManajemenCuti'));
 const MataKuliah = lazy(() => import('./routes/MataKuliah'));
+const MataKuliahDiampu = lazy(() => import('./routes/MataKuliahDiampu'));
 const MonitoringBimbingan = lazy(() => import('./routes/MonitoringBimbingan'));
 const PenetapanPembimbing = lazy(() => import('./routes/PenetapanPembimbing'));
 const PddiktiSync = lazy(() => import('./routes/PddiktiSync').then((m) => ({ default: m.PddiktiSync })));
@@ -1085,8 +1086,16 @@ function AppContent() {
           <Route
             path="/rps"
             element={
-              <ProtectedRoute allowedRoles={['admin', 'dosen', 'instruktur']}>
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'dosen', 'instruktur', 'prodi', 'kaprodi']}>
                 <Rps />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/mata-kuliah-diampu"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'dosen', 'instruktur', 'prodi', 'kaprodi']}>
+                <MataKuliahDiampu />
               </ProtectedRoute>
             }
           />

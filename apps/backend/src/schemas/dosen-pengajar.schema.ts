@@ -140,3 +140,106 @@ export const deleteDosenPengajarSchema = {
     }),
   },
 };
+
+export const getMyTeachingCoursesSchema = {
+  detail: {
+    tags: ['Dosen Pengajar Kelas'],
+    summary: 'Portofolio Mata Kuliah Diampu & Katalog Referensi RPS Lintas Prodi/Periode',
+    description:
+      'Mengambil daftar mata kuliah yang diampu dosen/instruktur (baik pengajar teori maupun instruktur rombel praktikum) lintas prodi & lintas periode semester, lengkap dengan ringkasan RPS, topik materi, dan jumlah BAP. Mendukung scope=catalog untuk eksplorasi RPS kampus dalam mode baca-saja.',
+  },
+  query: t.Object({
+    scope: t.Optional(t.Union([t.Literal('mine'), t.Literal('catalog')])),
+    periodeId: t.Optional(t.String()),
+    programStudiId: t.Optional(t.Numeric()),
+    search: t.Optional(t.String()),
+    rpsFilter: t.Optional(t.Union([t.Literal('all'), t.Literal('ready'), t.Literal('empty')])),
+    dosenId: t.Optional(t.Numeric()),
+  }),
+  response: {
+    200: t.Object({
+      summary: t.Object({
+        totalMyCourses: t.Integer(),
+        uniqueProdiCount: t.Integer(),
+        uniquePeriodeCount: t.Integer(),
+        myRpsReadyCount: t.Integer(),
+      }),
+      facets: t.Object({
+        periodes: t.Array(
+          t.Object({
+            id: t.String(),
+            nama: t.String(),
+            aktif: t.Boolean(),
+          }),
+        ),
+        prodis: t.Array(
+          t.Object({
+            id: t.Integer(),
+            kode: t.String(),
+            nama: t.String(),
+            jenjang: t.String(),
+          }),
+        ),
+      }),
+      items: t.Array(
+        t.Object({
+          key: t.String(),
+          mataKuliahId: t.Integer(),
+          periodeId: t.String(),
+          isTeaching: t.Boolean(),
+          canEditRps: t.Boolean(),
+          isCrossProdi: t.Boolean(),
+          mataKuliah: t.Object({
+            id: t.Integer(),
+            kode: t.String(),
+            nama: t.String(),
+            sksTotal: t.Integer(),
+            sksTatapMuka: t.Union([t.Integer(), t.Null()]),
+            sksPraktek: t.Union([t.Integer(), t.Null()]),
+          }),
+          programStudi: t.Union([
+            t.Object({
+              id: t.Integer(),
+              kode: t.String(),
+              nama: t.String(),
+              jenjang: t.String(),
+            }),
+            t.Null(),
+          ]),
+          periode: t.Union([
+            t.Object({
+              id: t.String(),
+              nama: t.String(),
+              aktif: t.Boolean(),
+            }),
+            t.Null(),
+          ]),
+          pengampuNames: t.Array(t.String()),
+          kelasList: t.Array(
+            t.Object({
+              kelasKuliahId: t.Integer(),
+              namaKelas: t.String(),
+              peran: t.Union([
+                t.Literal('pengajar'),
+                t.Literal('instruktur_praktikum'),
+                t.Literal('pengajar_dan_instruktur'),
+                t.Literal('referensi'),
+              ]),
+              sksBebanMengajar: t.Union([t.Integer(), t.Null()]),
+              bapCount: t.Integer(),
+            }),
+          ),
+          rpsSummary: t.Object({
+            rpsId: t.Union([t.Integer(), t.Null()]),
+            deskripsi: t.Union([t.String(), t.Null()]),
+            topikCount: t.Integer(),
+            evaluasiCount: t.Integer(),
+            previewTopik: t.Array(t.String()),
+          }),
+        }),
+      ),
+    }),
+    401: t.Object({ error: t.String() }),
+    403: t.Object({ error: t.String() }),
+  },
+};

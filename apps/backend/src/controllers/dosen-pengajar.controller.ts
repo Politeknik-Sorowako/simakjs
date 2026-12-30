@@ -1,6 +1,6 @@
 import { DosenPengajarService } from '../services/dosen-pengajar.service';
 import { ProdiScopeService } from '../services/prodi-scope.service';
-import { getDosenIdByEmail } from '../utils/dosen-scope';
+import { getDosenIdByEmail, isPrivilegedScope, RPS_EDITOR_ROLES } from '../utils/dosen-scope';
 import { canAccessAllProdi, hasRole } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
@@ -34,6 +34,47 @@ export class DosenPengajarController {
     }
 
     return await DosenPengajarService.getAll(page, limit, kelasKuliahId, dosenId, periodeId, currentOnly);
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getMyCourses({ query, set, getCurrentUser }: AuthContext<any, any>): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!hasRole(user, ['admin', 'super_admin', 'dosen', 'instruktur', 'prodi', 'kaprodi'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+
+    const scope: 'mine' | 'catalog' = query?.scope === 'catalog' ? 'catalog' : 'mine';
+    const periodeId = query?.periodeId ? String(query.periodeId) : undefined;
+    const programStudiId = query?.programStudiId ? parseInt(String(query.programStudiId), 10) : undefined;
+    const search = query?.search ? String(query.search) : undefined;
+    const rpsFilter: 'all' | 'ready' | 'empty' =
+      query?.rpsFilter === 'ready' || query?.rpsFilter === 'empty' ? query.rpsFilter : 'all';
+
+    const privileged = isPrivilegedScope(user);
+    const isAdminEditor = privileged && hasRole(user, RPS_EDITOR_ROLES);
+
+    let targetDosenId: number | null = null;
+    if (privileged && query?.dosenId) {
+      const parsed = parseInt(String(query.dosenId), 10);
+      targetDosenId = Number.isNaN(parsed) ? null : parsed;
+    } else {
+      targetDosenId = await getDosenIdByEmail(user.email);
+    }
+
+    return await DosenPengajarService.getTeachingCoursesCatalog({
+      dosenId: targetDosenId,
+      scope,
+      periodeId,
+      programStudiId: programStudiId && !Number.isNaN(programStudiId) ? programStudiId : undefined,
+      search,
+      rpsFilter,
+      isAdminEditor,
+    });
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
