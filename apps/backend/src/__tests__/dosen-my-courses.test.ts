@@ -383,5 +383,17 @@ describe('GET /dosen-pengajar/my-courses (Lintas Prodi & Lintas Periode + Katalo
       }),
     );
     expect(mhsRes.status).toBe(403);
+
+    // Role prodi murni (tanpa role dosen/admin) boleh inspeksi dosenId namun canEditRps tetap false (selaras canEditMkScope)
+    const prodiOnlyToken = await getAuthToken('prodi-only-mycourses@test.com', 'prodi');
+    const prodiRes = await app.handle(
+      new Request(`http://localhost/dosen-pengajar/my-courses?dosenId=${dosenAId}`, {
+        headers: { Authorization: `Bearer ${prodiOnlyToken}` },
+      }),
+    );
+    expect(prodiRes.status).toBe(200);
+    const prodiBody = await prodiRes.json();
+    expect(prodiBody.items).toHaveLength(4);
+    expect(prodiBody.items.every((it: { canEditRps: boolean }) => it.canEditRps === false)).toBe(true);
   });
 });

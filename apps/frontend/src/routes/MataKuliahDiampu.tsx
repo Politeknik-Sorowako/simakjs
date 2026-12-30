@@ -41,9 +41,11 @@ export default function MataKuliahDiampu() {
 
   onCleanup(() => clearTimeout(searchTimer));
 
-  // Default to catalog when logged in as pure admin/prodi without teaching role
+  // Default once to catalog when logged in as pure admin/prodi without teaching role
+  let didInitManagerScope = false;
   createEffect(() => {
-    if (isPureManagerWithoutDosen() && !selectedDosenId()) {
+    if (!didInitManagerScope && isPureManagerWithoutDosen() && !selectedDosenId()) {
+      didInitManagerScope = true;
       setScope('catalog');
     }
   });
@@ -167,19 +169,26 @@ export default function MataKuliahDiampu() {
     return items().find((it) => it.key === key) ?? null;
   });
 
-  // Sync selectedKelasForBap whenever selectedCourse changes
-  createEffect(() => {
+  const accessibleKelasList = createMemo(() => {
     const course = selectedCourse();
-    if (!course) {
+    if (!course) return [];
+    const privileged = isPrivilegedViewer();
+    return course.kelasList.filter((kl) => kl.peran !== 'referensi' || privileged);
+  });
+
+  // Sync selectedKelasForBap whenever accessibleKelasList changes
+  createEffect(() => {
+    const accessible = accessibleKelasList();
+    const currentId = selectedKelasForBap();
+    if (accessible.length === 0) {
       setSelectedKelasForBap(0);
+      if (detailTab() === 'bap') {
+        setDetailTab('rps');
+      }
       return;
     }
-    const accessibleKelas = course.kelasList.filter(
-      (kl) => kl.peran !== 'referensi' || auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi']),
-    );
-    setSelectedKelasForBap(accessibleKelas[0]?.kelasKuliahId ?? 0);
-    if (accessibleKelas.length === 0 && detailTab() === 'bap') {
-      setDetailTab('rps');
+    if (!accessible.some((kl) => kl.kelasKuliahId === currentId)) {
+      setSelectedKelasForBap(accessible[0].kelasKuliahId);
     }
   });
 
@@ -205,12 +214,8 @@ export default function MataKuliahDiampu() {
     },
   );
 
-  // Inspector BAP realization list (only fetched when BAP tab active and user teaches or is privileged)
-  const canInspectBap = createMemo(() => {
-    const c = selectedCourse();
-    if (!c) return false;
-    return c.isTeaching || auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi']);
-  });
+  // Inspector BAP realization list (only fetched when BAP tab active and user has accessible classes)
+  const canInspectBap = createMemo(() => accessibleKelasList().length > 0);
 
   const [inspectorBap] = createResource(
     () => {
@@ -326,7 +331,7 @@ export default function MataKuliahDiampu() {
 
         {/* Filter Bar */}
         <div class="bg-white dark:bg-secondary-900 border border-[#e0e0e0] dark:border-secondary-800 rounded-[18px] p-4 flex flex-col gap-3.5">
-          <div class={`grid grid-cols-1 gap-3 ${isPrivilegedViewer() ? 'lg:grid-cols-12' : 'lg:grid-cols-12'}`}>
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
             <div class={isPrivilegedViewer() ? 'lg:col-span-4' : 'lg:col-span-5'}>
               <label class="block text-xs font-semibold text-secondary-600 dark:text-secondary-300 mb-1">
                 Cari Mata Kuliah / Topik Materi
@@ -650,9 +655,9 @@ export default function MataKuliahDiampu() {
                           >
                             {course().canEditRps ? 'Kelola RPS →' : 'Buka Halaman RPS →'}
                           </A>
-                          <Show when={canInspectBap() && course().kelasList.length > 0}>
+                          <Show when={canInspectBap()}>
                             <A
-                              href={`/jurnal-presensi?kelas=${selectedKelasForBap() || course().kelasList[0].kelasKuliahId}&periode=${course().periodeId}`}
+                              href={`/jurnal-presensi?kelas=${selectedKelasForBap() || accessibleKelasList()[0]?.kelasKuliahId}&periode=${course().periodeId}`}
                               class="px-4 py-2 rounded-full text-xs font-semibold bg-[#fafafc] dark:bg-secondary-800 text-[#1d1d1f] dark:text-white border border-[#e0e0e0] dark:border-secondary-700 transition-all active:scale-95"
                             >
                               Jurnal BAP →
@@ -675,7 +680,7 @@ export default function MataKuliahDiampu() {
                           >
                             Rencana Materi &amp; RPS ({course().rpsSummary.topikCount} Topik)
                           </button>
-                          <Show when={canInspectBap() && course().kelasList.length > 0}>
+                          <Show when={canInspectBap()}>
                             <button
                               type="button"
                               onClick={() => setDetailTab('bap')}
@@ -825,16 +830,10 @@ export default function MataKuliahDiampu() {
                       {/* Tab 2: Realisasi Materi BAP */}
                       <Show when={detailTab() === 'bap' && canInspectBap()}>
                         <div class="flex flex-col gap-3">
-                          <Show when={course().kelasList.length > 1}>
+                          <Show when={accessibleKelasList().length > 1}>
                             <div class="flex items-center gap-2 flex-wrap">
                               <span class="text-xs font-semibold text-secondary-500">Pilih Kelas Paralel:</span>
-                              <For
-                                each={course().kelasList.filter(
-                                  (kl) =>
-                                    kl.peran !== 'referensi' ||
-                                    auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi']),
-                                )}
-                              >
+                              <For each={accessibleKelasList()}>
                                 {(kl) => (
                                   <button
                                     type="button"

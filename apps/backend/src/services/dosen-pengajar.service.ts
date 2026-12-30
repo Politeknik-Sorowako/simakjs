@@ -22,6 +22,7 @@ export interface TeachingCoursesCatalogParams {
   search?: string;
   rpsFilter?: 'all' | 'ready' | 'empty';
   isAdminEditor?: boolean;
+  canUserEditRpsRole?: boolean;
 }
 
 export type TeachingPeran = 'pengajar' | 'instruktur_praktikum' | 'pengajar_dan_instruktur' | 'referensi';
@@ -209,6 +210,7 @@ export class DosenPengajarService {
     const searchNorm = (params.search || '').trim().toLowerCase();
     const targetDosenId = params.dosenId ?? null;
     const isAdminEditor = Boolean(params.isAdminEditor);
+    const canUserEditRpsRole = params.canUserEditRpsRole ?? true;
 
     let homebaseProdiId: number | null = null;
     if (targetDosenId) {
@@ -374,26 +376,31 @@ export class DosenPengajarService {
       standaloneRpsRows = allRps;
     }
 
-    // 3. Collect all relevant mataKuliahIds and kelasIds for batch enrichment (no N+1)
+    // 3. Collect all relevant mataKuliahIds, periodeIds, and kelasIds for batch enrichment (no N+1)
     const allMkIdsSet = new Set<number>();
+    const allPeriodeIdsSet = new Set<string>();
     const allKelasIdsSet = new Set<number>();
     for (const r of myKelasRows) {
       allMkIdsSet.add(r.mataKuliahId);
+      allPeriodeIdsSet.add(r.periodeId);
       allKelasIdsSet.add(r.kelasId);
     }
     for (const r of catalogKelasRows) {
       allMkIdsSet.add(r.mataKuliahId);
+      allPeriodeIdsSet.add(r.periodeId);
       allKelasIdsSet.add(r.kelasId);
     }
     for (const r of standaloneRpsRows) {
       allMkIdsSet.add(r.mataKuliahId);
+      allPeriodeIdsSet.add(r.periodeId);
     }
 
     const allMkIds = Array.from(allMkIdsSet);
+    const allPeriodeIds = Array.from(allPeriodeIdsSet);
     const allKelasIds = Array.from(allKelasIdsSet);
 
     const [rpsList, evalRows, bapCountRows, pengampuRows] = await Promise.all([
-      allMkIds.length > 0
+      allMkIds.length > 0 && allPeriodeIds.length > 0
         ? db
             .select({
               id: rps.id,
@@ -402,7 +409,7 @@ export class DosenPengajarService {
               deskripsi: rps.deskripsi,
             })
             .from(rps)
-            .where(inArray(rps.mataKuliahId, allMkIds))
+            .where(and(inArray(rps.mataKuliahId, allMkIds), inArray(rps.periodeId, allPeriodeIds)))
         : Promise.resolve([]),
       allMkIds.length > 0
         ? db
@@ -608,7 +615,7 @@ export class DosenPengajarService {
           mataKuliahId: row.mataKuliahId,
           periodeId: row.periodeId,
           isTeaching: isTeachingMkPeriode,
-          canEditRps: isAdminEditor || isTeachingMkPeriode,
+          canEditRps: canUserEditRpsRole && (isAdminEditor || isTeachingMkPeriode),
           isCrossProdi: homebaseProdiId !== null && row.prodiId !== null ? row.prodiId !== homebaseProdiId : false,
           mataKuliah: {
             id: row.mataKuliahId,

@@ -241,5 +241,6 @@ export const getMyTeachingCoursesSchema = {
     }),
     401: t.Object({ error: t.String() }),
     403: t.Object({ error: t.String() }),
+    500: t.Object({ error: t.String() }),
   },
 };
