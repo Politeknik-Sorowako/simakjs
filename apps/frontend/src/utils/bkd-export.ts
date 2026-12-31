@@ -57,6 +57,13 @@ const praktikumColumns: ExportColumn[] = [
   },
   { header: 'Kelas', accessor: 'namaKelas' },
   { header: 'Group', accessor: 'namaGroup' },
+  {
+    header: 'Distribusi BAP',
+    accessor: (r: Record<string, unknown>) =>
+      (r.distribusi as { kreditKe?: string } | null | undefined)?.kreditKe === 'DOSEN_PENGAMPU'
+        ? 'Dosen Pengampu'
+        : 'Instruktur / Pengisi BAP',
+  },
   { header: 'SKS', accessor: (r: Record<string, unknown>) => (r.mataKuliah as { sks?: number } | undefined)?.sks ?? 0 },
   {
     header: 'SKS Praktikum',
@@ -173,6 +180,7 @@ function flattenRekapCsv(rekap: BkdRekap): FlatRow[] {
       namaMk: m.mataKuliah.nama,
       namaKelas: m.namaKelas,
       namaGroup: m.namaGroup,
+      kreditBap: m.distribusi?.kreditKe === 'DOSEN_PENGAMPU' ? 'Dosen Pengampu' : 'Instruktur / Pengisi BAP',
       sks: m.mataKuliah.sks,
       sksPraktek: m.mataKuliah.sksPraktek ?? 0,
       jumlahPertemuan: m.jumlahPertemuan,
@@ -186,6 +194,12 @@ function flattenRekapCsv(rekap: BkdRekap): FlatRow[] {
   for (const r of flattenBimbingan(rekap)) {
     rows.push({ jenis: 'Bimbingan', ...r });
   }
+  const ringkasan = rekap.ringkasan;
+  const sksDiampu = ringkasan.sksDiampu;
+  rows.push({ jenis: 'Ringkasan', keterangan: 'SKS Diampu', nilai: sksDiampu?.total ?? ringkasan.grandSks ?? 0 });
+  rows.push({ jenis: 'Ringkasan', keterangan: 'SKS Diampu Teori', nilai: sksDiampu?.teori ?? 0 });
+  rows.push({ jenis: 'Ringkasan', keterangan: 'SKS Diampu Praktikum', nilai: sksDiampu?.praktikum ?? 0 });
+  rows.push({ jenis: 'Ringkasan', keterangan: 'Jumlah MK Diampu', nilai: sksDiampu?.jumlahMkUnik ?? 0 });
   return rows;
 }
 
@@ -195,6 +209,7 @@ const csvColumns: ExportColumn[] = [
   { header: 'Mata Kuliah', accessor: 'namaMk' },
   { header: 'Kelas', accessor: 'namaKelas' },
   { header: 'Group', accessor: 'namaGroup' },
+  { header: 'Distribusi BAP', accessor: 'kreditBap' },
   { header: 'SKS', accessor: 'sks' },
   { header: 'SKS Praktikum', accessor: 'sksPraktek' },
   { header: 'Pertemuan', accessor: 'jumlahPertemuan' },
@@ -210,10 +225,34 @@ const csvColumns: ExportColumn[] = [
   { header: 'Tanggal', accessor: 'tanggal' },
   { header: 'Topik', accessor: 'topik' },
   { header: 'Status BKD', accessor: 'statusBkd' },
+  { header: 'Keterangan', accessor: 'keterangan' },
+  { header: 'Nilai', accessor: 'nilai' },
 ];
+
+const ringkasanSheetRows = (rekap: BkdRekap): FlatRow[] => {
+  const r = rekap.ringkasan;
+  const s = r.sksDiampu;
+  return [
+    { keterangan: 'Dosen', nilai: rekap.dosen.nama },
+    { keterangan: 'NIP', nilai: rekap.dosen.nip },
+    { keterangan: 'Periode', nilai: rekap.periode.nama },
+    { keterangan: 'SKS Diampu', nilai: s?.total ?? r.grandSks ?? 0 },
+    { keterangan: 'SKS Diampu Teori', nilai: s?.teori ?? 0 },
+    { keterangan: 'SKS Diampu Praktikum', nilai: s?.praktikum ?? 0 },
+    { keterangan: 'Jumlah MK Diampu', nilai: s?.jumlahMkUnik ?? 0 },
+  ];
+};
 
 export function exportBkdRekapExcel(rekap: BkdRekap) {
   const sheets: ExportSheet[] = [
+    {
+      name: 'Ringkasan',
+      columns: [
+        { header: 'Keterangan', accessor: 'keterangan' },
+        { header: 'Nilai', accessor: 'nilai' },
+      ],
+      data: ringkasanSheetRows(rekap),
+    },
     { name: 'Teori', columns: teoriColumns, data: rekap.mengajar || [] },
     { name: 'Praktikum', columns: praktikumColumns, data: rekap.mengajarPraktikum || [] },
     { name: 'Presensi Praktikum', columns: presensiPraktikumColumns, data: flattenPresensiPraktikum(rekap) },
