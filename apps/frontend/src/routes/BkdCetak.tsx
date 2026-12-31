@@ -1,13 +1,8 @@
 import { useSearchParams } from '@solidjs/router';
-import { createEffect, createResource, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { useAuth } from '../contexts/AuthContext';
-import {
-  type BkdRekap,
-  type BkdRekapMahasiswaPraktikumRow,
-  type BkdRiwayatPraktikumRow,
-  bkdController,
-} from '../controllers/bkdController';
+import { type BkdRekap, bkdController } from '../controllers/bkdController';
 import { systemController } from '../controllers/systemController';
 import {
   filterKelasBerBap,
@@ -16,6 +11,7 @@ import {
   filterRombelBerpresensi,
 } from '../utils/bkd-bulk-print';
 import { hitungRekapPerTanggal, hitungRincianSesi } from '../utils/bkd-helpers';
+import { buildA1Rows, buildA2Rows, buildA3Rows, buildA4Groups, groupByMk } from '../utils/bkd-view';
 
 const PRESENSI_LABEL: {
   key: keyof { hadir: number; sakit: number; izin: number; alpa: number };
@@ -88,65 +84,14 @@ export default function BkdCetak() {
 
   const rincianBimbingan = () => hitungRincianSesi(bimbingan());
 
-  const rowsPraktikum = () => rekap()?.mengajarPraktikum || [];
-  const rekapPresensiPraktikum = () => rekap()?.rekapPresensiPraktikum || [];
-
-  const visibleMengajar = () => {
-    const list = rekap()?.mengajar || [];
-    return hideZero() ? list.filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : list;
-  };
-  const visibleRowsPraktikum = () => {
-    const list = rowsPraktikum();
-    return hideZero() ? list.filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : list;
-  };
-  const visibleRekapMhsPraktikum = () => {
-    const list = rekapMhsPraktikum();
-    return hideZero() ? list.filter((m) => m.hadir + m.sakit + m.izin + m.alpa + m.telat > 0) : list;
-  };
-
-  const riwayatPraktikum = () => {
-    const list: BkdRiwayatPraktikumRow[] = [];
-    for (const m of rowsPraktikum()) {
-      for (const p of m.pertemuan) {
-        list.push({
-          namaGroup: m.namaGroup,
-          namaKelas: m.namaKelas,
-          kode: m.mataKuliah.kode,
-          namaMk: m.mataKuliah.nama,
-          sesiKe: p.sesiKe,
-          tanggal: p.tanggal,
-          materi: p.materi,
-          durasiMenit: p.durasiMenit,
-          presensiRingkasan: p.presensiRingkasan,
-        });
-      }
-    }
-    return list.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  };
-
-  const rekapMhsPraktikum = () => {
-    const list: BkdRekapMahasiswaPraktikumRow[] = [];
-    for (const r of rekapPresensiPraktikum()) {
-      for (const m of r.mahasiswa) {
-        list.push({
-          namaGroup: r.namaGroup,
-          namaKelas: r.namaKelas,
-          kode: r.mataKuliah.kode,
-          namaMk: r.mataKuliah.nama,
-          nim: m.nim,
-          nama: m.nama,
-          hadir: m.hadir,
-          sakit: m.sakit,
-          izin: m.izin,
-          alpa: m.alpa,
-          telat: m.telat,
-          totalKehadiran: m.totalKehadiran,
-          persentaseHadir: m.persentaseHadir,
-        });
-      }
-    }
-    return list;
-  };
+  // A1–A4: data gabungan Teori + Praktikum dari util bersama.
+  const a1Rows = createMemo(() => buildA1Rows(rekap() ?? null, hideZero()));
+  const a1Groups = createMemo(() => groupByMk(a1Rows()));
+  const a2Rows = createMemo(() => buildA2Rows(rekap() ?? null, hideZero()));
+  const a2Groups = createMemo(() => groupByMk(a2Rows()));
+  const a3Rows = createMemo(() => buildA3Rows(rekap() ?? null, hideZero()));
+  const a3Groups = createMemo(() => groupByMk(a3Rows()));
+  const a4Groups = createMemo(() => buildA4Groups(rekap() ?? null));
 
   const openBulkPrint = (jenis: 'bap' | 'presensi' | 'bap-praktikum' | 'presensi-praktikum') => {
     const params = new URLSearchParams({
@@ -286,117 +231,101 @@ export default function BkdCetak() {
                 </div>
               </div>
 
-              <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  A. Rekapitulasi Mengajar
-                </h4>
-                <table class="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
-                      <th class="border-r border-secondary-200 p-2">Kode MK</th>
-                      <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
-                      <th class="border-r border-secondary-200 p-2">Kelas</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">SKS Teori</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">Pertemuan</th>
-                      <th class="p-2 text-center">Total Menit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={visibleMengajar()}>
-                      {(r) => (
-                        <tr class="border-b border-secondary-200">
-                          <td class="border-r border-secondary-200 p-2">{r.mataKuliah.kode}</td>
-                          <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">
-                            {r.mataKuliah.nama}
-                          </td>
-                          <td class="border-r border-secondary-200 p-2">{r.namaKelas}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{r.mataKuliah.sks}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{r.jumlahPertemuan}</td>
-                          <td class="p-2 text-center">{r.totalMenit}</td>
-                        </tr>
-                      )}
-                    </For>
-                    <Show when={visibleMengajar().length === 0}>
-                      <tr>
-                        <td colspan="6" class="p-4 text-center text-secondary-400">
-                          Tidak ada kelas yang diampu pada periode ini.
-                        </td>
-                      </tr>
-                    </Show>
-                  </tbody>
-                  <tfoot>
-                    <tr class="font-bold text-secondary-800">
-                      <td colspan="3" class="border-r border-secondary-200 p-2 text-right">
-                        Total
-                      </td>
-                      <td class="border-r border-secondary-200 p-2 text-center">{data().ringkasan.totalSks}</td>
-                      <td class="border-r border-secondary-200 p-2 text-center">{data().ringkasan.totalPertemuan}</td>
-                      <td class="p-2 text-center">{data().ringkasan.totalMenit}</td>
-                    </tr>
-                  </tfoot>
-                </table>
+              <div class="mt-4 rounded-lg border border-secondary-200 bg-secondary-50 p-3 text-xs text-secondary-700">
+                <p class="font-semibold text-secondary-800">
+                  SKS Diampu:{' '}
+                  {data().ringkasan.sksDiampu?.total ?? data().ringkasan.grandSks ?? data().ringkasan.totalSks} SKS (
+                  {data().ringkasan.sksDiampu?.jumlahMkUnik ?? 0} MK · Teori{' '}
+                  {data().ringkasan.sksDiampu?.teori ?? data().ringkasan.totalSksTeori ?? data().ringkasan.totalSks} ·
+                  Prak {data().ringkasan.sksDiampu?.praktikum ?? data().ringkasan.totalSksPraktikum ?? 0})
+                </p>
+                <p class="mt-1">
+                  Grand Total (Teori + Praktikum): {data().ringkasan.grandPertemuan ?? data().ringkasan.totalPertemuan}{' '}
+                  pertemuan / {data().ringkasan.grandMenit ?? data().ringkasan.totalMenit} menit
+                </p>
               </div>
 
-              <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  B. Rekap Presensi per Kelas
-                </h4>
+              <h4 class="mb-2 mt-6 text-sm font-bold uppercase tracking-widest text-secondary-600">
+                A. Berita Acara Perkuliahan
+              </h4>
+
+              <div class="mt-4">
+                <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-secondary-600">
+                  A1. Rekap Perkuliahan per Mata Kuliah
+                </h5>
                 <table class="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
-                      <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
-                      <th class="border-r border-secondary-200 p-2">Kelas</th>
+                      <th class="border-r border-secondary-200 p-2">Jenis</th>
+                      <th class="border-r border-secondary-200 p-2">Kelas / Group</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">SKS Teori</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">SKS Prak</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">Pertemuan</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">Menit</th>
                       <th class="border-r border-secondary-200 p-2 text-center">H</th>
                       <th class="border-r border-secondary-200 p-2 text-center">S</th>
                       <th class="border-r border-secondary-200 p-2 text-center">I</th>
                       <th class="border-r border-secondary-200 p-2 text-center">A</th>
-                      <th class="p-2 text-center">% Hadir</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">% Hadir</th>
+                      <th class="p-2">Kredit BAP</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={visibleMengajar()}>
-                      {(r) => (
-                        <tr class="border-b border-secondary-200">
-                          <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">
-                            {r.mataKuliah.nama}
-                          </td>
-                          <td class="border-r border-secondary-200 p-2">{r.namaKelas}</td>
-                          <For each={PRESENSI_LABEL}>
-                            {(st) => (
-                              <td class="border-r border-secondary-200 p-2 text-center">{r.presensi[st.key]}</td>
+                    <For each={a1Groups()}>
+                      {(g) => (
+                        <>
+                          <tr class="border-b border-secondary-200 bg-secondary-50/70 font-bold text-secondary-800">
+                            <td colspan="12" class="p-2">
+                              {g.namaMk} ({g.kode})
+                            </td>
+                          </tr>
+                          <For each={g.rows}>
+                            {(r) => (
+                              <tr class="border-b border-secondary-200">
+                                <td class="border-r border-secondary-200 p-2">{r.jenis}</td>
+                                <td class="border-r border-secondary-200 p-2">
+                                  {r.namaKelas}
+                                  {r.group !== '-' ? ` · ${r.group}` : ''}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{r.sksTeori}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{r.sksPrak}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{r.jumlahPertemuan}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{r.totalMenit}</td>
+                                <For each={PRESENSI_LABEL}>
+                                  {(st) => (
+                                    <td class="border-r border-secondary-200 p-2 text-center">{r.presensi[st.key]}</td>
+                                  )}
+                                </For>
+                                <td class="border-r border-secondary-200 p-2 text-center">
+                                  {r.jumlahPertemuan > 0 ? `${r.presensi.persen}%` : '—'}
+                                </td>
+                                <td class="p-2">{r.kredit}</td>
+                              </tr>
                             )}
                           </For>
-                          <td class="p-2 text-center">{r.presensi.persen}%</td>
-                        </tr>
+                        </>
                       )}
                     </For>
+                    <Show when={a1Groups().length === 0}>
+                      <tr>
+                        <td colspan="12" class="p-4 text-center text-secondary-400">
+                          Tidak ada data perkuliahan pada periode ini.
+                        </td>
+                      </tr>
+                    </Show>
                   </tbody>
                 </table>
               </div>
 
-              <p class="mt-3 text-xs font-semibold text-secondary-700">
-                SKS Diampu:{' '}
-                {data().ringkasan.sksDiampu?.total ?? data().ringkasan.grandSks ?? data().ringkasan.totalSks} SKS (
-                {data().ringkasan.sksDiampu?.jumlahMkUnik ?? 0} MK · Teori{' '}
-                {data().ringkasan.sksDiampu?.teori ?? data().ringkasan.totalSksTeori ?? data().ringkasan.totalSks} ·
-                Prak {data().ringkasan.sksDiampu?.praktikum ?? data().ringkasan.totalSksPraktikum ?? 0})
-              </p>
-              <p class="mt-1 text-xs font-semibold text-secondary-700">
-                Grand Total (Teori + Praktikum): {data().ringkasan.grandPertemuan ?? data().ringkasan.totalPertemuan}{' '}
-                pertemuan / {data().ringkasan.grandMenit ?? data().ringkasan.totalMenit} menit
-              </p>
-
               <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  C1. Rekap Mengajar Praktikum &amp; Presensi
-                </h4>
+                <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-secondary-600">
+                  A2. Rekap Presensi per Kelas / Rombel
+                </h5>
                 <table class="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
-                      <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
-                      <th class="border-r border-secondary-200 p-2">Kelas</th>
-                      <th class="border-r border-secondary-200 p-2">Group</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">SKS Prak</th>
+                      <th class="border-r border-secondary-200 p-2">Jenis</th>
+                      <th class="border-r border-secondary-200 p-2">Kelas / Group</th>
                       <th class="border-r border-secondary-200 p-2 text-center">Pertemuan</th>
                       <th class="border-r border-secondary-200 p-2 text-center">Menit</th>
                       <th class="border-r border-secondary-200 p-2 text-center">H</th>
@@ -407,90 +336,40 @@ export default function BkdCetak() {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={visibleRowsPraktikum()}>
-                      {(r) => (
-                        <tr class="border-b border-secondary-200">
-                          <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">
-                            {r.mataKuliah.nama}
-                          </td>
-                          <td class="border-r border-secondary-200 p-2">{r.namaKelas}</td>
-                          <td class="border-r border-secondary-200 p-2">
-                            {r.namaGroup}
-                            <Show when={r.distribusi}>
-                              <span class="block text-[10px] text-secondary-500">Kredit: Dosen Pengampu</span>
-                            </Show>
-                          </td>
-                          <td class="border-r border-secondary-200 p-2 text-center">
-                            {r.mataKuliah.sksPraktek ?? '-'}
-                          </td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{r.jumlahPertemuan}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{r.totalMenit}</td>
-                          <For each={PRESENSI_LABEL}>
-                            {(st) => (
-                              <td class="border-r border-secondary-200 p-2 text-center">{r.presensi[st.key]}</td>
+                    <For each={a2Groups()}>
+                      {(g) => (
+                        <>
+                          <tr class="border-b border-secondary-200 bg-secondary-50/70 font-bold text-secondary-800">
+                            <td colspan="9" class="p-2">
+                              {g.namaMk} ({g.kode})
+                            </td>
+                          </tr>
+                          <For each={g.rows}>
+                            {(r) => (
+                              <tr class="border-b border-secondary-200">
+                                <td class="border-r border-secondary-200 p-2">{r.jenis}</td>
+                                <td class="border-r border-secondary-200 p-2">
+                                  {r.namaKelas}
+                                  {r.group !== '-' ? ` · ${r.group}` : ''}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{r.jumlahPertemuan}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{r.totalMenit}</td>
+                                <For each={PRESENSI_LABEL}>
+                                  {(st) => (
+                                    <td class="border-r border-secondary-200 p-2 text-center">{r.presensi[st.key]}</td>
+                                  )}
+                                </For>
+                                <td class="p-2 text-center">{r.jumlahPertemuan > 0 ? `${r.presensi.persen}%` : '—'}</td>
+                              </tr>
                             )}
                           </For>
-                          <td class="p-2 text-center">{r.presensi.persen}%</td>
-                        </tr>
+                        </>
                       )}
                     </For>
-                    <Show when={visibleRowsPraktikum().length === 0}>
+                    <Show when={a2Groups().length === 0}>
                       <tr>
-                        <td colspan="11" class="p-4 text-center text-secondary-400">
-                          Tidak ada data praktikum pada periode ini.
-                        </td>
-                      </tr>
-                    </Show>
-                  </tbody>
-                </table>
-                <p class="mt-2 text-xs text-secondary-500">
-                  Catatan: Sesi praktikum yang dihitung adalah sesi yang diampu dosen ini, baik sebagai instruktur
-                  rombel maupun pengisi BAP praktikum.
-                </p>
-              </div>
-
-              <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  C2. Riwayat Pertemuan Praktikum
-                </h4>
-                <table class="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
-                      <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
-                      <th class="border-r border-secondary-200 p-2">Group</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">Sesi</th>
-                      <th class="border-r border-secondary-200 p-2">Tanggal</th>
-                      <th class="border-r border-secondary-200 p-2">Materi</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">Durasi</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">H</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">S</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">I</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">A</th>
-                      <th class="p-2 text-center">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={riwayatPraktikum()}>
-                      {(p) => (
-                        <tr class="border-b border-secondary-200">
-                          <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">{p.namaMk}</td>
-                          <td class="border-r border-secondary-200 p-2">{p.namaGroup}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{p.sesiKe}</td>
-                          <td class="border-r border-secondary-200 p-2">{p.tanggal}</td>
-                          <td class="border-r border-secondary-200 p-2">{p.materi}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{p.durasiMenit}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{p.presensiRingkasan.hadir}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{p.presensiRingkasan.sakit}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{p.presensiRingkasan.izin}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{p.presensiRingkasan.alpa}</td>
-                          <td class="p-2 text-center">{p.presensiRingkasan.total}</td>
-                        </tr>
-                      )}
-                    </For>
-                    <Show when={riwayatPraktikum().length === 0}>
-                      <tr>
-                        <td colspan="11" class="p-4 text-center text-secondary-400">
-                          Tidak ada riwayat pertemuan praktikum.
+                        <td colspan="9" class="p-4 text-center text-secondary-400">
+                          Tidak ada data presensi perkuliahan.
                         </td>
                       </tr>
                     </Show>
@@ -499,14 +378,14 @@ export default function BkdCetak() {
               </div>
 
               <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  C3. Rekap Presensi Praktikum per Mahasiswa
-                </h4>
+                <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-secondary-600">
+                  A3. Rekap Presensi Mahasiswa per Kelas / Rombel
+                </h5>
                 <table class="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
-                      <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
-                      <th class="border-r border-secondary-200 p-2">Group</th>
+                      <th class="border-r border-secondary-200 p-2">Jenis</th>
+                      <th class="border-r border-secondary-200 p-2">Kelas / Group</th>
                       <th class="border-r border-secondary-200 p-2">NIM</th>
                       <th class="border-r border-secondary-200 p-2">Nama</th>
                       <th class="border-r border-secondary-200 p-2 text-center">H</th>
@@ -518,26 +397,40 @@ export default function BkdCetak() {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={visibleRekapMhsPraktikum()}>
-                      {(m) => (
-                        <tr class="border-b border-secondary-200">
-                          <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">{m.namaMk}</td>
-                          <td class="border-r border-secondary-200 p-2">{m.namaGroup}</td>
-                          <td class="border-r border-secondary-200 p-2">{m.nim}</td>
-                          <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">{m.nama}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{m.hadir}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{m.sakit}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{m.izin}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{m.alpa}</td>
-                          <td class="border-r border-secondary-200 p-2 text-center">{m.totalKehadiran}</td>
-                          <td class="p-2 text-center">{m.persentaseHadir}%</td>
-                        </tr>
+                    <For each={a3Groups()}>
+                      {(g) => (
+                        <>
+                          <tr class="border-b border-secondary-200 bg-secondary-50/70 font-bold text-secondary-800">
+                            <td colspan="10" class="p-2">
+                              {g.namaMk} ({g.kode})
+                            </td>
+                          </tr>
+                          <For each={g.rows}>
+                            {(m) => (
+                              <tr class="border-b border-secondary-200">
+                                <td class="border-r border-secondary-200 p-2">{m.jenis}</td>
+                                <td class="border-r border-secondary-200 p-2">
+                                  {m.namaKelas}
+                                  {m.group !== '-' ? ` · ${m.group}` : ''}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2">{m.nim}</td>
+                                <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">{m.nama}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{m.hadir}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{m.sakit}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{m.izin}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{m.alpa}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{m.totalKehadiran}</td>
+                                <td class="p-2 text-center">{m.persentaseHadir}%</td>
+                              </tr>
+                            )}
+                          </For>
+                        </>
                       )}
                     </For>
-                    <Show when={visibleRekapMhsPraktikum().length === 0}>
+                    <Show when={a3Groups().length === 0}>
                       <tr>
                         <td colspan="10" class="p-4 text-center text-secondary-400">
-                          Tidak ada data presensi praktikum.
+                          Tidak ada data presensi mahasiswa.
                         </td>
                       </tr>
                     </Show>
@@ -546,9 +439,82 @@ export default function BkdCetak() {
               </div>
 
               <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  D. Rekap Bimbingan per Tanggal
-                </h4>
+                <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-secondary-600">
+                  A4. Riwayat Pertemuan (Materi BAP)
+                </h5>
+                <table class="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
+                      <th class="border-r border-secondary-200 p-2">Jenis</th>
+                      <th class="border-r border-secondary-200 p-2">Kelas / Group</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">Ke</th>
+                      <th class="border-r border-secondary-200 p-2">Tanggal</th>
+                      <th class="border-r border-secondary-200 p-2">Materi</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">Durasi</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">H</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">S</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">I</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">A</th>
+                      <th class="p-2 text-center">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={a4Groups()}>
+                      {(g) => (
+                        <>
+                          <tr class="border-b border-secondary-200 bg-secondary-50/70 font-bold text-secondary-800">
+                            <td colspan="11" class="p-2">
+                              {g.namaMk} ({g.kode})
+                            </td>
+                          </tr>
+                          <For each={g.rows}>
+                            {(p) => (
+                              <tr class="border-b border-secondary-200">
+                                <td class="border-r border-secondary-200 p-2">{p.jenis}</td>
+                                <td class="border-r border-secondary-200 p-2">
+                                  {p.namaKelas}
+                                  {p.group !== '-' ? ` · ${p.group}` : ''}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{p.ke}</td>
+                                <td class="border-r border-secondary-200 p-2">{p.tanggal}</td>
+                                <td class="border-r border-secondary-200 p-2">{p.materi}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">{p.durasiMenit}</td>
+                                <td class="border-r border-secondary-200 p-2 text-center">
+                                  {p.presensiRingkasan.hadir}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2 text-center">
+                                  {p.presensiRingkasan.sakit}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2 text-center">
+                                  {p.presensiRingkasan.izin}
+                                </td>
+                                <td class="border-r border-secondary-200 p-2 text-center">
+                                  {p.presensiRingkasan.alpa}
+                                </td>
+                                <td class="p-2 text-center">{p.presensiRingkasan.total}</td>
+                              </tr>
+                            )}
+                          </For>
+                        </>
+                      )}
+                    </For>
+                    <Show when={a4Groups().length === 0}>
+                      <tr>
+                        <td colspan="11" class="p-4 text-center text-secondary-400">
+                          Tidak ada riwayat pertemuan.
+                        </td>
+                      </tr>
+                    </Show>
+                  </tbody>
+                </table>
+              </div>
+
+              <h4 class="mb-2 mt-6 text-sm font-bold uppercase tracking-widest text-secondary-600">
+                B. Bimbingan Akademik
+              </h4>
+
+              <div class="mt-4">
+                <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-secondary-600">B1. Rekap Bimbingan</h5>
                 <table class="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
@@ -579,9 +545,9 @@ export default function BkdCetak() {
               </div>
 
               <div class="mt-6">
-                <h4 class="mb-2 text-sm font-bold uppercase tracking-widest text-secondary-600">
-                  E. Rincian Sesi Bimbingan
-                </h4>
+                <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-secondary-600">
+                  B2. Riwayat Bimbingan
+                </h5>
                 <table class="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr class="border-b border-secondary-200 bg-secondary-50 font-bold uppercase text-secondary-500">
