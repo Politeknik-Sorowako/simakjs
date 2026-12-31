@@ -3636,6 +3636,83 @@ export const khsApprovals = pgTable(
   ],
 );
 
+// Distribusi kredit BAP praktikum (ditetapkan Prodi/Admin): kredit penuh rombel
+// dialihkan ke dosen pengampu. Mode SPLIT ditangguhkan; enum disiapkan agar mudah diperluas.
+export const bkdDistribusiBap = pgTable(
+  'bkd_distribusi_bap',
+  {
+    id: serial('id').primaryKey(),
+    rombelPraktikumId: integer('rombel_praktikum_id')
+      .notNull()
+      .references(() => rombelPraktikum.id, { onDelete: 'cascade' }),
+    kelasKuliahId: integer('kelas_kuliah_id')
+      .notNull()
+      .references(() => kelasKuliah.id, { onDelete: 'cascade' }),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'cascade' }),
+    dosenPengampuId: integer('dosen_pengampu_id')
+      .notNull()
+      .references(() => dosen.id, { onDelete: 'cascade' }),
+    instrukturId: integer('instruktur_id').references(() => dosen.id, { onDelete: 'set null' }),
+    mode: varchar('mode', { length: 16 }).notNull().default('PENUH'),
+    catatan: text('catatan'),
+    status: varchar('status', { length: 16 }).notNull().default('DITETAPKAN'),
+    ditetapkanBy: integer('ditetapkan_by').references(() => users.id, { onDelete: 'set null' }),
+    ditetapkanAt: timestamp('ditetapkan_at').defaultNow().notNull(),
+    dicabutBy: integer('dicabut_by').references(() => users.id, { onDelete: 'set null' }),
+    dicabutAt: timestamp('dicabut_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index('bkd_distribusi_bap_periode_status_idx').on(table.periodeId, table.status),
+    index('bkd_distribusi_bap_rombel_periode_idx').on(table.rombelPraktikumId, table.periodeId),
+  ],
+);
+
+// Approval berjenjang TTE BKD (Tahap 1: Dosen Pengampu -> Tahap 2: Kaprodi/Prodi).
+export const bkdApprovals = pgTable(
+  'bkd_approvals',
+  {
+    id: serial('id').primaryKey(),
+    dosenId: integer('dosen_id')
+      .notNull()
+      .references(() => dosen.id, { onDelete: 'cascade' }),
+    periodeId: varchar('periode_id', { length: 5 })
+      .notNull()
+      .references(() => periodeAkademik.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 32 }).notNull().default('BELUM_DITANDATANGANI'),
+    dosenUserId: integer('dosen_user_id').references(() => users.id, { onDelete: 'set null' }),
+    dosenActorUserId: integer('dosen_actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    dosenNama: varchar('dosen_nama', { length: 255 }),
+    dosenJabatan: varchar('dosen_jabatan', { length: 150 }),
+    dosenNip: varchar('dosen_nip', { length: 50 }),
+    dosenSignedAt: timestamp('dosen_signed_at'),
+    dosenDocHash: varchar('dosen_doc_hash', { length: 64 }),
+    kaprodiUserId: integer('kaprodi_user_id').references(() => users.id, { onDelete: 'set null' }),
+    kaprodiActorUserId: integer('kaprodi_actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    kaprodiNama: varchar('kaprodi_nama', { length: 255 }),
+    kaprodiJabatan: varchar('kaprodi_jabatan', { length: 150 }),
+    kaprodiNip: varchar('kaprodi_nip', { length: 50 }),
+    kaprodiApprovedAt: timestamp('kaprodi_approved_at'),
+    signatureId: integer('signature_id').references(() => documentSignatures.id, { onDelete: 'set null' }),
+    verifyUuid: uuid('verify_uuid'),
+    revokedAt: timestamp('revoked_at'),
+    revokedBy: integer('revoked_by').references(() => users.id, { onDelete: 'set null' }),
+    revokeReason: text('revoke_reason'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('bkd_approvals_dosen_periode_uidx').on(table.dosenId, table.periodeId),
+    index('bkd_approvals_periode_status_idx').on(table.periodeId, table.status),
+  ],
+);
+
 export const roleGroupsRelations = relations(roleGroups, ({ many }) => ({
   permissions: many(roleGroupPermissions),
 }));

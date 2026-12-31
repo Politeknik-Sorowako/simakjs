@@ -105,6 +105,8 @@ export class DosenPengajarService {
             kode: mataKuliah.kode,
             nama: mataKuliah.nama,
             sksTotal: mataKuliah.sksTotal,
+            sksTatapMuka: mataKuliah.sksTatapMuka,
+            sksPraktek: mataKuliah.sksPraktek,
           },
         },
       })
