@@ -1,4 +1,14 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  For,
+  type JSX,
+  onCleanup,
+  onMount,
+  Show,
+} from 'solid-js';
 import { StatCard } from '../../components/charts';
 import { MainLayout } from '../../components/MainLayout';
 import { Modal } from '../../components/ui/Modal';
@@ -28,6 +38,13 @@ import {
 } from '../../utils/bkd-bulk-print';
 import { exportBkdRekapCSV, exportBkdRekapExcel } from '../../utils/bkd-export';
 import { hitungRekapPerTanggal, hitungRincianSesi } from '../../utils/bkd-helpers';
+import {
+  type BkdPerkuliahanRow,
+  type BkdPresensiKelasRow,
+  type BkdPresensiMhsRow,
+  type BkdRiwayatPertemuanRow,
+  groupByMk,
+} from '../../utils/bkd-view';
 import { type ExportColumn, exportToCSV, exportToExcel, exportToPDF } from '../../utils/export';
 import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 
@@ -60,6 +77,45 @@ const SIGNATURE_STATUS_LABEL: Record<string, string> = {
   DISETUJUI: 'Disetujui & TTE terbit',
   DICABUT: 'Dicabut / perlu ditandatangani ulang',
 };
+
+function SummaryCard(props: {
+  title: string;
+  value: string | number;
+  subtitle?: string;
+  color?: 'brand' | 'accent' | 'green' | 'rose' | 'yellow';
+  icon?: JSX.Element;
+  tooltip: string;
+  targetId?: string;
+}) {
+  const goToTarget = () => {
+    if (!props.targetId || typeof document === 'undefined') return;
+    document.getElementById(props.targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  return (
+    <div class="group relative">
+      <button
+        type="button"
+        onClick={goToTarget}
+        class="w-full rounded-2xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-action"
+        aria-label={`${props.title}. ${props.tooltip}`}
+      >
+        <StatCard
+          title={props.title}
+          value={props.value}
+          subtitle={props.subtitle}
+          color={props.color}
+          icon={props.icon}
+        />
+      </button>
+      <div
+        role="tooltip"
+        class="pointer-events-none absolute left-1/2 top-full z-30 mt-2 w-64 -translate-x-1/2 rounded-xl bg-secondary-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-secondary-100 dark:text-secondary-900"
+      >
+        {props.tooltip}
+      </div>
+    </div>
+  );
+}
 
 export default function LaporanBKD() {
   const auth = useAuth();
@@ -342,6 +398,175 @@ export default function LaporanBKD() {
     hideZero()
       ? rekapMhsPraktikumAll().filter((m) => m.hadir + m.sakit + m.izin + m.alpa + m.telat > 0)
       : rekapMhsPraktikumAll();
+
+  // A1. Rekap perkuliahan per mata kuliah (Teori + Praktikum).
+  const a1Rows = createMemo<BkdPerkuliahanRow[]>(() => [
+    ...visibleRows().map((r) => ({
+      jenis: 'Teori' as const,
+      kode: r.mataKuliah.kode,
+      namaMk: r.mataKuliah.nama,
+      namaKelas: r.namaKelas,
+      group: '-',
+      sksTeori: r.mataKuliah.sks,
+      sksPrak: r.mataKuliah.sksPraktek ?? '-',
+      jumlahPertemuan: r.jumlahPertemuan,
+      totalMenit: r.totalMenit,
+      presensi: {
+        hadir: r.presensi.hadir,
+        sakit: r.presensi.sakit,
+        izin: r.presensi.izin,
+        alpa: r.presensi.alpa,
+        persen: r.presensi.persen,
+      },
+      kredit: '-',
+    })),
+    ...visibleRowsPraktikum().map((r) => ({
+      jenis: 'Praktikum' as const,
+      kode: r.mataKuliah.kode,
+      namaMk: r.mataKuliah.nama,
+      namaKelas: r.namaKelas,
+      group: r.namaGroup,
+      sksTeori: '-',
+      sksPrak: r.mataKuliah.sksPraktek ?? r.mataKuliah.sks,
+      jumlahPertemuan: r.jumlahPertemuan,
+      totalMenit: r.totalMenit,
+      presensi: {
+        hadir: r.presensi.hadir,
+        sakit: r.presensi.sakit,
+        izin: r.presensi.izin,
+        alpa: r.presensi.alpa,
+        persen: r.presensi.persen,
+      },
+      kredit: r.distribusi ? 'Dosen Pengampu' : 'Instruktur / Pengisi BAP',
+    })),
+  ]);
+  const a1Groups = createMemo(() => groupByMk(a1Rows()));
+
+  // A2. Rekap presensi per kelas/rombel (Teori + Praktikum).
+  const a2Rows = createMemo<BkdPresensiKelasRow[]>(() => [
+    ...visibleRows().map((r) => ({
+      jenis: 'Teori' as const,
+      kode: r.mataKuliah.kode,
+      namaMk: r.mataKuliah.nama,
+      namaKelas: r.namaKelas,
+      group: '-',
+      jumlahPertemuan: r.jumlahPertemuan,
+      totalMenit: r.totalMenit,
+      presensi: {
+        hadir: r.presensi.hadir,
+        sakit: r.presensi.sakit,
+        izin: r.presensi.izin,
+        alpa: r.presensi.alpa,
+        persen: r.presensi.persen,
+      },
+    })),
+    ...visibleRowsPraktikum().map((r) => ({
+      jenis: 'Praktikum' as const,
+      kode: r.mataKuliah.kode,
+      namaMk: r.mataKuliah.nama,
+      namaKelas: r.namaKelas,
+      group: r.namaGroup,
+      jumlahPertemuan: r.jumlahPertemuan,
+      totalMenit: r.totalMenit,
+      presensi: {
+        hadir: r.presensi.hadir,
+        sakit: r.presensi.sakit,
+        izin: r.presensi.izin,
+        alpa: r.presensi.alpa,
+        persen: r.presensi.persen,
+      },
+    })),
+  ]);
+  const a2Groups = createMemo(() => groupByMk(a2Rows()));
+
+  // A3. Rekap presensi mahasiswa per kelas/rombel (Teori + Praktikum).
+  const a3Rows = createMemo<BkdPresensiMhsRow[]>(() => {
+    const list: BkdPresensiMhsRow[] = [];
+    for (const r of rekap()?.data.rekapPresensi || []) {
+      for (const m of r.mahasiswa) {
+        if (hideZero() && m.hadir + m.sakit + m.izin + m.alpa + m.telat === 0) continue;
+        list.push({
+          jenis: 'Teori',
+          kode: r.mataKuliah.kode,
+          namaMk: r.mataKuliah.nama,
+          namaKelas: r.namaKelas,
+          group: '-',
+          nim: m.nim,
+          nama: m.nama,
+          hadir: m.hadir,
+          sakit: m.sakit,
+          izin: m.izin,
+          alpa: m.alpa,
+          telat: m.telat,
+          totalKehadiran: m.totalKehadiran,
+          persentaseHadir: m.persentaseHadir,
+        });
+      }
+    }
+    for (const m of rekapMhsPraktikum()) {
+      list.push({
+        jenis: 'Praktikum',
+        kode: m.kode,
+        namaMk: m.namaMk,
+        namaKelas: m.namaKelas,
+        group: m.namaGroup,
+        nim: m.nim,
+        nama: m.nama,
+        hadir: m.hadir,
+        sakit: m.sakit,
+        izin: m.izin,
+        alpa: m.alpa,
+        telat: m.telat,
+        totalKehadiran: m.totalKehadiran,
+        persentaseHadir: m.persentaseHadir,
+      });
+    }
+    return list;
+  });
+  const a3Groups = createMemo(() => groupByMk(a3Rows()));
+
+  // A4. Riwayat pertemuan / materi BAP (Teori + Praktikum).
+  const a4Rows = createMemo<BkdRiwayatPertemuanRow[]>(() => {
+    const list: BkdRiwayatPertemuanRow[] = [];
+    for (const m of rows()) {
+      for (const p of m.pertemuan) {
+        list.push({
+          jenis: 'Teori',
+          kode: m.mataKuliah.kode,
+          namaMk: m.mataKuliah.nama,
+          namaKelas: m.namaKelas,
+          group: '-',
+          ke: p.pertemuanKe,
+          tanggal: p.tanggal,
+          materi: p.materi || p.tema || '-',
+          durasiMenit: p.durasiMenit,
+          presensiRingkasan: p.presensiRingkasan,
+        });
+      }
+    }
+    for (const p of riwayatPraktikum()) {
+      list.push({
+        jenis: 'Praktikum',
+        kode: p.kode,
+        namaMk: p.namaMk,
+        namaKelas: p.namaKelas,
+        group: p.namaGroup,
+        ke: p.sesiKe,
+        tanggal: p.tanggal,
+        materi: p.materi,
+        durasiMenit: p.durasiMenit,
+        presensiRingkasan: p.presensiRingkasan,
+      });
+    }
+    return list;
+  });
+  const a4Groups = createMemo(() => {
+    const groups = groupByMk(a4Rows());
+    for (const g of groups) {
+      g.rows.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.ke - b.ke);
+    }
+    return groups;
+  });
 
   const columns: ExportColumn[] = [
     { header: 'Jenis', accessor: 'jenis' },
@@ -839,29 +1064,37 @@ export default function LaporanBKD() {
                 Perkuliahan Teori
               </p>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <StatCard
+                <SummaryCard
                   title="Total SKS Teori"
                   value={ringkasan()?.totalSksTeori ?? ringkasan()?.totalSks ?? 0}
                   color="brand"
                   icon={<span class="text-2xl">📚</span>}
+                  tooltip="Jumlah SKS komponen teori (sks tatap muka; fallback total SKS dikurangi SKS praktek) dari kelas teori yang diampu pada periode ini."
+                  targetId="bkd-a1"
                 />
-                <StatCard
+                <SummaryCard
                   title="Pertemuan Teori"
                   value={ringkasan()?.totalPertemuan || 0}
                   color="green"
                   icon={<span class="text-2xl">🗓️</span>}
+                  tooltip="Jumlah pertemuan/BAP teori yang telah diisi pada periode ini."
+                  targetId="bkd-a1"
                 />
-                <StatCard
+                <SummaryCard
                   title="Menit Teori"
                   value={ringkasan()?.totalMenit || 0}
                   color="accent"
                   icon={<span class="text-2xl">⏱️</span>}
+                  tooltip="Total durasi (menit) seluruh pertemuan teori pada periode ini."
+                  targetId="bkd-a4"
                 />
-                <StatCard
+                <SummaryCard
                   title="Total Kelas"
                   value={ringkasan()?.totalMengajar || 0}
                   color="brand"
                   icon={<span class="text-2xl">🏫</span>}
+                  tooltip="Jumlah kelas teori yang diampu pada periode ini."
+                  targetId="bkd-a1"
                 />
               </div>
             </div>
@@ -871,29 +1104,37 @@ export default function LaporanBKD() {
                 Praktikum Lab / Bengkel
               </p>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <StatCard
+                <SummaryCard
                   title="SKS Praktikum"
                   value={ringkasan()?.totalSksPraktikum || 0}
                   color="brand"
                   icon={<span class="text-2xl">🧪</span>}
+                  tooltip="Total SKS praktikum (sks praktek) dari rombel praktikum yang menjadi tanggung jawab Anda: instruktur, pengisi BAP, atau hasil distribusi kredit BAP oleh Prodi/Admin."
+                  targetId="bkd-a1"
                 />
-                <StatCard
+                <SummaryCard
                   title="Rombel Praktikum"
                   value={ringkasan()?.totalRombelPraktikum || 0}
                   color="green"
                   icon={<span class="text-2xl">🔬</span>}
+                  tooltip="Jumlah kelompok/rombel praktikum yang diampu pada periode ini."
+                  targetId="bkd-a1"
                 />
-                <StatCard
+                <SummaryCard
                   title="Pertemuan Praktikum"
                   value={ringkasan()?.totalPertemuanPraktikum || 0}
                   color="accent"
                   icon={<span class="text-2xl">🧫</span>}
+                  tooltip="Jumlah sesi BAP praktikum yang dikreditkan kepada Anda pada periode ini."
+                  targetId="bkd-a2"
                 />
-                <StatCard
+                <SummaryCard
                   title="Menit Praktikum"
                   value={ringkasan()?.totalMenitPraktikum || 0}
                   color="brand"
                   icon={<span class="text-2xl">⏲️</span>}
+                  tooltip="Total durasi (menit) seluruh pertemuan praktikum yang dikreditkan kepada Anda."
+                  targetId="bkd-a4"
                 />
               </div>
             </div>
@@ -903,13 +1144,15 @@ export default function LaporanBKD() {
                 Bimbingan &amp; Total Beban
               </p>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <StatCard
+                <SummaryCard
                   title="Bimbingan"
                   value={ringkasan()?.totalBimbingan || 0}
                   color="green"
                   icon={<span class="text-2xl">🤝</span>}
+                  tooltip="Jumlah mahasiswa dengan catatan bimbingan akademik pada periode ini."
+                  targetId="bkd-b1"
                 />
-                <StatCard
+                <SummaryCard
                   title="SKS Diampu"
                   value={ringkasan()?.sksDiampu?.total ?? ringkasan()?.grandSks ?? ringkasan()?.totalSks ?? 0}
                   subtitle={`${ringkasan()?.sksDiampu?.jumlahMkUnik ?? 0} MK · Teori ${
@@ -926,188 +1169,139 @@ export default function LaporanBKD() {
                       />
                     </svg>
                   }
+                  tooltip="Jumlah SKS unik mata kuliah yang diampu (teori + praktikum), dihitung sekali per mata kuliah meskipun mengampu beberapa kelas/rombel."
+                  targetId="bkd-a1"
                 />
-                <StatCard
+                <SummaryCard
                   title="Grand Total SKS"
                   value={ringkasan()?.grandSks ?? ringkasan()?.totalSks ?? 0}
                   color="brand"
                   icon={<span class="text-2xl">🎓</span>}
+                  tooltip="Total SKS beban mengajar teori + praktikum pada periode ini."
+                  targetId="bkd-a1"
                 />
-                <StatCard
+                <SummaryCard
                   title="Grand Total"
                   value={`${ringkasan()?.grandPertemuan ?? ringkasan()?.totalPertemuan ?? 0} ptm / ${
                     ringkasan()?.grandMenit ?? ringkasan()?.totalMenit ?? 0
                   } mnt`}
                   color="accent"
                   icon={<span class="text-2xl">🎯</span>}
+                  tooltip="Total pertemuan dan total menit teori + praktikum pada periode ini."
+                  targetId="bkd-a1"
                 />
               </div>
             </div>
           </div>
 
-          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
-            <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
-              <h3 class="text-base font-bold text-secondary-800 dark:text-white">A. Rekap Mengajar &amp; Presensi</h3>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-table border-collapse">
-                <thead>
-                  <tr class="border-b border-secondary-100 text-secondary-400 dark:text-secondary-200 uppercase text-fine font-semibold bg-secondary-50/50 dark:bg-secondary-800">
-                    <th class="py-3 px-5">Mata Kuliah</th>
-                    <th class="py-3 px-5">Kelas</th>
-                    <th class="py-3 px-5 text-center">SKS Teori</th>
-                    <th class="py-3 px-5 text-center">Pertemuan</th>
-                    <th class="py-3 px-5 text-center">Menit</th>
-                    <th class="py-3 px-5 text-center">Presensi (H/S/I/A)</th>
-                    <th class="py-3 px-5 text-center">% Hadir</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For
-                    each={visibleRows()}
-                    fallback={
-                      <tr>
-                        <td colspan="7" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
-                          Tidak ada data mengajar
-                        </td>
-                      </tr>
-                    }
-                  >
-                    {(r) => (
-                      <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
-                        <td class="py-3 px-5">
-                          <div class="font-semibold text-secondary-800 dark:text-white">{r.mataKuliah.nama}</div>
-                          <div class="text-caption text-secondary-400 dark:text-secondary-300">{r.mataKuliah.kode}</div>
-                        </td>
-                        <td class="py-3 px-5 text-secondary-500 dark:text-secondary-300">{r.namaKelas}</td>
-                        <td class="py-3 px-5 text-center">{r.mataKuliah.sks}</td>
-                        <td class="py-3 px-5 text-center">{r.jumlahPertemuan}</td>
-                        <td class="py-3 px-5 text-center">{r.totalMenit}</td>
-                        <td class="py-3 px-5 text-center whitespace-nowrap">
-                          <For each={PRESENSI_STATUS}>
-                            {(st) => (
-                              <span class="mx-1 inline-block">
-                                <span class="font-bold text-secondary-800 dark:text-white">{st.label}</span>:{' '}
-                                {r.presensi[st.key]}
-                              </span>
-                            )}
-                          </For>
-                        </td>
-                        <td class="py-3 px-5 text-center">
-                          <Show
-                            when={r.jumlahPertemuan > 0}
-                            fallback={
-                              <span class="px-2 py-0.5 rounded-full text-caption font-bold bg-secondary-100 text-secondary-500 dark:bg-secondary-800 dark:text-secondary-300">
-                                —
-                              </span>
-                            }
-                          >
-                            <span
-                              class={
-                                'px-2 py-0.5 rounded-full text-caption font-bold ' +
-                                (r.presensi.persen >= 80
-                                  ? 'bg-green-50 text-green-700'
-                                  : 'bg-yellow-50 text-yellow-700')
-                              }
-                            >
-                              {r.presensi.persen}%
-                            </span>
-                          </Show>
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <h2 class="text-lg font-bold text-secondary-900 dark:text-white">A. Berita Acara Perkuliahan</h2>
 
-          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
+          <div
+            id="bkd-a1"
+            class="scroll-mt-24 bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden"
+          >
             <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
               <h3 class="text-base font-bold text-secondary-800 dark:text-white">
-                C1. Rekap Mengajar Praktikum &amp; Presensi
+                A1. Rekap Perkuliahan per Mata Kuliah
               </h3>
+              <p class="text-caption text-secondary-400 dark:text-secondary-300">
+                Teori dan Praktikum, dikelompokkan per mata kuliah.
+              </p>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-table border-collapse">
                 <thead>
                   <tr class="border-b border-secondary-100 text-secondary-400 dark:text-secondary-200 uppercase text-fine font-semibold bg-secondary-50/50 dark:bg-secondary-800">
-                    <th class="py-3 px-5">Mata Kuliah</th>
-                    <th class="py-3 px-5">Kelas</th>
-                    <th class="py-3 px-5">Group</th>
+                    <th class="py-3 px-5">Jenis</th>
+                    <th class="py-3 px-5">Kelas / Group</th>
+                    <th class="py-3 px-5 text-center">SKS Teori</th>
                     <th class="py-3 px-5 text-center">SKS Prak</th>
                     <th class="py-3 px-5 text-center">Pertemuan</th>
                     <th class="py-3 px-5 text-center">Menit</th>
                     <th class="py-3 px-5 text-center">Presensi (H/S/I/A)</th>
                     <th class="py-3 px-5 text-center">% Hadir</th>
+                    <th class="py-3 px-5">Kredit BAP</th>
                   </tr>
                 </thead>
                 <tbody>
                   <For
-                    each={visibleRowsPraktikum()}
+                    each={a1Groups()}
                     fallback={
                       <tr>
-                        <td colspan="8" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
-                          Tidak ada data praktikum
+                        <td colspan="9" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
+                          Tidak ada data perkuliahan
                         </td>
                       </tr>
                     }
                   >
-                    {(r) => (
-                      <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
-                        <td class="py-3 px-5">
-                          <div class="font-semibold text-secondary-800 dark:text-white">{r.mataKuliah.nama}</div>
-                          <div class="text-caption text-secondary-400 dark:text-secondary-300">{r.mataKuliah.kode}</div>
-                        </td>
-                        <td class="py-3 px-5 text-secondary-500 dark:text-secondary-300">{r.namaKelas}</td>
-                        <td class="py-3 px-5">
-                          <div class="font-semibold text-secondary-800 dark:text-white">{r.namaGroup}</div>
-                          <Show when={r.distribusi}>
-                            <span class="mt-1 inline-block rounded-full bg-action-50 px-2 py-0.5 text-caption font-semibold text-action dark:bg-action-950/40 dark:text-action-ondark">
-                              Kredit: Dosen Pengampu
-                            </span>
-                          </Show>
-                          <Show when={!r.distribusi}>
-                            <span class="mt-1 inline-block rounded-full bg-secondary-100 px-2 py-0.5 text-caption font-semibold text-secondary-500 dark:bg-secondary-800 dark:text-secondary-300">
-                              Instruktur / Pengisi BAP
-                            </span>
-                          </Show>
-                        </td>
-                        <td class="py-3 px-5 text-center">{r.mataKuliah.sksPraktek ?? '-'}</td>
-                        <td class="py-3 px-5 text-center">{r.jumlahPertemuan}</td>
-                        <td class="py-3 px-5 text-center">{r.totalMenit}</td>
-                        <td class="py-3 px-5 text-center whitespace-nowrap">
-                          <For each={PRESENSI_STATUS}>
-                            {(st) => (
-                              <span class="mx-1 inline-block">
-                                <span class="font-bold text-secondary-800 dark:text-white">{st.label}</span>:{' '}
-                                {r.presensi[st.key]}
-                              </span>
-                            )}
-                          </For>
-                        </td>
-                        <td class="py-3 px-5 text-center">
-                          <Show
-                            when={r.jumlahPertemuan > 0}
-                            fallback={
-                              <span class="px-2 py-0.5 rounded-full text-caption font-bold bg-secondary-100 text-secondary-500 dark:bg-secondary-800 dark:text-secondary-300">
-                                —
-                              </span>
-                            }
-                          >
-                            <span
-                              class={
-                                'px-2 py-0.5 rounded-full text-caption font-bold ' +
-                                (r.presensi.persen >= 80
-                                  ? 'bg-green-50 text-green-700'
-                                  : 'bg-yellow-50 text-yellow-700')
-                              }
-                            >
-                              {r.presensi.persen}%
-                            </span>
-                          </Show>
-                        </td>
-                      </tr>
+                    {(g) => (
+                      <>
+                        <tr class="border-b border-secondary-100 bg-secondary-50/70 dark:bg-secondary-800/60">
+                          <td colspan="9" class="px-5 py-2 text-sm font-bold text-secondary-800 dark:text-white">
+                            {g.namaMk}{' '}
+                            <span class="font-normal text-secondary-500 dark:text-secondary-300">({g.kode})</span>
+                          </td>
+                        </tr>
+                        <For each={g.rows}>
+                          {(r) => (
+                            <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
+                              <td class="py-3 px-5">
+                                <span
+                                  class={`rounded-full px-2 py-0.5 text-caption font-bold ${
+                                    r.jenis === 'Teori'
+                                      ? 'bg-action-50 text-action dark:bg-action-950/40 dark:text-action-ondark'
+                                      : 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-400'
+                                  }`}
+                                >
+                                  {r.jenis}
+                                </span>
+                              </td>
+                              <td class="py-3 px-5 text-secondary-600 dark:text-secondary-300">
+                                {r.namaKelas}
+                                {r.group !== '-' ? ` · ${r.group}` : ''}
+                              </td>
+                              <td class="py-3 px-5 text-center">{r.sksTeori}</td>
+                              <td class="py-3 px-5 text-center">{r.sksPrak}</td>
+                              <td class="py-3 px-5 text-center">{r.jumlahPertemuan}</td>
+                              <td class="py-3 px-5 text-center">{r.totalMenit}</td>
+                              <td class="py-3 px-5 text-center whitespace-nowrap">
+                                <For each={PRESENSI_STATUS}>
+                                  {(st) => (
+                                    <span class="mx-1 inline-block">
+                                      <span class="font-bold text-secondary-800 dark:text-white">{st.label}</span>:{' '}
+                                      {r.presensi[st.key]}
+                                    </span>
+                                  )}
+                                </For>
+                              </td>
+                              <td class="py-3 px-5 text-center">
+                                <Show
+                                  when={r.jumlahPertemuan > 0}
+                                  fallback={
+                                    <span class="px-2 py-0.5 rounded-full text-caption font-bold bg-secondary-100 text-secondary-500 dark:bg-secondary-800 dark:text-secondary-300">
+                                      —
+                                    </span>
+                                  }
+                                >
+                                  <span
+                                    class={
+                                      'px-2 py-0.5 rounded-full text-caption font-bold ' +
+                                      (r.presensi.persen >= 80
+                                        ? 'bg-green-50 text-green-700'
+                                        : 'bg-yellow-50 text-yellow-700')
+                                    }
+                                  >
+                                    {r.presensi.persen}%
+                                  </span>
+                                </Show>
+                              </td>
+                              <td class="py-3 px-5 text-caption text-secondary-500 dark:text-secondary-300">
+                                {r.kredit}
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </>
                     )}
                   </For>
                 </tbody>
@@ -1115,75 +1309,129 @@ export default function LaporanBKD() {
             </div>
           </div>
 
-          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
-            <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
-              <h3 class="text-base font-bold text-secondary-800 dark:text-white">C2. Riwayat Pertemuan Praktikum</h3>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-table border-collapse">
-                <thead>
-                  <tr class="border-b border-secondary-100 text-secondary-400 dark:text-secondary-200 uppercase text-fine font-semibold bg-secondary-50/50 dark:bg-secondary-800">
-                    <th class="py-3 px-5">Mata Kuliah</th>
-                    <th class="py-3 px-5">Group</th>
-                    <th class="py-3 px-5 text-center">Sesi</th>
-                    <th class="py-3 px-5">Tanggal</th>
-                    <th class="py-3 px-5">Materi</th>
-                    <th class="py-3 px-5 text-center">Durasi</th>
-                    <th class="py-3 px-5 text-center">H/S/I/A</th>
-                    <th class="py-3 px-5 text-center">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For
-                    each={riwayatPraktikum()}
-                    fallback={
-                      <tr>
-                        <td colspan="8" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
-                          Tidak ada riwayat pertemuan praktikum
-                        </td>
-                      </tr>
-                    }
-                  >
-                    {(p) => (
-                      <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
-                        <td class="py-3 px-5">
-                          <div class="font-semibold text-secondary-800 dark:text-white">{p.namaMk}</div>
-                          <div class="text-caption text-secondary-400 dark:text-secondary-300">{p.kode}</div>
-                        </td>
-                        <td class="py-3 px-5 font-semibold text-secondary-800 dark:text-white">{p.namaGroup}</td>
-                        <td class="py-3 px-5 text-center">{p.sesiKe}</td>
-                        <td class="py-3 px-5">{p.tanggal}</td>
-                        <td class="py-3 px-5 text-secondary-500 dark:text-secondary-300">{p.materi}</td>
-                        <td class="py-3 px-5 text-center">{p.durasiMenit}</td>
-                        <td class="py-3 px-5 text-center whitespace-nowrap">
-                          <span class="font-bold text-secondary-800 dark:text-white">H</span>:
-                          {p.presensiRingkasan.hadir}{' '}
-                          <span class="font-bold text-secondary-800 dark:text-white">S</span>:
-                          {p.presensiRingkasan.sakit}{' '}
-                          <span class="font-bold text-secondary-800 dark:text-white">I</span>:{p.presensiRingkasan.izin}{' '}
-                          <span class="font-bold text-secondary-800 dark:text-white">A</span>:{p.presensiRingkasan.alpa}
-                        </td>
-                        <td class="py-3 px-5 text-center">{p.presensiRingkasan.total}</td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
+          <div
+            id="bkd-a2"
+            class="scroll-mt-24 bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden"
+          >
             <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
               <h3 class="text-base font-bold text-secondary-800 dark:text-white">
-                C3. Rekap Presensi Praktikum per Mahasiswa
+                A2. Rekap Presensi per Kelas / Rombel
               </h3>
+              <p class="text-caption text-secondary-400 dark:text-secondary-300">
+                Agregat kehadiran Teori dan Praktikum.
+              </p>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-table border-collapse">
                 <thead>
                   <tr class="border-b border-secondary-100 text-secondary-400 dark:text-secondary-200 uppercase text-fine font-semibold bg-secondary-50/50 dark:bg-secondary-800">
-                    <th class="py-3 px-5">Mata Kuliah</th>
-                    <th class="py-3 px-5">Group</th>
+                    <th class="py-3 px-5">Jenis</th>
+                    <th class="py-3 px-5">Kelas / Group</th>
+                    <th class="py-3 px-5 text-center">Pertemuan</th>
+                    <th class="py-3 px-5 text-center">Menit</th>
+                    <th class="py-3 px-5 text-center">Presensi (H/S/I/A)</th>
+                    <th class="py-3 px-5 text-center">% Hadir</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For
+                    each={a2Groups()}
+                    fallback={
+                      <tr>
+                        <td colspan="6" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
+                          Tidak ada data presensi perkuliahan
+                        </td>
+                      </tr>
+                    }
+                  >
+                    {(g) => (
+                      <>
+                        <tr class="border-b border-secondary-100 bg-secondary-50/70 dark:bg-secondary-800/60">
+                          <td colspan="6" class="px-5 py-2 text-sm font-bold text-secondary-800 dark:text-white">
+                            {g.namaMk}{' '}
+                            <span class="font-normal text-secondary-500 dark:text-secondary-300">({g.kode})</span>
+                          </td>
+                        </tr>
+                        <For each={g.rows}>
+                          {(r) => (
+                            <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
+                              <td class="py-3 px-5">
+                                <span
+                                  class={`rounded-full px-2 py-0.5 text-caption font-bold ${
+                                    r.jenis === 'Teori'
+                                      ? 'bg-action-50 text-action dark:bg-action-950/40 dark:text-action-ondark'
+                                      : 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-400'
+                                  }`}
+                                >
+                                  {r.jenis}
+                                </span>
+                              </td>
+                              <td class="py-3 px-5 text-secondary-600 dark:text-secondary-300">
+                                {r.namaKelas}
+                                {r.group !== '-' ? ` · ${r.group}` : ''}
+                              </td>
+                              <td class="py-3 px-5 text-center">{r.jumlahPertemuan}</td>
+                              <td class="py-3 px-5 text-center">{r.totalMenit}</td>
+                              <td class="py-3 px-5 text-center whitespace-nowrap">
+                                <For each={PRESENSI_STATUS}>
+                                  {(st) => (
+                                    <span class="mx-1 inline-block">
+                                      <span class="font-bold text-secondary-800 dark:text-white">{st.label}</span>:{' '}
+                                      {r.presensi[st.key]}
+                                    </span>
+                                  )}
+                                </For>
+                              </td>
+                              <td class="py-3 px-5 text-center">
+                                <Show
+                                  when={r.jumlahPertemuan > 0}
+                                  fallback={
+                                    <span class="px-2 py-0.5 rounded-full text-caption font-bold bg-secondary-100 text-secondary-500 dark:bg-secondary-800 dark:text-secondary-300">
+                                      —
+                                    </span>
+                                  }
+                                >
+                                  <span
+                                    class={
+                                      'px-2 py-0.5 rounded-full text-caption font-bold ' +
+                                      (r.presensi.persen >= 80
+                                        ? 'bg-green-50 text-green-700'
+                                        : 'bg-yellow-50 text-yellow-700')
+                                    }
+                                  >
+                                    {r.presensi.persen}%
+                                  </span>
+                                </Show>
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div
+            id="bkd-a3"
+            class="scroll-mt-24 bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden"
+          >
+            <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
+              <h3 class="text-base font-bold text-secondary-800 dark:text-white">
+                A3. Rekap Presensi Mahasiswa per Kelas / Rombel
+              </h3>
+              <p class="text-caption text-secondary-400 dark:text-secondary-300">
+                Rincian kehadiran per mahasiswa untuk Teori dan Praktikum.
+              </p>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-table border-collapse">
+                <thead>
+                  <tr class="border-b border-secondary-100 text-secondary-400 dark:text-secondary-200 uppercase text-fine font-semibold bg-secondary-50/50 dark:bg-secondary-800">
+                    <th class="py-3 px-5">Jenis</th>
+                    <th class="py-3 px-5">Kelas / Group</th>
                     <th class="py-3 px-5">NIM</th>
                     <th class="py-3 px-5">Nama</th>
                     <th class="py-3 px-5 text-center">H</th>
@@ -1196,45 +1444,155 @@ export default function LaporanBKD() {
                 </thead>
                 <tbody>
                   <For
-                    each={rekapMhsPraktikum()}
+                    each={a3Groups()}
                     fallback={
                       <tr>
                         <td colspan="10" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
-                          Tidak ada data presensi praktikum
+                          Tidak ada data presensi mahasiswa
                         </td>
                       </tr>
                     }
                   >
-                    {(m) => (
-                      <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
-                        <td class="py-3 px-5">
-                          <div class="font-semibold text-secondary-800 dark:text-white">{m.namaMk}</div>
-                          <div class="text-caption text-secondary-400 dark:text-secondary-300">{m.kode}</div>
-                        </td>
-                        <td class="py-3 px-5 font-semibold text-secondary-800 dark:text-white">{m.namaGroup}</td>
-                        <td class="py-3 px-5">{m.nim}</td>
-                        <td class="py-3 px-5 font-semibold text-secondary-800 dark:text-white">{m.nama}</td>
-                        <td class="py-3 px-5 text-center">{m.hadir}</td>
-                        <td class="py-3 px-5 text-center">{m.sakit}</td>
-                        <td class="py-3 px-5 text-center">{m.izin}</td>
-                        <td class="py-3 px-5 text-center">{m.alpa}</td>
-                        <td class="py-3 px-5 text-center">{m.totalKehadiran}</td>
-                        <td class="py-3 px-5 text-center">{m.persentaseHadir}%</td>
-                      </tr>
+                    {(g) => (
+                      <>
+                        <tr class="border-b border-secondary-100 bg-secondary-50/70 dark:bg-secondary-800/60">
+                          <td colspan="10" class="px-5 py-2 text-sm font-bold text-secondary-800 dark:text-white">
+                            {g.namaMk}{' '}
+                            <span class="font-normal text-secondary-500 dark:text-secondary-300">({g.kode})</span>
+                          </td>
+                        </tr>
+                        <For each={g.rows}>
+                          {(m) => (
+                            <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
+                              <td class="py-3 px-5">
+                                <span
+                                  class={`rounded-full px-2 py-0.5 text-caption font-bold ${
+                                    m.jenis === 'Teori'
+                                      ? 'bg-action-50 text-action dark:bg-action-950/40 dark:text-action-ondark'
+                                      : 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-400'
+                                  }`}
+                                >
+                                  {m.jenis}
+                                </span>
+                              </td>
+                              <td class="py-3 px-5 text-secondary-600 dark:text-secondary-300">
+                                {m.namaKelas}
+                                {m.group !== '-' ? ` · ${m.group}` : ''}
+                              </td>
+                              <td class="py-3 px-5">{m.nim}</td>
+                              <td class="py-3 px-5 font-semibold text-secondary-800 dark:text-white">{m.nama}</td>
+                              <td class="py-3 px-5 text-center">{m.hadir}</td>
+                              <td class="py-3 px-5 text-center">{m.sakit}</td>
+                              <td class="py-3 px-5 text-center">{m.izin}</td>
+                              <td class="py-3 px-5 text-center">{m.alpa}</td>
+                              <td class="py-3 px-5 text-center">{m.totalKehadiran}</td>
+                              <td class="py-3 px-5 text-center">{m.persentaseHadir}%</td>
+                            </tr>
+                          )}
+                        </For>
+                      </>
                     )}
                   </For>
                 </tbody>
               </table>
             </div>
-            <p class="px-5 py-3 text-xs text-secondary-400 dark:text-secondary-300">
-              Catatan: Sesi praktikum yang dihitung adalah sesi yang diampu dosen ini, baik sebagai instruktur rombel
-              maupun pengisi BAP praktikum; sesi dari rombel lain tidak diperhitungkan.
-            </p>
           </div>
 
-          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
+          <div
+            id="bkd-a4"
+            class="scroll-mt-24 bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden"
+          >
             <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
-              <h3 class="text-base font-bold text-secondary-800 dark:text-white">D. Rekap Bimbingan per Tanggal</h3>
+              <h3 class="text-base font-bold text-secondary-800 dark:text-white">A4. Riwayat Pertemuan (Materi BAP)</h3>
+              <p class="text-caption text-secondary-400 dark:text-secondary-300">
+                Seluruh pertemuan Teori dan Praktikum, dikelompokkan per mata kuliah.
+              </p>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-table border-collapse">
+                <thead>
+                  <tr class="border-b border-secondary-100 text-secondary-400 dark:text-secondary-200 uppercase text-fine font-semibold bg-secondary-50/50 dark:bg-secondary-800">
+                    <th class="py-3 px-5">Jenis</th>
+                    <th class="py-3 px-5">Kelas / Group</th>
+                    <th class="py-3 px-5 text-center">Ke</th>
+                    <th class="py-3 px-5">Tanggal</th>
+                    <th class="py-3 px-5">Materi</th>
+                    <th class="py-3 px-5 text-center">Durasi</th>
+                    <th class="py-3 px-5 text-center">H/S/I/A</th>
+                    <th class="py-3 px-5 text-center">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For
+                    each={a4Groups()}
+                    fallback={
+                      <tr>
+                        <td colspan="8" class="text-center py-8 text-secondary-400 dark:text-secondary-300">
+                          Tidak ada riwayat pertemuan
+                        </td>
+                      </tr>
+                    }
+                  >
+                    {(g) => (
+                      <>
+                        <tr class="border-b border-secondary-100 bg-secondary-50/70 dark:bg-secondary-800/60">
+                          <td colspan="8" class="px-5 py-2 text-sm font-bold text-secondary-800 dark:text-white">
+                            {g.namaMk}{' '}
+                            <span class="font-normal text-secondary-500 dark:text-secondary-300">({g.kode})</span>
+                          </td>
+                        </tr>
+                        <For each={g.rows}>
+                          {(p) => (
+                            <tr class="border-b border-secondary-50 hover:bg-secondary-50/30 dark:hover:bg-secondary-800/30">
+                              <td class="py-3 px-5">
+                                <span
+                                  class={`rounded-full px-2 py-0.5 text-caption font-bold ${
+                                    p.jenis === 'Teori'
+                                      ? 'bg-action-50 text-action dark:bg-action-950/40 dark:text-action-ondark'
+                                      : 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-400'
+                                  }`}
+                                >
+                                  {p.jenis}
+                                </span>
+                              </td>
+                              <td class="py-3 px-5 text-secondary-600 dark:text-secondary-300">
+                                {p.namaKelas}
+                                {p.group !== '-' ? ` · ${p.group}` : ''}
+                              </td>
+                              <td class="py-3 px-5 text-center">{p.ke}</td>
+                              <td class="py-3 px-5">{p.tanggal}</td>
+                              <td class="py-3 px-5 text-secondary-500 dark:text-secondary-300">{p.materi}</td>
+                              <td class="py-3 px-5 text-center">{p.durasiMenit}</td>
+                              <td class="py-3 px-5 text-center whitespace-nowrap">
+                                <span class="font-bold text-secondary-800 dark:text-white">H</span>:
+                                {p.presensiRingkasan.hadir}{' '}
+                                <span class="font-bold text-secondary-800 dark:text-white">S</span>:
+                                {p.presensiRingkasan.sakit}{' '}
+                                <span class="font-bold text-secondary-800 dark:text-white">I</span>:
+                                {p.presensiRingkasan.izin}{' '}
+                                <span class="font-bold text-secondary-800 dark:text-white">A</span>:
+                                {p.presensiRingkasan.alpa}
+                              </td>
+                              <td class="py-3 px-5 text-center">{p.presensiRingkasan.total}</td>
+                            </tr>
+                          )}
+                        </For>
+                      </>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <h2 class="mt-2 text-lg font-bold text-secondary-900 dark:text-white">B. Bimbingan Akademik</h2>
+
+          <div
+            id="bkd-b1"
+            class="scroll-mt-24 bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden"
+          >
+            <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
+              <h3 class="text-base font-bold text-secondary-800 dark:text-white">B1. Rekap Bimbingan</h3>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-table border-collapse">
@@ -1273,9 +1631,12 @@ export default function LaporanBKD() {
             </div>
           </div>
 
-          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden">
+          <div
+            id="bkd-b2"
+            class="scroll-mt-24 bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-2xl overflow-hidden"
+          >
             <div class="px-5 py-3 border-b border-secondary-100 dark:border-secondary-800">
-              <h3 class="text-base font-bold text-secondary-800 dark:text-white">E. Riwayat Bimbingan (Detail)</h3>
+              <h3 class="text-base font-bold text-secondary-800 dark:text-white">B2. Riwayat Bimbingan</h3>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-left text-table border-collapse">
