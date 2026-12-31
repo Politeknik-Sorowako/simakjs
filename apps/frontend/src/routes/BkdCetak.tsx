@@ -1,13 +1,8 @@
 import { useSearchParams } from '@solidjs/router';
-import { createEffect, createResource, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Show } from 'solid-js';
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { useAuth } from '../contexts/AuthContext';
-import {
-  type BkdRekap,
-  type BkdRekapMahasiswaPraktikumRow,
-  type BkdRiwayatPraktikumRow,
-  bkdController,
-} from '../controllers/bkdController';
+import { type BkdRekap, bkdController } from '../controllers/bkdController';
 import { systemController } from '../controllers/systemController';
 import {
   filterKelasBerBap,
@@ -16,13 +11,7 @@ import {
   filterRombelBerpresensi,
 } from '../utils/bkd-bulk-print';
 import { hitungRekapPerTanggal, hitungRincianSesi } from '../utils/bkd-helpers';
-import {
-  type BkdPerkuliahanRow,
-  type BkdPresensiKelasRow,
-  type BkdPresensiMhsRow,
-  type BkdRiwayatPertemuanRow,
-  groupByMk,
-} from '../utils/bkd-view';
+import { buildA1Rows, buildA2Rows, buildA3Rows, buildA4Groups, groupByMk } from '../utils/bkd-view';
 
 const PRESENSI_LABEL: {
   key: keyof { hadir: number; sakit: number; izin: number; alpa: number };
@@ -95,231 +84,14 @@ export default function BkdCetak() {
 
   const rincianBimbingan = () => hitungRincianSesi(bimbingan());
 
-  const rowsPraktikum = () => rekap()?.mengajarPraktikum || [];
-  const rekapPresensiPraktikum = () => rekap()?.rekapPresensiPraktikum || [];
-
-  const visibleMengajar = () => {
-    const list = rekap()?.mengajar || [];
-    return hideZero() ? list.filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : list;
-  };
-  const visibleRowsPraktikum = () => {
-    const list = rowsPraktikum();
-    return hideZero() ? list.filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : list;
-  };
-  const visibleRekapMhsPraktikum = () => {
-    const list = rekapMhsPraktikum();
-    return hideZero() ? list.filter((m) => m.hadir + m.sakit + m.izin + m.alpa + m.telat > 0) : list;
-  };
-
-  const riwayatPraktikum = () => {
-    const list: BkdRiwayatPraktikumRow[] = [];
-    for (const m of rowsPraktikum()) {
-      for (const p of m.pertemuan) {
-        list.push({
-          namaGroup: m.namaGroup,
-          namaKelas: m.namaKelas,
-          kode: m.mataKuliah.kode,
-          namaMk: m.mataKuliah.nama,
-          sesiKe: p.sesiKe,
-          tanggal: p.tanggal,
-          materi: p.materi,
-          durasiMenit: p.durasiMenit,
-          presensiRingkasan: p.presensiRingkasan,
-        });
-      }
-    }
-    return list.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  };
-
-  const rekapMhsPraktikum = () => {
-    const list: BkdRekapMahasiswaPraktikumRow[] = [];
-    for (const r of rekapPresensiPraktikum()) {
-      for (const m of r.mahasiswa) {
-        list.push({
-          namaGroup: r.namaGroup,
-          namaKelas: r.namaKelas,
-          kode: r.mataKuliah.kode,
-          namaMk: r.mataKuliah.nama,
-          nim: m.nim,
-          nama: m.nama,
-          hadir: m.hadir,
-          sakit: m.sakit,
-          izin: m.izin,
-          alpa: m.alpa,
-          telat: m.telat,
-          totalKehadiran: m.totalKehadiran,
-          persentaseHadir: m.persentaseHadir,
-        });
-      }
-    }
-    return list;
-  };
-
-  // Data tampilan A1–A4 (gabungan Teori + Praktikum, dikelompokkan per MK).
-  const a1Rows = (): BkdPerkuliahanRow[] => [
-    ...visibleMengajar().map((r) => ({
-      jenis: 'Teori' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: '-',
-      sksTeori: r.mataKuliah.sks,
-      sksPrak: r.mataKuliah.sksPraktek ?? '-',
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-      kredit: '-',
-    })),
-    ...visibleRowsPraktikum().map((r) => ({
-      jenis: 'Praktikum' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: r.namaGroup,
-      sksTeori: '-',
-      sksPrak: r.mataKuliah.sksPraktek ?? r.mataKuliah.sks,
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-      kredit: r.distribusi ? 'Dosen Pengampu' : 'Instruktur / Pengisi BAP',
-    })),
-  ];
-  const a1Groups = () => groupByMk(a1Rows());
-
-  const a2Rows = (): BkdPresensiKelasRow[] => [
-    ...visibleMengajar().map((r) => ({
-      jenis: 'Teori' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: '-',
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-    })),
-    ...visibleRowsPraktikum().map((r) => ({
-      jenis: 'Praktikum' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: r.namaGroup,
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-    })),
-  ];
-  const a2Groups = () => groupByMk(a2Rows());
-
-  const a3Rows = (): BkdPresensiMhsRow[] => {
-    const list: BkdPresensiMhsRow[] = [];
-    for (const r of rekap()?.rekapPresensi || []) {
-      for (const m of r.mahasiswa) {
-        if (hideZero() && m.hadir + m.sakit + m.izin + m.alpa + m.telat === 0) continue;
-        list.push({
-          jenis: 'Teori',
-          kode: r.mataKuliah.kode,
-          namaMk: r.mataKuliah.nama,
-          namaKelas: r.namaKelas,
-          group: '-',
-          nim: m.nim,
-          nama: m.nama,
-          hadir: m.hadir,
-          sakit: m.sakit,
-          izin: m.izin,
-          alpa: m.alpa,
-          telat: m.telat,
-          totalKehadiran: m.totalKehadiran,
-          persentaseHadir: m.persentaseHadir,
-        });
-      }
-    }
-    for (const m of visibleRekapMhsPraktikum()) {
-      list.push({
-        jenis: 'Praktikum',
-        kode: m.kode,
-        namaMk: m.namaMk,
-        namaKelas: m.namaKelas,
-        group: m.namaGroup,
-        nim: m.nim,
-        nama: m.nama,
-        hadir: m.hadir,
-        sakit: m.sakit,
-        izin: m.izin,
-        alpa: m.alpa,
-        telat: m.telat,
-        totalKehadiran: m.totalKehadiran,
-        persentaseHadir: m.persentaseHadir,
-      });
-    }
-    return list;
-  };
-  const a3Groups = () => groupByMk(a3Rows());
-
-  const a4Rows = (): BkdRiwayatPertemuanRow[] => {
-    const list: BkdRiwayatPertemuanRow[] = [];
-    for (const m of rekap()?.mengajar || []) {
-      for (const p of m.pertemuan) {
-        list.push({
-          jenis: 'Teori',
-          kode: m.mataKuliah.kode,
-          namaMk: m.mataKuliah.nama,
-          namaKelas: m.namaKelas,
-          group: '-',
-          ke: p.pertemuanKe,
-          tanggal: p.tanggal,
-          materi: p.materi || p.tema || '-',
-          durasiMenit: p.durasiMenit,
-          presensiRingkasan: p.presensiRingkasan,
-        });
-      }
-    }
-    for (const p of riwayatPraktikum()) {
-      list.push({
-        jenis: 'Praktikum',
-        kode: p.kode,
-        namaMk: p.namaMk,
-        namaKelas: p.namaKelas,
-        group: p.namaGroup,
-        ke: p.sesiKe,
-        tanggal: p.tanggal,
-        materi: p.materi,
-        durasiMenit: p.durasiMenit,
-        presensiRingkasan: p.presensiRingkasan,
-      });
-    }
-    return list;
-  };
-  const a4Groups = () => {
-    const groups = groupByMk(a4Rows());
-    for (const g of groups) {
-      g.rows.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.ke - b.ke);
-    }
-    return groups;
-  };
+  // A1–A4: data gabungan Teori + Praktikum dari util bersama.
+  const a1Rows = createMemo(() => buildA1Rows(rekap() ?? null, hideZero()));
+  const a1Groups = createMemo(() => groupByMk(a1Rows()));
+  const a2Rows = createMemo(() => buildA2Rows(rekap() ?? null, hideZero()));
+  const a2Groups = createMemo(() => groupByMk(a2Rows()));
+  const a3Rows = createMemo(() => buildA3Rows(rekap() ?? null, hideZero()));
+  const a3Groups = createMemo(() => groupByMk(a3Rows()));
+  const a4Groups = createMemo(() => buildA4Groups(rekap() ?? null));
 
   const openBulkPrint = (jenis: 'bap' | 'presensi' | 'bap-praktikum' | 'presensi-praktikum') => {
     const params = new URLSearchParams({

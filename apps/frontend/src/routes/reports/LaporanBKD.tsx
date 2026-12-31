@@ -3,6 +3,7 @@ import {
   createMemo,
   createResource,
   createSignal,
+  createUniqueId,
   For,
   type JSX,
   onCleanup,
@@ -18,8 +19,6 @@ import { useToast } from '../../contexts/ToastContext';
 import {
   type BkdDistribusiItem,
   type BkdRekap,
-  type BkdRekapMahasiswaPraktikumRow,
-  type BkdRiwayatPraktikumRow,
   type BkdSignatureDetail,
   bkdController,
 } from '../../controllers/bkdController';
@@ -38,13 +37,7 @@ import {
 } from '../../utils/bkd-bulk-print';
 import { exportBkdRekapCSV, exportBkdRekapExcel } from '../../utils/bkd-export';
 import { hitungRekapPerTanggal, hitungRincianSesi } from '../../utils/bkd-helpers';
-import {
-  type BkdPerkuliahanRow,
-  type BkdPresensiKelasRow,
-  type BkdPresensiMhsRow,
-  type BkdRiwayatPertemuanRow,
-  groupByMk,
-} from '../../utils/bkd-view';
+import { buildA1Rows, buildA2Rows, buildA3Rows, buildA4Groups, groupByMk } from '../../utils/bkd-view';
 import { type ExportColumn, exportToCSV, exportToExcel, exportToPDF } from '../../utils/export';
 import { kopLogoDataUrl, kopToPdfOptions, loadPrintKop } from '../../utils/print-kop';
 
@@ -87,6 +80,7 @@ function SummaryCard(props: {
   tooltip: string;
   targetId?: string;
 }) {
+  const tooltipId = createUniqueId();
   const goToTarget = () => {
     if (!props.targetId || typeof document === 'undefined') return;
     document.getElementById(props.targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -97,7 +91,8 @@ function SummaryCard(props: {
         type="button"
         onClick={goToTarget}
         class="w-full rounded-2xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-action"
-        aria-label={`${props.title}. ${props.tooltip}`}
+        aria-label={props.title}
+        aria-describedby={tooltipId}
       >
         <StatCard
           title={props.title}
@@ -108,6 +103,7 @@ function SummaryCard(props: {
         />
       </button>
       <div
+        id={tooltipId}
         role="tooltip"
         class="pointer-events-none absolute left-1/2 top-full z-30 mt-2 w-64 -translate-x-1/2 rounded-xl bg-secondary-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-secondary-100 dark:text-secondary-900"
       >
@@ -339,234 +335,14 @@ export default function LaporanBKD() {
   // Tabel B: rincian per sesi bimbingan.
   const rincianBimbingan = createMemo(() => hitungRincianSesi(bimbingan()));
   const rowsPraktikum = (): NonNullable<BkdRekap['mengajarPraktikum']> => rekap()?.data.mengajarPraktikum || [];
-  const rekapPresensiPraktikum = (): NonNullable<BkdRekap['rekapPresensiPraktikum']> =>
-    rekap()?.data.rekapPresensiPraktikum || [];
-
-  // Filter "Sembunyikan nilai 0": hanya menyembunyikan baris tabel A/C1/C3.
-  const visibleRows = (): BkdRekap['mengajar'] =>
-    hideZero() ? rows().filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : rows();
-  const visibleRowsPraktikum = (): NonNullable<BkdRekap['mengajarPraktikum']> =>
-    hideZero() ? rowsPraktikum().filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : rowsPraktikum();
-
-  // Riwayat pertemuan praktikum: satu baris per sesi BAP praktikum.
-  const riwayatPraktikum = createMemo(() => {
-    const list: BkdRiwayatPraktikumRow[] = [];
-    for (const m of rowsPraktikum()) {
-      for (const p of m.pertemuan) {
-        list.push({
-          namaGroup: m.namaGroup,
-          namaKelas: m.namaKelas,
-          kode: m.mataKuliah.kode,
-          namaMk: m.mataKuliah.nama,
-          sesiKe: p.sesiKe,
-          tanggal: p.tanggal,
-          materi: p.materi,
-          durasiMenit: p.durasiMenit,
-          presensiRingkasan: p.presensiRingkasan,
-        });
-      }
-    }
-    return list.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  });
-
-  // Rekap presensi praktikum per mahasiswa: satu baris per mahasiswa per rombel.
-  const rekapMhsPraktikumAll = createMemo(() => {
-    const list: BkdRekapMahasiswaPraktikumRow[] = [];
-    for (const r of rekapPresensiPraktikum()) {
-      for (const m of r.mahasiswa) {
-        list.push({
-          namaGroup: r.namaGroup,
-          namaKelas: r.namaKelas,
-          kode: r.mataKuliah.kode,
-          namaMk: r.mataKuliah.nama,
-          nim: m.nim,
-          nama: m.nama,
-          hadir: m.hadir,
-          sakit: m.sakit,
-          izin: m.izin,
-          alpa: m.alpa,
-          telat: m.telat,
-          totalKehadiran: m.totalKehadiran,
-          persentaseHadir: m.persentaseHadir,
-        });
-      }
-    }
-    return list;
-  });
-
-  const rekapMhsPraktikum = () =>
-    hideZero()
-      ? rekapMhsPraktikumAll().filter((m) => m.hadir + m.sakit + m.izin + m.alpa + m.telat > 0)
-      : rekapMhsPraktikumAll();
-
-  // A1. Rekap perkuliahan per mata kuliah (Teori + Praktikum).
-  const a1Rows = createMemo<BkdPerkuliahanRow[]>(() => [
-    ...visibleRows().map((r) => ({
-      jenis: 'Teori' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: '-',
-      sksTeori: r.mataKuliah.sks,
-      sksPrak: r.mataKuliah.sksPraktek ?? '-',
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-      kredit: '-',
-    })),
-    ...visibleRowsPraktikum().map((r) => ({
-      jenis: 'Praktikum' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: r.namaGroup,
-      sksTeori: '-',
-      sksPrak: r.mataKuliah.sksPraktek ?? r.mataKuliah.sks,
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-      kredit: r.distribusi ? 'Dosen Pengampu' : 'Instruktur / Pengisi BAP',
-    })),
-  ]);
+  // A1–A4: data gabungan Teori + Praktikum dari util bersama (dipakai juga oleh halaman cetak).
+  const a1Rows = createMemo(() => buildA1Rows(rekap()?.data ?? null, hideZero()));
   const a1Groups = createMemo(() => groupByMk(a1Rows()));
-
-  // A2. Rekap presensi per kelas/rombel (Teori + Praktikum).
-  const a2Rows = createMemo<BkdPresensiKelasRow[]>(() => [
-    ...visibleRows().map((r) => ({
-      jenis: 'Teori' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: '-',
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-    })),
-    ...visibleRowsPraktikum().map((r) => ({
-      jenis: 'Praktikum' as const,
-      kode: r.mataKuliah.kode,
-      namaMk: r.mataKuliah.nama,
-      namaKelas: r.namaKelas,
-      group: r.namaGroup,
-      jumlahPertemuan: r.jumlahPertemuan,
-      totalMenit: r.totalMenit,
-      presensi: {
-        hadir: r.presensi.hadir,
-        sakit: r.presensi.sakit,
-        izin: r.presensi.izin,
-        alpa: r.presensi.alpa,
-        persen: r.presensi.persen,
-      },
-    })),
-  ]);
+  const a2Rows = createMemo(() => buildA2Rows(rekap()?.data ?? null, hideZero()));
   const a2Groups = createMemo(() => groupByMk(a2Rows()));
-
-  // A3. Rekap presensi mahasiswa per kelas/rombel (Teori + Praktikum).
-  const a3Rows = createMemo<BkdPresensiMhsRow[]>(() => {
-    const list: BkdPresensiMhsRow[] = [];
-    for (const r of rekap()?.data.rekapPresensi || []) {
-      for (const m of r.mahasiswa) {
-        if (hideZero() && m.hadir + m.sakit + m.izin + m.alpa + m.telat === 0) continue;
-        list.push({
-          jenis: 'Teori',
-          kode: r.mataKuliah.kode,
-          namaMk: r.mataKuliah.nama,
-          namaKelas: r.namaKelas,
-          group: '-',
-          nim: m.nim,
-          nama: m.nama,
-          hadir: m.hadir,
-          sakit: m.sakit,
-          izin: m.izin,
-          alpa: m.alpa,
-          telat: m.telat,
-          totalKehadiran: m.totalKehadiran,
-          persentaseHadir: m.persentaseHadir,
-        });
-      }
-    }
-    for (const m of rekapMhsPraktikum()) {
-      list.push({
-        jenis: 'Praktikum',
-        kode: m.kode,
-        namaMk: m.namaMk,
-        namaKelas: m.namaKelas,
-        group: m.namaGroup,
-        nim: m.nim,
-        nama: m.nama,
-        hadir: m.hadir,
-        sakit: m.sakit,
-        izin: m.izin,
-        alpa: m.alpa,
-        telat: m.telat,
-        totalKehadiran: m.totalKehadiran,
-        persentaseHadir: m.persentaseHadir,
-      });
-    }
-    return list;
-  });
+  const a3Rows = createMemo(() => buildA3Rows(rekap()?.data ?? null, hideZero()));
   const a3Groups = createMemo(() => groupByMk(a3Rows()));
-
-  // A4. Riwayat pertemuan / materi BAP (Teori + Praktikum).
-  const a4Rows = createMemo<BkdRiwayatPertemuanRow[]>(() => {
-    const list: BkdRiwayatPertemuanRow[] = [];
-    for (const m of rows()) {
-      for (const p of m.pertemuan) {
-        list.push({
-          jenis: 'Teori',
-          kode: m.mataKuliah.kode,
-          namaMk: m.mataKuliah.nama,
-          namaKelas: m.namaKelas,
-          group: '-',
-          ke: p.pertemuanKe,
-          tanggal: p.tanggal,
-          materi: p.materi || p.tema || '-',
-          durasiMenit: p.durasiMenit,
-          presensiRingkasan: p.presensiRingkasan,
-        });
-      }
-    }
-    for (const p of riwayatPraktikum()) {
-      list.push({
-        jenis: 'Praktikum',
-        kode: p.kode,
-        namaMk: p.namaMk,
-        namaKelas: p.namaKelas,
-        group: p.namaGroup,
-        ke: p.sesiKe,
-        tanggal: p.tanggal,
-        materi: p.materi,
-        durasiMenit: p.durasiMenit,
-        presensiRingkasan: p.presensiRingkasan,
-      });
-    }
-    return list;
-  });
-  const a4Groups = createMemo(() => {
-    const groups = groupByMk(a4Rows());
-    for (const g of groups) {
-      g.rows.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.ke - b.ke);
-    }
-    return groups;
-  });
+  const a4Groups = createMemo(() => buildA4Groups(rekap()?.data ?? null));
 
   const columns: ExportColumn[] = [
     { header: 'Jenis', accessor: 'jenis' },
