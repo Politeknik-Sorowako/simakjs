@@ -528,6 +528,49 @@ export class BkdSignatureService {
     return BkdSignatureService.toDetail(dosenId, periodeId);
   }
 
+  /** Membatalkan tanda tangan/persetujuan TTE BKD dengan alasan eksplisit (tercatat di audit). */
+  static async cancel(opts: {
+    dosenId: number;
+    periodeId: string;
+    actorUserId: number;
+    reason: string;
+  }): Promise<BkdSignatureDetail> {
+    const { dosenId, periodeId, actorUserId, reason } = opts;
+    const approval = await BkdSignatureService.getApproval(dosenId, periodeId);
+    if (!approval) {
+      throw new Error('Belum ada tanda tangan digital BKD yang dapat dibatalkan.');
+    }
+    if (approval.status === 'DICABUT') {
+      return BkdSignatureService.toDetail(dosenId, periodeId);
+    }
+    if (approval.status === 'BELUM_DITANDATANGANI') {
+      throw new Error('Belum ada tanda tangan digital BKD yang dapat dibatalkan.');
+    }
+
+    const refId = bkdRefId(dosenId, periodeId);
+    const now = new Date();
+    const activeSig = await BkdSignatureService.getActiveSignatureByRef(refId);
+    if (activeSig) {
+      await db
+        .update(documentSignatures)
+        .set({ revokedAt: now, revokedBy: actorUserId, revokeReason: reason })
+        .where(eq(documentSignatures.id, activeSig.id));
+    }
+
+    await db
+      .update(bkdApprovals)
+      .set({
+        status: 'DICABUT',
+        revokedAt: now,
+        revokedBy: actorUserId,
+        revokeReason: reason,
+        updatedAt: now,
+      })
+      .where(and(eq(bkdApprovals.dosenId, dosenId), eq(bkdApprovals.periodeId, periodeId)));
+
+    return BkdSignatureService.toDetail(dosenId, periodeId);
+  }
+
   /** Invalidasi proaktif saat data BKD (mis. distribusi BAP) berubah. */
   static async invalidate(
     dosenId: number,

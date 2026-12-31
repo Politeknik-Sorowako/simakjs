@@ -72,6 +72,9 @@ export default function LaporanBKD() {
   const [hideZero, setHideZero] = createSignal(readHideZeroPref());
   const [sigVersion, setSigVersion] = createSignal(0);
   const [sigBusy, setSigBusy] = createSignal(false);
+  const [cancelOpen, setCancelOpen] = createSignal(false);
+  const [cancelReason, setCancelReason] = createSignal('');
+  const [cancelBusy, setCancelBusy] = createSignal(false);
   const [distribusiOpen, setDistribusiOpen] = createSignal(false);
   const [distribusiVersion, setDistribusiVersion] = createSignal(0);
   const [distribusiBusyId, setDistribusiBusyId] = createSignal<number | null>(null);
@@ -483,6 +486,34 @@ export default function LaporanBKD() {
     }
   };
 
+  const canCancelSignature = (sig: BkdSignatureDetail): boolean => {
+    if (sig.status !== 'DITANDATANGANI' && sig.status !== 'DISETUJUI') return false;
+    if (auth.hasRole(['admin', 'super_admin', 'prodi', 'kaprodi'])) return true;
+    if (auth.hasRole(['dosen', 'instruktur'])) return sig.status === 'DITANDATANGANI';
+    return false;
+  };
+
+  const handleCancelSignature = async () => {
+    const reason = cancelReason().trim();
+    if (reason.length < 3) {
+      toast.showToast('Alasan pembatalan minimal 3 karakter', 'info');
+      return;
+    }
+    if (!selectedPeriode()) return;
+    setCancelBusy(true);
+    try {
+      await bkdController.cancelSignature(Number(selectedDosen()) || 0, selectedPeriode(), reason);
+      toast.showToast('Tanda tangan digital BKD dibatalkan.', 'success');
+      setCancelOpen(false);
+      setCancelReason('');
+      setSigVersion((v) => v + 1);
+    } catch (e: unknown) {
+      toast.showToast(e instanceof Error ? e.message : 'Gagal membatalkan tanda tangan BKD', 'error');
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
   const pengampuValueFor = (item: BkdDistribusiItem): number => {
     const picked = pengampuPilih()[item.rombelId];
     if (picked) return picked;
@@ -758,6 +789,19 @@ export default function LaporanBKD() {
                     class="rounded-full bg-success-600 px-4 py-2 text-sm font-bold text-white transition-all hover:bg-success-700 active:scale-95 disabled:opacity-50"
                   >
                     Setujui &amp; Terbitkan TTE
+                  </button>
+                </Show>
+                <Show when={canCancelSignature(sig())}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCancelReason('');
+                      setCancelOpen(true);
+                    }}
+                    disabled={sigBusy() || cancelBusy()}
+                    class="rounded-full border border-danger-300 px-4 py-2 text-sm font-semibold text-danger-600 transition-all hover:bg-danger-50 active:scale-95 disabled:opacity-50 dark:border-danger-700 dark:text-danger-400"
+                  >
+                    {sig().status === 'DISETUJUI' ? 'Cabut TTE BKD' : 'Batalkan Tanda Tangan'}
                   </button>
                 </Show>
                 <Show when={sig().status === 'DISETUJUI' && sig().verifyUrl}>
@@ -1357,6 +1401,39 @@ export default function LaporanBKD() {
               </For>
             </div>
           </Show>
+        </Modal>
+
+        <Modal isOpen={cancelOpen()} title="Batalkan Tanda Tangan Digital BKD" onClose={() => setCancelOpen(false)}>
+          <p class="mb-3 text-sm text-secondary-600 dark:text-secondary-300">
+            Tanda tangan digital akan dibatalkan dan BKD perlu ditandatangani ulang. Tuliskan alasan pembatalan (minimal
+            3 karakter) untuk jejak audit.
+          </p>
+          <textarea
+            value={cancelReason()}
+            onInput={(e) => setCancelReason(e.currentTarget.value)}
+            rows={3}
+            maxLength={500}
+            placeholder="Contoh: data BAP perlu diperbaiki sebelum diajukan"
+            class="w-full rounded-xl border border-secondary-200 bg-white px-3 py-2 text-sm text-secondary-800 dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
+          />
+          <div class="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCancelOpen(false)}
+              disabled={cancelBusy()}
+              class="rounded-full border border-secondary-300 px-4 py-2 text-sm font-semibold text-secondary-700 transition-all hover:bg-secondary-50 active:scale-95 disabled:opacity-50 dark:border-secondary-600 dark:text-secondary-200"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelSignature}
+              disabled={cancelBusy() || cancelReason().trim().length < 3}
+              class="rounded-full bg-danger-600 px-4 py-2 text-sm font-bold text-white transition-all hover:bg-danger-700 active:scale-95 disabled:opacity-50"
+            >
+              {cancelBusy() ? 'Memproses...' : 'Batalkan Tanda Tangan'}
+            </button>
+          </div>
         </Modal>
       </div>
     </MainLayout>
