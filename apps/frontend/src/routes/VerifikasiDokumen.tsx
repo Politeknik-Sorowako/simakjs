@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from '@solidjs/router';
 import { createEffect, createSignal, For, type JSX, Match, Show, Switch } from 'solid-js';
+import logoPoliteknik from '../assets/logo.png';
 import { Button } from '../components/ui/Button';
 import { TurnstileWidget } from '../components/ui/TurnstileWidget';
 import { useAuth } from '../contexts/AuthContext';
@@ -171,22 +172,22 @@ export default function VerifikasiDokumen() {
   return (
     <div class="min-h-screen flex items-center justify-center p-4 py-10 bg-secondary-50 dark:bg-secondary-950">
       <div
-        class={`w-full transition-all bg-white dark:bg-secondary-900 rounded-2xl border border-secondary-200/80 dark:border-secondary-800 p-8 ${
+        class={`w-full transition-all bg-white dark:bg-secondary-900 rounded-2xl border border-secondary-200/80 dark:border-secondary-800 p-5 sm:p-8 ${
           unlockedSnapshot() ? 'max-w-3xl' : 'max-w-xl'
         }`}
       >
         <div class="text-center mb-6">
-          <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-100 dark:bg-primary-900/40 text-primary-700 dark:text-action-ondark">
-            <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-              />
-            </svg>
-          </div>
-          <h1 class="text-xl font-heading font-bold text-secondary-900 dark:text-white">Verifikasi Dokumen</h1>
+          <img
+            src={logoPoliteknik}
+            alt="Logo Politeknik Sorowako"
+            class="mx-auto mb-3 h-16 w-16 object-contain sm:h-20 sm:w-20"
+          />
+          <p class="text-caption font-semibold uppercase tracking-[0.2em] text-secondary-500 dark:text-secondary-300">
+            Politeknik Sorowako
+          </p>
+          <h1 class="mt-1 text-xl font-heading font-bold text-secondary-900 dark:text-white sm:text-2xl">
+            Verifikasi Dokumen
+          </h1>
           <p class="mt-1 text-sm text-secondary-500 dark:text-secondary-300">
             Memeriksa keaslian tanda tangan digital &amp; jejak pengesahan dokumen resmi Politeknik Sorowako.
           </p>
@@ -479,9 +480,6 @@ function TrackingTimeline(props: { steps: ApprovalTrackingStep[] }) {
                   {step.nama || '-'}
                   {step.jabatan ? ` • ${step.jabatan}` : ''}
                 </p>
-                <Show when={step.nuptk && !/^istc[-_]/i.test(step.nuptk.trim()) ? step.nuptk.trim() : null}>
-                  {(nuptk) => <p class="text-[11px] text-secondary-500 dark:text-secondary-400">NUPTK. {nuptk()}</p>}
-                </Show>
                 <Show when={step.nuptk && !/^istc[-_]/i.test(step.nuptk.trim()) ? step.nuptk.trim() : null}>
                   {(nuptk) => <p class="text-[11px] text-secondary-500 dark:text-secondary-400">NUPTK. {nuptk()}</p>}
                 </Show>
