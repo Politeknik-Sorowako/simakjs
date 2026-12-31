@@ -535,7 +535,11 @@ export class BkdSignatureService {
     actorUserId: number;
     reason: string;
   }): Promise<BkdSignatureDetail> {
-    const { dosenId, periodeId, actorUserId, reason } = opts;
+    const { dosenId, periodeId, actorUserId } = opts;
+    const reason = opts.reason.trim();
+    if (reason.length < 3) {
+      throw new Error('Alasan pembatalan minimal 3 karakter.');
+    }
     const approval = await BkdSignatureService.getApproval(dosenId, periodeId);
     if (!approval) {
       throw new Error('Belum ada tanda tangan digital BKD yang dapat dibatalkan.');
@@ -549,24 +553,40 @@ export class BkdSignatureService {
 
     const refId = bkdRefId(dosenId, periodeId);
     const now = new Date();
-    const activeSig = await BkdSignatureService.getActiveSignatureByRef(refId);
-    if (activeSig) {
-      await db
-        .update(documentSignatures)
-        .set({ revokedAt: now, revokedBy: actorUserId, revokeReason: reason })
-        .where(eq(documentSignatures.id, activeSig.id));
-    }
+    // Pencabutan TTE & status approval harus atomik agar tidak ada state setengah jadi
+    // (mis. tanda tangan tercabut tetapi approval masih DISETUJUI) bila salah satu update gagal.
+    await db.transaction(async (tx) => {
+      const [activeSig] = await tx
+        .select()
+        .from(documentSignatures)
+        .where(
+          and(
+            eq(documentSignatures.tenant, TENANT_SIMAK),
+            eq(documentSignatures.docType, DOC_TYPE_BKD),
+            eq(documentSignatures.refId, refId),
+            isNull(documentSignatures.revokedAt),
+          ),
+        )
+        .orderBy(desc(documentSignatures.signedAt), desc(documentSignatures.id))
+        .limit(1);
+      if (activeSig) {
+        await tx
+          .update(documentSignatures)
+          .set({ revokedAt: now, revokedBy: actorUserId, revokeReason: reason })
+          .where(eq(documentSignatures.id, activeSig.id));
+      }
 
-    await db
-      .update(bkdApprovals)
-      .set({
-        status: 'DICABUT',
-        revokedAt: now,
-        revokedBy: actorUserId,
-        revokeReason: reason,
-        updatedAt: now,
-      })
-      .where(and(eq(bkdApprovals.dosenId, dosenId), eq(bkdApprovals.periodeId, periodeId)));
+      await tx
+        .update(bkdApprovals)
+        .set({
+          status: 'DICABUT',
+          revokedAt: now,
+          revokedBy: actorUserId,
+          revokeReason: reason,
+          updatedAt: now,
+        })
+        .where(and(eq(bkdApprovals.dosenId, dosenId), eq(bkdApprovals.periodeId, periodeId)));
+    });
 
     return BkdSignatureService.toDetail(dosenId, periodeId);
   }

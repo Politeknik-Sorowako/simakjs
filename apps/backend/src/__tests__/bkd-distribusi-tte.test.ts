@@ -350,6 +350,26 @@ describe('BKD Distribusi BAP & TTE', () => {
     expect(cancelBody.data.status).toBe('DICABUT');
     expect(cancelBody.data.revokeReason).toBe('Perbaikan data BAP');
 
+    // Alasan whitespace-only tetap ditolak setelah trim.
+    expect((await sign()).status).toBe(200);
+    const whitespaceReason = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dosenToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodeId, reason: '   ' }),
+      }),
+    );
+    expect(whitespaceReason.status).toBe(400);
+    // Batalkan tanda tangan yang baru dibuat agar alur berikutnya tetap bersih.
+    const cancelAgain = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dosenToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodeId, reason: 'Reset setelah uji validasi' }),
+      }),
+    );
+    expect(cancelAgain.status).toBe(200);
+
     // Tanda tangan ulang lalu disetujui Prodi.
     expect((await sign()).status).toBe(200);
     const approveRes = await app.handle(

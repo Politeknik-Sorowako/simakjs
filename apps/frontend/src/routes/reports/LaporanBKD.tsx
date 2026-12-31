@@ -1404,11 +1404,19 @@ export default function LaporanBKD() {
         </Modal>
 
         <Modal isOpen={cancelOpen()} title="Batalkan Tanda Tangan Digital BKD" onClose={() => setCancelOpen(false)}>
-          <p class="mb-3 text-sm text-secondary-600 dark:text-secondary-300">
+          <p id="bkd-cancel-reason-help" class="mb-3 text-sm text-secondary-600 dark:text-secondary-300">
             Tanda tangan digital akan dibatalkan dan BKD perlu ditandatangani ulang. Tuliskan alasan pembatalan (minimal
             3 karakter) untuk jejak audit.
           </p>
+          <label
+            for="bkd-cancel-reason"
+            class="mb-1 block text-sm font-semibold text-secondary-700 dark:text-secondary-200"
+          >
+            Alasan Pembatalan
+          </label>
           <textarea
+            id="bkd-cancel-reason"
+            aria-describedby="bkd-cancel-reason-help"
             value={cancelReason()}
             onInput={(e) => setCancelReason(e.currentTarget.value)}
             rows={3}
