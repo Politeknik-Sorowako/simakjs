@@ -22,6 +22,8 @@ function formatDocType(docType?: string | null): string {
   switch (docType) {
     case 'KHS':
       return 'Kartu Hasil Studi (KHS)';
+    case 'BKD':
+      return 'Laporan Beban Kerja Dosen (BKD)';
     case 'SKPI':
       return 'Surat Keterangan Pendamping Ijazah (SKPI)';
     case 'TRANSKRIP':

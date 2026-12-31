@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, notLike, or, type SQL, sql } from 'drizz
 import {
   bap,
   bapPraktikum,
+  bkdDistribusiBap,
   dosen,
   dosenPengajarKelas,
   kelasKuliah,
@@ -21,6 +22,20 @@ import { DosenPengajarService } from './dosen-pengajar.service';
 
 /** Materi BAP hasil sinkronisasi praktikum -> kelas induk (lih. syncPresensiPraktikumToKelas). */
 const MATERI_SYNC_PRAKTIKUM = '[Praktikum]%';
+
+/**
+ * SKS komponen teori sebuah MK. `sks_total` adalah total (teori + praktik), sehingga
+ * komponen teori dihitung dari `sks_tatap_muka` (fallback: sks_total - sks_praktek)
+ * agar `grandSks = teori + praktikum` tidak menghitung komponen praktik dua kali.
+ */
+function resolveSksTeori(mk: {
+  sksTotal?: number | null;
+  sksTatapMuka?: number | null;
+  sksPraktek?: number | null;
+}): number {
+  if (mk.sksTatapMuka !== null && mk.sksTatapMuka !== undefined) return Math.max(0, mk.sksTatapMuka);
+  return Math.max(0, (mk.sksTotal ?? 0) - (mk.sksPraktek ?? 0));
+}
 
 /** Agregat status presensi (teori & praktikum memakai parser status yang sama). */
 function hitungStatusPresensi(entries: { status: string }[]) {
@@ -178,10 +193,24 @@ export class BkdService {
     let totalPertemuan = 0;
     let totalMenit = 0;
 
+    // SKS Diampu = total SKS unik per mata kuliah (tidak dobel walau mengampu >1 kelas/rombel).
+    const sksDiampuMap = new Map<string, { teori: number; praktikum: number }>();
+
     const mengajar = [];
     const rekapPresensi = [];
     for (const p of pengajar.data as {
-      kelasKuliah: { id: number; namaKelas: string; mataKuliah?: { kode?: string; nama?: string; sksTotal?: number } };
+      kelasKuliah: {
+        id: number;
+        namaKelas: string;
+        mataKuliah?: {
+          id?: number;
+          kode?: string;
+          nama?: string;
+          sksTotal?: number;
+          sksTatapMuka?: number | null;
+          sksPraktek?: number | null;
+        };
+      };
     }[]) {
       const kelas = p.kelasKuliah;
       const bapList = bapByKelas.get(kelas.id) || [];
@@ -198,9 +227,15 @@ export class BkdService {
       }));
       const jumlahPertemuan = bapList.length;
       const totalMenitKelas = bapList.reduce((s, b) => s + (b.durasiMenit || 0), 0);
-      totalSks += kelas.mataKuliah?.sksTotal || 0;
+      const sksTeori = resolveSksTeori(kelas.mataKuliah ?? {});
+      totalSks += sksTeori;
       totalPertemuan += jumlahPertemuan;
       totalMenit += totalMenitKelas;
+
+      const mkKey = kelas.mataKuliah?.id ? `mk-${kelas.mataKuliah.id}` : kelas.mataKuliah?.kode || `kelas-${kelas.id}`;
+      const prevSks = sksDiampuMap.get(mkKey) ?? { teori: 0, praktikum: 0 };
+      prevSks.teori = Math.max(prevSks.teori, sksTeori);
+      sksDiampuMap.set(mkKey, prevSks);
 
       // Agregasi presensi dari data yang sudah di-batch.
       let presensi = { hadir: 0, sakit: 0, izin: 0, alpa: 0, telat: 0, persen: 0 };
@@ -236,7 +271,9 @@ export class BkdService {
         mataKuliah: {
           kode: kelas.mataKuliah?.kode || '-',
           nama: kelas.mataKuliah?.nama || '-',
-          sks: kelas.mataKuliah?.sksTotal || 0,
+          sks: sksTeori,
+          sksTotal: kelas.mataKuliah?.sksTotal || 0,
+          sksPraktek: kelas.mataKuliah?.sksPraktek ?? null,
         },
         jumlahPertemuan,
         totalMenit: totalMenitKelas,
@@ -250,7 +287,9 @@ export class BkdService {
         mataKuliah: {
           kode: kelas.mataKuliah?.kode || '-',
           nama: kelas.mataKuliah?.nama || '-',
-          sks: kelas.mataKuliah?.sksTotal || 0,
+          sks: sksTeori,
+          sksTotal: kelas.mataKuliah?.sksTotal || 0,
+          sksPraktek: kelas.mataKuliah?.sksPraktek ?? null,
         },
         jumlahPertemuan,
         totalMenit: totalMenitKelas,
@@ -268,6 +307,32 @@ export class BkdService {
     const totalRombelPraktikum = praktikum.mengajarPraktikum.length;
     const totalSksPraktikum = praktikum.mengajarPraktikum.reduce((s, m) => s + (m.mataKuliah.sksPraktek ?? 0), 0);
 
+    // Gabungkan komponen praktikum ke peta SKS Diampu unik per MK.
+    for (const m of praktikum.mengajarPraktikum) {
+      const key = m.mataKuliah.id
+        ? `mk-${m.mataKuliah.id}`
+        : m.mataKuliah.kode && m.mataKuliah.kode !== '-'
+          ? m.mataKuliah.kode
+          : `rombel-${m.rombelId}`;
+      const prev = sksDiampuMap.get(key) ?? { teori: 0, praktikum: 0 };
+      prev.praktikum = Math.max(prev.praktikum, m.mataKuliah.sksPraktek ?? 0);
+      sksDiampuMap.set(key, prev);
+    }
+    const sksDiampu = [...sksDiampuMap.values()].reduce<{
+      teori: number;
+      praktikum: number;
+      total: number;
+      jumlahMkUnik: number;
+    }>(
+      (acc, v) => {
+        acc.teori += v.teori;
+        acc.praktikum += v.praktikum;
+        acc.total += v.teori + v.praktikum;
+        return acc;
+      },
+      { teori: 0, praktikum: 0, total: 0, jumlahMkUnik: sksDiampuMap.size },
+    );
+
     return {
       dosen: {
         id: dosenProfile.id,
@@ -284,6 +349,7 @@ export class BkdService {
       rekapPresensiPraktikum: praktikum.rekapPresensiPraktikum,
       bimbingan,
       ringkasan: {
+        sksDiampu,
         totalSks,
         totalSksTeori: totalSks,
         totalSksPraktikum,
@@ -326,9 +392,31 @@ export class BkdService {
       .where(and(eq(dosenPengajarKelas.dosenId, dosenId), eq(kelasKuliah.periodeId, periodeId)));
     const taughtKelasIdSet = new Set(taughtKelasRows.map((k) => k.kelasId));
 
+    // Distribusi kredit BAP praktikum aktif pada periode ini (ditetapkan Prodi/Admin).
+    // Mode PENUH mengalihkan seluruh kredit rombel ke dosen pengampu secara eksklusif.
+    const distributions = await db
+      .select({
+        id: bkdDistribusiBap.id,
+        rombelPraktikumId: bkdDistribusiBap.rombelPraktikumId,
+        dosenPengampuId: bkdDistribusiBap.dosenPengampuId,
+        mode: bkdDistribusiBap.mode,
+        catatan: bkdDistribusiBap.catatan,
+        ditetapkanAt: bkdDistribusiBap.ditetapkanAt,
+      })
+      .from(bkdDistribusiBap)
+      .where(and(eq(bkdDistribusiBap.periodeId, periodeId), eq(bkdDistribusiBap.status, 'DITETAPKAN')));
+    const distByRombel = new Map<number, (typeof distributions)[number]>();
+    for (const d of distributions) distByRombel.set(d.rombelPraktikumId, d);
+    const distributedForDosen = distributions
+      .filter((d) => d.dosenPengampuId === dosenId)
+      .map((d) => d.rombelPraktikumId);
+
     const ownershipFilters: SQL<unknown>[] = [eq(rombelPraktikum.instrukturId, dosenId)];
     if (bapRombelIdSet.size > 0) {
       ownershipFilters.push(inArray(rombelPraktikum.id, [...bapRombelIdSet]));
+    }
+    if (distributedForDosen.length > 0) {
+      ownershipFilters.push(inArray(rombelPraktikum.id, distributedForDosen));
     }
     if (taughtKelasIdSet.size > 0) {
       const taughtCond = and(
@@ -338,13 +426,14 @@ export class BkdService {
       if (taughtCond) ownershipFilters.push(taughtCond);
     }
 
-    const rombelRows = await db
+    const rombelRowsRaw = await db
       .select({
         rombelId: rombelPraktikum.id,
         namaGroup: rombelPraktikum.namaGroup,
         rombelInstrukturId: rombelPraktikum.instrukturId,
         kelasId: kelasKuliah.id,
         namaKelas: kelasKuliah.namaKelas,
+        mkId: mataKuliah.id,
         kode: mataKuliah.kode,
         namaMk: mataKuliah.nama,
         sksTotal: mataKuliah.sksTotal,
@@ -356,16 +445,32 @@ export class BkdService {
       .where(and(eq(kelasKuliah.periodeId, periodeId), or(...ownershipFilters)))
       .orderBy(asc(kelasKuliah.namaKelas), asc(rombelPraktikum.namaGroup));
 
+    // Bila rombel sudah didistribusikan ke dosen lain, kredit tidak lagi diberikan ke dosen ini.
+    const rombelRows = rombelRowsRaw.filter((r) => {
+      const dist = distByRombel.get(r.rombelId);
+      return !dist || dist.dosenPengampuId === dosenId;
+    });
+
     const rombelIds = rombelRows.map((r) => r.rombelId);
     const rombelMetaByRombel = new Map<number, { instrukturId: number | null; kelasId: number }>();
     for (const r of rombelRows) {
       rombelMetaByRombel.set(r.rombelId, { instrukturId: r.rombelInstrukturId, kelasId: r.kelasId });
     }
 
-    const isBapAttributed = (b: typeof bapPraktikum.$inferSelect, rombelInstrukturId: number | null, kelasId: number) =>
-      b.instrukturId === dosenId ||
-      rombelInstrukturId === dosenId ||
-      (b.instrukturId === null && rombelInstrukturId === null && taughtKelasIdSet.has(kelasId));
+    const isBapAttributed = (
+      b: typeof bapPraktikum.$inferSelect,
+      rombelId: number,
+      rombelInstrukturId: number | null,
+      kelasId: number,
+    ) => {
+      const dist = distByRombel.get(rombelId);
+      if (dist) return dist.dosenPengampuId === dosenId;
+      return (
+        b.instrukturId === dosenId ||
+        rombelInstrukturId === dosenId ||
+        (b.instrukturId === null && rombelInstrukturId === null && taughtKelasIdSet.has(kelasId))
+      );
+    };
 
     // Batch: semua BAP praktikum rombel dosen.
     let allBapPrak: (typeof bapPraktikum.$inferSelect)[] = [];
@@ -412,7 +517,7 @@ export class BkdService {
       .filter((b) => {
         const meta = rombelMetaByRombel.get(b.rombelPraktikumId);
         if (!meta) return false;
-        return isBapAttributed(b, meta.instrukturId, meta.kelasId);
+        return isBapAttributed(b, b.rombelPraktikumId, meta.instrukturId, meta.kelasId);
       })
       .map((b) => b.id);
 
@@ -461,7 +566,21 @@ export class BkdService {
       namaGroup: string;
       kelasId: number;
       namaKelas: string;
-      mataKuliah: { kode: string; nama: string; sks: number; sksPraktek: number | null };
+      mataKuliah: {
+        id: number;
+        kode: string;
+        nama: string;
+        sks: number;
+        sksTotal: number;
+        sksPraktek: number | null;
+      };
+      distribusi: {
+        id: number;
+        mode: string;
+        catatan: string | null;
+        ditetapkanAt: Date;
+        kreditKe: 'DOSEN_PENGAMPU' | 'INSTRUKTUR';
+      } | null;
       jumlahPertemuan: number;
       totalMenit: number;
       presensi: { hadir: number; sakit: number; izin: number; alpa: number; telat: number; persen: number };
@@ -481,7 +600,21 @@ export class BkdService {
       namaGroup: string;
       kelasId: number;
       namaKelas: string;
-      mataKuliah: { kode: string; nama: string; sks: number; sksPraktek: number | null };
+      mataKuliah: {
+        id: number;
+        kode: string;
+        nama: string;
+        sks: number;
+        sksTotal: number;
+        sksPraktek: number | null;
+      };
+      distribusi: {
+        id: number;
+        mode: string;
+        catatan: string | null;
+        ditetapkanAt: Date;
+        kreditKe: 'DOSEN_PENGAMPU' | 'INSTRUKTUR';
+      } | null;
       jumlahPertemuan: number;
       totalMenit: number;
       mahasiswa: {
@@ -500,8 +633,9 @@ export class BkdService {
 
     for (const r of rombelRows) {
       const allRombelBaps = bapPrakByRombel.get(r.rombelId) || [];
-      const bapList = allRombelBaps.filter((b) => isBapAttributed(b, r.rombelInstrukturId, r.kelasId));
-      if (bapList.length === 0 && r.rombelInstrukturId === null && allRombelBaps.length > 0) {
+      const bapList = allRombelBaps.filter((b) => isBapAttributed(b, r.rombelId, r.rombelInstrukturId, r.kelasId));
+      const dist = distByRombel.get(r.rombelId);
+      if (bapList.length === 0 && r.rombelInstrukturId === null && allRombelBaps.length > 0 && !dist) {
         continue;
       }
 
@@ -578,17 +712,29 @@ export class BkdService {
       });
 
       const mataKuliahInfo = {
+        id: r.mkId,
         kode: r.kode || '-',
         nama: r.namaMk || '-',
         sks: r.sksTotal || 0,
+        sksTotal: r.sksTotal || 0,
         sksPraktek: r.sksPraktek ?? null,
       };
+      const distribusiInfo = dist
+        ? {
+            id: dist.id,
+            mode: dist.mode,
+            catatan: dist.catatan ?? null,
+            ditetapkanAt: dist.ditetapkanAt,
+            kreditKe: 'DOSEN_PENGAMPU' as const,
+          }
+        : null;
       mengajarPraktikum.push({
         rombelId: r.rombelId,
         namaGroup: r.namaGroup,
         kelasId: r.kelasId,
         namaKelas: r.namaKelas,
         mataKuliah: mataKuliahInfo,
+        distribusi: distribusiInfo,
         jumlahPertemuan,
         totalMenit: totalMenitRombel,
         presensi,
@@ -600,6 +746,7 @@ export class BkdService {
         kelasId: r.kelasId,
         namaKelas: r.namaKelas,
         mataKuliah: mataKuliahInfo,
+        distribusi: distribusiInfo,
         jumlahPertemuan,
         totalMenit: totalMenitRombel,
         mahasiswa: mhsRekap,
@@ -612,5 +759,14 @@ export class BkdService {
   static async getDosenByEmail(email: string) {
     const [profile] = await db.select().from(dosen).where(eq(dosen.email, email)).limit(1);
     return profile || null;
+  }
+
+  static async getDosenProfileById(dosenId: number) {
+    return (
+      (await db.query.dosen.findFirst({
+        where: eq(dosen.id, dosenId),
+        with: { programStudi: true },
+      })) || null
+    );
   }
 }

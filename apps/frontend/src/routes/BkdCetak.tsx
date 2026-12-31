@@ -3,7 +3,6 @@ import { createEffect, createResource, createSignal, For, Show } from 'solid-js'
 import KopSurat, { KOPI_FALLBACK } from '../components/cetak/KopSurat';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  type BkdPertemuanPraktikum,
   type BkdRekap,
   type BkdRekapMahasiswaPraktikumRow,
   type BkdRiwayatPraktikumRow,
@@ -56,6 +55,26 @@ export default function BkdCetak() {
     },
   );
 
+  const hideZero = () => searchParams.hideZero === '1';
+
+  // Status TTE BKD (dosen pengampu -> kaprodi/prodi).
+  const [signature] = createResource(
+    () => {
+      const dosenId = Number(searchParams.dosenId);
+      const periodeId = searchParams.periodeId || '';
+      if ((!dosenId && !isDosenRole()) || !periodeId) return null;
+      return { dosenId, periodeId };
+    },
+    async (target) => {
+      if (!target) return null;
+      try {
+        return (await bkdController.getSignature(target.dosenId, target.periodeId)).data;
+      } catch {
+        return null;
+      }
+    },
+  );
+
   createEffect(() => {
     if (rekap() && !hasPrinted()) {
       setHasPrinted(true);
@@ -71,6 +90,19 @@ export default function BkdCetak() {
 
   const rowsPraktikum = () => rekap()?.mengajarPraktikum || [];
   const rekapPresensiPraktikum = () => rekap()?.rekapPresensiPraktikum || [];
+
+  const visibleMengajar = () => {
+    const list = rekap()?.mengajar || [];
+    return hideZero() ? list.filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : list;
+  };
+  const visibleRowsPraktikum = () => {
+    const list = rowsPraktikum();
+    return hideZero() ? list.filter((r) => !(r.jumlahPertemuan === 0 && r.totalMenit === 0)) : list;
+  };
+  const visibleRekapMhsPraktikum = () => {
+    const list = rekapMhsPraktikum();
+    return hideZero() ? list.filter((m) => m.hadir + m.sakit + m.izin + m.alpa + m.telat > 0) : list;
+  };
 
   const riwayatPraktikum = () => {
     const list: BkdRiwayatPraktikumRow[] = [];
@@ -264,13 +296,13 @@ export default function BkdCetak() {
                       <th class="border-r border-secondary-200 p-2">Kode MK</th>
                       <th class="border-r border-secondary-200 p-2">Mata Kuliah</th>
                       <th class="border-r border-secondary-200 p-2">Kelas</th>
-                      <th class="border-r border-secondary-200 p-2 text-center">SKS</th>
+                      <th class="border-r border-secondary-200 p-2 text-center">SKS Teori</th>
                       <th class="border-r border-secondary-200 p-2 text-center">Pertemuan</th>
                       <th class="p-2 text-center">Total Menit</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={data().mengajar}>
+                    <For each={visibleMengajar()}>
                       {(r) => (
                         <tr class="border-b border-secondary-200">
                           <td class="border-r border-secondary-200 p-2">{r.mataKuliah.kode}</td>
@@ -284,7 +316,7 @@ export default function BkdCetak() {
                         </tr>
                       )}
                     </For>
-                    <Show when={data().mengajar.length === 0}>
+                    <Show when={visibleMengajar().length === 0}>
                       <tr>
                         <td colspan="6" class="p-4 text-center text-secondary-400">
                           Tidak ada kelas yang diampu pada periode ini.
@@ -322,7 +354,7 @@ export default function BkdCetak() {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={data().mengajar}>
+                    <For each={visibleMengajar()}>
                       {(r) => (
                         <tr class="border-b border-secondary-200">
                           <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">
@@ -343,6 +375,13 @@ export default function BkdCetak() {
               </div>
 
               <p class="mt-3 text-xs font-semibold text-secondary-700">
+                SKS Diampu:{' '}
+                {data().ringkasan.sksDiampu?.total ?? data().ringkasan.grandSks ?? data().ringkasan.totalSks} SKS (
+                {data().ringkasan.sksDiampu?.jumlahMkUnik ?? 0} MK · Teori{' '}
+                {data().ringkasan.sksDiampu?.teori ?? data().ringkasan.totalSksTeori ?? data().ringkasan.totalSks} ·
+                Prak {data().ringkasan.sksDiampu?.praktikum ?? data().ringkasan.totalSksPraktikum ?? 0})
+              </p>
+              <p class="mt-1 text-xs font-semibold text-secondary-700">
                 Grand Total (Teori + Praktikum): {data().ringkasan.grandPertemuan ?? data().ringkasan.totalPertemuan}{' '}
                 pertemuan / {data().ringkasan.grandMenit ?? data().ringkasan.totalMenit} menit
               </p>
@@ -368,14 +407,19 @@ export default function BkdCetak() {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={rowsPraktikum()}>
+                    <For each={visibleRowsPraktikum()}>
                       {(r) => (
                         <tr class="border-b border-secondary-200">
                           <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">
                             {r.mataKuliah.nama}
                           </td>
                           <td class="border-r border-secondary-200 p-2">{r.namaKelas}</td>
-                          <td class="border-r border-secondary-200 p-2">{r.namaGroup}</td>
+                          <td class="border-r border-secondary-200 p-2">
+                            {r.namaGroup}
+                            <Show when={r.distribusi}>
+                              <span class="block text-[10px] text-secondary-500">Kredit: Dosen Pengampu</span>
+                            </Show>
+                          </td>
                           <td class="border-r border-secondary-200 p-2 text-center">
                             {r.mataKuliah.sksPraktek ?? '-'}
                           </td>
@@ -390,7 +434,7 @@ export default function BkdCetak() {
                         </tr>
                       )}
                     </For>
-                    <Show when={rowsPraktikum().length === 0}>
+                    <Show when={visibleRowsPraktikum().length === 0}>
                       <tr>
                         <td colspan="11" class="p-4 text-center text-secondary-400">
                           Tidak ada data praktikum pada periode ini.
@@ -474,7 +518,7 @@ export default function BkdCetak() {
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={rekapMhsPraktikum()}>
+                    <For each={visibleRekapMhsPraktikum()}>
                       {(m) => (
                         <tr class="border-b border-secondary-200">
                           <td class="border-r border-secondary-200 p-2 font-bold text-secondary-800">{m.namaMk}</td>
@@ -490,7 +534,7 @@ export default function BkdCetak() {
                         </tr>
                       )}
                     </For>
-                    <Show when={rekapMhsPraktikum().length === 0}>
+                    <Show when={visibleRekapMhsPraktikum().length === 0}>
                       <tr>
                         <td colspan="10" class="p-4 text-center text-secondary-400">
                           Tidak ada data presensi praktikum.
@@ -572,16 +616,51 @@ export default function BkdCetak() {
               <div class="mt-12 grid grid-cols-2 gap-4 text-xs text-secondary-700">
                 <div class="text-center">
                   <p>Mengetahui,</p>
-                  <p>Kaprodi / Pimpinan</p>
-                  <div class="h-16" />
-                  <p class="font-bold underline">.........................................................</p>
+                  <p>{signature()?.kaprodiJabatan || 'Kaprodi / Pimpinan'}</p>
+                  <Show
+                    when={signature()?.status === 'DISETUJUI' && signature()?.qrDataUrl}
+                    fallback={<div class="h-16" />}
+                  >
+                    <img src={signature()?.qrDataUrl} alt="QR verifikasi TTE BKD" class="mx-auto my-1 h-24 w-24" />
+                  </Show>
+                  <p class="font-bold underline">
+                    {signature()?.kaprodiNama || '.........................................................'}
+                  </p>
+                  <Show when={signature()?.kaprodiNip}>
+                    <p>NIP/NUPTK: {signature()?.kaprodiNip}</p>
+                  </Show>
+                  <Show when={signature()?.kaprodiApprovedAtWITA}>
+                    <p>Disetujui {signature()?.kaprodiApprovedAtWITA} (WITA)</p>
+                  </Show>
                 </div>
                 <div class="text-center">
                   <p>Dosen Yang Bersangkutan</p>
                   <div class="h-16" />
-                  <p class="font-bold underline">{data().dosen.nama || '...........................'}</p>
+                  <p class="font-bold underline">
+                    {signature()?.dosenNama || data().dosen.nama || '...........................'}
+                  </p>
+                  <Show when={signature()?.dosenNip}>
+                    <p>NIP/NUPTK: {signature()?.dosenNip}</p>
+                  </Show>
+                  <Show when={signature()?.dosenSignedAtWITA}>
+                    <p>Ditandatangani {signature()?.dosenSignedAtWITA} (WITA)</p>
+                  </Show>
                 </div>
               </div>
+              <Show when={signature()?.status === 'DISETUJUI'}>
+                <p class="mt-4 text-center text-[10px] text-secondary-500">
+                  Dokumen ditandatangani secara elektronik (TTE). Verifikasi keaslian: {signature()?.verifyUrl || '-'} ·
+                  Fingerprint: {signature()?.docHash ? signature()?.docHash?.slice(0, 24) : '-'}
+                </p>
+              </Show>
+              <Show when={signature() && signature()?.status !== 'DISETUJUI'}>
+                <p class="mt-4 text-center text-[10px] text-secondary-500">
+                  Status TTE:{' '}
+                  {signature()?.status === 'DITANDATANGANI'
+                    ? 'Menunggu persetujuan Prodi'
+                    : 'Belum ditandatangani secara digital'}
+                </p>
+              </Show>
             </div>
           )}
         </Show>

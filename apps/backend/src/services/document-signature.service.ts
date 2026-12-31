@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import QRCode from 'qrcode';
 import {
+  bkdApprovals,
   documentSignatures,
   dosen,
   khsApprovals,
@@ -1317,6 +1318,66 @@ export class DocumentSignatureService {
     const globalWadir1 = pejabatGlobal?.wadir1;
 
     const buildTracking = (isRevoked: boolean): ApprovalTrackingStep[] => {
+      if (row.docType === 'BKD') {
+        const dosenStep = (chain?.dosen as Record<string, unknown> | undefined) ?? undefined;
+        const kaprodiBkdStep = (chain?.kaprodi as Record<string, unknown> | undefined) ?? undefined;
+        const status = isRevoked ? 'REVOKED' : 'APPROVED';
+        const dosenDate = typeof dosenStep?.signedAt === 'string' ? new Date(dosenStep.signedAt) : null;
+        const kaprodiDate = typeof kaprodiBkdStep?.approvedAt === 'string' ? new Date(kaprodiBkdStep.approvedAt) : null;
+        return [
+          {
+            stage: 'kaprodi',
+            label: 'Ditandatangani Dosen Pengampu',
+            nama:
+              typeof dosenStep?.nama === 'string'
+                ? dosenStep.nama
+                : typeof snap.dosenNama === 'string'
+                  ? snap.dosenNama
+                  : null,
+            jabatan: typeof dosenStep?.jabatan === 'string' ? dosenStep.jabatan : null,
+            nuptk: cleanOfficialNuptk(
+              typeof dosenStep?.nip === 'string'
+                ? dosenStep.nip
+                : typeof dosenStep?.nuptk === 'string'
+                  ? dosenStep.nuptk
+                  : null,
+            ),
+            nip: cleanOfficialNuptk(
+              typeof dosenStep?.nip === 'string'
+                ? dosenStep.nip
+                : typeof dosenStep?.nuptk === 'string'
+                  ? dosenStep.nuptk
+                  : null,
+            ),
+            approvedAtWITA:
+              dosenDate && !Number.isNaN(dosenDate.getTime()) ? formatDateTimeInTimezone(dosenDate) : null,
+            status: status as 'APPROVED' | 'REVOKED',
+          },
+          {
+            stage: 'kaprodi',
+            label: 'Disetujui Ketua Program Studi',
+            nama: typeof kaprodiBkdStep?.nama === 'string' ? kaprodiBkdStep.nama : row.signerNama,
+            jabatan: typeof kaprodiBkdStep?.jabatan === 'string' ? kaprodiBkdStep.jabatan : row.signerJabatan,
+            nuptk: cleanOfficialNuptk(
+              typeof kaprodiBkdStep?.nip === 'string'
+                ? kaprodiBkdStep.nip
+                : typeof kaprodiBkdStep?.nuptk === 'string'
+                  ? kaprodiBkdStep.nuptk
+                  : null,
+            ),
+            nip: cleanOfficialNuptk(
+              typeof kaprodiBkdStep?.nip === 'string'
+                ? kaprodiBkdStep.nip
+                : typeof kaprodiBkdStep?.nuptk === 'string'
+                  ? kaprodiBkdStep.nuptk
+                  : null,
+            ),
+            approvedAtWITA:
+              kaprodiDate && !Number.isNaN(kaprodiDate.getTime()) ? formatDateTimeInTimezone(kaprodiDate) : null,
+            status: status as 'APPROVED' | 'REVOKED',
+          },
+        ];
+      }
       if (kaprodiStep || wadir1Step) {
         const kaprodiDate = typeof kaprodiStep?.approvedAt === 'string' ? new Date(kaprodiStep.approvedAt) : null;
         const wadir1Date = typeof wadir1Step?.approvedAt === 'string' ? new Date(wadir1Step.approvedAt) : row.signedAt;
@@ -1572,6 +1633,22 @@ export class DocumentSignatureService {
           })
           .where(and(eq(khsApprovals.mahasiswaId, parsed.mhsId), eq(khsApprovals.periodeId, parsed.periodeId)));
       }
+    } else if (row.docType === 'BKD') {
+      const m = /^bkd:(\d+):(.+)$/.exec(row.refId);
+      if (m) {
+        const dosenId = Number(m[1]);
+        const periodeId = m[2];
+        await db
+          .update(bkdApprovals)
+          .set({
+            status: 'DICABUT',
+            revokedAt: now,
+            revokedBy: userId,
+            revokeReason: reason,
+            updatedAt: now,
+          })
+          .where(and(eq(bkdApprovals.dosenId, dosenId), eq(bkdApprovals.periodeId, periodeId)));
+      }
     }
   }
 
@@ -1609,29 +1686,53 @@ export class DocumentSignatureService {
   static async assertRefsInScope(user: UserPayload | null, uuids: string[]): Promise<void> {
     const rows = await DocumentSignatureService.getManyByUuids(uuids);
     const mhsIds: number[] = [];
+    const dosenIds: number[] = [];
     for (const r of rows) {
+      if (r.docType === 'BKD') {
+        const mb = /^bkd:(\d+):/.exec(r.refId);
+        if (!mb) {
+          throw new Error('Akses ditolak. Referensi dokumen BKD tidak valid.');
+        }
+        dosenIds.push(Number(mb[1]));
+        continue;
+      }
       const m = /^khs:(\d+):/.exec(r.refId) ?? /^skpi:(\d+)$/.exec(r.refId);
       if (!m) {
-        throw new Error('Akses ditolak. Hanya dokumen KHS/SKPI yang dapat dicabut pada jalur ini.');
+        throw new Error('Akses ditolak. Hanya dokumen KHS/SKPI/BKD yang dapat dicabut pada jalur ini.');
       }
       mhsIds.push(Number(m[1]));
     }
-    const uniqueIds = [...new Set(mhsIds)];
-    if (uniqueIds.length === 0) return;
+    const uniqueMhsIds = [...new Set(mhsIds)];
+    const uniqueDosenIds = [...new Set(dosenIds)];
+    if (uniqueMhsIds.length === 0 && uniqueDosenIds.length === 0) return;
 
     const allowed = await ProdiScopeService.getUserAccessibleProdiIds(user);
     if (allowed === null) return;
     const allowedSet = new Set(allowed);
 
-    const found = await db
-      .select({ id: mahasiswa.id, programStudiId: mahasiswa.programStudiId })
-      .from(mahasiswa)
-      .where(inArray(mahasiswa.id, uniqueIds));
-    const prodiById = new Map(found.map((r) => [r.id, r.programStudiId]));
-    const outOfScope = uniqueIds.filter((id) => {
-      const prodiId = prodiById.get(id);
-      return prodiId == null || !allowedSet.has(prodiId);
-    });
+    const outOfScope: number[] = [];
+    if (uniqueMhsIds.length > 0) {
+      const found = await db
+        .select({ id: mahasiswa.id, programStudiId: mahasiswa.programStudiId })
+        .from(mahasiswa)
+        .where(inArray(mahasiswa.id, uniqueMhsIds));
+      const prodiById = new Map(found.map((r) => [r.id, r.programStudiId]));
+      for (const id of uniqueMhsIds) {
+        const prodiId = prodiById.get(id);
+        if (prodiId == null || !allowedSet.has(prodiId)) outOfScope.push(id);
+      }
+    }
+    if (uniqueDosenIds.length > 0) {
+      const foundDosen = await db
+        .select({ id: dosen.id, programStudiId: dosen.programStudiId })
+        .from(dosen)
+        .where(inArray(dosen.id, uniqueDosenIds));
+      const prodiByDosen = new Map(foundDosen.map((r) => [r.id, r.programStudiId]));
+      for (const id of uniqueDosenIds) {
+        const prodiId = prodiByDosen.get(id);
+        if (prodiId == null || !allowedSet.has(prodiId)) outOfScope.push(id);
+      }
+    }
     if (outOfScope.length > 0) {
       throw new Error('Akses ditolak. Ada dokumen di luar lingkup prodi Anda.');
     }
@@ -1715,7 +1816,7 @@ export class DocumentSignatureService {
    * Prioritas 1: Pengaturan global (`pejabat_akademik_global.kaprodiByProdi[prodiId]`).
    * Prioritas 2: Akun aktif ber-role `kaprodi` dalam scope prodi + data gelar/NIP tabel `dosen`.
    */
-  private static async resolveKaprodiSigner(programStudiId: number | null): Promise<ResolvedSigner> {
+  static async resolveKaprodiSigner(programStudiId: number | null): Promise<ResolvedSigner> {
     const fallback: ResolvedSigner = {
       userId: null,
       nama: 'Ketua Program Studi',
