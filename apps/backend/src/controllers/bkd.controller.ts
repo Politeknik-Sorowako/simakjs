@@ -213,6 +213,85 @@ export class BkdController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async cancelSignature({ body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (hasRole(user, ['guest', 'mahasiswa', 'calon_mahasiswa'])) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+    const payload = (body ?? {}) as { dosenId?: number; periodeId?: string; reason?: string };
+    const periodeId = payload.periodeId;
+    const reason = (payload.reason ?? '').trim();
+    if (!periodeId) {
+      set.status = 400;
+      return { error: 'Periode akademik wajib diisi.' };
+    }
+    if (reason.length < 3) {
+      set.status = 400;
+      return { error: 'Alasan pembatalan minimal 3 karakter.' };
+    }
+
+    const target = await BkdController.resolveTargetDosen(user, payload.dosenId);
+    if (!target.ok) {
+      set.status = target.status;
+      return { error: target.error };
+    }
+
+    const isAdmin = hasRole(user, ['admin', 'super_admin']);
+    const isProdiRole = hasRole(user, ['kaprodi', 'prodi']);
+    const isTeachingRole = hasRole(user, ['dosen', 'instruktur']);
+
+    const profil = await BkdService.getDosenProfileById(target.dosenId);
+    if (!profil) {
+      set.status = 404;
+      return { error: 'Profil Dosen tidak ditemukan.' };
+    }
+
+    if (!isAdmin) {
+      if (isProdiRole) {
+        const allowed = await ProdiScopeService.canAccessProdi(user, profil.programStudiId ?? null);
+        if (!allowed) {
+          set.status = 403;
+          return { error: 'Akses ditolak. Dosen berada di luar scope prodi Anda.' };
+        }
+      } else if (isTeachingRole) {
+        const selfProfil = await BkdService.getDosenByEmail(user.email);
+        if (!selfProfil || selfProfil.id !== target.dosenId) {
+          set.status = 403;
+          return { error: 'Dosen hanya dapat membatalkan tanda tangan BKD miliknya sendiri.' };
+        }
+        const current = await BkdSignatureService.getStatus(target.dosenId, periodeId);
+        if (current.status === 'DISETUJUI') {
+          set.status = 403;
+          return {
+            error: 'TTE BKD yang sudah disetujui hanya dapat dicabut oleh Prodi/Admin.',
+          };
+        }
+      } else {
+        set.status = 403;
+        return { error: 'Anda tidak memiliki izin membatalkan tanda tangan BKD.' };
+      }
+    }
+
+    try {
+      const data = await BkdSignatureService.cancel({
+        dosenId: target.dosenId,
+        periodeId,
+        actorUserId: user.id,
+        reason,
+      });
+      return { data };
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membatalkan tanda tangan BKD.' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async listDistribusi({ query, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!user) {

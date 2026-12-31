@@ -47,7 +47,7 @@ describe('BKD Distribusi BAP & TTE', () => {
       .values({
         nip: `NIPP_${Date.now()}`,
         nama: 'Dosen Pengampu',
-        email: 'dosen_p@test.com',
+        email: 'dosen_bkd2@test.com',
         programStudiId: prodi.id,
         nidn: `NIDNP_${Date.now()}`,
       })
@@ -324,5 +324,96 @@ describe('BKD Distribusi BAP & TTE', () => {
     const statusBody = (await statusRes.json()) as { data: { status: string; isStale: boolean } };
     expect(statusBody.data.isStale).toBe(true);
     expect(statusBody.data.status).toBe('DICABUT');
+  });
+
+  it('pembatalan TTE: dosen dapat batalkan tanda tangannya sendiri; TTE disetujui hanya Prodi/Admin', async () => {
+    const sign = () =>
+      app.handle(
+        new Request('http://localhost/bkd/signature/dosen-sign', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dosenId: dosenP, periodeId }),
+        }),
+      );
+
+    expect((await sign()).status).toBe(200);
+
+    const cancelByDosen = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dosenToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodeId, reason: 'Perbaikan data BAP' }),
+      }),
+    );
+    expect(cancelByDosen.status).toBe(200);
+    const cancelBody = (await cancelByDosen.json()) as { data: { status: string; revokeReason: string } };
+    expect(cancelBody.data.status).toBe('DICABUT');
+    expect(cancelBody.data.revokeReason).toBe('Perbaikan data BAP');
+
+    // Alasan whitespace-only tetap ditolak setelah trim.
+    expect((await sign()).status).toBe(200);
+    const whitespaceReason = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dosenToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodeId, reason: '   ' }),
+      }),
+    );
+    expect(whitespaceReason.status).toBe(400);
+    // Batalkan tanda tangan yang baru dibuat agar alur berikutnya tetap bersih.
+    const cancelAgain = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dosenToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodeId, reason: 'Reset setelah uji validasi' }),
+      }),
+    );
+    expect(cancelAgain.status).toBe(200);
+
+    // Tanda tangan ulang lalu disetujui Prodi.
+    expect((await sign()).status).toBe(200);
+    const approveRes = await app.handle(
+      new Request('http://localhost/bkd/signature/kaprodi-approve', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dosenId: dosenP, periodeId }),
+      }),
+    );
+    expect(approveRes.status).toBe(200);
+    const approved = (await approveRes.json()) as { data: { status: string; verifyUuid: string } };
+    expect(approved.data.status).toBe('DISETUJUI');
+
+    // Dosen tidak boleh mencabut TTE yang sudah disetujui.
+    const cancelApprovedByDosen = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dosenToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodeId, reason: 'Ingin mencabut TTE' }),
+      }),
+    );
+    expect(cancelApprovedByDosen.status).toBe(403);
+
+    // Admin/Prodi boleh mencabut TTE yang sudah disetujui.
+    const cancelApprovedByAdmin = await app.handle(
+      new Request('http://localhost/bkd/signature/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dosenId: dosenP, periodeId, reason: 'Koreksi laporan BKD' }),
+      }),
+    );
+    expect(cancelApprovedByAdmin.status).toBe(200);
+    const revoked = (await cancelApprovedByAdmin.json()) as { data: { status: string } };
+    expect(revoked.data.status).toBe('DICABUT');
+
+    const verifyRes = await app.handle(
+      new Request('http://localhost/document-signatures/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uuid: approved.data.verifyUuid, turnstileToken: 'test-token' }),
+      }),
+    );
+    expect(verifyRes.status).toBe(410);
+    const verifyBody = (await verifyRes.json()) as { status: string };
+    expect(verifyBody.status).toBe('REVOKED');
   });
 });

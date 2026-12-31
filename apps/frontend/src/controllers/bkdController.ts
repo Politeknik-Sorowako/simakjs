@@ -267,6 +267,14 @@ export const bkdController = {
       body: JSON.stringify({ dosenId, periodeId }),
     });
   },
+  async cancelSignature(dosenId: number, periodeId: string, reason: string): Promise<{ data: BkdSignatureDetail }> {
+    const body: Record<string, unknown> = { periodeId, reason };
+    if (dosenId > 0) body.dosenId = dosenId;
+    return fetchApi<{ data: BkdSignatureDetail }>('/bkd/signature/cancel', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
   async listDistribusi(periodeId: string): Promise<{ data: BkdDistribusiItem[] }> {
     const params = new URLSearchParams({ periodeId });
     return fetchApi<{ data: BkdDistribusiItem[] }>(`/bkd/distribusi-bap?${params.toString()}`);

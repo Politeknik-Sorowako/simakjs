@@ -52,6 +52,20 @@ export const approveBkdKaprodiSchema = {
   }),
 };
 
+export const cancelBkdSignatureSchema = {
+  detail: {
+    tags: ['BKD'],
+    summary: 'Batalkan / cabut tanda tangan digital (TTE) BKD',
+    description:
+      'Dosen pengampu dapat membatalkan tanda tangannya sendiri sebelum disetujui Prodi; Prodi/Kaprodi/Admin dapat mencabut tanda tangan maupun TTE yang sudah terbit. Alasan wajib diisi.',
+  },
+  body: t.Object({
+    dosenId: t.Optional(t.Numeric({ error: 'ID Dosen tidak valid' })),
+    periodeId: t.String({ minLength: 1, maxLength: 10, error: 'Periode akademik tidak valid' }),
+    reason: t.String({ minLength: 3, maxLength: 500, error: 'Alasan pembatalan minimal 3 karakter' }),
+  }),
+};
+
 export const listDistribusiBapSchema = {
   detail: {
     tags: ['BKD'],
