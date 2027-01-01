@@ -7,10 +7,11 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   type ApprovalTrackingStep,
   documentSignatureController,
-  type SealedKhsSnapshotResult,
+  type SealedDocumentSnapshotResult,
   type SignatureInfo,
 } from '../controllers/documentSignatureController';
 import { generateSealedKhsPdf, type SealedKhsMataKuliah } from '../utils/khs-pdf';
+import { generateSealedDocumentPdf } from '../utils/sealed-document-pdf';
 
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '';
 
@@ -46,6 +47,84 @@ function fmt2(val: unknown): string {
   return Number.isNaN(num) ? '-' : num.toFixed(2);
 }
 
+function confirmLabelFor(docType?: string | null): string {
+  return docType === 'BKD' ? 'NIP / NUPTK Dosen' : 'NIM Mahasiswa';
+}
+
+function confirmPlaceholderFor(docType?: string | null): string {
+  return docType === 'BKD' ? 'Masukkan NIP atau NUPTK dosen...' : 'Masukkan NIM mahasiswa...';
+}
+
+function isBkdDoc(docType?: string | null): boolean {
+  return docType === 'BKD';
+}
+
+function buildResultInfo(res: SignatureInfo): Record<string, string> {
+  const base: Record<string, string> = {
+    'Jenis Dokumen': formatDocType(res.docType),
+  };
+  if (isBkdDoc(res.docType)) {
+    base['Nama Dosen'] = res.namaMask || '-';
+  } else {
+    base.Nama = res.namaMask || '-';
+    base.NIM = res.nimMask || '-';
+  }
+  if (res.prodi) base['Program Studi'] = res.prodi;
+  if (res.periodeNama) base.Periode = res.periodeNama;
+  base['Waktu TTE'] = res.signedAtWITA ? `${res.signedAtWITA} (WITA)` : '-';
+  base['UUID Dokumen'] = res.verifyUuid || '-';
+  base['Fingerprint (SHA-256)'] = res.docHash || res.docHashShort || '-';
+  return base;
+}
+
+function snapshotSummaryItems(docType: string, snap: Record<string, unknown>): { label: string; value: string }[] {
+  const nested =
+    snap.snapshot && typeof snap.snapshot === 'object' ? (snap.snapshot as Record<string, unknown>) : undefined;
+  const str = (v: unknown, fallback = '-') => (v === null || v === undefined || v === '' ? fallback : String(v));
+  if (docType === 'BKD') {
+    const ring = (snap.ringkasan as Record<string, unknown> | undefined) ?? {};
+    const sks = (ring.sksDiampu as Record<string, unknown> | undefined) ?? {};
+    return [
+      { label: 'Nama Dosen', value: str(snap.dosenNama ?? snap.nama) },
+      { label: 'NIP / NUPTK', value: [str(snap.nip, ''), str(snap.nuptk, '')].filter(Boolean).join(' / ') || '-' },
+      { label: 'Program Studi', value: str(snap.prodi) },
+      { label: 'Periode', value: str(snap.periodeNama ?? snap.periodeId) },
+      {
+        label: 'SKS Diampu',
+        value: `${str(sks.total ?? ring.grandSks ?? 0)} (Teori ${str(sks.teori ?? 0)} · Prak ${str(sks.praktikum ?? 0)})`,
+      },
+      { label: 'Total Pertemuan', value: str(ring.grandPertemuan ?? ring.totalPertemuan ?? 0) },
+      { label: 'Total Menit', value: str(ring.grandMenit ?? ring.totalMenit ?? 0) },
+      { label: 'Bimbingan', value: str(ring.totalBimbingan ?? 0) },
+    ];
+  }
+  if (docType === 'SKPI') {
+    return [
+      { label: 'Nama Mahasiswa', value: str(snap.nama) },
+      { label: 'NIM', value: str(snap.nim) },
+      { label: 'Program Studi', value: str(snap.prodi) },
+      { label: 'Tahun Terbit', value: str(snap.tahunTerbit) },
+      { label: 'Total Kegiatan', value: str(snap.totalKegiatan) },
+      { label: 'Total Poin', value: str(snap.totalPoin) },
+    ];
+  }
+  const source = nested ?? snap;
+  const items: { label: string; value: string }[] = [];
+  for (const [k, v] of Object.entries(source)) {
+    if (items.length >= 12) break;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+      items.push({ label: k, value: String(v) });
+    }
+  }
+  return items.length > 0
+    ? items
+    : [
+        { label: 'Nama', value: str(snap.nama) },
+        { label: 'NIM', value: str(snap.nim) },
+        { label: 'Program Studi', value: str(snap.prodi) },
+      ];
+}
+
 export default function VerifikasiDokumen() {
   const params = useParams<{ uuid: string }>();
   const navigate = useNavigate();
@@ -59,12 +138,27 @@ export default function VerifikasiDokumen() {
   const [turnstileReset, setTurnstileReset] = createSignal(0);
   const [attemptedUuid, setAttemptedUuid] = createSignal('');
 
-  // State konfirmasi NIM untuk membuka snapshot tersegel KHS & unduh PDF identik
-  const [nimInput, setNimInput] = createSignal('');
+  // State konfirmasi identitas (NIM / NIP-NUPTK) untuk membuka snapshot tersegel & unduh PDF.
+  const [confirmValue, setConfirmValue] = createSignal('');
   const [unlockLoading, setUnlockLoading] = createSignal(false);
   const [unlockError, setUnlockError] = createSignal('');
-  const [unlockedSnapshot, setUnlockedSnapshot] = createSignal<SealedKhsSnapshotResult | null>(null);
+  const [unlockedSnapshot, setUnlockedSnapshot] = createSignal<SealedDocumentSnapshotResult | null>(null);
   const [pdfDownloading, setPdfDownloading] = createSignal(false);
+
+  const showVerificationForm = () => result()?.status !== 'VALID';
+
+  const resetVerification = () => {
+    setResult(null);
+    setInput('');
+    setCurrentUuid('');
+    setAttemptedUuid('');
+    setFormError('');
+    setConfirmValue('');
+    setUnlockError('');
+    setUnlockedSnapshot(null);
+    resetCaptcha();
+    navigate('/verifikasi', { replace: true });
+  };
 
   const resetCaptcha = () => {
     if (!TURNSTILE_SITE_KEY) return;
@@ -122,8 +216,8 @@ export default function VerifikasiDokumen() {
   const handleUnlockSnapshot = async (e: Event) => {
     e.preventDefault();
     const code = result()?.verifyUuid || currentUuid();
-    const nim = nimInput().trim();
-    if (!code || !nim) return;
+    const value = confirmValue().trim();
+    if (!code || !value) return;
     if (TURNSTILE_SITE_KEY && !turnstileToken()) {
       setUnlockError('Selesaikan verifikasi keamanan terlebih dahulu.');
       return;
@@ -131,10 +225,10 @@ export default function VerifikasiDokumen() {
     setUnlockLoading(true);
     setUnlockError('');
     try {
-      const snap = await documentSignatureController.unlockPublicKhsSnapshot(code, nim, turnstileToken());
+      const snap = await documentSignatureController.unlockPublicSnapshot(code, value, turnstileToken());
       setUnlockedSnapshot(snap);
     } catch (err: unknown) {
-      setUnlockError(err instanceof Error ? err.message : 'NIM tidak cocok atau gagal membuka rincian KHS.');
+      setUnlockError(err instanceof Error ? err.message : 'Identitas tidak cocok atau gagal membuka rincian dokumen.');
       setUnlockedSnapshot(null);
     } finally {
       setUnlockLoading(false);
@@ -147,20 +241,50 @@ export default function VerifikasiDokumen() {
     if (!snap) return;
     setPdfDownloading(true);
     try {
-      await generateSealedKhsPdf({
-        verifyUuid: snap.verifyUuid,
-        verifyUrl: snap.verifyUrl,
-        docHash: snap.docHash,
-        signedAtWITA: snap.signedAtWITA,
-        signerNama: snap.signerNama,
-        signerJabatan: snap.signerJabatan,
-        payloadSnapshot: snap.payloadSnapshot,
-        kop: snap.kop,
-        kopLogoDataUrl: snap.kopLogoDataUrl,
-        pejabatFallback: snap.pejabatFallback,
-      });
+      if (snap.docType === 'KHS') {
+        await generateSealedKhsPdf({
+          verifyUuid: snap.verifyUuid,
+          verifyUrl: snap.verifyUrl,
+          docHash: snap.docHash,
+          signedAtWITA: snap.signedAtWITA,
+          signerNama: snap.signerNama,
+          signerJabatan: snap.signerJabatan,
+          payloadSnapshot: snap.payloadSnapshot,
+          kop: snap.kop,
+          kopLogoDataUrl: snap.kopLogoDataUrl,
+          pejabatFallback: snap.pejabatFallback,
+        });
+      } else {
+        await generateSealedDocumentPdf({
+          docType: snap.docType,
+          verifyUuid: snap.verifyUuid,
+          verifyUrl: snap.verifyUrl,
+          docHash: snap.docHash,
+          signedAtWITA: snap.signedAtWITA,
+          signerNama: snap.signerNama,
+          signerJabatan: snap.signerJabatan,
+          payloadSnapshot: snap.payloadSnapshot,
+          kop: snap.kop,
+          kopLogoDataUrl: snap.kopLogoDataUrl,
+        });
+      }
     } finally {
       setPdfDownloading(false);
+    }
+  };
+
+  const downloadLabel = () => {
+    switch (unlockedSnapshot()?.docType) {
+      case 'KHS':
+        return 'Unduh PDF KHS Resmi (TTE)';
+      case 'BKD':
+        return 'Unduh PDF BKD Resmi (TTE)';
+      case 'SKPI':
+        return 'Unduh PDF SKPI Resmi (TTE)';
+      case 'TRANSKRIP':
+        return 'Unduh PDF Transkrip Resmi (TTE)';
+      default:
+        return 'Unduh PDF Dokumen Resmi (TTE)';
     }
   };
 
@@ -193,48 +317,53 @@ export default function VerifikasiDokumen() {
           </p>
         </div>
 
-        <Show when={TURNSTILE_SITE_KEY}>
-          <div class="mb-2 flex flex-col items-center">
-            <TurnstileWidget
-              siteKey={TURNSTILE_SITE_KEY}
-              theme={auth.theme() === 'dark' ? 'dark' : 'light'}
-              onVerify={(token) => {
-                setTurnstileToken(token);
-                setFormError('');
-              }}
-              onExpire={() => setTurnstileToken('')}
-              onError={() => setTurnstileToken('')}
-              resetCounter={turnstileReset()}
+        <Show when={showVerificationForm()}>
+          <Show when={TURNSTILE_SITE_KEY}>
+            <div class="mb-2 flex flex-col items-center">
+              <TurnstileWidget
+                siteKey={TURNSTILE_SITE_KEY}
+                theme={auth.theme() === 'dark' ? 'dark' : 'light'}
+                onVerify={(token) => {
+                  setTurnstileToken(token);
+                  setFormError('');
+                }}
+                onExpire={() => setTurnstileToken('')}
+                onError={() => setTurnstileToken('')}
+                resetCounter={turnstileReset()}
+              />
+              <Show when={!turnstileToken()}>
+                <span class="mt-1 text-xs text-secondary-400 dark:text-secondary-500">
+                  Selesaikan verifikasi keamanan sebelum memeriksa dokumen.
+                </span>
+              </Show>
+            </div>
+          </Show>
+
+          <Show when={formError()}>
+            <p class="mb-2 text-center text-xs font-semibold text-danger-600 dark:text-danger-400">{formError()}</p>
+          </Show>
+        </Show>
+
+        <Show when={showVerificationForm()}>
+          <form
+            class="mb-6 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <input
+              value={input()}
+              onInput={(e) => setInput(e.currentTarget.value)}
+              placeholder="Tempel kode atau tautan verifikasi…"
+              aria-label="Kode atau tautan verifikasi"
+              class="w-full rounded-xl border border-secondary-200 bg-secondary-50 px-3 py-2 text-sm text-secondary-800 placeholder:text-secondary-400 dark:border-secondary-700 dark:bg-secondary-800 dark:text-secondary-100"
             />
-            <Show when={!turnstileToken()}>
-              <span class="mt-1 text-xs text-secondary-400 dark:text-secondary-500">
-                Selesaikan verifikasi keamanan sebelum memeriksa dokumen.
-              </span>
-            </Show>
-          </div>
+            <Button type="submit" variant="primary">
+              Verifikasi
+            </Button>
+          </form>
         </Show>
-
-        <Show when={formError()}>
-          <p class="mb-2 text-center text-xs font-semibold text-danger-600 dark:text-danger-400">{formError()}</p>
-        </Show>
-
-        <form
-          class="mb-6 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <input
-            value={input()}
-            onInput={(e) => setInput(e.currentTarget.value)}
-            placeholder="Tempel kode atau tautan verifikasi…"
-            class="w-full rounded-xl border border-secondary-200 bg-secondary-50 px-3 py-2 text-sm text-secondary-800 placeholder:text-secondary-400 dark:border-secondary-700 dark:bg-secondary-800 dark:text-secondary-100"
-          />
-          <Button type="submit" variant="primary">
-            Verifikasi
-          </Button>
-        </form>
 
         <Show
           when={!loading() && result()}
@@ -288,16 +417,13 @@ export default function VerifikasiDokumen() {
                     }
                     title="Dokumen Valid & Asli"
                     subtitle="Tanda tangan digital dokumen ini terverifikasi, unik, dan diterbitkan oleh Politeknik Sorowako."
-                    data={() => ({
-                      'Jenis Dokumen': formatDocType(res().docType),
-                      Nama: res().namaMask || '-',
-                      NIM: res().nimMask || '-',
-                      'Program Studi': res().prodi || '-',
-                      ...(res().periodeNama ? { Periode: res().periodeNama } : {}),
-                      'Waktu TTE': res().signedAtWITA ? `${res().signedAtWITA} (WITA)` : '-',
-                      'UUID Dokumen': res().verifyUuid || currentUuid(),
-                      'Fingerprint (SHA-256)': res().docHash || res().docHashShort || '-',
-                    })}
+                    data={() => {
+                      const info = buildResultInfo(res());
+                      if (!info['UUID Dokumen'] || info['UUID Dokumen'] === '-') {
+                        info['UUID Dokumen'] = currentUuid();
+                      }
+                      return info;
+                    }}
                   />
 
                   {/* Timeline Tracking Pengesahan */}
@@ -305,16 +431,40 @@ export default function VerifikasiDokumen() {
                     <TrackingTimeline steps={res().approvalTracking!} />
                   </Show>
 
-                  {/* Kartu Konfirmasi NIM & Unduh Salinan Resmi Identik (Khusus KHS) */}
-                  <Show when={res().canDownloadSealedPdf && res().docType === 'KHS'}>
+                  {/* Kartu konfirmasi identitas & unduh salinan resmi (semua jenis dokumen) */}
+                  <Show when={res().canDownloadSealedPdf}>
                     <div class="rounded-2xl border border-action/20 bg-action-50/40 p-5 dark:border-blue-800 dark:bg-blue-950/25">
                       <h3 class="text-sm font-bold text-secondary-900 dark:text-white">
-                        Verifikasi Keidentikan &amp; Unduh Salinan Resmi KHS
+                        {isBkdDoc(res().docType)
+                          ? 'Verifikasi Keidentikan & Unduh Salinan Resmi BKD'
+                          : 'Verifikasi Keidentikan & Unduh Salinan Resmi Dokumen'}
                       </h3>
                       <p class="mt-1 text-xs text-secondary-600 dark:text-secondary-300">
-                        Masukkan NIM mahasiswa pemilik dokumen untuk membuka tabel nilai tersegel dan mengunduh file PDF
-                        KHS resmi yang identik dengan aslinya.
+                        {isBkdDoc(res().docType)
+                          ? 'Masukkan NIP atau NUPTK dosen pemilik dokumen untuk membuka rincian tersegel dan mengunduh file PDF BKD resmi yang identik dengan aslinya.'
+                          : 'Masukkan NIM mahasiswa pemilik dokumen untuk membuka rincian tersegel dan mengunduh file PDF resmi yang identik dengan aslinya.'}
                       </p>
+
+                      <Show when={TURNSTILE_SITE_KEY && !unlockedSnapshot()}>
+                        <div class="mt-3 flex flex-col items-center">
+                          <TurnstileWidget
+                            siteKey={TURNSTILE_SITE_KEY}
+                            theme={auth.theme() === 'dark' ? 'dark' : 'light'}
+                            onVerify={(token) => {
+                              setTurnstileToken(token);
+                              setUnlockError('');
+                            }}
+                            onExpire={() => setTurnstileToken('')}
+                            onError={() => setTurnstileToken('')}
+                            resetCounter={turnstileReset()}
+                          />
+                          <Show when={!turnstileToken()}>
+                            <span class="mt-1 text-xs text-secondary-400 dark:text-secondary-500">
+                              Selesaikan verifikasi keamanan untuk membuka &amp; mengunduh dokumen.
+                            </span>
+                          </Show>
+                        </div>
+                      </Show>
 
                       <Show
                         when={unlockedSnapshot()}
@@ -322,14 +472,15 @@ export default function VerifikasiDokumen() {
                           <form class="mt-3 flex flex-col sm:flex-row gap-2" onSubmit={handleUnlockSnapshot}>
                             <input
                               type="text"
-                              value={nimInput()}
-                              onInput={(e) => setNimInput(e.currentTarget.value)}
-                              placeholder="Masukkan NIM mahasiswa..."
+                              value={confirmValue()}
+                              onInput={(e) => setConfirmValue(e.currentTarget.value)}
+                              placeholder={confirmPlaceholderFor(res().docType)}
+                              aria-label={confirmLabelFor(res().docType)}
                               class="w-full rounded-xl border border-secondary-200 bg-white px-3.5 py-2 text-sm text-secondary-900 dark:border-secondary-700 dark:bg-secondary-900 dark:text-white"
                             />
                             <button
                               type="submit"
-                              disabled={unlockLoading() || !nimInput().trim()}
+                              disabled={unlockLoading() || !confirmValue().trim()}
                               class="whitespace-nowrap rounded-full bg-action px-5 py-2 text-sm font-bold text-white transition-all hover:bg-action-dark active:scale-95 disabled:opacity-50"
                             >
                               {unlockLoading() ? 'Memverifikasi...' : 'Buka & Unduh'}
@@ -340,55 +491,89 @@ export default function VerifikasiDokumen() {
                         {(snap) => (
                           <div class="mt-4 space-y-4">
                             <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 border border-secondary-200/70 dark:bg-secondary-900 dark:border-secondary-700">
-                              <div class="text-xs text-secondary-700 dark:text-secondary-200">
-                                <p class="font-bold text-secondary-900 dark:text-white">
-                                  {String(snap().payloadSnapshot.nama ?? '-')} (
-                                  {String(snap().payloadSnapshot.nim ?? '-')})
-                                </p>
-                                <p>
-                                  IPS: <b>{fmt2(snap().payloadSnapshot.ipSemester)}</b> • IPK:{' '}
-                                  <b>{fmt2(snap().payloadSnapshot.ipk)}</b> • Total SKS:{' '}
-                                  <b>{String(snap().payloadSnapshot.totalSks ?? '-')}</b>
-                                </p>
-                              </div>
+                              <Show
+                                when={snap().docType === 'KHS'}
+                                fallback={
+                                  <div class="text-xs text-secondary-700 dark:text-secondary-200">
+                                    <p class="font-bold text-secondary-900 dark:text-white">
+                                      {formatDocType(snap().docType)}
+                                    </p>
+                                    <p>Rincian dokumen berhasil dibuka &amp; terverifikasi.</p>
+                                  </div>
+                                }
+                              >
+                                <div class="text-xs text-secondary-700 dark:text-secondary-200">
+                                  <p class="font-bold text-secondary-900 dark:text-white">
+                                    {String(snap().payloadSnapshot.nama ?? '-')} (
+                                    {String(snap().payloadSnapshot.nim ?? '-')})
+                                  </p>
+                                  <p>
+                                    IPS: <b>{fmt2(snap().payloadSnapshot.ipSemester)}</b> • IPK:{' '}
+                                    <b>{fmt2(snap().payloadSnapshot.ipk)}</b> • Total SKS:{' '}
+                                    <b>{String(snap().payloadSnapshot.totalSks ?? '-')}</b>
+                                  </p>
+                                </div>
+                              </Show>
                               <button
                                 type="button"
                                 onClick={() => void handleDownloadPdf()}
                                 disabled={pdfDownloading()}
                                 class="rounded-full bg-emerald-600 px-5 py-2 text-xs font-bold text-white transition-all hover:bg-emerald-700 active:scale-95 disabled:opacity-50"
                               >
-                                {pdfDownloading() ? 'Menyiapkan PDF...' : '📥 Unduh PDF KHS Resmi (TTE)'}
+                                {pdfDownloading() ? 'Menyiapkan PDF...' : downloadLabel()}
                               </button>
                             </div>
 
-                            <div class="overflow-x-auto rounded-xl border border-secondary-200 bg-white dark:border-secondary-700 dark:bg-secondary-900">
-                              <table class="w-full text-left text-xs border-collapse">
-                                <thead>
-                                  <tr class="bg-secondary-50 text-secondary-500 uppercase font-bold dark:bg-secondary-800 dark:text-secondary-300">
-                                    <th class="p-2.5">Kode</th>
-                                    <th class="p-2.5">Mata Kuliah</th>
-                                    <th class="p-2.5 text-center">SKS</th>
-                                    <th class="p-2.5 text-center">Huruf</th>
-                                    <th class="p-2.5 text-center">Indeks</th>
-                                  </tr>
-                                </thead>
-                                <tbody class="divide-y divide-secondary-100 dark:divide-secondary-800">
-                                  <For each={snapshotMataKuliah()}>
-                                    {(mk) => (
-                                      <tr>
-                                        <td class="p-2.5 font-mono">{mk.kode}</td>
-                                        <td class="p-2.5 font-semibold text-secondary-900 dark:text-white">
-                                          {mk.nama}
-                                        </td>
-                                        <td class="p-2.5 text-center">{mk.sks}</td>
-                                        <td class="p-2.5 text-center font-bold">{mk.nilaiHuruf ?? '-'}</td>
-                                        <td class="p-2.5 text-center">{fmt2(mk.nilaiIndeks)}</td>
-                                      </tr>
-                                    )}
-                                  </For>
-                                </tbody>
-                              </table>
-                            </div>
+                            <Show
+                              when={snap().docType === 'KHS'}
+                              fallback={
+                                <div class="rounded-xl border border-secondary-200 bg-white p-3 dark:border-secondary-700 dark:bg-secondary-900">
+                                  <dl class="grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
+                                    <For each={snapshotSummaryItems(snap().docType, snap().payloadSnapshot)}>
+                                      {(item) => (
+                                        <div class="flex items-start justify-between gap-3 border-b border-secondary-100 py-1 dark:border-secondary-800">
+                                          <dt class="shrink-0 text-secondary-500 dark:text-secondary-300">
+                                            {item.label}
+                                          </dt>
+                                          <dd class="text-right font-semibold text-secondary-900 dark:text-white break-words">
+                                            {item.value}
+                                          </dd>
+                                        </div>
+                                      )}
+                                    </For>
+                                  </dl>
+                                </div>
+                              }
+                            >
+                              <div class="overflow-x-auto rounded-xl border border-secondary-200 bg-white dark:border-secondary-700 dark:bg-secondary-900">
+                                <table class="w-full text-left text-xs border-collapse">
+                                  <thead>
+                                    <tr class="bg-secondary-50 text-secondary-500 uppercase font-bold dark:bg-secondary-800 dark:text-secondary-300">
+                                      <th class="p-2.5">Kode</th>
+                                      <th class="p-2.5">Mata Kuliah</th>
+                                      <th class="p-2.5 text-center">SKS</th>
+                                      <th class="p-2.5 text-center">Huruf</th>
+                                      <th class="p-2.5 text-center">Indeks</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody class="divide-y divide-secondary-100 dark:divide-secondary-800">
+                                    <For each={snapshotMataKuliah()}>
+                                      {(mk) => (
+                                        <tr>
+                                          <td class="p-2.5 font-mono">{mk.kode}</td>
+                                          <td class="p-2.5 font-semibold text-secondary-900 dark:text-white">
+                                            {mk.nama}
+                                          </td>
+                                          <td class="p-2.5 text-center">{mk.sks}</td>
+                                          <td class="p-2.5 text-center font-bold">{mk.nilaiHuruf ?? '-'}</td>
+                                          <td class="p-2.5 text-center">{fmt2(mk.nilaiIndeks)}</td>
+                                        </tr>
+                                      )}
+                                    </For>
+                                  </tbody>
+                                </table>
+                              </div>
+                            </Show>
                           </div>
                         )}
                       </Show>
@@ -398,6 +583,16 @@ export default function VerifikasiDokumen() {
                       </Show>
                     </div>
                   </Show>
+
+                  <div class="text-center">
+                    <button
+                      type="button"
+                      onClick={resetVerification}
+                      class="text-sm font-semibold text-action underline hover:text-primary-700"
+                    >
+                      Verifikasi dokumen lain
+                    </button>
+                  </div>
                 </div>
               )}
             </Match>
@@ -534,7 +729,10 @@ function ResultCard(props: ResultCardProps) {
               <div class="flex items-start justify-between gap-3 text-sm">
                 <dt class="shrink-0 text-secondary-500 dark:text-secondary-300">{label}</dt>
                 <dd class="font-semibold text-secondary-800 dark:text-secondary-100 break-all text-right">
-                  {label.includes('Hash') || label.includes('UUID') ? (
+                  {label.includes('Hash') ||
+                  label.includes('SHA') ||
+                  label.includes('Fingerprint') ||
+                  label.includes('UUID') ? (
                     <span class="font-mono text-xs">{value}</span>
                   ) : (
                     value

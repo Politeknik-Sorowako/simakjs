@@ -622,7 +622,7 @@ export default function KhsCetak() {
                       Dokumen ditandatangani digital (QR Signed-Hash) — Valid, Unik &amp; Identik
                     </p>
                     <p>Verifikasi: {sig().verifyUrl}</p>
-                    <p class="font-mono text-[11px]">SHA-256: {sig().docHash}</p>
+                    <p class="font-mono text-[11px] break-all">Fingerprint (SHA-256): {sig().docHash}</p>
                   </div>
                 )}
               </Show>

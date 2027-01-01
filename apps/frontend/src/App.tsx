@@ -18,7 +18,7 @@ import GoogleCallback from './routes/GoogleCallback';
 import Login from './routes/Login';
 import ResetPassword from './routes/ResetPassword';
 import SetPassword from './routes/SetPassword';
-import { isCbtDomain, isPmbDomain } from './utils/host';
+import { isCbtDomain, isPmbDomain, isVerifyDomain } from './utils/host';
 
 // Lazy Loaded Protected Routes for Performance Optimization
 const AdminPasalBpa = lazy(() => import('./routes/AdminPasalBpa'));
@@ -439,7 +439,9 @@ function AppContent() {
           <Route
             path="/"
             element={
-              isCbtDomain() ? (
+              isVerifyDomain() ? (
+                <Navigate href="/verifikasi" />
+              ) : isCbtDomain() ? (
                 <Navigate href="/cbt" />
               ) : isPmbDomain() ? (
                 auth.isAuthenticated() ? (
@@ -1498,6 +1500,8 @@ function AppContent() {
                 <RouteLoadingFallback />
               ) : isVerifyPath() ? (
                 <VerificationRouteFallback />
+              ) : isVerifyDomain() ? (
+                <Navigate href="/verifikasi" />
               ) : auth.isAuthenticated() ? (
                 <Navigate href="/dashboard" />
               ) : (
