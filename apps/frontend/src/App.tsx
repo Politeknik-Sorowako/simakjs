@@ -1500,6 +1500,8 @@ function AppContent() {
                 <RouteLoadingFallback />
               ) : isVerifyPath() ? (
                 <VerificationRouteFallback />
+              ) : isVerifyDomain() ? (
+                <Navigate href="/verifikasi" />
               ) : auth.isAuthenticated() ? (
                 <Navigate href="/dashboard" />
               ) : (

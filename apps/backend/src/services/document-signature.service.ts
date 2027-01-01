@@ -312,14 +312,12 @@ function extractConfirmationIdentifiers(snap: Record<string, unknown>, docType: 
   if (docType === 'BKD') {
     add(snap.nip);
     add(snap.nuptk);
-    add(snap.nidn);
     add(snap.dosenNip);
     add(snap.dosenNuptk);
     const chain = snap.approvalChain as Record<string, unknown> | undefined;
     const dsn = chain?.dosen as Record<string, unknown> | undefined;
     add(dsn?.nip);
     add(dsn?.nuptk);
-    add(dsn?.nidn);
     add(nested?.nip);
     add(nested?.nuptk);
   } else {

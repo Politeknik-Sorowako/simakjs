@@ -317,29 +317,31 @@ export default function VerifikasiDokumen() {
           </p>
         </div>
 
-        <Show when={TURNSTILE_SITE_KEY}>
-          <div class="mb-2 flex flex-col items-center">
-            <TurnstileWidget
-              siteKey={TURNSTILE_SITE_KEY}
-              theme={auth.theme() === 'dark' ? 'dark' : 'light'}
-              onVerify={(token) => {
-                setTurnstileToken(token);
-                setFormError('');
-              }}
-              onExpire={() => setTurnstileToken('')}
-              onError={() => setTurnstileToken('')}
-              resetCounter={turnstileReset()}
-            />
-            <Show when={!turnstileToken()}>
-              <span class="mt-1 text-xs text-secondary-400 dark:text-secondary-500">
-                Selesaikan verifikasi keamanan sebelum memeriksa dokumen.
-              </span>
-            </Show>
-          </div>
-        </Show>
+        <Show when={showVerificationForm()}>
+          <Show when={TURNSTILE_SITE_KEY}>
+            <div class="mb-2 flex flex-col items-center">
+              <TurnstileWidget
+                siteKey={TURNSTILE_SITE_KEY}
+                theme={auth.theme() === 'dark' ? 'dark' : 'light'}
+                onVerify={(token) => {
+                  setTurnstileToken(token);
+                  setFormError('');
+                }}
+                onExpire={() => setTurnstileToken('')}
+                onError={() => setTurnstileToken('')}
+                resetCounter={turnstileReset()}
+              />
+              <Show when={!turnstileToken()}>
+                <span class="mt-1 text-xs text-secondary-400 dark:text-secondary-500">
+                  Selesaikan verifikasi keamanan sebelum memeriksa dokumen.
+                </span>
+              </Show>
+            </div>
+          </Show>
 
-        <Show when={formError()}>
-          <p class="mb-2 text-center text-xs font-semibold text-danger-600 dark:text-danger-400">{formError()}</p>
+          <Show when={formError()}>
+            <p class="mb-2 text-center text-xs font-semibold text-danger-600 dark:text-danger-400">{formError()}</p>
+          </Show>
         </Show>
 
         <Show when={showVerificationForm()}>
@@ -442,6 +444,27 @@ export default function VerifikasiDokumen() {
                           ? 'Masukkan NIP atau NUPTK dosen pemilik dokumen untuk membuka rincian tersegel dan mengunduh file PDF BKD resmi yang identik dengan aslinya.'
                           : 'Masukkan NIM mahasiswa pemilik dokumen untuk membuka rincian tersegel dan mengunduh file PDF resmi yang identik dengan aslinya.'}
                       </p>
+
+                      <Show when={TURNSTILE_SITE_KEY && !unlockedSnapshot()}>
+                        <div class="mt-3 flex flex-col items-center">
+                          <TurnstileWidget
+                            siteKey={TURNSTILE_SITE_KEY}
+                            theme={auth.theme() === 'dark' ? 'dark' : 'light'}
+                            onVerify={(token) => {
+                              setTurnstileToken(token);
+                              setUnlockError('');
+                            }}
+                            onExpire={() => setTurnstileToken('')}
+                            onError={() => setTurnstileToken('')}
+                            resetCounter={turnstileReset()}
+                          />
+                          <Show when={!turnstileToken()}>
+                            <span class="mt-1 text-xs text-secondary-400 dark:text-secondary-500">
+                              Selesaikan verifikasi keamanan untuk membuka &amp; mengunduh dokumen.
+                            </span>
+                          </Show>
+                        </div>
+                      </Show>
 
                       <Show
                         when={unlockedSnapshot()}
