@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { and, eq } from 'drizzle-orm';
 import {
+  bahanKajian,
   cpl,
   cplBaku,
   cplProfilLulusan,
@@ -16,7 +17,9 @@ import {
   rpsTopik,
   versiKurikulum,
 } from '../models/schema';
+import { BahanKajianCplMappingService } from '../services/bahan-kajian-cpl-mapping.service';
 import { CplService } from '../services/cpl.service';
+import { CplMappingService } from '../services/cpl-mapping.service';
 import { CpmkService } from '../services/cpmk.service';
 import { CpmkCplMappingService } from '../services/cpmk-cpl-mapping.service';
 import { ObeReportService } from '../services/obe-report.service';
@@ -236,6 +239,46 @@ describe('OBE relasi berbobot: RPS→CPMK→CPL→PL', () => {
     // replace-all: simpan ulang hanya c2 → c1 terhapus
     await CpmkCplMappingService.setForCpmk(cm1.id, [{ cplId: c2.id, bobot: null }]);
     const after = await CpmkCplMappingService.getAll(cm1.id);
+    expect(after.length).toBe(1);
+    expect(after[0].cplId).toBe(c2.id);
+  });
+
+  it('setForCpl & setForBahanKajian atomik (bobot kosong = merata)', async () => {
+    const prodi = await seedProdi();
+    const [pl] = await db
+      .insert(profilLulusan)
+      .values({ programStudiId: prodi.id, kode: 'PL-A', deskripsi: 'PL A', urutan: 1 })
+      .returning();
+    const [c1] = await db
+      .insert(cpl)
+      .values({ programStudiId: prodi.id, kode: 'CPL-A', deskripsi: 'CPL A', urutan: 1, aspek: 'pengetahuan' })
+      .returning();
+    const [c2] = await db
+      .insert(cpl)
+      .values({ programStudiId: prodi.id, kode: 'CPL-B', deskripsi: 'CPL B', urutan: 2, aspek: 'sikap' })
+      .returning();
+    const [bk] = await db
+      .insert(bahanKajian)
+      .values({ programStudiId: prodi.id, kode: 'BK-A', nama: 'Bahan A', urutan: 1 })
+      .returning();
+
+    await CplMappingService.setForCpl(c1.id, [{ profilLulusanId: pl.id, bobot: null }]);
+    const cplMaps = await CplMappingService.getAll(undefined, c1.id);
+    expect(cplMaps.length).toBe(1);
+    expect(cplMaps[0].bobot).toBeNull();
+
+    await BahanKajianCplMappingService.setForBahanKajian(bk.id, [
+      { cplId: c1.id, bobot: null },
+      { cplId: c2.id, bobot: 25 },
+    ]);
+    const bkMaps = await BahanKajianCplMappingService.getAll(bk.id);
+    expect(bkMaps.length).toBe(2);
+    expect(bkMaps.find((m) => m.cplId === c1.id)?.bobot).toBeNull();
+    expect(Number(bkMaps.find((m) => m.cplId === c2.id)?.bobot)).toBe(25);
+
+    // replace-all: simpan ulang hanya c2
+    await BahanKajianCplMappingService.setForBahanKajian(bk.id, [{ cplId: c2.id, bobot: null }]);
+    const after = await BahanKajianCplMappingService.getAll(bk.id);
     expect(after.length).toBe(1);
     expect(after[0].cplId).toBe(c2.id);
   });

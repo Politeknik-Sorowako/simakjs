@@ -47,13 +47,17 @@ export default function Cpmk() {
   // Fetch all mata kuliah for form dropdown (independent of filter)
   const [allMataKuliahs] = createResource(() => mataKuliahController.getAll('', 1, 500));
 
-  const [cpmkList, { refetch }] = createResource(
+  const [refreshVersion, setRefreshVersion] = createSignal(0);
+  const invalidate = () => setRefreshVersion((v) => v + 1);
+
+  const [cpmkList] = createResource(
     () => ({
       search: debouncedSearch(),
       page: page(),
       limit: limit(),
       kurikulumId: kurikulumFilter(),
       mataKuliahId: mataKuliahFilter(),
+      v: refreshVersion(),
     }),
     ({ search, page, limit, kurikulumId, mataKuliahId }) =>
       cpmkController.getAll(search, page, limit, kurikulumId, mataKuliahId),
@@ -146,7 +150,7 @@ export default function Cpmk() {
         await cpmkController.create(payload);
       }
       setShowModal(false);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       setErrorMsg((err instanceof Error ? (err as Error).message : null) || 'Gagal menyimpan data');
     }
@@ -156,7 +160,7 @@ export default function Cpmk() {
     if (!confirm('Hapus CPMK ini?')) return;
     try {
       await cpmkController.delete(id);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       alert((err instanceof Error ? (err as Error).message : null) || 'Gagal menghapus');
     }
@@ -201,6 +205,7 @@ export default function Cpmk() {
       setSubCpmkEditId(null);
       const list = await subCpmkController.getByCpmk(subCpmkCpmkId()!);
       setSubCpmkList(list);
+      invalidate();
     } catch (err: unknown) {
       setSubCpmkErrorMsg((err instanceof Error ? (err as Error).message : null) || 'Gagal menyimpan Sub-CPMK');
     }
@@ -219,6 +224,7 @@ export default function Cpmk() {
       await subCpmkController.delete(id);
       const list = await subCpmkController.getByCpmk(subCpmkCpmkId()!);
       setSubCpmkList(list);
+      invalidate();
     } catch (err: unknown) {
       alert((err instanceof Error ? (err as Error).message : null) || 'Gagal menghapus');
     }
@@ -264,7 +270,7 @@ export default function Cpmk() {
         }));
       await cpmkCplMappingController.setForCpmk(mappingCpmkId()!, items);
       setShowMappingModal(false);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       setMappingErrorMsg((err instanceof Error ? (err as Error).message : null) || 'Gagal menyimpan mapping');
     } finally {
@@ -332,7 +338,7 @@ export default function Cpmk() {
       const result = await cpmkController.import(items);
       setImportResult(result);
       if (result.failed === 0) {
-        refetch();
+        invalidate();
       }
     } catch (err: unknown) {
       alert((err instanceof Error ? (err as Error).message : null) || 'Gagal import');
@@ -419,7 +425,7 @@ export default function Cpmk() {
             />
           </div>
           <ProdiPeriodeFilter />
-          <Button variant="secondary" onClick={() => refetch()}>
+          <Button variant="secondary" onClick={() => invalidate()}>
             Refresh
           </Button>
         </div>

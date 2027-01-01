@@ -19,8 +19,14 @@ export default function Cpl() {
   const workspace = useWorkspace();
   const prodiFilter = () => workspace.activeProdiId() ?? undefined;
 
-  const [cplList, { refetch }] = createResource(
-    () => ({ prodiId: prodiFilter() }),
+  const [refreshVersion, setRefreshVersion] = createSignal(0);
+  const invalidate = () => setRefreshVersion((v) => v + 1);
+
+  const [cplList] = createResource(
+    () => ({
+      prodiId: prodiFilter(),
+      v: refreshVersion(),
+    }),
     ({ prodiId }) => cplController.getAll(prodiId),
   );
 
@@ -154,7 +160,7 @@ export default function Cpl() {
           cplBakuId: cplBakuId(),
         });
       }
-      refetch();
+      invalidate();
       setShowModal(false);
     } catch (err: unknown) {
       setErrorMsg((err as Error).message || 'Gagal menyimpan data');
@@ -165,7 +171,7 @@ export default function Cpl() {
     if (!confirm('Hapus CPL ini?')) return;
     try {
       await cplController.delete(id);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       alert((err as Error).message || 'Gagal menghapus');
     }
@@ -211,7 +217,7 @@ export default function Cpl() {
         }));
       await cplController.setForCpl(mappingCplId()!, items);
       setShowMappingModal(false);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       setErrorMsg((err as Error).message || 'Gagal menyimpan mapping');
     } finally {
@@ -282,7 +288,7 @@ export default function Cpl() {
       const result = await cplController.import(importItems());
       setImportResult(result);
       if (result.success > 0) {
-        refetch();
+        invalidate();
       }
     } catch (err: unknown) {
       setErrorMsg((err as Error).message || 'Gagal mengimpor data');
@@ -343,7 +349,7 @@ export default function Cpl() {
 
         <div class="flex gap-4 items-center flex-wrap justify-between">
           <ProdiPeriodeFilter />
-          <Button variant="secondary" onClick={() => refetch()}>
+          <Button variant="secondary" onClick={() => invalidate()}>
             Refresh
           </Button>
         </div>
