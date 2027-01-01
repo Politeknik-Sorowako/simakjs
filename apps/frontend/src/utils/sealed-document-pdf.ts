@@ -475,7 +475,7 @@ export async function generateSealedDocumentPdf(input: SealedDocumentPdfInput): 
     doc.setFontSize(8);
     doc.setTextColor(29, 29, 31);
     doc.text('Mengetahui,', leftCenter, y, { align: 'center' });
-    doc.text(str(kpd?.jabatan ?? 'Kaprodi / Pimpinan'), leftCenter, y + 4, { align: 'center', maxWidth: half - 6 });
+    doc.text(str(kpd?.jabatan, 'Kaprodi / Pimpinan'), leftCenter, y + 4, { align: 'center', maxWidth: half - 6 });
     if (qrUrl) {
       try {
         doc.addImage(qrUrl, 'PNG', leftCenter - 14, y + 7, 28, 28);
@@ -491,7 +491,7 @@ export async function generateSealedDocumentPdf(input: SealedDocumentPdfInput): 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(90, 90, 95);
-    doc.text(`NIP/NUPTK: ${str(kpd?.nip ?? rekap.dosen.nip ?? rekap.dosen.nuptk)}`, leftCenter, y + 43, {
+    doc.text(`NIP/NUPTK: ${str(kpd?.nip, '') || rekap.dosen.nip || rekap.dosen.nuptk || '-'}`, leftCenter, y + 43, {
       align: 'center',
       maxWidth: half - 6,
     });
@@ -503,14 +503,14 @@ export async function generateSealedDocumentPdf(input: SealedDocumentPdfInput): 
     doc.setFont('helvetica', 'normal');
     doc.text('Dosen Yang Bersangkutan', rightCenter, y, { align: 'center' });
     doc.setFont('helvetica', 'bold');
-    doc.text(str(dsn?.nama ?? rekap.dosen.nama, '-'), rightCenter, y + 30, {
+    doc.text(str(dsn?.nama, '') || rekap.dosen.nama || '-', rightCenter, y + 30, {
       align: 'center',
       maxWidth: half - 6,
     });
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(90, 90, 95);
-    doc.text(`NIP/NUPTK: ${str(dsn?.nip ?? rekap.dosen.nip ?? rekap.dosen.nuptk)}`, rightCenter, y + 34, {
+    doc.text(`NIP/NUPTK: ${str(dsn?.nip, '') || rekap.dosen.nip || rekap.dosen.nuptk || '-'}`, rightCenter, y + 34, {
       align: 'center',
       maxWidth: half - 6,
     });
@@ -648,25 +648,39 @@ export async function generateSealedDocumentPdf(input: SealedDocumentPdfInput): 
   doc.setLineWidth(0.25);
   doc.line(margin, y, pageWidth - margin, y);
   y += 4.5;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(29, 29, 31);
-  doc.text('DOKUMEN DITANDATANGANI DIGITAL (QR SIGNED-HASH) — VALID, UNIK & IDENTIK', margin, y, {
-    maxWidth: pageWidth - margin * 2,
-  });
-  y += 4;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
-  doc.setTextColor(90, 90, 95);
-  doc.text(`URL Verifikasi: ${input.verifyUrl}`, margin, y, { maxWidth: pageWidth - margin * 2 });
-  y += 3.5;
-  doc.text(`UUID Dokumen: ${input.verifyUuid}  •  Waktu Pengesahan: ${input.signedAtWITA} WITA`, margin, y, {
-    maxWidth: pageWidth - margin * 2,
-  });
-  y += 3.5;
-  doc.setFont('courier', 'normal');
-  doc.setFontSize(6.8);
-  doc.text(`Fingerprint (SHA-256): ${input.docHash}`, margin, y, { maxWidth: pageWidth - margin * 2 });
+  if (input.docType === 'BKD') {
+    // Teks footer mengikuti persis halaman cetak /bkd/cetak.
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(90, 90, 95);
+    doc.text(`Dokumen ditandatangani secara elektronik (TTE). Verifikasi keaslian: ${input.verifyUrl}`, margin, y, {
+      maxWidth: pageWidth - margin * 2,
+    });
+    y += 3.5;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6.8);
+    doc.text(`Fingerprint (SHA-256): ${input.docHash}`, margin, y, { maxWidth: pageWidth - margin * 2 });
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(29, 29, 31);
+    doc.text('DOKUMEN DITANDATANGANI DIGITAL (QR SIGNED-HASH) — VALID, UNIK & IDENTIK', margin, y, {
+      maxWidth: pageWidth - margin * 2,
+    });
+    y += 4;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(90, 90, 95);
+    doc.text(`URL Verifikasi: ${input.verifyUrl}`, margin, y, { maxWidth: pageWidth - margin * 2 });
+    y += 3.5;
+    doc.text(`UUID Dokumen: ${input.verifyUuid}  •  Waktu Pengesahan: ${input.signedAtWITA} WITA`, margin, y, {
+      maxWidth: pageWidth - margin * 2,
+    });
+    y += 3.5;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6.8);
+    doc.text(`Fingerprint (SHA-256): ${input.docHash}`, margin, y, { maxWidth: pageWidth - margin * 2 });
+  }
 
   const safeUuid = input.verifyUuid.replace(/[^a-zA-Z0-9_-]/g, '');
   doc.save(`Dokumen_${input.docType || 'Resmi'}_${safeUuid}.pdf`);
