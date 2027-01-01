@@ -1,5 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import { cpl, programStudi } from '../models/schema';
+import { cpl, cplBaku, programStudi } from '../models/schema';
 import { db } from '../utils/db';
 
 export interface CreateCplDto {
@@ -7,12 +7,29 @@ export interface CreateCplDto {
   kode: string;
   deskripsi: string;
   urutan?: number;
+  aspek?: CplAspek;
+  sumber?: 'sn_dikti' | 'prodi';
+  cplBakuId?: number | null;
+}
+
+export type CplAspek = 'sikap' | 'pengetahuan' | 'keterampilan_umum' | 'keterampilan_khusus';
+
+export const CPL_ASPEK_VALUES: CplAspek[] = ['sikap', 'pengetahuan', 'keterampilan_umum', 'keterampilan_khusus'];
+
+export function isValidCplAspek(value: unknown): value is CplAspek {
+  return typeof value === 'string' && (CPL_ASPEK_VALUES as string[]).includes(value);
+}
+
+/** Aspek yang bersumber dari ketentuan nasional SN-DIKTI; sisanya dirumuskan prodi. */
+export function deriveSumber(aspek: CplAspek): 'sn_dikti' | 'prodi' {
+  return aspek === 'sikap' || aspek === 'keterampilan_umum' ? 'sn_dikti' : 'prodi';
 }
 
 export interface ImportCplItem {
   kodeProdi?: string;
   kode: string;
   deskripsi: string;
+  aspek?: string;
 }
 
 export interface ImportCplResult {
@@ -56,13 +73,76 @@ export class CplService {
   }
 
   static async create(data: CreateCplDto) {
-    const [newData] = await db.insert(cpl).values(data).returning();
+    const aspek: CplAspek = data.aspek && isValidCplAspek(data.aspek) ? data.aspek : 'pengetahuan';
+    let cplBakuId = data.cplBakuId ?? null;
+    let sumber: 'sn_dikti' | 'prodi' = deriveSumber(aspek);
+    let kode = data.kode;
+    let deskripsi = data.deskripsi;
+
+    if (cplBakuId) {
+      if (aspek !== 'sikap' && aspek !== 'keterampilan_umum') {
+        throw new Error('Butir baku nasional hanya berlaku untuk aspek sikap atau keterampilan umum');
+      }
+      const baku = await db.query.cplBaku.findFirst({ where: eq(cplBaku.id, cplBakuId) });
+      if (!baku) throw new Error('Butir baku tidak ditemukan');
+      if (baku.aspek !== aspek) throw new Error('Aspek CPL tidak sesuai dengan aspek butir baku');
+      sumber = 'sn_dikti';
+      kode = baku.kode;
+      deskripsi = baku.deskripsi;
+    } else if (data.sumber === 'prodi' && (aspek === 'sikap' || aspek === 'keterampilan_umum')) {
+      // kekhasan prodi tetap beraspek nasional
+      sumber = 'sn_dikti';
+    }
+
+    const [newData] = await db
+      .insert(cpl)
+      .values({ programStudiId: data.programStudiId, kode, deskripsi, urutan: data.urutan, aspek, sumber, cplBakuId })
+      .returning();
     return newData;
   }
 
   static async update(id: number, data: Partial<CreateCplDto>) {
-    const [updated] = await db.update(cpl).set(data).where(eq(cpl.id, id)).returning();
+    const existing = await db.query.cpl.findFirst({ where: eq(cpl.id, id) });
+    if (!existing) return null;
+
+    const aspek: CplAspek = data.aspek && isValidCplAspek(data.aspek) ? data.aspek : existing.aspek;
+    const updateData: Partial<typeof cpl.$inferInsert> = {};
+    if (data.kode !== undefined) updateData.kode = data.kode;
+    if (data.deskripsi !== undefined) updateData.deskripsi = data.deskripsi;
+    if (data.urutan !== undefined) updateData.urutan = data.urutan;
+    updateData.aspek = aspek;
+    updateData.sumber = deriveSumber(aspek);
+
+    if (data.cplBakuId !== undefined) {
+      if (data.cplBakuId) {
+        if (aspek !== 'sikap' && aspek !== 'keterampilan_umum') {
+          throw new Error('Butir baku nasional hanya berlaku untuk aspek sikap atau keterampilan umum');
+        }
+        const baku = await db.query.cplBaku.findFirst({ where: eq(cplBaku.id, data.cplBakuId) });
+        if (!baku) throw new Error('Butir baku tidak ditemukan');
+        if (baku.aspek !== aspek) throw new Error('Aspek CPL tidak sesuai dengan aspek butir baku');
+        updateData.cplBakuId = baku.id;
+        updateData.kode = baku.kode;
+        updateData.deskripsi = baku.deskripsi;
+      } else {
+        updateData.cplBakuId = null;
+      }
+    } else if (existing.cplBakuId && aspek !== 'sikap' && aspek !== 'keterampilan_umum') {
+      updateData.cplBakuId = null;
+    }
+
+    const [updated] = await db.update(cpl).set(updateData).where(eq(cpl.id, id)).returning();
     return updated || null;
+  }
+
+  static async getBakuList(aspek?: string, jenjang?: string) {
+    const conditions = [];
+    if (aspek) conditions.push(eq(cplBaku.aspek, aspek as CplAspek));
+    if (jenjang) conditions.push(eq(cplBaku.jenjang, jenjang));
+    return db.query.cplBaku.findMany({
+      where: conditions.length > 0 ? and(...conditions) : undefined,
+      orderBy: (b, { asc }) => [asc(b.urutan), asc(b.id)],
+    });
   }
 
   static async delete(id: number) {
@@ -98,7 +178,14 @@ export class CplService {
       existingKeySet = new Set(existingCpls.map((c) => `${c.programStudiId}:${c.kode}`));
     }
 
-    const validItems: { kode: string; deskripsi: string; urutan: number; resolvedProdiId: number }[] = [];
+    const validItems: {
+      kode: string;
+      deskripsi: string;
+      urutan: number;
+      resolvedProdiId: number;
+      aspek: CplAspek;
+      sumber: 'sn_dikti' | 'prodi';
+    }[] = [];
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -145,7 +232,25 @@ export class CplService {
         continue;
       }
 
-      validItems.push({ kode, deskripsi, urutan, resolvedProdiId });
+      const rawAspek = item.aspek?.trim().toLowerCase() || 'pengetahuan';
+      if (!isValidCplAspek(rawAspek)) {
+        result.failed++;
+        result.errors.push({
+          row: urutan,
+          kode,
+          error: `Aspek '${item.aspek}' tidak valid (gunakan sikap/pengetahuan/keterampilan_umum/keterampilan_khusus)`,
+        });
+        continue;
+      }
+
+      validItems.push({
+        kode,
+        deskripsi,
+        urutan,
+        resolvedProdiId,
+        aspek: rawAspek,
+        sumber: deriveSumber(rawAspek),
+      });
     }
 
     for (const item of validItems) {
@@ -155,6 +260,8 @@ export class CplService {
           kode: item.kode,
           deskripsi: item.deskripsi,
           urutan: item.urutan,
+          aspek: item.aspek,
+          sumber: item.sumber,
         });
         result.success++;
       } catch (err: unknown) {
@@ -168,6 +275,6 @@ export class CplService {
   }
 
   static getTemplateCsv(): string {
-    return 'kode_prodi,kode,deskripsi\nTI,CPL-01,Mampu menerapkan konsep dasar pemrograman\nTI,CPL-02,Mampu menganalisis kebutuhan sistem\nTK,CPL-03,Mampu merancang solusi teknologi informasi';
+    return 'kode_prodi,kode,deskripsi,aspek\nTI,CPL-01,Mampu menerapkan konsep dasar pemrograman,pengetahuan\nTI,CPL-02,Mampu menganalisis kebutuhan sistem,keterampilan_khusus\nTK,CPL-03,Mampu merancang solusi teknologi informasi,keterampilan_umum';
   }
 }

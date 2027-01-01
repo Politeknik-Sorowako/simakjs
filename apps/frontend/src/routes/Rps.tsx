@@ -11,6 +11,7 @@ import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { Table } from '../components/ui/Table';
 import { useAuth } from '../contexts/AuthContext';
+import { cpmkController } from '../controllers/cpmkController';
 import { dosenPengajarController } from '../controllers/dosenPengajarController';
 import { kelasKuliahController } from '../controllers/kelasKuliahController';
 import { kurikulumController } from '../controllers/kurikulumController';
@@ -184,7 +185,26 @@ export default function Rps() {
   const [topikText, setTopikText] = createSignal('');
   const [subTopik, setSubTopik] = createSignal('');
   const [metode, setMetode] = createSignal('');
+  const [cpmkSelections, setCpmkSelections] = createSignal<{ cpmkId: number; bobot: string }[]>([]);
   const [errorMsg, setErrorMsg] = createSignal('');
+
+  const [cpmkOptions] = createResource(
+    () => selectedMk(),
+    async (mkId) => (mkId ? cpmkController.getByMataKuliah(mkId) : []),
+  );
+
+  const toggleCpmk = (cpmkId: number) => {
+    const list = cpmkSelections();
+    if (list.some((c) => c.cpmkId === cpmkId)) {
+      setCpmkSelections(list.filter((c) => c.cpmkId !== cpmkId));
+    } else {
+      setCpmkSelections([...list, { cpmkId, bobot: '' }]);
+    }
+  };
+
+  const setCpmkBobot = (cpmkId: number, bobot: string) => {
+    setCpmkSelections(cpmkSelections().map((c) => (c.cpmkId === cpmkId ? { ...c, bobot } : c)));
+  };
 
   // Form signal for RPS Header
   const [showRpsModal, setShowRpsModal] = createSignal(false);
@@ -288,6 +308,7 @@ export default function Rps() {
     setTopikText('');
     setSubTopik('');
     setMetode('Ceramah & Diskusi');
+    setCpmkSelections([]);
     setErrorMsg('');
     setShowTopikModal(true);
   };
@@ -298,6 +319,14 @@ export default function Rps() {
     setTopikText(topik.topik);
     setSubTopik(topik.subTopik || '');
     setMetode(topik.metode || '');
+    const mappings = topik.cpmkMappings ?? [];
+    setCpmkSelections(
+      mappings.length > 0
+        ? mappings.map((m) => ({ cpmkId: m.cpmkId, bobot: m.bobot ?? '' }))
+        : topik.cpmkId
+          ? [{ cpmkId: topik.cpmkId, bobot: '' }]
+          : [],
+    );
     setErrorMsg('');
     setShowTopikModal(true);
   };
@@ -325,11 +354,16 @@ export default function Rps() {
       return;
     }
     try {
+      const items = cpmkSelections().map((c) => ({
+        cpmkId: c.cpmkId,
+        bobot: c.bobot.trim() === '' ? null : Number(c.bobot),
+      }));
       const payload = {
         pertemuanKe: Number(pertemuanKe()),
         topik,
         subTopik: subTopik(),
         metode: metodeVal,
+        cpmkItems: items,
       };
       if (editTopikId()) {
         await rpsController.updateTopik(editTopikId()!, payload);
@@ -659,6 +693,7 @@ export default function Rps() {
                         <SortableHeader field="topik" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
                           Topik Pembahasan
                         </SortableHeader>,
+                        'CPMK (bobot)',
                         'Metode',
                         ...(canEdit() ? ['Aksi'] : []),
                       ]}
@@ -682,6 +717,28 @@ export default function Rps() {
                                 <div class="mt-0.5">
                                   <MarkdownViewer content={t.subTopik} class="text-[13px]" />
                                 </div>
+                              </Show>
+                            </td>
+                            <td class="px-6 py-4 text-sm text-secondary-700 dark:text-secondary-200">
+                              <Show
+                                when={(t.cpmkMappings && t.cpmkMappings.length > 0) || t.cpmk}
+                                fallback={<span class="text-secondary-400">-</span>}
+                              >
+                                <Show when={t.cpmkMappings && t.cpmkMappings.length > 0}>
+                                  <div class="flex flex-wrap gap-1">
+                                    <For each={t.cpmkMappings}>
+                                      {(m) => (
+                                        <span class="px-1.5 py-0.5 rounded bg-action/10 text-action dark:text-action-ondark text-[11px] font-medium">
+                                          {m.cpmk?.kode ?? `CPMK#${m.cpmkId}`}
+                                          {m.bobot ? ` · ${m.bobot}%` : ''}
+                                        </span>
+                                      )}
+                                    </For>
+                                  </div>
+                                </Show>
+                                <Show when={!(t.cpmkMappings && t.cpmkMappings.length > 0) && t.cpmk}>
+                                  <span class="text-[11px]">{t.cpmk?.kode}</span>
+                                </Show>
                               </Show>
                             </td>
                             <td class="px-6 py-4 text-sm text-secondary-700 dark:text-secondary-200">
@@ -855,6 +912,44 @@ export default function Rps() {
                 maxLength={100}
                 placeholder="Contoh: Ceramah, Diskusi, Praktik, Project-Based Learning"
               />
+            </div>
+            <div class="flex flex-col gap-2">
+              <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
+                Kontribusi CPMK (bisa lebih dari satu, berbobot)
+              </label>
+              <Show
+                when={(cpmkOptions() ?? []).length > 0}
+                fallback={<p class="text-xs text-secondary-400">Belum ada CPMK untuk mata kuliah ini.</p>}
+              >
+                <div class="max-h-52 overflow-y-auto rounded-lg border border-secondary-200 dark:border-secondary-700 p-2 space-y-1.5">
+                  <For each={cpmkOptions() ?? []}>
+                    {(c) => {
+                      const selected = () => cpmkSelections().find((x) => x.cpmkId === c.id);
+                      return (
+                        <div class="flex items-center gap-2 text-xs">
+                          <input type="checkbox" checked={!!selected()} onChange={() => toggleCpmk(c.id)} />
+                          <span class="font-medium text-secondary-800 dark:text-white">{c.kode}</span>
+                          <span class="text-secondary-500 truncate flex-1">{c.deskripsi}</span>
+                          <Show when={selected()}>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              placeholder="bobot%"
+                              class="w-20 px-2 py-1 rounded border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-800 text-secondary-800 dark:text-white"
+                              value={selected()?.bobot ?? ''}
+                              onInput={(e) => setCpmkBobot(c.id, e.currentTarget.value)}
+                            />
+                          </Show>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+                <p class="text-[11px] text-secondary-400">
+                  Bobot kosong = merata. Total bobot per topik maksimal 100%.
+                </p>
+              </Show>
             </div>
             <div class="flex justify-end gap-2 mt-4">
               <Button variant="secondary" type="button" onClick={() => setShowTopikModal(false)}>

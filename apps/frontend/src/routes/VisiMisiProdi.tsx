@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
+import { ProdiPeriodeFilter } from '../components/obe/ProdiPeriodeFilter';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -9,13 +10,15 @@ import { Pagination } from '../components/ui/Pagination';
 import { RichMarkdownEditor } from '../components/ui/RichMarkdownEditor';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { Table } from '../components/ui/Table';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import { prodiController } from '../controllers/prodiController';
 import { ImportResult, visiMisiController } from '../controllers/visiMisiController';
 import { usePagination } from '../hooks/usePagination';
 import { isHeaderRow, parseCsv } from '../utils/csv';
 
 export default function VisiMisiProdi() {
-  const [prodiFilter, setProdiFilter] = createSignal<number | undefined>(undefined);
+  const workspace = useWorkspace();
+  const prodiFilter = () => workspace.activeProdiId() ?? workspace.selectedProdiId() ?? undefined;
 
   const [data, { refetch }] = createResource(
     () => ({ prodiId: prodiFilter() }),
@@ -293,24 +296,8 @@ export default function VisiMisiProdi() {
           </div>
         </div>
 
-        <div class="flex gap-4 items-center">
-          <div class="w-64">
-            <Input
-              type="select"
-              placeholder="Filter Program Studi"
-              value={prodiFilter() ?? ''}
-              onInput={(e) => {
-                const val = e.currentTarget.value;
-                setProdiFilter(val ? Number(val) : undefined);
-                resetPage();
-              }}
-              isSelect
-              selectOptions={[
-                { value: '', label: 'Semua Program Studi' },
-                ...(prodis()?.data?.map((p) => ({ value: String(p.id), label: `${p.kode} - ${p.nama}` })) || []),
-              ]}
-            />
-          </div>
+        <div class="flex gap-4 items-center flex-wrap justify-between">
+          <ProdiPeriodeFilter />
           <Button variant="secondary" onClick={() => refetch()}>
             Refresh
           </Button>

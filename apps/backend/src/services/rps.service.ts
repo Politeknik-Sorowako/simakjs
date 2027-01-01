@@ -10,9 +10,11 @@ import {
   rencanaEvaluasiSubCpmk,
   rps,
   rpsTopik,
+  rpsTopikCpmk,
   subCpmk,
 } from '../models/schema';
 import { db } from '../utils/db';
+import { RpsTopikCpmkService } from './rps-topik-cpmk.service';
 
 export interface CreateRpsDto {
   mataKuliahId: number;
@@ -29,6 +31,8 @@ export interface CreateRpsTopikDto {
   metode?: string;
   cpmkId?: number;
   subCpmkId?: number;
+  /** Pemetaan CPMK berbobot (many-to-many via rps_topik_cpmk). */
+  cpmkItems?: { cpmkId: number; bobot?: number | null }[];
 }
 
 export interface CreateRencanaEvaluasiDto {
@@ -48,6 +52,9 @@ export class RpsService {
           with: {
             cpmk: true,
             subCpmk: true,
+            cpmkMappings: {
+              with: { cpmk: true },
+            },
           },
         },
         mataKuliah: true,
@@ -78,19 +85,35 @@ export class RpsService {
   }
 
   static async addTopik(rpsId: number, data: CreateRpsTopikDto) {
+    const { cpmkItems, ...topikData } = data;
     const [newTopik] = await db
       .insert(rpsTopik)
       .values({
         rpsId,
-        ...data,
+        ...topikData,
       })
       .returning();
+
+    if (cpmkItems && cpmkItems.length > 0) {
+      await RpsTopikCpmkService.setForTopik(newTopik.id, cpmkItems);
+    }
     return newTopik;
   }
 
   static async updateTopik(topikId: number, data: Partial<CreateRpsTopikDto>) {
-    const [updatedTopik] = await db.update(rpsTopik).set(data).where(eq(rpsTopik.id, topikId)).returning();
-    return updatedTopik || null;
+    const { cpmkItems, ...topikData } = data;
+    let updatedTopik = null;
+    if (Object.keys(topikData).length > 0) {
+      [updatedTopik] = await db.update(rpsTopik).set(topikData).where(eq(rpsTopik.id, topikId)).returning();
+    } else {
+      updatedTopik = (await db.query.rpsTopik.findFirst({ where: eq(rpsTopik.id, topikId) })) ?? null;
+    }
+    if (!updatedTopik) return null;
+
+    if (cpmkItems !== undefined) {
+      await RpsTopikCpmkService.setForTopik(topikId, cpmkItems);
+    }
+    return updatedTopik;
   }
 
   static async deleteTopik(topikId: number) {
@@ -283,25 +306,57 @@ export class RpsService {
       }
 
       if (source.topik.length > 0) {
-        await tx.insert(rpsTopik).values(
-          source.topik.map((t) => {
-            let cpmkId: number | null = t.cpmkId;
-            let subCpmkId: number | null = t.subCpmkId;
-            if (isCrossMk) {
-              cpmkId = (t.cpmkId && cpmkMap.get(t.cpmkId)) || null;
-              subCpmkId = (t.subCpmkId && subCpmkMap.get(t.subCpmkId)) || null;
+        const insertedTopiks = await tx
+          .insert(rpsTopik)
+          .values(
+            source.topik.map((t) => {
+              let cpmkId: number | null = t.cpmkId;
+              let subCpmkId: number | null = t.subCpmkId;
+              if (isCrossMk) {
+                cpmkId = (t.cpmkId && cpmkMap.get(t.cpmkId)) || null;
+                subCpmkId = (t.subCpmkId && subCpmkMap.get(t.subCpmkId)) || null;
+              }
+              return {
+                rpsId: newRps.id,
+                pertemuanKe: t.pertemuanKe,
+                topik: t.topik,
+                subTopik: t.subTopik,
+                metode: t.metode,
+                cpmkId,
+                subCpmkId,
+              };
+            }),
+          )
+          .returning({ id: rpsTopik.id, pertemuanKe: rpsTopik.pertemuanKe });
+
+        // Salin pemetaan CPMK berbobot (rps_topik_cpmk) mengikuti topik tujuan.
+        const sourceTopikIds = source.topik.map((t) => t.id);
+        if (sourceTopikIds.length > 0) {
+          const sourceMappings = await tx
+            .select()
+            .from(rpsTopikCpmk)
+            .where(inArray(rpsTopikCpmk.rpsTopikId, sourceTopikIds));
+          if (sourceMappings.length > 0) {
+            const topikIdMap = new Map<number, number>();
+            for (const st of source.topik) {
+              const match = insertedTopiks.find((it) => it.pertemuanKe === st.pertemuanKe);
+              if (match) topikIdMap.set(st.id, match.id);
             }
-            return {
-              rpsId: newRps.id,
-              pertemuanKe: t.pertemuanKe,
-              topik: t.topik,
-              subTopik: t.subTopik,
-              metode: t.metode,
-              cpmkId,
-              subCpmkId,
-            };
-          }),
-        );
+            const copiedMappings = sourceMappings
+              .map((m) => {
+                const newTopikId = topikIdMap.get(m.rpsTopikId);
+                if (!newTopikId) return null;
+                let newCpmkId: number | null = m.cpmkId;
+                if (isCrossMk) newCpmkId = cpmkMap.get(m.cpmkId) ?? null;
+                if (!newCpmkId) return null;
+                return { rpsTopikId: newTopikId, cpmkId: newCpmkId, bobot: m.bobot };
+              })
+              .filter((m): m is { rpsTopikId: number; cpmkId: number; bobot: string | null } => m !== null);
+            if (copiedMappings.length > 0) {
+              await tx.insert(rpsTopikCpmk).values(copiedMappings);
+            }
+          }
+        }
       }
 
       if (copyRencanaEvaluasi) {

@@ -10,6 +10,13 @@ export interface RpsTopik {
   metode?: string | null;
   cpmkId?: number | null;
   cpmk?: CPMK | null;
+  cpmkMappings?: {
+    id: number;
+    rpsTopikId: number;
+    cpmkId: number;
+    bobot: string | null;
+    cpmk?: { id: number; kode: string; deskripsi: string };
+  }[];
   idPddikti?: string | null;
 }
 
@@ -68,14 +75,20 @@ export const rpsController = {
     });
   },
 
-  async addTopik(rpsId: number, data: Omit<RpsTopik, 'id' | 'rpsId'>): Promise<RpsTopik> {
+  async addTopik(
+    rpsId: number,
+    data: Omit<RpsTopik, 'id' | 'rpsId'> & { cpmkItems?: { cpmkId: number; bobot?: number | null }[] },
+  ): Promise<RpsTopik> {
     return fetchApi<RpsTopik>(`/rps/${rpsId}/topik`, {
       method: 'POST',
       body: JSON.stringify(data),
     });
   },
 
-  async updateTopik(topikId: number, data: Partial<Omit<RpsTopik, 'id' | 'rpsId'>>): Promise<RpsTopik> {
+  async updateTopik(
+    topikId: number,
+    data: Partial<Omit<RpsTopik, 'id' | 'rpsId'>> & { cpmkItems?: { cpmkId: number; bobot?: number | null }[] },
+  ): Promise<RpsTopik> {
     return fetchApi<RpsTopik>(`/rps/topik/${topikId}`, {
       method: 'PUT',
       body: JSON.stringify(data),

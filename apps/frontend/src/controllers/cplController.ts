@@ -2,12 +2,37 @@ import { fetchApi } from '../utils/api';
 import { Prodi } from './prodiController';
 import { ProfilLulusan } from './profilLulusanController';
 
+export const CPL_ASPEK_OPTIONS = [
+  { value: 'sikap', label: 'Sikap' },
+  { value: 'pengetahuan', label: 'Pengetahuan' },
+  { value: 'keterampilan_umum', label: 'Keterampilan Umum' },
+  { value: 'keterampilan_khusus', label: 'Keterampilan Khusus' },
+] as const;
+
+export type CplAspek = (typeof CPL_ASPEK_OPTIONS)[number]['value'];
+
+export interface CplBaku {
+  id: number;
+  aspek: string;
+  jenjang: string;
+  kode: string;
+  deskripsi: string;
+  rujukan?: string | null;
+  urutan: number;
+}
+
 export interface Cpl {
   id: number;
   programStudiId: number;
   kode: string;
   deskripsi: string;
   urutan: number;
+  aspek?: string;
+  sumber?: string;
+  cplBakuId?: number | null;
+  idPddikti?: string | null;
+  isSynced?: boolean;
+  lastSyncAt?: string | null;
   programStudi?: Prodi | null;
   profilLulusanMappings?: {
     id: number;
@@ -55,6 +80,14 @@ export const cplController = {
 
   async getById(id: number): Promise<Cpl> {
     return fetchApi<Cpl>(`/cpl/${id}`);
+  },
+
+  async getBakuList(aspek?: string, jenjang?: string): Promise<CplBaku[]> {
+    const params = new URLSearchParams();
+    if (aspek) params.append('aspek', aspek);
+    if (jenjang) params.append('jenjang', jenjang);
+    const q = params.toString() ? `?${params.toString()}` : '';
+    return fetchApi<CplBaku[]>(`/cpl/baku${q}`);
   },
 
   async create(data: Omit<Cpl, 'id'>): Promise<Cpl> {

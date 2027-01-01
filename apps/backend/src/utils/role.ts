@@ -73,6 +73,16 @@ export function isAdminOrProdiOrDosen(user: { role: UserRole } | null | undefine
   return hasRole(user, ['admin', 'prodi', 'dosen']);
 }
 
+/** Tim kurikulum (pengelola perangkat OBE di tingkat prodi). */
+export function isKurikulumTeam(user: { role: UserRole; roles?: UserRole[] } | null | undefined): boolean {
+  return hasRole(user, ['super_admin', 'admin', 'prodi', 'kaprodi']);
+}
+
+/** Wakil Direktur 1 (Bidang Akademik) — approver perangkat kurikulum OBE. */
+export function isWadir1(user: { role: UserRole; roles?: UserRole[] } | null | undefined): boolean {
+  return hasRole(user, ['wadir1']);
+}
+
 export const STAFF_ROLES: UserRole[] = [
   'super_admin',
   'admin',

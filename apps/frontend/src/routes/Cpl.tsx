@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
+import { ProdiPeriodeFilter } from '../components/obe/ProdiPeriodeFilter';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -8,7 +9,14 @@ import { Pagination } from '../components/ui/Pagination';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { Table } from '../components/ui/Table';
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import { CplMapping, cplController, Cpl as ICpl, ImportCplResult } from '../controllers/cplController';
+import {
+  CPL_ASPEK_OPTIONS,
+  CplBaku,
+  CplMapping,
+  cplController,
+  Cpl as ICpl,
+  ImportCplResult,
+} from '../controllers/cplController';
 import { prodiController } from '../controllers/prodiController';
 import { profilLulusanController } from '../controllers/profilLulusanController';
 import { usePagination } from '../hooks/usePagination';
@@ -30,8 +38,27 @@ export default function Cpl() {
   const [kode, setKode] = createSignal('');
   const [deskripsi, setDeskripsi] = createSignal('');
   const [urutan, setUrutan] = createSignal(0);
+  const [aspek, setAspek] = createSignal<string>('pengetahuan');
+  const [cplBakuId, setCplBakuId] = createSignal<number | null>(null);
   const [prodiId, setProdiId] = createSignal<number>(workspace.activeProdiId() || 0);
   const [errorMsg, setErrorMsg] = createSignal('');
+
+  const needBaku = () => aspek() === 'sikap' || aspek() === 'keterampilan_umum';
+  const [bakuList] = createResource(
+    () => (needBaku() ? aspek() : null),
+    async (a) => (a ? cplController.getBakuList(a) : []),
+  );
+
+  function applySelectedBaku(id: number | null) {
+    setCplBakuId(id);
+    if (id) {
+      const b = bakuList()?.find((x: CplBaku) => x.id === id);
+      if (b) {
+        setKode(b.kode);
+        setDeskripsi(b.deskripsi);
+      }
+    }
+  }
 
   const [showMappingModal, setShowMappingModal] = createSignal(false);
   const [mappingCplId, setMappingCplId] = createSignal<number | null>(null);
@@ -77,6 +104,8 @@ export default function Cpl() {
     setKode('');
     setDeskripsi('');
     setUrutan(0);
+    setAspek('pengetahuan');
+    setCplBakuId(null);
     setProdiId(prodiFilter() || 0);
     setErrorMsg('');
     setShowModal(true);
@@ -88,11 +117,15 @@ export default function Cpl() {
     deskripsi: string;
     urutan: number;
     programStudiId: number;
+    aspek?: string;
+    cplBakuId?: number | null;
   }) {
     setEditId(item.id);
     setKode(item.kode);
     setDeskripsi(item.deskripsi);
     setUrutan(item.urutan);
+    setAspek(item.aspek || 'pengetahuan');
+    setCplBakuId(item.cplBakuId ?? null);
     setProdiId(item.programStudiId);
     setErrorMsg('');
     setShowModal(true);
@@ -100,19 +133,35 @@ export default function Cpl() {
 
   async function handleSave() {
     setErrorMsg('');
-    if (!kode() || !deskripsi() || !prodiId()) {
-      setErrorMsg('Kode, deskripsi, dan program studi harus diisi');
+    if (needBaku() && !cplBakuId() && (!kode() || !deskripsi())) {
+      setErrorMsg('Pilih butir baku atau isi kode & deskripsi kekhasan prodi');
+      return;
+    }
+    if (!needBaku() && (!kode() || !deskripsi())) {
+      setErrorMsg('Kode dan deskripsi harus diisi');
+      return;
+    }
+    if (!prodiId()) {
+      setErrorMsg('Program studi harus dipilih');
       return;
     }
     try {
       if (editId() !== null) {
-        await cplController.update(editId()!, { kode: kode(), deskripsi: deskripsi(), urutan: urutan() });
+        await cplController.update(editId()!, {
+          kode: kode(),
+          deskripsi: deskripsi(),
+          urutan: urutan(),
+          aspek: aspek(),
+          cplBakuId: cplBakuId(),
+        });
       } else {
         await cplController.create({
           programStudiId: prodiId(),
           kode: kode(),
           deskripsi: deskripsi(),
           urutan: urutan(),
+          aspek: aspek(),
+          cplBakuId: cplBakuId(),
         });
       }
       refetch();
@@ -268,6 +317,7 @@ export default function Cpl() {
     <SortableHeader field="kode" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
       Kode
     </SortableHeader>,
+    'Aspek',
     <SortableHeader field="deskripsi" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
       Deskripsi
     </SortableHeader>,
@@ -294,7 +344,8 @@ export default function Cpl() {
           </div>
         </div>
 
-        <div class="flex gap-4 items-center">
+        <div class="flex gap-4 items-center flex-wrap justify-between">
+          <ProdiPeriodeFilter />
           <Button variant="secondary" onClick={() => refetch()}>
             Refresh
           </Button>
@@ -324,7 +375,20 @@ export default function Cpl() {
               >
                 {(item) => (
                   <tr class="border-t border-slate-700/50 hover:bg-slate-700/30">
-                    <td class="px-4 py-3 font-medium text-black dark:text-white">{item.kode}</td>
+                    <td class="px-4 py-3 font-medium text-black dark:text-white">
+                      <Show when={item.isSynced}>
+                        <span title="Disinkronkan Feeder">🔒 </span>
+                      </Show>
+                      {item.kode}
+                    </td>
+                    <td class="px-4 py-3">
+                      <Badge variant="info">
+                        {CPL_ASPEK_OPTIONS.find((o) => o.value === item.aspek)?.label ?? item.aspek ?? '-'}
+                      </Badge>
+                      <Show when={item.sumber === 'sn_dikti'}>
+                        <span class="ml-1 text-[10px] text-secondary-400">SN-DIKTI</span>
+                      </Show>
+                    </td>
                     <td class="px-4 py-3 text-black dark:text-white max-w-md truncate">{item.deskripsi}</td>
                     <td class="px-4 py-3 text-black dark:text-white">{item.programStudi?.nama || '-'}</td>
                     <td class="px-4 py-3">
@@ -393,7 +457,47 @@ export default function Cpl() {
               ]}
             />
           </Show>
-          <Input label="Kode" placeholder="CPL-1" value={kode()} onInput={(e) => setKode(e.currentTarget.value)} />
+          <Input
+            type="select"
+            label="Aspek CPL (SN-DIKTI)"
+            value={aspek()}
+            onInput={(e) => {
+              const val = e.currentTarget.value;
+              setAspek(val);
+              setCplBakuId(null);
+            }}
+            isSelect
+            selectOptions={CPL_ASPEK_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          />
+          <Show when={needBaku()}>
+            <Input
+              type="select"
+              label="Butir Baku Nasional"
+              value={cplBakuId() ?? 0}
+              onInput={(e) => {
+                const val = Number(e.currentTarget.value);
+                applySelectedBaku(val || null);
+              }}
+              isSelect
+              selectOptions={[
+                { value: '0', label: 'Kekhasan Prodi (tulis manual)' },
+                ...((bakuList() ?? []) as CplBaku[]).map((b) => ({
+                  value: String(b.id),
+                  label: `${b.kode} — ${b.deskripsi}`,
+                })),
+              ]}
+            />
+            <p class="text-xs text-secondary-400">
+              Butir baku mengikuti SN-DIKTI. Pilih "Kekhasan Prodi" bila ingin merumuskan sendiri.
+            </p>
+          </Show>
+          <Input
+            label="Kode"
+            placeholder="CPL-1"
+            value={kode()}
+            disabled={!!cplBakuId()}
+            onInput={(e) => setKode(e.currentTarget.value)}
+          />
           <div>
             <label class="block text-sm font-medium text-secondary-200 mb-1">Deskripsi</label>
             <textarea
