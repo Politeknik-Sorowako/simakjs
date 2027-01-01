@@ -616,7 +616,7 @@ export default function BkdCetak() {
               <Show when={signature()?.status === 'DISETUJUI'}>
                 <p class="mt-4 text-center text-[10px] text-secondary-500">
                   Dokumen ditandatangani secara elektronik (TTE). Verifikasi keaslian: {signature()?.verifyUrl || '-'} ·
-                  Fingerprint: {signature()?.docHash ? signature()?.docHash?.slice(0, 24) : '-'}
+                  <span class="font-mono break-all">Fingerprint (SHA-256): {signature()?.docHash ?? '-'}</span>
                 </p>
               </Show>
               <Show when={signature() && signature()?.status !== 'DISETUJUI'}>

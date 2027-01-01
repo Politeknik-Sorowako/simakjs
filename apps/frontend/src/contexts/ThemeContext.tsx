@@ -24,7 +24,7 @@ export function ThemeProvider(props: { children: JSX.Element }) {
         return saved;
       }
     } catch (_) {}
-    return 'system';
+    return 'light';
   };
 
   const [theme, setThemeSignal] = createSignal<ThemeMode>(getInitialTheme());

@@ -317,7 +317,9 @@ export default function SkpiCetak() {
                           UUID: {(sig() as SkpiSignatureMeta & { qrDataUrl?: string }).verifyUuid}
                         </span>
                       </p>
-                      <p class="font-mono">Hash: {(sig() as SkpiSignatureMeta & { qrDataUrl?: string }).docHash}</p>
+                      <p class="font-mono break-all">
+                        Fingerprint (SHA-256): {(sig() as SkpiSignatureMeta & { qrDataUrl?: string }).docHash}
+                      </p>
                     </>
                   )}
                 </Show>

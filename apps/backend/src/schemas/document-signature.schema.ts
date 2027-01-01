@@ -31,6 +31,20 @@ export const verifyKhsSnapshotPostSchema = {
   }),
 };
 
+export const verifySnapshotPostSchema = {
+  detail: {
+    tags: ['Dokumen'],
+    summary: 'Buka Snapshot Dokumen Tersegel (Semua Jenis)',
+    description:
+      'Membuka rincian dokumen tersegel & data kop surat untuk verifikasi keidentikan dan unduh PDF resmi dari luar sistem. Konfirmasi identitas: NIM (KHS/SKPI/Transkrip/TL) atau NIP/NUPTK (BKD).',
+  },
+  body: t.Object({
+    uuid: t.String({ pattern: UUID_PATTERN.source }),
+    confirmValue: t.String({ minLength: 1, maxLength: 100 }),
+    turnstileToken: t.Optional(t.String()),
+  }),
+};
+
 export const signKhsSchema = {
   detail: {
     tags: ['Dokumen'],
