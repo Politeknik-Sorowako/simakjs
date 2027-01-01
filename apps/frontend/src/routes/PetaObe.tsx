@@ -17,12 +17,24 @@ import {
 } from '../controllers/versiKurikulumController';
 
 const ASPEK_META: Record<string, { label: string; color: string; dot: string }> = {
-  sikap: { label: 'Sikap', color: 'bg-purple-500/20 text-purple-300', dot: 'bg-purple-400' },
-  pengetahuan: { label: 'Pengetahuan', color: 'bg-blue-500/20 text-blue-300', dot: 'bg-blue-400' },
-  keterampilan_umum: { label: 'Keterampilan Umum', color: 'bg-emerald-500/20 text-emerald-300', dot: 'bg-emerald-400' },
+  sikap: {
+    label: 'Sikap',
+    color: 'bg-purple-500/15 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300',
+    dot: 'bg-purple-400',
+  },
+  pengetahuan: {
+    label: 'Pengetahuan',
+    color: 'bg-blue-500/15 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300',
+    dot: 'bg-blue-400',
+  },
+  keterampilan_umum: {
+    label: 'Keterampilan Umum',
+    color: 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+    dot: 'bg-emerald-400',
+  },
   keterampilan_khusus: {
     label: 'Keterampilan Khusus',
-    color: 'bg-orange-500/20 text-orange-300',
+    color: 'bg-orange-500/15 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300',
     dot: 'bg-orange-400',
   },
 };
@@ -201,10 +213,10 @@ export default function PetaObe() {
   }
 
   const bobotClass = (norm: number) => {
-    if (norm >= 0.5) return 'bg-emerald-500/30 text-emerald-200';
-    if (norm >= 0.25) return 'bg-yellow-500/25 text-yellow-200';
-    if (norm > 0) return 'bg-orange-500/20 text-orange-200';
-    return 'bg-slate-700/50 text-slate-400';
+    if (norm >= 0.5) return 'bg-emerald-500/20 text-emerald-700 dark:bg-emerald-500/30 dark:text-emerald-200';
+    if (norm >= 0.25) return 'bg-yellow-500/20 text-yellow-700 dark:bg-yellow-500/25 dark:text-yellow-200';
+    if (norm > 0) return 'bg-orange-500/20 text-orange-700 dark:text-orange-200';
+    return 'bg-secondary-200/60 text-secondary-600 dark:bg-slate-700/50 dark:text-slate-400';
   };
 
   return (
@@ -212,8 +224,8 @@ export default function PetaObe() {
       <div class="space-y-6">
         <div class="flex justify-between items-center flex-wrap gap-3">
           <div>
-            <h1 class="text-2xl font-bold text-white">Peta OBE</h1>
-            <p class="text-sm text-secondary-400">
+            <h1 class="text-2xl font-bold text-ink dark:text-white">Peta OBE</h1>
+            <p class="text-sm text-secondary-500 dark:text-secondary-400">
               Keterhubungan berjenjang berbobot: Materi RPS → CPMK → CPL → Profil Lulusan
             </p>
           </div>
@@ -226,11 +238,17 @@ export default function PetaObe() {
 
         <Show
           when={prodiId()}
-          fallback={<div class="text-secondary-400 py-12 text-center">Pilih program studi untuk melihat Peta OBE</div>}
+          fallback={
+            <div class="text-secondary-500 dark:text-secondary-400 py-12 text-center">
+              Pilih program studi untuk melihat Peta OBE
+            </div>
+          }
         >
           <Show
             when={!mapData.loading}
-            fallback={<div class="text-secondary-400 py-12 text-center">Memuat peta OBE...</div>}
+            fallback={
+              <div class="text-secondary-500 dark:text-secondary-400 py-12 text-center">Memuat peta OBE...</div>
+            }
           >
             <Show when={mapData()}>
               {(data) => (
@@ -238,12 +256,13 @@ export default function PetaObe() {
                   {/* Info kurikulum & legenda aspek */}
                   <Card variant="bordered" padding="md">
                     <div class="flex flex-wrap gap-4 items-center justify-between">
-                      <div class="text-sm text-secondary-300">
+                      <div class="text-sm text-secondary-700 dark:text-secondary-300">
                         <Show when={data().kurikulum} fallback={<span>Belum ada kurikulum aktif</span>}>
                           {(k) => (
                             <span>
-                              Kurikulum aktif: <span class="text-white font-medium">{k().nama}</span>{' '}
-                              <span class="text-secondary-500">({k().kode})</span> · Periode mulai {k().semesterMulai}
+                              Kurikulum aktif: <span class="text-ink dark:text-white font-medium">{k().nama}</span>{' '}
+                              <span class="text-secondary-500 dark:text-secondary-400">({k().kode})</span> · Periode
+                              mulai {k().semesterMulai}
                               <Show when={k().isLocked}>
                                 <span class="ml-2">🔒 Terkunci (resmi)</span>
                               </Show>
@@ -269,7 +288,9 @@ export default function PetaObe() {
                   {/* Panel Versi & Approval */}
                   <Card variant="bordered" padding="md">
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
-                      <h2 class="text-base font-semibold text-white">Versi &amp; Persetujuan Perangkat Kurikulum</h2>
+                      <h2 class="text-base font-semibold text-ink dark:text-white">
+                        Versi &amp; Persetujuan Perangkat Kurikulum
+                      </h2>
                       <div class="flex gap-2">
                         <Show when={isKurikulumTeam() && data().kurikulum}>
                           <Button variant="primary" size="sm" onClick={() => setShowVersiModal(true)}>
@@ -280,14 +301,18 @@ export default function PetaObe() {
                     </div>
                     <Show
                       when={(versiList() ?? []).length > 0}
-                      fallback={<p class="text-sm text-secondary-400">Belum ada versi perangkat kurikulum.</p>}
+                      fallback={
+                        <p class="text-sm text-secondary-500 dark:text-secondary-400">
+                          Belum ada versi perangkat kurikulum.
+                        </p>
+                      }
                     >
                       <div class="space-y-2">
                         <For each={versiList() ?? []}>
                           {(v) => (
-                            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-800/60 border border-slate-700">
+                            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-secondary-50 border border-secondary-100 dark:bg-secondary-800/60 dark:border-secondary-700">
                               <div class="flex items-center gap-3 flex-wrap">
-                                <span class="font-medium text-white text-sm">{v.nomor}</span>
+                                <span class="font-medium text-ink dark:text-white text-sm">{v.nomor}</span>
                                 <Badge variant={STATUS_VARIANT[v.status]}>{STATUS_LABEL[v.status]}</Badge>
                                 <Show when={v.alasanTolak}>
                                   <span class="text-xs text-red-300">Alasan: {v.alasanTolak}</span>
@@ -327,10 +352,12 @@ export default function PetaObe() {
                       </div>
 
                       <Show when={(versiList() ?? []).filter((v) => v.status === 'disetujui').length >= 2}>
-                        <div class="flex flex-wrap items-end gap-2 mt-4 pt-3 border-t border-slate-700">
-                          <div class="text-sm text-secondary-300">Bandingkan versi disetujui:</div>
+                        <div class="flex flex-wrap items-end gap-2 mt-4 pt-3 border-t border-secondary-200 dark:border-secondary-700">
+                          <div class="text-sm text-secondary-700 dark:text-secondary-300">
+                            Bandingkan versi disetujui:
+                          </div>
                           <select
-                            class="px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-white text-sm"
+                            class="px-2 py-1.5 rounded-lg bg-white border border-secondary-200 dark:bg-secondary-800 dark:border-secondary-600 text-ink dark:text-white text-sm"
                             value={compareA()}
                             onChange={(e) => setCompareA(Number(e.currentTarget.value))}
                           >
@@ -340,7 +367,7 @@ export default function PetaObe() {
                             </For>
                           </select>
                           <select
-                            class="px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-white text-sm"
+                            class="px-2 py-1.5 rounded-lg bg-white border border-secondary-200 dark:bg-secondary-800 dark:border-secondary-600 text-ink dark:text-white text-sm"
                             value={compareB()}
                             onChange={(e) => setCompareB(Number(e.currentTarget.value))}
                           >
@@ -355,15 +382,16 @@ export default function PetaObe() {
                         </div>
                         <Show when={compareResult()}>
                           {(res) => (
-                            <div class="mt-3 text-sm space-y-1 bg-slate-800/60 rounded-xl p-3">
-                              <div class="text-white font-medium">
+                            <div class="mt-3 text-sm space-y-1 bg-secondary-50 dark:bg-secondary-800/60 rounded-xl p-3">
+                              <div class="text-ink dark:text-white font-medium">
                                 {res().a.nomor} → {res().b.nomor}
                               </div>
                               <For each={Object.entries(res().diff)}>
                                 {([level, d]) => (
-                                  <div class="text-secondary-300">
-                                    <span class="capitalize text-white">{level}</span>: +{d.added.join(', ') || '-'} / -
-                                    {d.removed.join(', ') || '-'} / ~{d.changed.join(', ') || '-'}
+                                  <div class="text-secondary-700 dark:text-secondary-300">
+                                    <span class="capitalize text-ink dark:text-white">{level}</span>: +
+                                    {d.added.join(', ') || '-'} / -{d.removed.join(', ') || '-'} / ~
+                                    {d.changed.join(', ') || '-'}
                                   </div>
                                 )}
                               </For>
@@ -378,24 +406,32 @@ export default function PetaObe() {
                   <div class="grid grid-cols-1 xl:grid-cols-4 gap-4">
                     {/* Kolom 1: Materi RPS */}
                     <Card variant="bordered" padding="md">
-                      <h2 class="text-sm font-semibold text-white uppercase tracking-wide mb-3">
+                      <h2 class="text-sm font-semibold text-ink dark:text-white uppercase tracking-wide mb-3">
                         Materi RPS ({data().rps.reduce((s, r) => s + r.topik.length, 0)} topik)
                       </h2>
                       <div class="space-y-3 max-h-[640px] overflow-y-auto pr-1">
-                        <For each={data().rps} fallback={<p class="text-secondary-400 text-sm">Belum ada RPS.</p>}>
+                        <For
+                          each={data().rps}
+                          fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada RPS.</p>}
+                        >
                           {(r) => (
-                            <div class="rounded-xl bg-slate-800/50 border border-slate-700 p-3">
+                            <div class="rounded-xl bg-secondary-50 dark:bg-secondary-800/50 border border-secondary-100 dark:border-secondary-700 p-3">
                               <div class="text-xs font-semibold text-action dark:text-action-ondark mb-2">
                                 {r.mkKode} · {r.mkNama}
                               </div>
-                              <For each={r.topik} fallback={<p class="text-xs text-secondary-500">Belum ada topik</p>}>
+                              <For
+                                each={r.topik}
+                                fallback={
+                                  <p class="text-xs text-secondary-500 dark:text-secondary-400">Belum ada topik</p>
+                                }
+                              >
                                 {(t) => (
                                   <button
                                     type="button"
                                     class={`w-full text-left px-2 py-1.5 rounded-lg mb-1 transition ${
                                       selectedTopikId() === t.id
-                                        ? 'bg-action/20 ring-1 ring-action text-white'
-                                        : 'hover:bg-slate-700/60 text-slate-200'
+                                        ? 'bg-action/10 ring-1 ring-action text-ink dark:bg-action/20 dark:text-white'
+                                        : 'hover:bg-secondary-100 text-secondary-800 dark:hover:bg-secondary-700/60 dark:text-secondary-200'
                                     }`}
                                     onClick={() => {
                                       setSelectedTopikId(t.id);
@@ -403,7 +439,9 @@ export default function PetaObe() {
                                     }}
                                   >
                                     <div class="text-xs">
-                                      <span class="text-secondary-400 mr-1">#{t.pertemuanKe}</span>
+                                      <span class="text-secondary-500 dark:text-secondary-400 mr-1">
+                                        #{t.pertemuanKe}
+                                      </span>
                                       {t.topik}
                                     </div>
                                     <div class="flex flex-wrap gap-1 mt-1">
@@ -429,26 +467,31 @@ export default function PetaObe() {
 
                     {/* Kolom 2: CPMK */}
                     <Card variant="bordered" padding="md">
-                      <h2 class="text-sm font-semibold text-white uppercase tracking-wide mb-3">
+                      <h2 class="text-sm font-semibold text-ink dark:text-white uppercase tracking-wide mb-3">
                         CPMK ({data().cpmk.length})
                       </h2>
                       <div class="space-y-2 max-h-[640px] overflow-y-auto pr-1">
-                        <For each={data().cpmk} fallback={<p class="text-secondary-400 text-sm">Belum ada CPMK.</p>}>
+                        <For
+                          each={data().cpmk}
+                          fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada CPMK.</p>}
+                        >
                           {(c) => (
                             <button
                               type="button"
                               class={`w-full text-left px-3 py-2 rounded-xl border transition ${
                                 selectedCpmkId() === c.id
-                                  ? 'bg-action/20 border-action text-white'
-                                  : 'bg-slate-800/40 border-slate-700 hover:bg-slate-700/50 text-slate-200'
+                                  ? 'bg-action/10 border-action text-ink dark:bg-action/20 dark:text-white'
+                                  : 'bg-secondary-50 border-secondary-100 hover:bg-secondary-100 text-secondary-800 dark:bg-secondary-800/40 dark:border-secondary-700 dark:hover:bg-secondary-700/50 dark:text-secondary-200'
                               }`}
                               onClick={() => setSelectedCpmkId(c.id)}
                             >
                               <div class="flex justify-between gap-2">
-                                <span class="text-xs font-semibold text-white">{c.kode}</span>
-                                <span class="text-[10px] text-secondary-400">{c.mkKode}</span>
+                                <span class="text-xs font-semibold text-ink dark:text-white">{c.kode}</span>
+                                <span class="text-[10px] text-secondary-500 dark:text-secondary-400">{c.mkKode}</span>
                               </div>
-                              <div class="text-xs text-secondary-300 line-clamp-2 mt-0.5">{c.deskripsi}</div>
+                              <div class="text-xs text-secondary-700 dark:text-secondary-300 line-clamp-2 mt-0.5">
+                                {c.deskripsi}
+                              </div>
                               <div class="flex flex-wrap gap-1 mt-1.5">
                                 <For each={c.bobotKeCpl}>
                                   {(b) => (
@@ -469,23 +512,28 @@ export default function PetaObe() {
 
                     {/* Kolom 3: CPL */}
                     <Card variant="bordered" padding="md">
-                      <h2 class="text-sm font-semibold text-white uppercase tracking-wide mb-3">
+                      <h2 class="text-sm font-semibold text-ink dark:text-white uppercase tracking-wide mb-3">
                         CPL ({data().cpl.length})
                       </h2>
                       <div class="space-y-2 max-h-[640px] overflow-y-auto pr-1">
-                        <For each={data().cpl} fallback={<p class="text-secondary-400 text-sm">Belum ada CPL.</p>}>
+                        <For
+                          each={data().cpl}
+                          fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada CPL.</p>}
+                        >
                           {(c) => {
                             const meta = ASPEK_META[c.aspek] ?? ASPEK_META.pengetahuan;
                             return (
-                              <div class="rounded-xl bg-slate-800/40 border border-slate-700 p-3">
+                              <div class="rounded-xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-100 dark:border-secondary-700 p-3">
                                 <div class="flex items-center justify-between gap-2">
-                                  <span class="text-xs font-semibold text-white">{c.kode}</span>
+                                  <span class="text-xs font-semibold text-ink dark:text-white">{c.kode}</span>
                                   <span class={`px-2 py-0.5 rounded-full text-[10px] font-medium ${meta.color}`}>
                                     {meta.label}
                                     <Show when={c.sumber === 'sn_dikti'}> · SN-DIKTI</Show>
                                   </span>
                                 </div>
-                                <div class="text-xs text-secondary-300 mt-1 line-clamp-2">{c.deskripsi}</div>
+                                <div class="text-xs text-secondary-700 dark:text-secondary-300 mt-1 line-clamp-2">
+                                  {c.deskripsi}
+                                </div>
                                 <div class="flex flex-wrap gap-1 mt-1.5">
                                   <For each={c.bobotKePl}>
                                     {(b) => (
@@ -507,18 +555,20 @@ export default function PetaObe() {
 
                     {/* Kolom 4: Profil Lulusan */}
                     <Card variant="bordered" padding="md">
-                      <h2 class="text-sm font-semibold text-white uppercase tracking-wide mb-3">
+                      <h2 class="text-sm font-semibold text-ink dark:text-white uppercase tracking-wide mb-3">
                         Profil Lulusan ({data().profilLulusan.length})
                       </h2>
                       <div class="space-y-2 max-h-[640px] overflow-y-auto pr-1">
                         <For
                           each={data().profilLulusan}
-                          fallback={<p class="text-secondary-400 text-sm">Belum ada Profil Lulusan.</p>}
+                          fallback={
+                            <p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada Profil Lulusan.</p>
+                          }
                         >
                           {(p) => (
-                            <div class="rounded-xl bg-slate-800/40 border border-slate-700 p-3">
-                              <div class="text-xs font-semibold text-white">{p.kode}</div>
-                              <div class="text-xs text-secondary-300 mt-1">{p.deskripsi}</div>
+                            <div class="rounded-xl bg-secondary-50 dark:bg-secondary-800/40 border border-secondary-100 dark:border-secondary-700 p-3">
+                              <div class="text-xs font-semibold text-ink dark:text-white">{p.kode}</div>
+                              <div class="text-xs text-secondary-700 dark:text-secondary-300 mt-1">{p.deskripsi}</div>
                             </div>
                           )}
                         </For>
@@ -530,29 +580,32 @@ export default function PetaObe() {
                   <Show when={selectedPath()}>
                     {(path) => (
                       <Card variant="bordered" padding="md">
-                        <h3 class="text-base font-semibold text-white mb-3">Detail Jalur Kontribusi</h3>
+                        <h3 class="text-base font-semibold text-ink dark:text-white mb-3">Detail Jalur Kontribusi</h3>
                         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 text-sm">
-                          <div class="bg-slate-800/50 rounded-xl p-3">
-                            <div class="text-xs text-secondary-400 mb-1">Materi RPS</div>
+                          <div class="bg-secondary-50 dark:bg-secondary-800/50 rounded-xl p-3">
+                            <div class="text-xs text-secondary-500 dark:text-secondary-400 mb-1">Materi RPS</div>
                             <Show
                               when={path().topik}
-                              fallback={<span class="text-secondary-500">Pilih topik RPS</span>}
+                              fallback={<span class="text-secondary-500 dark:text-secondary-400">Pilih topik RPS</span>}
                             >
                               {(t) => (
-                                <div class="text-white">
+                                <div class="text-ink dark:text-white">
                                   #{t().pertemuanKe} {t().topik}
                                 </div>
                               )}
                             </Show>
                           </div>
-                          <div class="bg-slate-800/50 rounded-xl p-3">
-                            <div class="text-xs text-secondary-400 mb-1">CPMK</div>
-                            <Show when={path().cpmk} fallback={<span class="text-secondary-500">Pilih CPMK</span>}>
+                          <div class="bg-secondary-50 dark:bg-secondary-800/50 rounded-xl p-3">
+                            <div class="text-xs text-secondary-500 dark:text-secondary-400 mb-1">CPMK</div>
+                            <Show
+                              when={path().cpmk}
+                              fallback={<span class="text-secondary-500 dark:text-secondary-400">Pilih CPMK</span>}
+                            >
                               {(c) => (
-                                <div class="text-white">
+                                <div class="text-ink dark:text-white">
                                   {c().kode}
                                   <Show when={path().bobotTopik}>
-                                    <span class="ml-2 text-xs text-secondary-400">
+                                    <span class="ml-2 text-xs text-secondary-500 dark:text-secondary-400">
                                       bobot {formatPersen(path().bobotTopik!.normalized)}
                                     </span>
                                   </Show>
@@ -560,18 +613,24 @@ export default function PetaObe() {
                               )}
                             </Show>
                           </div>
-                          <div class="bg-slate-800/50 rounded-xl p-3 md:col-span-2">
-                            <div class="text-xs text-secondary-400 mb-1">Kontribusi CPMK → CPL → PL</div>
+                          <div class="bg-secondary-50 dark:bg-secondary-800/50 rounded-xl p-3 md:col-span-2">
+                            <div class="text-xs text-secondary-500 dark:text-secondary-400 mb-1">
+                              Kontribusi CPMK → CPL → PL
+                            </div>
                             <Show
                               when={path().cplRows.length > 0}
-                              fallback={<span class="text-secondary-500">Belum ada pemetaan ke CPL</span>}
+                              fallback={
+                                <span class="text-secondary-500 dark:text-secondary-400">
+                                  Belum ada pemetaan ke CPL
+                                </span>
+                              }
                             >
                               <div class="space-y-1">
                                 <For each={path().cplRows}>
                                   {(row) => (
                                     <div class="flex flex-wrap items-center gap-2 text-xs">
-                                      <span class="text-white font-medium">{row.cpl?.kode}</span>
-                                      <span class="text-secondary-400">
+                                      <span class="text-ink dark:text-white font-medium">{row.cpl?.kode}</span>
+                                      <span class="text-secondary-500 dark:text-secondary-400">
                                         ({ASPEK_META[row.cpl?.aspek ?? '']?.label ?? '-'})
                                       </span>
                                       <span class={`px-1.5 py-0.5 rounded font-medium ${bobotClass(row.normalized)}`}>
@@ -579,7 +638,7 @@ export default function PetaObe() {
                                       </span>
                                       <For each={row.cpl?.bobotKePl ?? []}>
                                         {(bp) => (
-                                          <span class="px-1.5 py-0.5 rounded bg-slate-700/60 text-slate-200">
+                                          <span class="px-1.5 py-0.5 rounded bg-secondary-200 text-secondary-700 dark:bg-secondary-700/60 dark:text-secondary-200">
                                             → {data().profilLulusan.find((p) => p.id === bp.plId)?.kode} ·{' '}
                                             {formatPersen(bp.normalized)}
                                           </span>
@@ -592,7 +651,7 @@ export default function PetaObe() {
                             </Show>
                           </div>
                         </div>
-                        <p class="text-xs text-secondary-500 mt-3">
+                        <p class="text-xs text-secondary-500 dark:text-secondary-400 mt-3">
                           Catatan: bobot kontribusi adalah data lokal (dapat direvisi prodi/tim kurikulum); data
                           struktural (CPL/CPMK/Profil Lulusan) dapat disinkronkan dari Feeder dan ditandai 🔒 bila
                           terkunci.
@@ -611,18 +670,18 @@ export default function PetaObe() {
       <Modal show={showVersiModal()} onClose={() => setShowVersiModal(false)} title="Buat Draft Versi Kurikulum">
         <div class="space-y-4">
           <div>
-            <label class="block text-sm text-secondary-200 mb-1">Nomor Versi (opsional)</label>
+            <label class="block text-sm text-secondary-700 dark:text-secondary-200 mb-1">Nomor Versi (opsional)</label>
             <input
-              class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-secondary-200 dark:bg-secondary-800 dark:border-secondary-600 text-ink dark:text-white"
               placeholder="mis. 2026-Ganjil-R2"
               value={versiNomor()}
               onInput={(e) => setVersiNomor(e.currentTarget.value)}
             />
           </div>
           <div>
-            <label class="block text-sm text-secondary-200 mb-1">Catatan</label>
+            <label class="block text-sm text-secondary-700 dark:text-secondary-200 mb-1">Catatan</label>
             <textarea
-              class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-secondary-200 dark:bg-secondary-800 dark:border-secondary-600 text-ink dark:text-white"
               rows={3}
               value={versiCatatan()}
               onInput={(e) => setVersiCatatan(e.currentTarget.value)}
@@ -647,7 +706,7 @@ export default function PetaObe() {
       >
         <div class="space-y-4">
           <textarea
-            class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-600 text-white"
+            class="w-full px-3 py-2 rounded-xl bg-white border border-secondary-200 dark:bg-secondary-800 dark:border-secondary-600 text-ink dark:text-white"
             rows={3}
             placeholder="Alasan penolakan (minimal 5 karakter)"
             value={alasanTolak()}
@@ -677,20 +736,30 @@ export default function PetaObe() {
               {STATUS_LABEL[activeVersiDetail()?.status ?? 'draft']}
             </Badge>
             <Show when={activeVersiDetail()?.snapshotJson}>
-              <span class="text-secondary-400">Snapshot tersimpan</span>
+              <span class="text-secondary-500 dark:text-secondary-400">Snapshot tersimpan</span>
+            </Show>
+            <Show when={activeVersiDetail()?.tteUuid}>
+              <a
+                class="text-action dark:text-action-ondark hover:underline text-xs"
+                href={`/verifikasi/${activeVersiDetail()?.tteUuid}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Lihat TTE / Verifikasi QR
+              </a>
             </Show>
           </div>
-          <div class="text-secondary-300">
+          <div class="text-secondary-700 dark:text-secondary-300">
             Diajukan: {activeVersiDetail()?.diajukanAt ?? '-'} · Disetujui: {activeVersiDetail()?.disetujuiAt ?? '-'}
           </div>
           <Show when={activeVersiDetail()?.alasanTolak}>
             <div class="text-red-300">Alasan: {activeVersiDetail()!.alasanTolak}</div>
           </Show>
           <div>
-            <h4 class="text-secondary-200 mb-1">Riwayat Status</h4>
+            <h4 class="text-secondary-700 dark:text-secondary-200 mb-1">Riwayat Status</h4>
             <For each={activeVersiDetail()?.statusLog ?? []}>
               {(l) => (
-                <div class="text-xs text-secondary-400 border-l-2 border-slate-600 pl-2 mb-1">
+                <div class="text-xs text-secondary-500 dark:text-secondary-400 border-l-2 border-secondary-300 dark:border-secondary-600 pl-2 mb-1">
                   {STATUS_LABEL[l.keStatus]} · {l.createdAt}
                   <Show when={l.alasan}> — {l.alasan}</Show>
                 </div>

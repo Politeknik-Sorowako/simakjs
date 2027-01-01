@@ -63,7 +63,7 @@ export default function BobotPenilaianObe() {
     <MainLayout>
       <div class="space-y-6">
         <div class="flex justify-between items-center">
-          <h1 class="text-2xl font-bold text-white">Bobot Penilaian OBE</h1>
+          <h1 class="text-2xl font-bold text-ink dark:text-white">Bobot Penilaian OBE</h1>
         </div>
 
         <div class="flex gap-4 items-center flex-wrap">
@@ -115,28 +115,28 @@ export default function BobotPenilaianObe() {
 
         <Show when={activeTab() === 'cpl-mk'}>
           <Card variant="bordered" padding="lg">
-            <h2 class="text-lg font-semibold text-white mb-4">Matriks CPL → Mata Kuliah</h2>
+            <h2 class="text-lg font-semibold text-ink dark:text-white mb-4">Matriks CPL → Mata Kuliah</h2>
             <Show when={cplMkData()} keyed>
               {(data) => (
                 <div class="space-y-4">
                   <div class="overflow-x-auto">
                     <table class="w-full text-sm">
                       <thead>
-                        <tr class="border-b border-slate-700">
-                          <th class="text-left p-2 text-white">CPL</th>
+                        <tr class="border-b border-secondary-200 dark:border-slate-700">
+                          <th class="text-left p-2 text-ink dark:text-white">CPL</th>
                           <For each={data.mataKuliah}>
-                            {(mk) => <th class="text-center p-2 text-white min-w-[120px]">{mk.kode}</th>}
+                            {(mk) => <th class="text-center p-2 text-ink dark:text-white min-w-[120px]">{mk.kode}</th>}
                           </For>
                         </tr>
                       </thead>
                       <tbody>
                         <For each={data.matriks}>
                           {(row) => (
-                            <tr class="border-b border-slate-700/50">
-                              <td class="p-2 text-white font-mono">{row.cpl.kode}</td>
+                            <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                              <td class="p-2 text-ink dark:text-white font-mono">{row.cpl.kode}</td>
                               <For each={row.bobotPerMk}>
                                 {(cell) => (
-                                  <td class="text-center p-2 text-secondary-200">
+                                  <td class="text-center p-2 text-secondary-700 dark:text-secondary-200">
                                     {cell.bobotRaw > 0 ? `${cell.bobotRaw}%` : '-'}
                                   </td>
                                 )}
@@ -148,8 +148,8 @@ export default function BobotPenilaianObe() {
                     </table>
                   </div>
 
-                  <div class="border-t border-slate-700 pt-4">
-                    <h3 class="text-md font-medium text-white mb-2">Tambah Mapping</h3>
+                  <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
+                    <h3 class="text-md font-medium text-ink dark:text-white mb-2">Tambah Mapping</h3>
                     <div class="flex gap-2 flex-wrap">
                       <div class="w-48">
                         <Input
@@ -202,22 +202,26 @@ export default function BobotPenilaianObe() {
               )}
             </Show>
             <Show when={!kurikulumFilter()}>
-              <p class="text-secondary-400">Pilih Program Studi dan Kurikulum untuk melihat matriks.</p>
+              <p class="text-secondary-500 dark:text-secondary-400">
+                Pilih Program Studi dan Kurikulum untuk melihat matriks.
+              </p>
             </Show>
           </Card>
         </Show>
 
         <Show when={activeTab() === 'cpmk-mk'}>
           <Card variant="bordered" padding="lg">
-            <h2 class="text-lg font-semibold text-white mb-4">Bobot CPMK dalam Mata Kuliah</h2>
-            <p class="text-secondary-400 mb-4">
+            <h2 class="text-lg font-semibold text-ink dark:text-white mb-4">Bobot CPMK dalam Mata Kuliah</h2>
+            <p class="text-secondary-500 dark:text-secondary-400 mb-4">
               Kelola bobot masing-masing CPMK terhadap Mata Kuliah. Total bobot CPMK per MK harus 100%.
             </p>
             <Show when={kurikulumFilter()}>
               <CpmkMkSection kurikulumId={kurikulumFilter()!} />
             </Show>
             <Show when={!kurikulumFilter()}>
-              <p class="text-secondary-400">Pilih Program Studi dan Kurikulum untuk mengelola bobot CPMK.</p>
+              <p class="text-secondary-500 dark:text-secondary-400">
+                Pilih Program Studi dan Kurikulum untuk mengelola bobot CPMK.
+              </p>
             </Show>
           </Card>
         </Show>
@@ -271,27 +275,29 @@ function CpmkMkSection(props: { kurikulumId: number }) {
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead>
-              <tr class="border-b border-slate-700">
-                <th class="text-left p-2 text-white">Kode CPMK</th>
-                <th class="text-left p-2 text-white">Mata Kuliah</th>
-                <th class="text-left p-2 text-white">Deskripsi</th>
-                <th class="text-center p-2 text-white">Bobot MK (%)</th>
-                <th class="text-center p-2 text-white">Aksi</th>
+              <tr class="border-b border-secondary-200 dark:border-slate-700">
+                <th class="text-left p-2 text-ink dark:text-white">Kode CPMK</th>
+                <th class="text-left p-2 text-ink dark:text-white">Mata Kuliah</th>
+                <th class="text-left p-2 text-ink dark:text-white">Deskripsi</th>
+                <th class="text-center p-2 text-ink dark:text-white">Bobot MK (%)</th>
+                <th class="text-center p-2 text-ink dark:text-white">Aksi</th>
               </tr>
             </thead>
             <tbody>
               <For each={cpmkList()}>
                 {(cpmk) => (
-                  <tr class="border-b border-slate-700/50">
-                    <td class="p-2 text-white font-mono">{cpmk.kode}</td>
-                    <td class="p-2 text-secondary-200">
+                  <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                    <td class="p-2 text-ink dark:text-white font-mono">{cpmk.kode}</td>
+                    <td class="p-2 text-secondary-700 dark:text-secondary-200">
                       {cpmk.mataKuliah?.kode} - {cpmk.mataKuliah?.nama}
                     </td>
-                    <td class="p-2 text-secondary-200 max-w-[300px] truncate">{cpmk.deskripsi}</td>
-                    <td class="p-2 text-center text-white">
+                    <td class="p-2 text-secondary-700 dark:text-secondary-200 max-w-[300px] truncate">
+                      {cpmk.deskripsi}
+                    </td>
+                    <td class="p-2 text-center text-ink dark:text-white">
                       <input
                         type="number"
-                        class="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white w-20 text-center"
+                        class="bg-white dark:bg-slate-800 border border-secondary-200 dark:border-slate-600 rounded px-2 py-1 text-ink dark:text-white w-20 text-center"
                         value={cpmk.bobotMk ?? ''}
                         onChange={(e) =>
                           handleUpdateBobot(cpmk.id, e.currentTarget.value ? parseFloat(e.currentTarget.value) : null)

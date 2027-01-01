@@ -285,7 +285,7 @@ export default function VisiMisiProdi() {
     <MainLayout>
       <div class="space-y-6">
         <div class="flex justify-between items-center">
-          <h1 class="text-2xl font-bold text-white">Visi Misi Prodi</h1>
+          <h1 class="text-2xl font-bold text-ink dark:text-white">Visi Misi Prodi</h1>
           <div class="flex gap-2">
             <Button variant="secondary" onClick={openImportModal}>
               Impor CSV
@@ -303,13 +303,13 @@ export default function VisiMisiProdi() {
           </Button>
         </div>
 
-        <div class="bg-[#1e293b] rounded-2xl overflow-hidden">
+        <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-card overflow-hidden">
           <Table headers={headers}>
             <Show
               when={!data.loading}
               fallback={
                 <tr>
-                  <td colspan={headers.length} class="text-center py-8 text-secondary-300">
+                  <td colspan={headers.length} class="text-center py-8 text-secondary-600 dark:text-secondary-300">
                     Memuat...
                   </td>
                 </tr>
@@ -319,22 +319,22 @@ export default function VisiMisiProdi() {
                 each={pagedData()}
                 fallback={
                   <tr>
-                    <td colspan={headers.length} class="text-center py-8 text-secondary-300">
+                    <td colspan={headers.length} class="text-center py-8 text-secondary-600 dark:text-secondary-300">
                       Belum ada data
                     </td>
                   </tr>
                 }
               >
                 {(item) => (
-                  <tr class="border-t border-slate-700/50 hover:bg-slate-700/30">
-                    <td class="px-4 py-3 text-black dark:text-white">{item.tahunBerlaku || '-'}</td>
-                    <td class="px-4 py-3 text-black dark:text-white max-w-md">
+                  <tr class="border-t border-secondary-100 dark:border-slate-700/50 hover:bg-secondary-50 dark:hover:bg-slate-700/30">
+                    <td class="px-4 py-3 text-ink dark:text-white">{item.tahunBerlaku || '-'}</td>
+                    <td class="px-4 py-3 text-ink dark:text-white max-w-md">
                       <MarkdownViewer content={item.visi} class="line-clamp-3" />
                     </td>
-                    <td class="px-4 py-3 text-black dark:text-white max-w-md">
+                    <td class="px-4 py-3 text-ink dark:text-white max-w-md">
                       <MarkdownViewer content={item.misi} class="line-clamp-3" />
                     </td>
-                    <td class="px-4 py-3 text-black dark:text-white">{item.programStudi?.nama || '-'}</td>
+                    <td class="px-4 py-3 text-ink dark:text-white">{item.programStudi?.nama || '-'}</td>
                     <td class="px-4 py-3">
                       <Show when={item.isAktif} fallback={<Badge variant="default">Tidak Aktif</Badge>}>
                         <Badge variant="success">Aktif</Badge>
@@ -452,7 +452,7 @@ export default function VisiMisiProdi() {
                 <p class="text-slate-300 text-sm mb-2">
                   Baris pertama (header) akan dilewati jika mengandung kata"kode_prodi"
                 </p>
-                <code class="block bg-slate-900 p-3 rounded text-sm text-green-400">
+                <code class="block bg-secondary-50 dark:bg-slate-900 border border-secondary-200 dark:border-slate-700 p-3 rounded text-sm text-green-700 dark:text-green-400">
                   kode_prodi,tahunBerlaku,visi,misi,tujuan,sasaran
                   <br />
                   TI,2024,Menjadi program studi unggul,Menyelenggarakan pendidikan berkualitas,Menghasilkan lulusan
@@ -468,22 +468,26 @@ export default function VisiMisiProdi() {
               </Button>
 
               <div>
-                <label class="block text-sm font-medium text-secondary-200 mb-2">Upload File CSV</label>
+                <label class="block text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">
+                  Upload File CSV
+                </label>
                 <input
                   type="file"
                   accept=".csv,.txt"
                   onChange={handleFileUpload}
-                  class="w-full px-4 py-2.5 bg-slate-800 border border-slate-600 rounded-xl text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-action file:text-white hover:file:bg-action-dark"
+                  class="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-secondary-200 dark:border-slate-600 rounded-xl text-ink dark:text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-action file:text-white hover:file:bg-action-dark"
                 />
               </div>
 
               <Show when={importItems().length > 0}>
-                <div class="border-t border-slate-700 pt-4">
-                  <h4 class="text-sm font-medium text-secondary-200 mb-2">Preview ({importItems().length} data)</h4>
-                  <div class="max-h-64 overflow-y-auto border border-slate-700 rounded-lg">
+                <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
+                  <h4 class="text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">
+                    Preview ({importItems().length} data)
+                  </h4>
+                  <div class="max-h-64 overflow-y-auto border border-secondary-200 dark:border-slate-700 rounded-lg">
                     <table class="w-full text-sm">
-                      <thead class="bg-slate-800 sticky top-0">
-                        <tr class="text-secondary-400 border-b border-slate-700">
+                      <thead class="bg-secondary-50 dark:bg-slate-800 sticky top-0">
+                        <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                           <th class="text-left py-2 px-3 w-12">#</th>
                           <th class="text-left py-2 px-3 w-16">Prodi</th>
                           <th class="text-left py-2 px-3 w-20">Tahun</th>
@@ -493,12 +497,12 @@ export default function VisiMisiProdi() {
                       <tbody>
                         <For each={importItems()}>
                           {(item, index) => (
-                            <tr class="border-b border-slate-700/50 hover:bg-slate-700/30">
-                              <td class="py-2 px-3 text-secondary-400">{index() + 1}</td>
+                            <tr class="border-b border-secondary-100 dark:border-slate-700/50 hover:bg-secondary-50 dark:hover:bg-slate-700/30">
+                              <td class="py-2 px-3 text-secondary-500 dark:text-secondary-400">{index() + 1}</td>
                               <td class="py-2 px-3 text-action dark:text-action-ondark font-medium">
                                 {item.kodeProdi}
                               </td>
-                              <td class="py-2 px-3 text-black dark:text-white font-medium">{item.tahunBerlaku}</td>
+                              <td class="py-2 px-3 text-ink dark:text-white font-medium">{item.tahunBerlaku}</td>
                               <td class="py-2 px-3 text-slate-200 truncate max-w-xs">{item.visi}</td>
                             </tr>
                           )}
@@ -530,23 +534,23 @@ export default function VisiMisiProdi() {
                 <h4 class="text-green-300 font-medium mb-2">Hasil Impor</h4>
                 <div class="grid grid-cols-2 gap-4 text-sm">
                   <div>
-                    <span class="text-secondary-400">Berhasil:</span>
+                    <span class="text-secondary-500 dark:text-secondary-400">Berhasil:</span>
                     <span class="text-green-400 font-medium ml-2">{importResult()!.success}</span>
                   </div>
                   <div>
-                    <span class="text-secondary-400">Gagal:</span>
+                    <span class="text-secondary-500 dark:text-secondary-400">Gagal:</span>
                     <span class="text-red-400 font-medium ml-2">{importResult()!.failed}</span>
                   </div>
                 </div>
               </div>
 
               <Show when={importResult()!.errors.length > 0}>
-                <div class="border-t border-slate-700 pt-4">
+                <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
                   <h4 class="text-sm font-medium text-red-400 mb-2">Detail Error</h4>
-                  <div class="max-h-48 overflow-y-auto border border-slate-700 rounded-lg">
+                  <div class="max-h-48 overflow-y-auto border border-secondary-200 dark:border-slate-700 rounded-lg">
                     <table class="w-full text-sm">
-                      <thead class="bg-slate-800 sticky top-0">
-                        <tr class="text-secondary-400 border-b border-slate-700">
+                      <thead class="bg-secondary-50 dark:bg-slate-800 sticky top-0">
+                        <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                           <th class="text-left py-2 px-3 w-16">Baris</th>
                           <th class="text-left py-2 px-3 w-20">Tahun</th>
                           <th class="text-left py-2 px-3">Error</th>
@@ -555,9 +559,9 @@ export default function VisiMisiProdi() {
                       <tbody>
                         <For each={importResult()!.errors}>
                           {(err) => (
-                            <tr class="border-b border-slate-700/50">
-                              <td class="py-2 px-3 text-secondary-400">{err.row}</td>
-                              <td class="py-2 px-3 text-black dark:text-white">{err.tahunBerlaku}</td>
+                            <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                              <td class="py-2 px-3 text-secondary-500 dark:text-secondary-400">{err.row}</td>
+                              <td class="py-2 px-3 text-ink dark:text-white">{err.tahunBerlaku}</td>
                               <td class="py-2 px-3 text-red-400">{err.error}</td>
                             </tr>
                           )}

@@ -333,7 +333,7 @@ export default function Cpl() {
     <MainLayout>
       <div class="space-y-6">
         <div class="flex justify-between items-center">
-          <h1 class="text-2xl font-bold text-white">Capaian Pembelajaran Lulusan (CPL)</h1>
+          <h1 class="text-2xl font-bold text-ink dark:text-white">Capaian Pembelajaran Lulusan (CPL)</h1>
           <div class="flex gap-2">
             <Button variant="secondary" onClick={openImportModal}>
               Impor CSV
@@ -351,13 +351,13 @@ export default function Cpl() {
           </Button>
         </div>
 
-        <div class="bg-[#1e293b] rounded-2xl overflow-hidden">
+        <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-card overflow-hidden">
           <Table headers={headers}>
             <Show
               when={!cplList.loading}
               fallback={
                 <tr>
-                  <td colspan={headers.length} class="text-center py-8 text-secondary-300">
+                  <td colspan={headers.length} class="text-center py-8 text-secondary-600 dark:text-secondary-300">
                     Memuat...
                   </td>
                 </tr>
@@ -367,15 +367,15 @@ export default function Cpl() {
                 each={pagedData()}
                 fallback={
                   <tr>
-                    <td colspan={headers.length} class="text-center py-8 text-secondary-300">
+                    <td colspan={headers.length} class="text-center py-8 text-secondary-600 dark:text-secondary-300">
                       Belum ada data
                     </td>
                   </tr>
                 }
               >
                 {(item) => (
-                  <tr class="border-t border-slate-700/50 hover:bg-slate-700/30">
-                    <td class="px-4 py-3 font-medium text-black dark:text-white">
+                  <tr class="border-t border-secondary-100 dark:border-slate-700/50 hover:bg-secondary-50 dark:hover:bg-slate-700/30">
+                    <td class="px-4 py-3 font-medium text-ink dark:text-white">
                       <Show when={item.isSynced}>
                         <span title="Disinkronkan Feeder">🔒 </span>
                       </Show>
@@ -386,11 +386,11 @@ export default function Cpl() {
                         {CPL_ASPEK_OPTIONS.find((o) => o.value === item.aspek)?.label ?? item.aspek ?? '-'}
                       </Badge>
                       <Show when={item.sumber === 'sn_dikti'}>
-                        <span class="ml-1 text-[10px] text-secondary-400">SN-DIKTI</span>
+                        <span class="ml-1 text-[10px] text-secondary-500 dark:text-secondary-400">SN-DIKTI</span>
                       </Show>
                     </td>
-                    <td class="px-4 py-3 text-black dark:text-white max-w-md truncate">{item.deskripsi}</td>
-                    <td class="px-4 py-3 text-black dark:text-white">{item.programStudi?.nama || '-'}</td>
+                    <td class="px-4 py-3 text-ink dark:text-white max-w-md truncate">{item.deskripsi}</td>
+                    <td class="px-4 py-3 text-ink dark:text-white">{item.programStudi?.nama || '-'}</td>
                     <td class="px-4 py-3">
                       <div class="flex flex-wrap gap-1">
                         <Button variant="ghost" size="sm" onClick={() => openMappingModal(item)}>
@@ -401,7 +401,7 @@ export default function Cpl() {
                         </Show>
                       </div>
                     </td>
-                    <td class="px-4 py-3 text-black dark:text-white">{item.urutan}</td>
+                    <td class="px-4 py-3 text-ink dark:text-white">{item.urutan}</td>
                     <td class="px-4 py-3">
                       <div class="flex gap-2">
                         <Button variant="ghost" size="sm" onClick={() => openEditModal(item)}>
@@ -487,7 +487,7 @@ export default function Cpl() {
                 })),
               ]}
             />
-            <p class="text-xs text-secondary-400">
+            <p class="text-xs text-secondary-500 dark:text-secondary-400">
               Butir baku mengikuti SN-DIKTI. Pilih "Kekhasan Prodi" bila ingin merumuskan sendiri.
             </p>
           </Show>
@@ -499,9 +499,9 @@ export default function Cpl() {
             onInput={(e) => setKode(e.currentTarget.value)}
           />
           <div>
-            <label class="block text-sm font-medium text-secondary-200 mb-1">Deskripsi</label>
+            <label class="block text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-1">Deskripsi</label>
             <textarea
-              class="w-full px-4 py-2.5 bg-slate-800 border border-slate-600 rounded-xl text-white placeholder:text-secondary-400 focus:outline-none focus:ring-2 focus:ring-accent-500/50"
+              class="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-secondary-200 dark:border-slate-600 rounded-xl text-ink dark:text-white placeholder:text-secondary-500 dark:text-secondary-400 focus:outline-none focus:ring-2 focus:ring-accent-500/50"
               rows={3}
               placeholder="Deskripsi CPL"
               value={deskripsi()}
@@ -567,12 +567,15 @@ export default function Cpl() {
             </Button>
           </div>
 
-          <div class="border-t border-slate-700 pt-4">
-            <h4 class="text-sm font-medium text-secondary-200 mb-2">Mapping Saat Ini</h4>
-            <Show when={mappings().length > 0} fallback={<p class="text-secondary-400 text-sm">Belum ada mapping</p>}>
+          <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
+            <h4 class="text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">Mapping Saat Ini</h4>
+            <Show
+              when={mappings().length > 0}
+              fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada mapping</p>}
+            >
               <table class="w-full text-sm">
                 <thead>
-                  <tr class="text-secondary-400 border-b border-slate-700">
+                  <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                     <th class="text-left py-2">Profil Lulusan</th>
                     <th class="text-left py-2">Bobot</th>
                     <th class="text-right py-2">Aksi</th>
@@ -581,9 +584,9 @@ export default function Cpl() {
                 <tbody>
                   <For each={mappings()}>
                     {(m: CplMapping) => (
-                      <tr class="border-b border-slate-700/50">
-                        <td class="py-2 text-black dark:text-white">{m.profilLulusan?.kode || '-'}</td>
-                        <td class="py-2 text-black dark:text-white">{m.bobot ?? '(merata)'}</td>
+                      <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                        <td class="py-2 text-ink dark:text-white">{m.profilLulusan?.kode || '-'}</td>
+                        <td class="py-2 text-ink dark:text-white">{m.bobot ?? '(merata)'}</td>
                         <td class="py-2 text-right">
                           <Button variant="danger" size="sm" onClick={() => handleDeleteMapping(m.id)}>
                             Hapus
@@ -617,7 +620,7 @@ export default function Cpl() {
                 <p class="text-slate-300 text-sm mb-2">
                   Baris pertama (header) akan dilewati jika mengandung kata"kode_prodi"
                 </p>
-                <code class="block bg-slate-900 p-3 rounded text-sm text-green-400">
+                <code class="block bg-secondary-50 dark:bg-slate-900 border border-secondary-200 dark:border-slate-700 p-3 rounded text-sm text-green-700 dark:text-green-400">
                   kode_prodi,kode,deskripsi
                   <br />
                   TI,CPL-01,Mampu menerapkan konsep dasar pemrograman
@@ -633,22 +636,26 @@ export default function Cpl() {
               </Button>
 
               <div>
-                <label class="block text-sm font-medium text-secondary-200 mb-2">Upload File CSV</label>
+                <label class="block text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">
+                  Upload File CSV
+                </label>
                 <input
                   type="file"
                   accept=".csv,.txt"
                   onChange={handleFileUpload}
-                  class="w-full px-4 py-2.5 bg-slate-800 border border-slate-600 rounded-xl text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-action file:text-white hover:file:bg-action-dark"
+                  class="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-secondary-200 dark:border-slate-600 rounded-xl text-ink dark:text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-action file:text-white hover:file:bg-action-dark"
                 />
               </div>
 
               <Show when={importItems().length > 0}>
-                <div class="border-t border-slate-700 pt-4">
-                  <h4 class="text-sm font-medium text-secondary-200 mb-2">Preview ({importItems().length} data)</h4>
-                  <div class="max-h-64 overflow-y-auto border border-slate-700 rounded-lg">
+                <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
+                  <h4 class="text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">
+                    Preview ({importItems().length} data)
+                  </h4>
+                  <div class="max-h-64 overflow-y-auto border border-secondary-200 dark:border-slate-700 rounded-lg">
                     <table class="w-full text-sm">
-                      <thead class="bg-slate-800 sticky top-0">
-                        <tr class="text-secondary-400 border-b border-slate-700">
+                      <thead class="bg-secondary-50 dark:bg-slate-800 sticky top-0">
+                        <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                           <th class="text-left py-2 px-3 w-12">#</th>
                           <th class="text-left py-2 px-3 w-16">Prodi</th>
                           <th class="text-left py-2 px-3 w-32">Kode</th>
@@ -658,12 +665,12 @@ export default function Cpl() {
                       <tbody>
                         <For each={importItems()}>
                           {(item, index) => (
-                            <tr class="border-b border-slate-700/50 hover:bg-slate-700/30">
-                              <td class="py-2 px-3 text-secondary-400">{index() + 1}</td>
+                            <tr class="border-b border-secondary-100 dark:border-slate-700/50 hover:bg-secondary-50 dark:hover:bg-slate-700/30">
+                              <td class="py-2 px-3 text-secondary-500 dark:text-secondary-400">{index() + 1}</td>
                               <td class="py-2 px-3 text-action dark:text-action-ondark font-medium">
                                 {item.kodeProdi}
                               </td>
-                              <td class="py-2 px-3 text-black dark:text-white font-medium">{item.kode}</td>
+                              <td class="py-2 px-3 text-ink dark:text-white font-medium">{item.kode}</td>
                               <td class="py-2 px-3 text-slate-200">{item.deskripsi}</td>
                             </tr>
                           )}
@@ -695,23 +702,23 @@ export default function Cpl() {
                 <h4 class="text-green-300 font-medium mb-2">Hasil Impor</h4>
                 <div class="grid grid-cols-2 gap-4 text-sm">
                   <div>
-                    <span class="text-secondary-400">Berhasil:</span>
+                    <span class="text-secondary-500 dark:text-secondary-400">Berhasil:</span>
                     <span class="text-green-400 font-medium ml-2">{importResult()!.success}</span>
                   </div>
                   <div>
-                    <span class="text-secondary-400">Gagal:</span>
+                    <span class="text-secondary-500 dark:text-secondary-400">Gagal:</span>
                     <span class="text-red-400 font-medium ml-2">{importResult()!.failed}</span>
                   </div>
                 </div>
               </div>
 
               <Show when={importResult()!.errors.length > 0}>
-                <div class="border-t border-slate-700 pt-4">
+                <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
                   <h4 class="text-sm font-medium text-red-400 mb-2">Detail Error</h4>
-                  <div class="max-h-48 overflow-y-auto border border-slate-700 rounded-lg">
+                  <div class="max-h-48 overflow-y-auto border border-secondary-200 dark:border-slate-700 rounded-lg">
                     <table class="w-full text-sm">
-                      <thead class="bg-slate-800 sticky top-0">
-                        <tr class="text-secondary-400 border-b border-slate-700">
+                      <thead class="bg-secondary-50 dark:bg-slate-800 sticky top-0">
+                        <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                           <th class="text-left py-2 px-3 w-16">Baris</th>
                           <th class="text-left py-2 px-3 w-24">Kode</th>
                           <th class="text-left py-2 px-3">Error</th>
@@ -720,9 +727,9 @@ export default function Cpl() {
                       <tbody>
                         <For each={importResult()!.errors}>
                           {(err) => (
-                            <tr class="border-b border-slate-700/50">
-                              <td class="py-2 px-3 text-secondary-400">{err.row}</td>
-                              <td class="py-2 px-3 text-black dark:text-white">{err.kode}</td>
+                            <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                              <td class="py-2 px-3 text-secondary-500 dark:text-secondary-400">{err.row}</td>
+                              <td class="py-2 px-3 text-ink dark:text-white">{err.kode}</td>
                               <td class="py-2 px-3 text-red-400">{err.error}</td>
                             </tr>
                           )}

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import { kurikulum, versiKurikulum, versiKurikulumStatusLog } from '../models/schema';
+import { kurikulum, programStudi, users, versiKurikulum, versiKurikulumStatusLog } from '../models/schema';
 import { db } from '../utils/db';
+import { DocumentSignatureService } from './document-signature.service';
 import { ObeReportService } from './obe-report.service';
 
 export type VersiStatus = 'draft' | 'diajukan' | 'diperiksa' | 'disetujui' | 'ditolak' | 'dibatalkan';
@@ -123,6 +124,58 @@ export class VersiKurikulumService {
 
     // Versi disetujui mengunci kurikulum sebagai acuan resmi.
     await db.update(kurikulum).set({ isAktif: true, isLocked: true }).where(eq(kurikulum.id, versi.kurikulumId));
+
+    // Paraf TTE QR (opsional/best-effort): tidak menggagalkan approval bila
+    // kunci penandatanganan belum terkonfigurasi di environment.
+    let tteUuid: string | null = null;
+    if (userId) {
+      try {
+        const [kurRow, prodiRow, signerRow] = await Promise.all([
+          db.query.kurikulum.findFirst({ where: eq(kurikulum.id, versi.kurikulumId) }),
+          db.query.programStudi.findFirst({ where: eq(programStudi.id, versi.programStudiId) }),
+          db.select().from(users).where(eq(users.id, userId)).limit(1),
+        ]);
+        const signer = signerRow[0];
+        if (kurRow && prodiRow && signer) {
+          const snapshot = versi.snapshotJson as {
+            cpl?: unknown[];
+            cpmk?: unknown[];
+            profilLulusan?: unknown[];
+            rps?: unknown[];
+          } | null;
+          const signed = await DocumentSignatureService.signVersiKurikulum(
+            id,
+            {
+              nomor: versi.nomor,
+              kurikulumId: kurRow.id,
+              kurikulumKode: kurRow.kode,
+              kurikulumNama: kurRow.nama,
+              prodiId: prodiRow.id,
+              prodiNama: prodiRow.nama,
+              snapshotSummary: snapshot
+                ? {
+                    jumlahCpl: snapshot.cpl?.length ?? 0,
+                    jumlahCpmk: snapshot.cpmk?.length ?? 0,
+                    jumlahProfilLulusan: snapshot.profilLulusan?.length ?? 0,
+                    jumlahRps: snapshot.rps?.length ?? 0,
+                  }
+                : undefined,
+            },
+            {
+              userId: signer.id,
+              nama: signer.nama || signer.email,
+              jabatan: 'Wakil Direktur I Bidang Akademik',
+            },
+          );
+          tteUuid = signed.verifyUuid ?? null;
+          if (tteUuid) {
+            await db.update(versiKurikulum).set({ tteUuid }).where(eq(versiKurikulum.id, id));
+          }
+        }
+      } catch (err: unknown) {
+        console.warn('[versi-kurikulum] Paraf TTE dilewati:', err instanceof Error ? err.message : String(err));
+      }
+    }
 
     await db.insert(versiKurikulumStatusLog).values({
       versiKurikulumId: id,
