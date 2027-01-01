@@ -11,6 +11,7 @@ export interface VersiKurikulum {
   catatanPengajuan?: string | null;
   alasanTolak?: string | null;
   snapshotJson?: unknown;
+  tteUuid?: string | null;
   diajukanOleh?: number | null;
   diajukanAt?: string | null;
   disetujuiOleh?: number | null;

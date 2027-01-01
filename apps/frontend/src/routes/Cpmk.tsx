@@ -339,7 +339,7 @@ export default function Cpmk() {
     <MainLayout>
       <div class="space-y-6">
         <div class="flex justify-between items-center">
-          <h1 class="text-2xl font-bold text-white">Capaian Pembelajaran Mata Kuliah (CPMK)</h1>
+          <h1 class="text-2xl font-bold text-ink dark:text-white">Capaian Pembelajaran Mata Kuliah (CPMK)</h1>
           <div class="flex gap-2">
             <Button
               variant="secondary"
@@ -419,7 +419,7 @@ export default function Cpmk() {
         </div>
 
         <Suspense fallback={<TableLoadingFallback />}>
-          <div class="bg-[#1e293b] rounded-2xl overflow-hidden">
+          <div class="bg-white dark:bg-secondary-900 border border-secondary-100 dark:border-secondary-800 rounded-card overflow-hidden">
             <Table
               headers={[
                 <SortableHeader field="kode" sortBy={sortBy()} sortOrder={sortOrder()} onSort={toggleSort}>
@@ -440,7 +440,7 @@ export default function Cpmk() {
                 when={!cpmkList.loading}
                 fallback={
                   <tr>
-                    <td colspan={6} class="text-center py-8 text-secondary-300">
+                    <td colspan={6} class="text-center py-8 text-secondary-600 dark:text-secondary-300">
                       Memuat...
                     </td>
                   </tr>
@@ -450,17 +450,17 @@ export default function Cpmk() {
                   each={sortedData()}
                   fallback={
                     <tr>
-                      <td colspan={6} class="text-center py-8 text-secondary-300">
+                      <td colspan={6} class="text-center py-8 text-secondary-600 dark:text-secondary-300">
                         Belum ada data
                       </td>
                     </tr>
                   }
                 >
                   {(item) => (
-                    <tr class="border-t border-slate-700/50 hover:bg-slate-700/30">
-                      <td class="px-4 py-3 font-medium text-black dark:text-white">{item.kode}</td>
-                      <td class="px-4 py-3 text-black dark:text-white max-w-md truncate">{item.deskripsi}</td>
-                      <td class="px-4 py-3 text-black dark:text-white">{item.mataKuliah?.nama || '-'}</td>
+                    <tr class="border-t border-secondary-100 dark:border-slate-700/50 hover:bg-secondary-50 dark:hover:bg-slate-700/30">
+                      <td class="px-4 py-3 font-medium text-ink dark:text-white">{item.kode}</td>
+                      <td class="px-4 py-3 text-ink dark:text-white max-w-md truncate">{item.deskripsi}</td>
+                      <td class="px-4 py-3 text-ink dark:text-white">{item.mataKuliah?.nama || '-'}</td>
                       <td class="px-4 py-3">
                         <Button variant="ghost" size="sm" onClick={() => openSubCpmkModal(item.id)}>
                           {item.subCpmk?.length || 0} Sub
@@ -527,9 +527,9 @@ export default function Cpmk() {
               onInput={(e: Event) => setKode((e.target as HTMLInputElement).value)}
             />
             <div>
-              <label class="block text-sm font-medium text-secondary-200 mb-1">Deskripsi</label>
+              <label class="block text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-1">Deskripsi</label>
               <textarea
-                class="w-full px-4 py-2.5 bg-slate-800 border border-slate-600 rounded-xl text-white placeholder:text-secondary-400 focus:outline-none focus:ring-2 focus:ring-accent-500/50"
+                class="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-secondary-200 dark:border-slate-600 rounded-xl text-ink dark:text-white placeholder:text-secondary-500 dark:text-secondary-400 focus:outline-none focus:ring-2 focus:ring-accent-500/50"
                 rows={3}
                 value={deskripsi()}
                 onInput={(e: Event) => setDeskripsi((e.target as HTMLTextAreaElement).value)}
@@ -599,15 +599,15 @@ export default function Cpmk() {
               </div>
             </div>
 
-            <div class="border-t border-slate-700 pt-4">
-              <h4 class="text-sm font-medium text-secondary-200 mb-2">Daftar Sub-CPMK</h4>
+            <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
+              <h4 class="text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">Daftar Sub-CPMK</h4>
               <Show
                 when={subCpmkList().length > 0}
-                fallback={<p class="text-secondary-400 text-sm">Belum ada Sub-CPMK</p>}
+                fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada Sub-CPMK</p>}
               >
                 <table class="w-full text-sm">
                   <thead>
-                    <tr class="text-secondary-400 border-b border-slate-700">
+                    <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                       <th class="text-left py-2">Kode</th>
                       <th class="text-left py-2">Deskripsi</th>
                       <th class="text-left py-2">Urutan</th>
@@ -617,10 +617,10 @@ export default function Cpmk() {
                   <tbody>
                     <For each={subCpmkList()}>
                       {(item) => (
-                        <tr class="border-b border-slate-700/50">
-                          <td class="py-2 text-black dark:text-white">{item.kode}</td>
-                          <td class="py-2 text-black dark:text-white">{item.deskripsi}</td>
-                          <td class="py-2 text-black dark:text-white">{item.urutan}</td>
+                        <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                          <td class="py-2 text-ink dark:text-white">{item.kode}</td>
+                          <td class="py-2 text-ink dark:text-white">{item.deskripsi}</td>
+                          <td class="py-2 text-ink dark:text-white">{item.urutan}</td>
                           <td class="py-2 text-right">
                             <div class="flex justify-end gap-2">
                               <Button variant="ghost" size="sm" onClick={() => openEditSubCpmk(item)}>
@@ -681,15 +681,15 @@ export default function Cpmk() {
               </Button>
             </div>
 
-            <div class="border-t border-slate-700 pt-4">
-              <h4 class="text-sm font-medium text-secondary-200 mb-2">Mapping Saat Ini</h4>
+            <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
+              <h4 class="text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">Mapping Saat Ini</h4>
               <Show
                 when={mappingList().length > 0}
-                fallback={<p class="text-secondary-400 text-sm">Belum ada mapping</p>}
+                fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada mapping</p>}
               >
                 <table class="w-full text-sm">
                   <thead>
-                    <tr class="text-secondary-400 border-b border-slate-700">
+                    <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
                       <th class="text-left py-2">CPL</th>
                       <th class="text-left py-2">Bobot</th>
                       <th class="text-right py-2">Aksi</th>
@@ -698,9 +698,9 @@ export default function Cpmk() {
                   <tbody>
                     <For each={mappingList()}>
                       {(m) => (
-                        <tr class="border-b border-slate-700/50">
-                          <td class="py-2 text-black dark:text-white">{m.cpl?.kode || '-'}</td>
-                          <td class="py-2 text-black dark:text-white">{m.bobot ?? '(merata)'}</td>
+                        <tr class="border-b border-secondary-100 dark:border-slate-700/50">
+                          <td class="py-2 text-ink dark:text-white">{m.cpl?.kode || '-'}</td>
+                          <td class="py-2 text-ink dark:text-white">{m.bobot ?? '(merata)'}</td>
                           <td class="py-2 text-right">
                             <Button variant="danger" size="sm" onClick={() => handleDeleteMapping(m.id)}>
                               Hapus
@@ -732,7 +732,7 @@ export default function Cpmk() {
                       : 'bg-amber-500/10 border-amber-500/30'
                   }`}
                 >
-                  <p class="font-medium text-black dark:text-white">
+                  <p class="font-medium text-ink dark:text-white">
                     {importResult()!.failed === 0
                       ? `Semua ${importResult()!.success} data berhasil diimport!`
                       : `${importResult()!.success} berhasil, ${importResult()!.failed} gagal`}
@@ -769,7 +769,7 @@ export default function Cpmk() {
                 <p class="text-sm text-black dark:text-blue-300">
                   Format CSV: <code>kode_mata_kuliah,kode,deskripsi</code>
                 </p>
-                <p class="text-xs text-black dark:text-secondary-400 mt-1">
+                <p class="text-xs text-black dark:text-secondary-500 dark:text-secondary-400 mt-1">
                   Kode Mata Kuliah harus terdaftar di sistem. Kode CPMK harus unik per Mata Kuliah.
                 </p>
               </div>
@@ -781,7 +781,7 @@ export default function Cpmk() {
                   type="file"
                   accept=".csv"
                   onChange={handleImportFileChange}
-                  class="block w-full text-sm text-secondary-300 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-action-dark file:text-white hover:file:bg-action file:cursor-pointer"
+                  class="block w-full text-sm text-secondary-600 dark:text-secondary-300 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-action-dark file:text-white hover:file:bg-action file:cursor-pointer"
                 />
               </div>
               <div class="flex justify-end gap-3 pt-2">
