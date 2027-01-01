@@ -9,14 +9,7 @@ import { Pagination } from '../components/ui/Pagination';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { Table } from '../components/ui/Table';
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import {
-  CPL_ASPEK_OPTIONS,
-  CplBaku,
-  CplMapping,
-  cplController,
-  Cpl as ICpl,
-  ImportCplResult,
-} from '../controllers/cplController';
+import { CPL_ASPEK_OPTIONS, CplBaku, cplController, Cpl as ICpl, ImportCplResult } from '../controllers/cplController';
 import { prodiController } from '../controllers/prodiController';
 import { profilLulusanController } from '../controllers/profilLulusanController';
 import { usePagination } from '../hooks/usePagination';
@@ -63,9 +56,8 @@ export default function Cpl() {
   const [showMappingModal, setShowMappingModal] = createSignal(false);
   const [mappingCplId, setMappingCplId] = createSignal<number | null>(null);
   const [mappingProdiId, setMappingProdiId] = createSignal<number>(0);
-  const [selectedPlId, setSelectedPlId] = createSignal<number>(0);
-  const [mappingBobot, setMappingBobot] = createSignal<string>('');
-  const [mappings, setMappings] = createSignal<CplMapping[]>([]);
+  const [mappingItems, setMappingItems] = createSignal<{ plId: number; checked: boolean; bobot: string }[]>([]);
+  const [mappingSaving, setMappingSaving] = createSignal(false);
 
   const [showImportModal, setShowImportModal] = createSignal(false);
   const [importItems, setImportItems] = createSignal<{ kodeProdi: string; kode: string; deskripsi: string }[]>([]);
@@ -133,12 +125,10 @@ export default function Cpl() {
 
   async function handleSave() {
     setErrorMsg('');
-    if (needBaku() && !cplBakuId() && (!kode() || !deskripsi())) {
-      setErrorMsg('Pilih butir baku atau isi kode & deskripsi kekhasan prodi');
-      return;
-    }
-    if (!needBaku() && (!kode() || !deskripsi())) {
-      setErrorMsg('Kode dan deskripsi harus diisi');
+    if (!deskripsi()) {
+      setErrorMsg(
+        needBaku() && !cplBakuId() ? 'Pilih butir baku atau isi deskripsi kekhasan prodi' : 'Deskripsi harus diisi',
+      );
       return;
     }
     if (!prodiId()) {
@@ -184,41 +174,48 @@ export default function Cpl() {
   async function openMappingModal(item: { id: number; programStudiId: number }) {
     setMappingCplId(item.id);
     setMappingProdiId(item.programStudiId);
-    setSelectedPlId(0);
-    setMappingBobot('');
     setErrorMsg('');
-    const existMappings = await cplController.getMappings(undefined, item.id);
-    setMappings(existMappings);
+    const [pls, existing] = await Promise.all([
+      profilLulusanController.getAll(item.programStudiId),
+      cplController.getMappings(undefined, item.id),
+    ]);
+    const existingByPl = new Map(existing.map((m) => [m.profilLulusanId, m.bobot ?? '']));
+    setMappingItems(
+      pls.map((pl) => ({
+        plId: pl.id,
+        checked: existingByPl.has(pl.id),
+        bobot: existingByPl.get(pl.id) ?? '',
+      })),
+    );
     setShowMappingModal(true);
   }
 
-  async function handleAddMapping() {
-    if (!mappingCplId() || !selectedPlId()) {
-      setErrorMsg('Pilih Profil Lulusan terlebih dahulu');
-      return;
-    }
-    try {
-      await cplController.createMapping({
-        cplId: mappingCplId()!,
-        profilLulusanId: selectedPlId(),
-        bobot: mappingBobot() ? Number(mappingBobot()) : null,
-      });
-      setSelectedPlId(0);
-      setMappingBobot('');
-      const existMappings = await cplController.getMappings(undefined, mappingCplId()!);
-      setMappings(existMappings);
-    } catch (err: unknown) {
-      setErrorMsg((err as Error).message || 'Gagal menambah mapping');
-    }
+  function toggleMappingPl(plId: number) {
+    setMappingItems(mappingItems().map((it) => (it.plId === plId ? { ...it, checked: !it.checked } : it)));
   }
 
-  async function handleDeleteMapping(mappingId: number) {
+  function setMappingPlBobot(plId: number, bobot: string) {
+    setMappingItems(mappingItems().map((it) => (it.plId === plId ? { ...it, bobot } : it)));
+  }
+
+  async function handleSaveMapping() {
+    if (!mappingCplId()) return;
+    setErrorMsg('');
+    setMappingSaving(true);
     try {
-      await cplController.deleteMapping(mappingId);
-      const existMappings = await cplController.getMappings(undefined, mappingCplId()!);
-      setMappings(existMappings);
+      const items = mappingItems()
+        .filter((it) => it.checked)
+        .map((it) => ({
+          profilLulusanId: it.plId,
+          bobot: it.bobot.trim() === '' ? null : Number(it.bobot),
+        }));
+      await cplController.setForCpl(mappingCplId()!, items);
+      setShowMappingModal(false);
+      refetch();
     } catch (err: unknown) {
-      alert((err as Error).message || 'Gagal menghapus mapping');
+      setErrorMsg((err as Error).message || 'Gagal menyimpan mapping');
+    } finally {
+      setMappingSaving(false);
     }
   }
 
@@ -493,7 +490,7 @@ export default function Cpl() {
           </Show>
           <Input
             label="Kode"
-            placeholder="CPL-1"
+            placeholder="Otomatis (CPL-001)"
             value={kode()}
             disabled={!!cplBakuId()}
             onInput={(e) => setKode(e.currentTarget.value)}
@@ -533,71 +530,55 @@ export default function Cpl() {
       >
         <div class="space-y-4">
           <Show when={errorMsg()}>
-            <div class="text-red-400 text-sm bg-red-400/10 p-3 rounded-lg">{errorMsg()}</div>
+            <div class="text-danger-600 dark:text-danger-400 text-sm bg-danger-50 dark:bg-danger-500/10 p-3 rounded-lg">
+              {errorMsg()}
+            </div>
           </Show>
-
-          <div class="flex gap-3 items-end">
-            <div class="flex-1">
-              <Input
-                type="select"
-                label="Profil Lulusan"
-                value={selectedPlId()}
-                onInput={(e) => setSelectedPlId(Number(e.currentTarget.value))}
-                isSelect
-                selectOptions={[
-                  { value: '0', label: 'Pilih Profil Lulusan' },
-                  ...(plOptions()?.map((pl: { id: number; kode: string; deskripsi: string }) => ({
-                    value: String(pl.id),
-                    label: `${pl.kode} - ${pl.deskripsi}`,
-                  })) || []),
-                ]}
-              />
-            </div>
-            <div class="w-32">
-              <Input
-                label="Bobot"
-                type="number"
-                placeholder="(opsional)"
-                value={mappingBobot()}
-                onInput={(e) => setMappingBobot(e.currentTarget.value)}
-              />
-            </div>
-            <Button variant="primary" size="sm" onClick={handleAddMapping}>
-              Tambah
-            </Button>
-          </div>
-
-          <div class="border-t border-secondary-200 dark:border-slate-700 pt-4">
-            <h4 class="text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-2">Mapping Saat Ini</h4>
+          <p class="text-sm text-secondary-600 dark:text-secondary-300">
+            Centang Profil Lulusan yang menjadi kontribusi CPL ini. Isi bobot (0–100) bila perlu; kosongkan agar bobot
+            dihitung <span class="font-semibold">merata</span> otomatis.
+          </p>
+          <div class="max-h-72 overflow-y-auto rounded-xl border border-secondary-200 dark:border-secondary-700 p-2 space-y-1.5">
             <Show
-              when={mappings().length > 0}
-              fallback={<p class="text-secondary-500 dark:text-secondary-400 text-sm">Belum ada mapping</p>}
+              when={mappingItems().length > 0}
+              fallback={
+                <p class="text-sm text-secondary-500 dark:text-secondary-400">
+                  Belum ada Profil Lulusan pada program studi ini.
+                </p>
+              }
             >
-              <table class="w-full text-sm">
-                <thead>
-                  <tr class="text-secondary-500 dark:text-secondary-400 border-b border-secondary-200 dark:border-slate-700">
-                    <th class="text-left py-2">Profil Lulusan</th>
-                    <th class="text-left py-2">Bobot</th>
-                    <th class="text-right py-2">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={mappings()}>
-                    {(m: CplMapping) => (
-                      <tr class="border-b border-secondary-100 dark:border-slate-700/50">
-                        <td class="py-2 text-ink dark:text-white">{m.profilLulusan?.kode || '-'}</td>
-                        <td class="py-2 text-ink dark:text-white">{m.bobot ?? '(merata)'}</td>
-                        <td class="py-2 text-right">
-                          <Button variant="danger" size="sm" onClick={() => handleDeleteMapping(m.id)}>
-                            Hapus
-                          </Button>
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
+              <For each={mappingItems()}>
+                {(it) => {
+                  const pl = () => plOptions()?.find((p: { id: number }) => p.id === it.plId);
+                  return (
+                    <div class="flex items-center gap-2 text-sm px-2 py-1.5 rounded-lg hover:bg-secondary-50 dark:hover:bg-secondary-800/60">
+                      <input type="checkbox" checked={it.checked} onChange={() => toggleMappingPl(it.plId)} />
+                      <span class="font-semibold text-ink dark:text-white w-24 shrink-0">{pl()?.kode}</span>
+                      <span class="text-secondary-700 dark:text-secondary-300 truncate flex-1">{pl()?.deskripsi}</span>
+                      <Show when={it.checked}>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          placeholder="merata"
+                          class="w-24 px-2 py-1 rounded-lg border border-secondary-200 bg-white text-ink dark:border-secondary-600 dark:bg-secondary-800 dark:text-white text-xs"
+                          value={it.bobot}
+                          onInput={(e) => setMappingPlBobot(it.plId, e.currentTarget.value)}
+                        />
+                      </Show>
+                    </div>
+                  );
+                }}
+              </For>
             </Show>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setShowMappingModal(false)}>
+              Batal
+            </Button>
+            <Button variant="primary" disabled={mappingSaving()} onClick={handleSaveMapping}>
+              {mappingSaving() ? 'Menyimpan...' : 'Simpan Perubahan'}
+            </Button>
           </div>
         </div>
       </Modal>

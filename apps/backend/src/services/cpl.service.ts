@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { cpl, cplBaku, programStudi } from '../models/schema';
 import { db } from '../utils/db';
+import { KODE_PREFIX, nextSequenceCode } from '../utils/kode-otomatis';
 
 export interface CreateCplDto {
   programStudiId: number;
@@ -92,6 +93,14 @@ export class CplService {
     } else if (data.sumber === 'prodi' && (aspek === 'sikap' || aspek === 'keterampilan_umum')) {
       // kekhasan prodi tetap beraspek nasional
       sumber = 'sn_dikti';
+    }
+
+    if (!kode?.trim()) {
+      const existing = await db.select({ kode: cpl.kode }).from(cpl).where(eq(cpl.programStudiId, data.programStudiId));
+      kode = nextSequenceCode(
+        existing.map((e) => e.kode),
+        KODE_PREFIX.cpl,
+      );
     }
 
     const [newData] = await db

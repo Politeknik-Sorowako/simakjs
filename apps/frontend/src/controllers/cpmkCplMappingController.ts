@@ -48,6 +48,13 @@ export const cpmkCplMappingController = {
     });
   },
 
+  async setForCpmk(cpmkId: number, items: { cplId: number; bobot?: number | null }[]): Promise<CpmkCplMapping[]> {
+    return fetchApi<CpmkCplMapping[]>(`/cpmk-cpl-mapping/cpmk/${cpmkId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
+  },
+
   async delete(id: number): Promise<{ message: string }> {
     return fetchApi<{ message: string }>(`/cpmk-cpl-mapping/${id}`, {
       method: 'DELETE',

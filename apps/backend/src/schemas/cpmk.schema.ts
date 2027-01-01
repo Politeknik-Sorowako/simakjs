@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const cpmkBody = t.Object({
   mataKuliahId: t.Integer({ default: 1 }),
   kurikulumMataKuliahId: t.Optional(t.Integer()),
-  kode: t.String({ default: 'CPMK-1' }),
+  kode: t.Optional(t.String({ default: '' })),
   deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
 });
 

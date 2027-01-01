@@ -36,6 +36,38 @@ export class CpmkCplMappingService {
     return deleted || null;
   }
 
+  /**
+   * Ganti seluruh pemetaan CPL untuk satu CPMK secara atomik.
+   * Bobot kosong/null disimpan `null` (= merata, ditormalkan saat dibaca).
+   */
+  static async setForCpmk(cpmkId: number, items: { cplId: number; bobot?: number | null }[]) {
+    const parent = await db.query.cpmk.findFirst({ where: eq(cpmk.id, cpmkId) });
+    if (!parent) throw new Error('CPMK tidak ditemukan');
+
+    const uniqueCplIds = [...new Set(items.map((i) => i.cplId))];
+    if (uniqueCplIds.length !== items.length) throw new Error('CPL duplikat dalam satu CPMK');
+
+    if (uniqueCplIds.length > 0) {
+      const found = await db.select({ id: cpl.id }).from(cpl).where(inArray(cpl.id, uniqueCplIds));
+      if (found.length !== uniqueCplIds.length) throw new Error('Sebagian CPL tidak ditemukan');
+    }
+
+    return db.transaction(async (tx) => {
+      await tx.delete(cpmkCpl).where(eq(cpmkCpl.cpmkId, cpmkId));
+      if (items.length === 0) return [];
+      return tx
+        .insert(cpmkCpl)
+        .values(
+          items.map((i) => ({
+            cpmkId,
+            cplId: i.cplId,
+            bobot: i.bobot === null || i.bobot === undefined ? null : String(i.bobot),
+          })),
+        )
+        .returning();
+    });
+  }
+
   static async getMatriksPerCpmk(cplId: number) {
     const mappings = await db.query.cpmkCpl.findMany({
       where: eq(cpmkCpl.cplId, cplId),

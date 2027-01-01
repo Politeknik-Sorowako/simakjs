@@ -28,6 +28,23 @@ export const createCplMappingSchema = {
   body: cplMappingBody,
 };
 
+export const setCplMappingSchema = {
+  detail: {
+    tags: ['CPL Mapping'],
+    summary: 'Simpan seluruh pemetaan Profil Lulusan untuk satu CPL',
+    description: 'Mengganti seluruh mapping PL milik satu CPL secara atomik. Bobot kosong = merata.',
+  },
+  params: t.Object({ cplId: t.Numeric() }),
+  body: t.Object({
+    items: t.Array(
+      t.Object({
+        profilLulusanId: t.Integer(),
+        bobot: t.Optional(t.Union([t.Numeric(), t.Null()])),
+      }),
+    ),
+  }),
+};
+
 export const deleteCplMappingSchema = {
   detail: {
     tags: ['CPL Mapping'],

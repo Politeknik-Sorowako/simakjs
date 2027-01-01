@@ -28,6 +28,23 @@ export const createBahanKajianCplMappingSchema = {
   body: bahanKajianCplMappingBody,
 };
 
+export const setBahanKajianCplMappingSchema = {
+  detail: {
+    tags: ['Bahan Kajian CPL Mapping'],
+    summary: 'Simpan seluruh pemetaan CPL untuk satu Bahan Kajian',
+    description: 'Mengganti seluruh mapping CPL milik satu Bahan Kajian secara atomik. Bobot kosong = merata.',
+  },
+  params: t.Object({ bahanKajianId: t.Numeric() }),
+  body: t.Object({
+    items: t.Array(
+      t.Object({
+        cplId: t.Integer(),
+        bobot: t.Optional(t.Union([t.Numeric(), t.Null()])),
+      }),
+    ),
+  }),
+};
+
 export const deleteBahanKajianCplMappingSchema = {
   detail: {
     tags: ['BK-CPL Mapping'],
