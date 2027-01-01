@@ -37,6 +37,16 @@ const ENUM_FIXES: EnumFix[] = [
   { name: 'ketidakhadiran_status', value: 'RUSAK' },
   { name: 'ketidakhadiran_status', value: 'CUTI' },
   { name: 'cbt_cheat_event_type', value: 'RETURN_TO_EXAM', before: 'PROCTOR_UNLOCK' },
+  { name: 'cpl_aspek', value: 'sikap' },
+  { name: 'cpl_aspek', value: 'pengetahuan' },
+  { name: 'cpl_aspek', value: 'keterampilan_umum' },
+  { name: 'cpl_aspek', value: 'keterampilan_khusus' },
+  { name: 'versi_kurikulum_status', value: 'draft' },
+  { name: 'versi_kurikulum_status', value: 'diajukan' },
+  { name: 'versi_kurikulum_status', value: 'diperiksa' },
+  { name: 'versi_kurikulum_status', value: 'disetujui' },
+  { name: 'versi_kurikulum_status', value: 'ditolak' },
+  { name: 'versi_kurikulum_status', value: 'dibatalkan' },
 ];
 
 async function ensureEnums() {

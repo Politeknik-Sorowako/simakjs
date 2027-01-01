@@ -1,0 +1,192 @@
+import { beforeEach, describe, expect, it } from 'bun:test';
+import { and, eq } from 'drizzle-orm';
+import {
+  cpl,
+  cplBaku,
+  cplProfilLulusan,
+  cpmk,
+  cpmkCpl,
+  kurikulum,
+  kurikulumMataKuliah,
+  mataKuliah,
+  periodeAkademik,
+  profilLulusan,
+  programStudi,
+  rps,
+  rpsTopik,
+  versiKurikulum,
+} from '../models/schema';
+import { CplService } from '../services/cpl.service';
+import { ObeReportService } from '../services/obe-report.service';
+import { RpsTopikCpmkService } from '../services/rps-topik-cpmk.service';
+import { VersiKurikulumService } from '../services/versi-kurikulum.service';
+import { db } from '../utils/db';
+import { clearDatabase } from './test-helper';
+
+async function seedProdi() {
+  const [prodi] = await db
+    .insert(programStudi)
+    .values({ kode: 'TI-OBE-X', nama: 'Teknik Informatika X', jenjang: 'D4' })
+    .returning();
+  return prodi;
+}
+
+describe('OBE relasi berbobot: RPS→CPMK→CPL→PL', () => {
+  beforeEach(async () => {
+    await clearDatabase();
+  });
+
+  it('CPL aspek SN-DIKTI & adopsi butir baku', async () => {
+    const prodi = await seedProdi();
+    let baku = await db.query.cplBaku.findFirst({
+      where: and(eq(cplBaku.aspek, 'sikap'), eq(cplBaku.jenjang, 'SEMUA')),
+    });
+    if (!baku) {
+      [baku] = await db
+        .insert(cplBaku)
+        .values({
+          aspek: 'sikap',
+          jenjang: 'SEMUA',
+          kode: 'S1',
+          deskripsi: 'Bertakwa kepada Tuhan Yang Maha Esa.',
+          rujukan: 'SN-DIKTI',
+          urutan: 1,
+        })
+        .returning();
+    }
+    expect(baku).toBeTruthy();
+
+    const cplSikap = await CplService.create({
+      programStudiId: prodi.id,
+      kode: 'X',
+      deskripsi: 'X',
+      urutan: 1,
+      aspek: 'sikap',
+      cplBakuId: baku!.id,
+    });
+    expect(cplSikap.aspek).toBe('sikap');
+    expect(cplSikap.sumber).toBe('sn_dikti');
+    expect(cplSikap.kode).toBe(baku!.kode);
+
+    const cplPen = await CplService.create({
+      programStudiId: prodi.id,
+      kode: 'CPL-P',
+      deskripsi: 'Pengetahuan khusus',
+      urutan: 2,
+      aspek: 'pengetahuan',
+    });
+    expect(cplPen.sumber).toBe('prodi');
+  });
+
+  it('pivot topik→CPMK berbobot dan getObeMap ternormalisasi', async () => {
+    const prodi = await seedProdi();
+    const [per] = await db.insert(periodeAkademik).values({ id: '20261', nama: 'Ganjil 2026' }).returning();
+    const [kur] = await db
+      .insert(kurikulum)
+      .values({
+        kode: 'KUR-X',
+        nama: 'Kurikulum X',
+        programStudiId: prodi.id,
+        semesterMulai: per.id,
+        jumlahSksLulus: 144,
+        jumlahSksWajib: 120,
+        jumlahSksPilihan: 24,
+      })
+      .returning();
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({ programStudiId: prodi.id, kode: 'MK-X', nama: 'Mata Kuliah X', sksTotal: 3 })
+      .returning();
+    await db
+      .insert(kurikulumMataKuliah)
+      .values({ kurikulumId: kur.id, mataKuliahId: mk.id, semester: 1, sksMataKuliah: 3 });
+
+    const [pl] = await db
+      .insert(profilLulusan)
+      .values({ programStudiId: prodi.id, kode: 'PL-1', deskripsi: 'Profil 1', urutan: 1 })
+      .returning();
+    const [c1] = await db
+      .insert(cpl)
+      .values({ programStudiId: prodi.id, kode: 'CPL-1', deskripsi: 'CPL 1', urutan: 1, aspek: 'pengetahuan' })
+      .returning();
+    const [c2] = await db
+      .insert(cpl)
+      .values({ programStudiId: prodi.id, kode: 'CPL-2', deskripsi: 'CPL 2', urutan: 2, aspek: 'sikap' })
+      .returning();
+    await db.insert(cplProfilLulusan).values({ cplId: c1.id, profilLulusanId: pl.id, bobot: '100' });
+
+    const [cm1] = await db
+      .insert(cpmk)
+      .values({ mataKuliahId: mk.id, kode: 'CPMK-1', deskripsi: 'CPMK 1' })
+      .returning();
+    const [cm2] = await db
+      .insert(cpmk)
+      .values({ mataKuliahId: mk.id, kode: 'CPMK-2', deskripsi: 'CPMK 2' })
+      .returning();
+    await db.insert(cpmkCpl).values([
+      { cpmkId: cm1.id, cplId: c1.id, bobot: '60' },
+      { cpmkId: cm1.id, cplId: c2.id, bobot: '40' },
+    ]);
+
+    const [rpsRow] = await db
+      .insert(rps)
+      .values({ mataKuliahId: mk.id, periodeId: per.id, deskripsi: 'RPS X' })
+      .returning();
+    const [topik] = await db
+      .insert(rpsTopik)
+      .values({ rpsId: rpsRow.id, pertemuanKe: 1, topik: 'Pengenalan' })
+      .returning();
+
+    await RpsTopikCpmkService.setForTopik(topik.id, [
+      { cpmkId: cm1.id, bobot: 70 },
+      { cpmkId: cm2.id, bobot: 30 },
+    ]);
+    const mappings = await RpsTopikCpmkService.getByTopik(topik.id);
+    expect(mappings.length).toBe(2);
+
+    await expect(RpsTopikCpmkService.setForTopik(topik.id, [{ cpmkId: cm1.id, bobot: 120 }])).rejects.toThrow(
+      'Total bobot CPMK per topik maksimal 100',
+    );
+
+    const map = await ObeReportService.getObeMap(prodi.id, per.id);
+    expect(map.kurikulum?.id).toBe(kur.id);
+    const mapTopik = map.rps.find((r) => r.id === rpsRow.id)?.topik.find((t) => t.id === topik.id);
+    expect(mapTopik?.bobotKeCpmk.length).toBe(2);
+    const sumNorm = mapTopik!.bobotKeCpmk.reduce((s, b) => s + b.normalized, 0);
+    expect(sumNorm).toBeCloseTo(1, 5);
+    const cpmk1 = map.cpmk.find((c) => c.id === cm1.id);
+    expect(cpmk1?.bobotKeCpl.map((b) => b.normalized)).toEqual([0.6, 0.4]);
+  });
+
+  it('versi kurikulum: draft -> ajukan (snapshot) -> setujui', async () => {
+    const prodi = await seedProdi();
+    const [per] = await db.insert(periodeAkademik).values({ id: '20262', nama: 'Genap 2026' }).returning();
+    const [kur] = await db
+      .insert(kurikulum)
+      .values({
+        kode: 'KUR-Y',
+        nama: 'Kurikulum Y',
+        programStudiId: prodi.id,
+        semesterMulai: per.id,
+        jumlahSksLulus: 144,
+        jumlahSksWajib: 120,
+        jumlahSksPilihan: 24,
+      })
+      .returning();
+
+    const draft = await VersiKurikulumService.createDraft({ kurikulumId: kur.id });
+    expect(draft.status).toBe('draft');
+    const diajukan = await VersiKurikulumService.ajukan(draft.id, undefined, 'Ajukan');
+    expect(diajukan.status).toBe('diajukan');
+    expect(diajukan.snapshotJson).toBeTruthy();
+    const disetujui = await VersiKurikulumService.setujui(draft.id, undefined, 'OK');
+    expect(disetujui.status).toBe('disetujui');
+
+    const kurAfter = await db.query.kurikulum.findFirst({ where: eq(kurikulum.id, kur.id) });
+    expect(kurAfter?.isAktif).toBe(true);
+    expect(kurAfter?.isLocked).toBe(true);
+
+    const versiRow = await db.query.versiKurikulum.findFirst({ where: eq(versiKurikulum.id, draft.id) });
+    expect(versiRow?.snapshotJson).toBeTruthy();
+  });
+});

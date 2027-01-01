@@ -18,6 +18,12 @@ const cplFields = {
   kode: t.String({ default: 'CPL-1' }),
   deskripsi: t.String({ default: 'Deskripsi CPL' }),
   urutan: t.Integer({ default: 0 }),
+  aspek: t.Union([t.String(), t.Null()], { default: 'pengetahuan' }),
+  sumber: t.Union([t.String(), t.Null()], { default: 'prodi' }),
+  cplBakuId: t.Union([t.Integer(), t.Null()], { default: null }),
+  idPddikti: t.Union([t.String(), t.Null()], { default: null }),
+  isSynced: t.Union([t.Boolean(), t.Null()], { default: false }),
+  lastSyncAt: t.Union([t.Date(), t.Null()], { default: null }),
   createdAt: t.Union([t.Date(), t.Null()], { default: null }),
   updatedAt: t.Union([t.Date(), t.Null()], { default: null }),
 };
@@ -45,6 +51,9 @@ export const cplBody = t.Object({
   kode: t.String({ default: 'CPL-1' }),
   deskripsi: t.String({ default: 'Deskripsi CPL' }),
   urutan: t.Optional(t.Integer({ default: 0 })),
+  aspek: t.Optional(t.String({ default: 'pengetahuan' })),
+  sumber: t.Optional(t.String()),
+  cplBakuId: t.Optional(t.Union([t.Integer(), t.Null()])),
 });
 
 export const getCplSchema = {
@@ -148,6 +157,8 @@ export const updateCplSchema = {
     kode: t.Optional(t.String()),
     deskripsi: t.Optional(t.String()),
     urutan: t.Optional(t.Integer()),
+    aspek: t.Optional(t.String()),
+    cplBakuId: t.Optional(t.Union([t.Integer(), t.Null()])),
   }),
   response: {
     200: t.Object({ ...cplFields }),
@@ -182,6 +193,18 @@ export const deleteCplSchema = {
   },
 };
 
+export const getCplBakuSchema = {
+  detail: {
+    tags: ['CPL'],
+    summary: 'Daftar butir baku CPL SN-DIKTI',
+    description: 'Mengambil referensi butir baku nasional (sikap & keterampilan umum) berdasarkan aspek/jenjang.',
+  },
+  query: t.Object({
+    aspek: t.Optional(t.String()),
+    jenjang: t.Optional(t.String()),
+  }),
+};
+
 export const importCplSchema = {
   detail: {
     tags: ['CPL'],
@@ -195,6 +218,7 @@ export const importCplSchema = {
         kodeProdi: t.Optional(t.String()),
         kode: t.String(),
         deskripsi: t.String(),
+        aspek: t.Optional(t.String()),
       }),
     ),
   }),

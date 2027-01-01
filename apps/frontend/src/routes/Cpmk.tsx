@@ -1,5 +1,6 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show, Suspense } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
+import { ProdiPeriodeFilter } from '../components/obe/ProdiPeriodeFilter';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -411,6 +412,7 @@ export default function Cpmk() {
               }}
             />
           </div>
+          <ProdiPeriodeFilter />
           <Button variant="secondary" onClick={() => refetch()}>
             Refresh
           </Button>

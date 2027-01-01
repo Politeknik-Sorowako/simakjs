@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { MainLayout } from '../components/MainLayout';
+import { ProdiPeriodeFilter } from '../components/obe/ProdiPeriodeFilter';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
@@ -244,7 +245,8 @@ export default function ProfilLulusan() {
           </div>
         </div>
 
-        <div class="flex gap-4 items-center">
+        <div class="flex gap-4 items-center flex-wrap justify-between">
+          <ProdiPeriodeFilter />
           <Button variant="secondary" onClick={() => refetch()}>
             Refresh
           </Button>

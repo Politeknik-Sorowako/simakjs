@@ -56,6 +56,17 @@ export const applicationStatusEnum = pgEnum('application_status', [
 export const jenisKelaminEnum = pgEnum('jenis_kelamin', ['L', 'P']);
 export const tagihanStatusEnum = pgEnum('tagihan_status', ['belum_bayar', 'cicilan', 'lunas']);
 
+export const cplAspekEnum = pgEnum('cpl_aspek', ['sikap', 'pengetahuan', 'keterampilan_umum', 'keterampilan_khusus']);
+
+export const versiKurikulumStatusEnum = pgEnum('versi_kurikulum_status', [
+  'draft',
+  'diajukan',
+  'diperiksa',
+  'disetujui',
+  'ditolak',
+  'dibatalkan',
+]);
+
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   email: varchar('email', { length: 255 }).notNull().unique(),
@@ -544,6 +555,9 @@ export const cpmk = pgTable(
     kode: varchar('kode', { length: 50 }).notNull(),
     deskripsi: text('deskripsi').notNull(),
     bobotMk: numeric('bobot_mk', { precision: 5, scale: 2 }),
+    idPddikti: varchar('id_pddikti', { length: 50 }).unique(),
+    isSynced: boolean('is_synced').default(false).notNull(),
+    lastSyncAt: timestamp('last_sync_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -716,6 +730,7 @@ export const cpmkRelations = relations(cpmk, ({ one, many }) => ({
   bap: many(bap),
   subCpmk: many(subCpmk),
   cplMappings: many(cpmkCpl),
+  rpsTopikMappings: many(rpsTopikCpmk),
 }));
 
 export const bapRelations = relations(bap, ({ one, many }) => ({
@@ -1495,7 +1510,31 @@ export const rpsRelations = relations(rps, ({ one, many }) => ({
   topik: many(rpsTopik),
 }));
 
-export const rpsTopikRelations = relations(rpsTopik, ({ one }) => ({
+export const rpsTopikCpmk = pgTable(
+  'rps_topik_cpmk',
+  {
+    id: serial('id').primaryKey(),
+    rpsTopikId: integer('rps_topik_id')
+      .notNull()
+      .references(() => rpsTopik.id, { onDelete: 'cascade' }),
+    cpmkId: integer('cpmk_id')
+      .notNull()
+      .references(() => cpmk.id, { onDelete: 'cascade' }),
+    bobot: numeric('bobot', { precision: 5, scale: 2 }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    unq: unique('rps_topik_cpmk_unique').on(t.rpsTopikId, t.cpmkId),
+    topikIdx: index('rps_topik_cpmk_topik_idx').on(t.rpsTopikId),
+    cpmkIdx: index('rps_topik_cpmk_cpmk_idx').on(t.cpmkId),
+  }),
+);
+
+export const rpsTopikRelations = relations(rpsTopik, ({ one, many }) => ({
   rps: one(rps, {
     fields: [rpsTopik.rpsId],
     references: [rps.id],
@@ -1507,6 +1546,18 @@ export const rpsTopikRelations = relations(rpsTopik, ({ one }) => ({
   subCpmk: one(subCpmk, {
     fields: [rpsTopik.subCpmkId],
     references: [subCpmk.id],
+  }),
+  cpmkMappings: many(rpsTopikCpmk),
+}));
+
+export const rpsTopikCpmkRelations = relations(rpsTopikCpmk, ({ one }) => ({
+  rpsTopik: one(rpsTopik, {
+    fields: [rpsTopikCpmk.rpsTopikId],
+    references: [rpsTopik.id],
+  }),
+  cpmk: one(cpmk, {
+    fields: [rpsTopikCpmk.cpmkId],
+    references: [cpmk.id],
   }),
 }));
 
@@ -1531,6 +1582,9 @@ export const profilLulusan = pgTable(
     kode: varchar('kode', { length: 20 }).notNull(),
     deskripsi: text('deskripsi').notNull(),
     urutan: integer('urutan').default(0).notNull(),
+    idPddikti: varchar('id_pddikti', { length: 50 }).unique(),
+    isSynced: boolean('is_synced').default(false).notNull(),
+    lastSyncAt: timestamp('last_sync_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -1540,6 +1594,23 @@ export const profilLulusan = pgTable(
   (t) => ({
     unq: unique('profil_lulusan_prodi_kode_unique').on(t.programStudiId, t.kode),
     prodiIdx: index('profil_lulusan_program_studi_id_idx').on(t.programStudiId),
+  }),
+);
+
+export const cplBaku = pgTable(
+  'cpl_baku',
+  {
+    id: serial('id').primaryKey(),
+    aspek: cplAspekEnum('aspek').notNull(),
+    jenjang: varchar('jenjang', { length: 10 }).notNull(),
+    kode: varchar('kode', { length: 20 }).notNull(),
+    deskripsi: text('deskripsi').notNull(),
+    rujukan: varchar('rujukan', { length: 255 }),
+    urutan: integer('urutan').default(0).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    unq: unique('cpl_baku_aspek_jenjang_kode_unique').on(t.aspek, t.jenjang, t.kode),
   }),
 );
 
@@ -1553,6 +1624,12 @@ export const cpl = pgTable(
     kode: varchar('kode', { length: 20 }).notNull(),
     deskripsi: text('deskripsi').notNull(),
     urutan: integer('urutan').default(0).notNull(),
+    aspek: cplAspekEnum('aspek').default('pengetahuan').notNull(),
+    sumber: varchar('sumber', { length: 20 }).default('prodi').notNull(),
+    cplBakuId: integer('cpl_baku_id').references(() => cplBaku.id, { onDelete: 'set null' }),
+    idPddikti: varchar('id_pddikti', { length: 50 }).unique(),
+    isSynced: boolean('is_synced').default(false).notNull(),
+    lastSyncAt: timestamp('last_sync_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -1562,6 +1639,8 @@ export const cpl = pgTable(
   (t) => ({
     unq: unique('cpl_prodi_kode_unique').on(t.programStudiId, t.kode),
     prodiIdx: index('cpl_program_studi_id_idx').on(t.programStudiId),
+    aspekIdx: index('cpl_aspek_idx').on(t.aspek),
+    cplBakuIdx: index('cpl_cpl_baku_id_idx').on(t.cplBakuId),
   }),
 );
 
@@ -1640,10 +1719,18 @@ export const profilLulusanRelations = relations(profilLulusan, ({ one, many }) =
   cplMappings: many(cplProfilLulusan),
 }));
 
+export const cplBakuRelations = relations(cplBaku, ({ many }) => ({
+  adoptions: many(cpl),
+}));
+
 export const cplRelations = relations(cpl, ({ one, many }) => ({
   programStudi: one(programStudi, {
     fields: [cpl.programStudiId],
     references: [programStudi.id],
+  }),
+  cplBaku: one(cplBaku, {
+    fields: [cpl.cplBakuId],
+    references: [cplBaku.id],
   }),
   profilLulusanMappings: many(cplProfilLulusan),
   cpmkMappings: many(cpmkCpl),
@@ -2970,6 +3057,76 @@ export const capaianCpl = pgTable(
     kurIdx: index('capaian_cpl_kurikulum_id_idx').on(t.kurikulumId),
   }),
 );
+
+export const versiKurikulum = pgTable(
+  'versi_kurikulum',
+  {
+    id: serial('id').primaryKey(),
+    kurikulumId: integer('kurikulum_id')
+      .notNull()
+      .references(() => kurikulum.id, { onDelete: 'cascade' }),
+    programStudiId: integer('program_studi_id')
+      .notNull()
+      .references(() => programStudi.id, { onDelete: 'cascade' }),
+    nomor: varchar('nomor', { length: 100 }).notNull(),
+    status: versiKurikulumStatusEnum('status').default('draft').notNull(),
+    snapshotJson: jsonb('snapshot_json'),
+    catatanPengajuan: text('catatan_pengajuan'),
+    alasanTolak: text('alasan_tolak'),
+    diajukanOleh: integer('diajukan_oleh').references(() => users.id, { onDelete: 'set null' }),
+    diajukanAt: timestamp('diajukan_at'),
+    disetujuiOleh: integer('disetujui_oleh').references(() => users.id, { onDelete: 'set null' }),
+    disetujuiAt: timestamp('disetujui_at'),
+    tteUuid: uuid('tte_uuid'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .notNull()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => ({
+    nomorUnique: unique('versi_kurikulum_nomor_unique').on(t.kurikulumId, t.nomor),
+    kurikulumIdx: index('versi_kurikulum_kurikulum_idx').on(t.kurikulumId),
+    prodiIdx: index('versi_kurikulum_prodi_idx').on(t.programStudiId, t.status),
+  }),
+);
+
+export const versiKurikulumStatusLog = pgTable(
+  'versi_kurikulum_status_log',
+  {
+    id: serial('id').primaryKey(),
+    versiKurikulumId: integer('versi_kurikulum_id')
+      .notNull()
+      .references(() => versiKurikulum.id, { onDelete: 'cascade' }),
+    dariStatus: versiKurikulumStatusEnum('dari_status'),
+    keStatus: versiKurikulumStatusEnum('ke_status').notNull(),
+    alasan: text('alasan'),
+    olehUserId: integer('oleh_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    versiIdx: index('versi_kurikulum_status_log_versi_idx').on(t.versiKurikulumId),
+  }),
+);
+
+export const versiKurikulumRelations = relations(versiKurikulum, ({ one, many }) => ({
+  kurikulum: one(kurikulum, {
+    fields: [versiKurikulum.kurikulumId],
+    references: [kurikulum.id],
+  }),
+  programStudi: one(programStudi, {
+    fields: [versiKurikulum.programStudiId],
+    references: [programStudi.id],
+  }),
+  statusLog: many(versiKurikulumStatusLog),
+}));
+
+export const versiKurikulumStatusLogRelations = relations(versiKurikulumStatusLog, ({ one }) => ({
+  versi: one(versiKurikulum, {
+    fields: [versiKurikulumStatusLog.versiKurikulumId],
+    references: [versiKurikulum.id],
+  }),
+}));
 
 export const evaluasiKurikulum = pgTable('evaluasi_kurikulum', {
   id: serial('id').primaryKey(),

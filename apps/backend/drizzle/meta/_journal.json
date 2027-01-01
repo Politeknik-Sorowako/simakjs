@@ -1009,6 +1009,41 @@
       "when": 1790034000000,
       "tag": "0143_bkd_distribusi_bap_dan_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1790035000000,
+      "tag": "0144_rps_topik_cpmk",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1790036000000,
+      "tag": "0145_cpl_aspek_sn_dikti",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1790037000000,
+      "tag": "0146_obe_structural_sync_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1790038000000,
+      "tag": "0147_cpl_baku_sn_dikti",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1790039000000,
+      "tag": "0148_versi_kurikulum_approval",
+      "breakpoints": true
     }
   ]
 }

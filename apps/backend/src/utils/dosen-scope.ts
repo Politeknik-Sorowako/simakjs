@@ -90,7 +90,7 @@ export async function isDosenTeachesMkInPeriode(
 export const TEACHING_SCOPE_ROLES: UserRole[] = ['dosen', 'instruktur'];
 
 /** Roles yang diizinkan menulis data RPS/rencana evaluasi (tetap wajib lolos scoping MK). */
-export const RPS_EDITOR_ROLES: UserRole[] = ['admin', 'super_admin', 'dosen', 'instruktur'];
+export const RPS_EDITOR_ROLES: UserRole[] = ['admin', 'super_admin', 'dosen', 'instruktur', 'prodi', 'kaprodi'];
 
 /** Returns true when the user is NOT subject to teaching scope (admin/prodi have full access). */
 export function isPrivilegedScope(user: UserPayload | null | undefined): boolean {

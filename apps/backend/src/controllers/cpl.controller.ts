@@ -27,9 +27,14 @@ export class CplController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
-    const newData = await CplService.create(body);
-    set.status = 201;
-    return newData;
+    try {
+      const newData = await CplService.create(body);
+      set.status = 201;
+      return newData;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+    }
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -39,12 +44,23 @@ export class CplController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
-    const updated = await CplService.update(parseInt(params.id), body);
-    if (!updated) {
-      set.status = 404;
-      return { error: 'Data tidak ditemukan' };
+    try {
+      const updated = await CplService.update(parseInt(params.id), body);
+      if (!updated) {
+        set.status = 404;
+        return { error: 'Data tidak ditemukan' };
+      }
+      return updated;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
     }
-    return updated;
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getBakuList({ query, getCurrentUser }: AuthContext): Promise<any> {
+    await getCurrentUser();
+    return CplService.getBakuList(query.aspek, query.jenjang);
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
@@ -75,7 +91,7 @@ export class CplController {
     }
     const { programStudiId, items } = body as {
       programStudiId?: number;
-      items: { kodeProdi?: string; kode: string; deskripsi: string }[];
+      items: { kodeProdi?: string; kode: string; deskripsi: string; aspek?: string }[];
     };
     if (!items || !Array.isArray(items) || items.length === 0) {
       set.status = 400;
