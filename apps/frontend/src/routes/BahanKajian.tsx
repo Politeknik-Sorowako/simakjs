@@ -25,8 +25,14 @@ export default function BahanKajian() {
   const workspace = useWorkspace();
   const prodiFilter = () => workspace.activeProdiId() ?? undefined;
 
-  const [bkList, { refetch }] = createResource(
-    () => ({ prodiId: prodiFilter() }),
+  const [refreshVersion, setRefreshVersion] = createSignal(0);
+  const invalidate = () => setRefreshVersion((v) => v + 1);
+
+  const [bkList] = createResource(
+    () => ({
+      prodiId: prodiFilter(),
+      v: refreshVersion(),
+    }),
     ({ prodiId }) => bahanKajianController.getAll(prodiId),
   );
 
@@ -131,7 +137,7 @@ export default function BahanKajian() {
           urutan: urutan(),
         });
       }
-      refetch();
+      invalidate();
       setShowModal(false);
     } catch (err: unknown) {
       setErrorMsg((err as Error).message || 'Gagal menyimpan data');
@@ -142,7 +148,7 @@ export default function BahanKajian() {
     if (!confirm('Hapus Bahan Kajian ini?')) return;
     try {
       await bahanKajianController.delete(id);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       alert((err as Error).message || 'Gagal menghapus');
     }
@@ -188,7 +194,7 @@ export default function BahanKajian() {
         }));
       await bahanKajianController.setForBahanKajian(mappingBkId()!, items);
       setShowMappingModal(false);
-      refetch();
+      invalidate();
     } catch (err: unknown) {
       setErrorMsg((err as Error).message || 'Gagal menyimpan mapping');
     } finally {
@@ -260,7 +266,7 @@ export default function BahanKajian() {
       const result = await bahanKajianController.import(importItems());
       setImportResult(result);
       if (result.success > 0) {
-        refetch();
+        invalidate();
       }
     } catch (err: unknown) {
       setErrorMsg((err as Error).message || 'Gagal mengimpor data');
@@ -305,7 +311,7 @@ export default function BahanKajian() {
 
         <div class="flex gap-4 items-center flex-wrap justify-between">
           <ProdiPeriodeFilter />
-          <Button variant="secondary" onClick={() => refetch()}>
+          <Button variant="secondary" onClick={() => invalidate()}>
             Refresh
           </Button>
         </div>
