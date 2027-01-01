@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { and, eq } from 'drizzle-orm';
+import { app } from '../app';
 import {
   bahanKajian,
   cpl,
@@ -28,7 +29,7 @@ import { RpsTopikCpmkService } from '../services/rps-topik-cpmk.service';
 import { SubCpmkService } from '../services/sub-cpmk.service';
 import { VersiKurikulumService } from '../services/versi-kurikulum.service';
 import { db } from '../utils/db';
-import { clearDatabase } from './test-helper';
+import { clearDatabase, getAuthToken } from './test-helper';
 
 async function seedProdi() {
   const [prodi] = await db
@@ -281,5 +282,40 @@ describe('OBE relasi berbobot: RPS→CPMK→CPL→PL', () => {
     const after = await BahanKajianCplMappingService.getAll(bk.id);
     expect(after.length).toBe(1);
     expect(after[0].cplId).toBe(c2.id);
+  });
+
+  it('GET /cpmk menyertakan relasi mataKuliah, subCpmk, dan cplMappings', async () => {
+    const prodi = await seedProdi();
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({ programStudiId: prodi.id, kode: 'MKR', nama: 'MK Relasi', sksTotal: 3 })
+      .returning();
+    const [cRow] = await db
+      .insert(cpl)
+      .values({ programStudiId: prodi.id, kode: 'CPL-R', deskripsi: 'CPL Relasi', urutan: 1, aspek: 'pengetahuan' })
+      .returning();
+    const cm = await CpmkService.create({ mataKuliahId: mk.id, kode: '', deskripsi: 'CPMK Relasi' });
+    await SubCpmkService.create({ cpmkId: cm.id, kode: '', deskripsi: 'Sub Relasi' });
+    await CpmkCplMappingService.setForCpmk(cm.id, [{ cplId: cRow.id, bobot: null }]);
+
+    const token = await getAuthToken('admin-cpmk-relasi@test.com', 'admin');
+    const res = await app.handle(
+      new Request(`http://localhost/cpmk?page=1&limit=10&mataKuliahId=${mk.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: Array<{
+        id: number;
+        mataKuliah?: { kode: string };
+        subCpmk?: unknown[];
+        cplMappings?: unknown[];
+      }>;
+    };
+    const row = body.data.find((d) => d.id === cm.id);
+    expect(row?.mataKuliah?.kode).toBe('MKR');
+    expect(row?.subCpmk?.length).toBe(1);
+    expect(row?.cplMappings?.length).toBe(1);
   });
 });
