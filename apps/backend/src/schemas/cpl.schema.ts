@@ -70,6 +70,17 @@ export const getCplSchema = {
       t.Object({
         ...cplFields,
         programStudi: t.Optional(programStudiObj),
+        profilLulusanMappings: t.Optional(
+          t.Array(
+            t.Object({
+              id: t.Integer({ default: 1 }),
+              cplId: t.Integer({ default: 1 }),
+              profilLulusanId: t.Integer({ default: 1 }),
+              bobot: t.Union([t.String(), t.Null()], { default: null }),
+              profilLulusan: t.Optional(profilLulusanObj),
+            }),
+          ),
+        ),
       }),
     ),
   },

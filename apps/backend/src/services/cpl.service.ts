@@ -44,12 +44,18 @@ export class CplService {
     if (prodiId) {
       return db.query.cpl.findMany({
         where: eq(cpl.programStudiId, prodiId),
-        with: { programStudi: true },
+        with: {
+          programStudi: true,
+          profilLulusanMappings: { with: { profilLulusan: true } },
+        },
         orderBy: (c, { asc }) => [asc(c.urutan)],
       });
     }
     return db.query.cpl.findMany({
-      with: { programStudi: true },
+      with: {
+        programStudi: true,
+        profilLulusanMappings: { with: { profilLulusan: true } },
+      },
       orderBy: (c, { asc }) => [asc(c.urutan)],
     });
   }
