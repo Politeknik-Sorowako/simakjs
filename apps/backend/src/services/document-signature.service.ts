@@ -148,6 +148,10 @@ export interface SealedKhsSnapshotResult {
   };
 }
 
+export interface SealedDocumentSnapshotResult extends SealedKhsSnapshotResult {
+  docType: string;
+}
+
 export interface KhsSignStatusItem {
   mahasiswaId: number;
   nim: string;
@@ -297,6 +301,40 @@ function extractLegacyAcademicHash(snap: Record<string, unknown>): string | null
  * Service TTE QR Signed-Hash & Approval Berjenjang KHS (Tahap 1: Kaprodi →
  * Tahap 2: Wakil Direktur I Bidang Akademik).
  */
+function extractConfirmationIdentifiers(snap: Record<string, unknown>, docType: string): string[] {
+  const values = new Set<string>();
+  const add = (value: unknown) => {
+    if (typeof value === 'string' && value.trim()) values.add(value.trim().toLowerCase());
+  };
+  const nested =
+    snap.snapshot && typeof snap.snapshot === 'object' ? (snap.snapshot as Record<string, unknown>) : undefined;
+
+  if (docType === 'BKD') {
+    add(snap.nip);
+    add(snap.nuptk);
+    add(snap.nidn);
+    add(snap.dosenNip);
+    add(snap.dosenNuptk);
+    const chain = snap.approvalChain as Record<string, unknown> | undefined;
+    const dsn = chain?.dosen as Record<string, unknown> | undefined;
+    add(dsn?.nip);
+    add(dsn?.nuptk);
+    add(dsn?.nidn);
+    add(nested?.nip);
+    add(nested?.nuptk);
+  } else {
+    add(snap.nim);
+    add(nested?.nim);
+  }
+  return [...values];
+}
+
+function defaultConfirmMismatchMessage(docType: string): string {
+  if (docType === 'BKD') return 'NIP/NUPTK yang dimasukkan tidak cocok dengan pemilik dokumen BKD ini.';
+  if (docType === 'KHS') return 'NIM yang dimasukkan tidak cocok dengan pemilik dokumen KHS ini.';
+  return 'Identitas yang dimasukkan tidak cocok dengan pemilik dokumen ini.';
+}
+
 export class DocumentSignatureService {
   /** Baris tanda tangan terbaru yang belum dicabut untuk sebuah referensi dokumen. */
   static async getByRef(docType: DocType, refId: string) {
@@ -1506,7 +1544,7 @@ export class DocumentSignatureService {
       signedAtWITA: formatDateTimeInTimezone(row.signedAt),
       docHash: row.docHash,
       docHashShort: row.docHash.slice(0, 16),
-      canDownloadSealedPdf: row.docType === 'KHS',
+      canDownloadSealedPdf: true,
       approvalTracking: buildTracking(false),
     };
   }
@@ -1516,7 +1554,11 @@ export class DocumentSignatureService {
    * dari luar sistem (tanpa login) dengan konfirmasi faktor kedua berupa NIM mahasiswa
    * menggunakan perbandingan timing-safe SHA-256.
    */
-  static async getVerifiedKhsSealedSnapshot(uuid: string, inputNim: string): Promise<SealedKhsSnapshotResult> {
+  private static async getVerifiedSealedSnapshotInternal(
+    uuid: string,
+    inputConfirm: string,
+    opts: { expectedDocType?: DocType; invalidTypeMessage?: string } = {},
+  ): Promise<SealedDocumentSnapshotResult> {
     const [row] = await db.select().from(documentSignatures).where(eq(documentSignatures.verifyUuid, uuid)).limit(1);
     if (!row) {
       throw new DocumentSignatureError('NOT_FOUND', 'Dokumen tidak ditemukan pada registri verifikasi.');
@@ -1524,10 +1566,10 @@ export class DocumentSignatureService {
     if (row.revokedAt) {
       throw new DocumentSignatureError('REVOKED', 'Tanda tangan dokumen ini telah dicabut dan tidak lagi berlaku.');
     }
-    if (row.docType !== 'KHS') {
+    if (opts.expectedDocType && row.docType !== opts.expectedDocType) {
       throw new DocumentSignatureError(
         'INVALID_TYPE',
-        'Fitur unduh salinan tersegel ini hanya tersedia untuk dokumen KHS.',
+        opts.invalidTypeMessage || 'Fitur unduh salinan tersegel ini tidak tersedia untuk jenis dokumen ini.',
       );
     }
 
@@ -1538,13 +1580,14 @@ export class DocumentSignatureService {
     }
 
     const snap = (row.payloadSnapshot as Record<string, unknown>) || {};
-    const storedNim = typeof snap.nim === 'string' ? snap.nim.trim().toLowerCase() : '';
-    const candidateNim = inputNim.trim().toLowerCase();
-    if (!storedNim || !candidateNim || !timingSafeEqual(sha256Buffer(candidateNim), sha256Buffer(storedNim))) {
-      throw new DocumentSignatureError(
-        'NIM_MISMATCH',
-        'NIM yang dimasukkan tidak cocok dengan pemilik dokumen KHS ini.',
-      );
+    const identifiers = extractConfirmationIdentifiers(snap, row.docType);
+    const candidate = inputConfirm.trim().toLowerCase();
+    if (
+      identifiers.length === 0 ||
+      !candidate ||
+      !identifiers.some((stored) => timingSafeEqual(sha256Buffer(candidate), sha256Buffer(stored)))
+    ) {
+      throw new DocumentSignatureError('NIM_MISMATCH', defaultConfirmMismatchMessage(row.docType));
     }
 
     const [kop, pejabatGlobal] = await Promise.all([
@@ -1592,6 +1635,7 @@ export class DocumentSignatureService {
     };
 
     return {
+      docType: row.docType,
       verifyUuid: row.verifyUuid,
       verifyUrl: `${getVerifyBaseUrl()}/v/${row.verifyUuid}`,
       docHash: row.docHash,
@@ -1605,6 +1649,20 @@ export class DocumentSignatureService {
       kopLogoDataUrl,
       pejabatFallback,
     };
+  }
+
+  /** Snapshot publik generik untuk semua jenis dokumen valid (konfirmasi identitas sesuai jenis). */
+  static async getVerifiedSealedSnapshot(uuid: string, confirmValue: string): Promise<SealedDocumentSnapshotResult> {
+    return DocumentSignatureService.getVerifiedSealedSnapshotInternal(uuid, confirmValue, {
+      invalidTypeMessage: 'Jenis dokumen ini belum mendukung salinan tersegel.',
+    });
+  }
+
+  static async getVerifiedKhsSealedSnapshot(uuid: string, inputNim: string): Promise<SealedKhsSnapshotResult> {
+    return DocumentSignatureService.getVerifiedSealedSnapshotInternal(uuid, inputNim, {
+      expectedDocType: 'KHS',
+      invalidTypeMessage: 'Fitur unduh salinan tersegel ini hanya tersedia untuk dokumen KHS.',
+    });
   }
 
   /** Mencabut tanda tangan dan menyinkronkan status `khs_approvals` jika bertipe KHS. */

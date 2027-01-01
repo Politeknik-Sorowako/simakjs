@@ -23,6 +23,7 @@ describe('BKD Distribusi BAP & TTE', () => {
   let adminToken: string;
   let dosenToken: string;
   let dosenP: number;
+  let dosenPNip: string;
   let dosenI: number;
   let rombelId: number;
   let kelasId: number;
@@ -53,6 +54,7 @@ describe('BKD Distribusi BAP & TTE', () => {
       })
       .returning();
     dosenP = p.id;
+    dosenPNip = p.nip;
 
     const [i] = await db
       .insert(dosen)
@@ -415,5 +417,53 @@ describe('BKD Distribusi BAP & TTE', () => {
     expect(verifyRes.status).toBe(410);
     const verifyBody = (await verifyRes.json()) as { status: string };
     expect(verifyBody.status).toBe('REVOKED');
+  });
+
+  it('snapshot publik BKD: konfirmasi NIP dosen membuka payload tersegel, salah ditolak', async () => {
+    expect(
+      (
+        await app.handle(
+          new Request('http://localhost/bkd/signature/dosen-sign', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dosenId: dosenP, periodeId }),
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    const approveRes = await app.handle(
+      new Request('http://localhost/bkd/signature/kaprodi-approve', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dosenId: dosenP, periodeId }),
+      }),
+    );
+    const approved = (await approveRes.json()) as { data: { verifyUuid: string } };
+
+    const wrong = await app.handle(
+      new Request('http://localhost/document-signatures/verify/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uuid: approved.data.verifyUuid, confirmValue: 'NIP-SALAH', turnstileToken: 'test' }),
+      }),
+    );
+    expect(wrong.status).toBe(403);
+
+    const ok = await app.handle(
+      new Request('http://localhost/document-signatures/verify/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uuid: approved.data.verifyUuid, confirmValue: dosenPNip, turnstileToken: 'test' }),
+      }),
+    );
+    expect(ok.status).toBe(200);
+    const snap = (await ok.json()) as {
+      docType: string;
+      docHash: string;
+      payloadSnapshot: { ringkasan?: { sksDiampu?: { total?: number } } };
+    };
+    expect(snap.docType).toBe('BKD');
+    expect(snap.docHash).toHaveLength(64);
+    expect(snap.payloadSnapshot.ringkasan?.sksDiampu?.total).toBe(2);
   });
 });

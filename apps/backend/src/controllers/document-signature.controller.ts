@@ -367,6 +367,52 @@ export class DocumentSignatureController {
     }
   }
 
+  static async verifySnapshot({
+    body,
+    set,
+    request,
+  }: {
+    body: { uuid: string; confirmValue: string; turnstileToken?: string };
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+    set: any;
+    request: Request;
+    // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  }): Promise<any> {
+    ensureRateLimitSweep();
+    const rate = checkRateLimit(
+      snapshotRateLimit,
+      getClientIp(request),
+      SNAPSHOT_RATE_LIMIT_WINDOW_MS,
+      SNAPSHOT_MAX_ATTEMPTS,
+    );
+    if (rate.limited) {
+      set.status = 429;
+      return {
+        error: `Terlalu banyak percobaan konfirmasi identitas. Coba lagi dalam ${rate.retryAfter} detik.`,
+      };
+    }
+
+    const turnstile = await verifyTurnstile(body.turnstileToken, getClientIp(request));
+    if (!turnstile.ok) {
+      set.status = 400;
+      return { error: turnstile.error };
+    }
+
+    try {
+      return await DocumentSignatureService.getVerifiedSealedSnapshot(body.uuid, body.confirmValue);
+    } catch (e: unknown) {
+      if (e instanceof DocumentSignatureError) {
+        if (e.code === 'NOT_FOUND') set.status = 404;
+        else if (e.code === 'REVOKED') set.status = 410;
+        else if (e.code === 'NIM_MISMATCH') set.status = 403;
+        else set.status = 400;
+        return { error: e.message, code: e.code };
+      }
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal membuka salinan dokumen tersegel.' };
+    }
+  }
+
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async revoke({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();

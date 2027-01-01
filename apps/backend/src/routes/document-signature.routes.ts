@@ -10,13 +10,15 @@ import {
   signKhsSchema,
   verifyKhsSnapshotPostSchema,
   verifySignaturePostSchema,
+  verifySnapshotPostSchema,
 } from '../schemas/document-signature.schema';
 
 // Publik — TANPA authMiddleware dan dikecualikan dari pemeriksaan sesi via
 // PUBLIC_NO_SESSION_PATHS prefix '/document-signatures/verify' di app.ts.
 export const documentSignaturePublicRoutes = new Elysia({ prefix: '/document-signatures' })
   .post('/verify', DocumentSignatureController.verify, verifySignaturePostSchema)
-  .post('/verify/khs-snapshot', DocumentSignatureController.verifyKhsSnapshot, verifyKhsSnapshotPostSchema);
+  .post('/verify/khs-snapshot', DocumentSignatureController.verifyKhsSnapshot, verifyKhsSnapshotPostSchema)
+  .post('/verify/snapshot', DocumentSignatureController.verifySnapshot, verifySnapshotPostSchema);
 
 export const documentSignatureRoutes = new Elysia({ prefix: '/document-signatures' })
   .use(authMiddleware)

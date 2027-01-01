@@ -11,6 +11,16 @@ export function isCbtDomain(): boolean {
 }
 
 /**
+ * Utility untuk mendeteksi apakah aplikasi dibuka melalui domain verifikasi
+ * dokumen publik (verify.politekniksorowako.ac.id).
+ */
+export function isVerifyDomain(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host.startsWith('verify.') || host === 'verify.politekniksorowako.ac.id';
+}
+
+/**
  * Utility untuk mendeteksi apakah aplikasi dibuka melalui domain khusus PMB
  * misal: pmb.politekniksorowako.ac.id atau subdomain pmb.*
  */

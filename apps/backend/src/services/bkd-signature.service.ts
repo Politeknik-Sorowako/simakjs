@@ -106,6 +106,7 @@ export class BkdSignatureService {
       dosenNama: rekap.dosen.nama,
       nama: rekap.dosen.nama,
       nip: rekap.dosen.nip,
+      nuptk: rekap.dosen.nuptk ?? null,
       nidn: rekap.dosen.nidn ?? null,
       prodi: rekap.dosen.prodi,
       programStudiId: profil?.programStudiId ?? null,

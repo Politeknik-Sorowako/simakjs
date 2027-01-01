@@ -96,6 +96,10 @@ export interface SealedKhsSnapshotResult {
   };
 }
 
+export interface SealedDocumentSnapshotResult extends SealedKhsSnapshotResult {
+  docType: string;
+}
+
 export interface KhsSignStatusItem {
   mahasiswaId: number;
   nim: string;
@@ -177,6 +181,27 @@ export const documentSignatureController = {
     const data = (await res.json().catch(() => null)) as (SealedKhsSnapshotResult & { error?: string }) | null;
     if (!res.ok) {
       throw new Error(data?.error || 'Gagal membuka rincian KHS tersegel.');
+    }
+    if (!data) {
+      throw new Error('Respons server kosong.');
+    }
+    return data;
+  },
+  /** Membuka snapshot dokumen tersegel generik (semua jenis) dengan konfirmasi identitas. */
+  unlockPublicSnapshot: async (
+    uuid: string,
+    confirmValue: string,
+    turnstileToken = '',
+  ): Promise<SealedDocumentSnapshotResult> => {
+    const res = await fetch(`${API_URL}/document-signatures/verify/snapshot`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uuid, confirmValue, turnstileToken }),
+    });
+    const data = (await res.json().catch(() => null)) as (SealedDocumentSnapshotResult & { error?: string }) | null;
+    if (!res.ok) {
+      throw new Error(data?.error || 'Gagal membuka rincian dokumen tersegel.');
     }
     if (!data) {
       throw new Error('Respons server kosong.');

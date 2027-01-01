@@ -419,7 +419,7 @@ export async function generateSealedKhsPdf(input: SealedKhsPdfInput): Promise<vo
   doc.text(`UUID Dokumen: ${input.verifyUuid}  •  Waktu Pengesahan: ${input.signedAtWITA} WITA`, margin, footY + 12);
   doc.setFont('courier', 'normal');
   doc.setFontSize(6.8);
-  doc.text(`SHA-256: ${input.docHash}`, margin, footY + 15.5);
+  doc.text(`Fingerprint (SHA-256): ${input.docHash}`, margin, footY + 15.5);
 
   const safeNim = nim.replace(/[^a-zA-Z0-9_-]/g, '');
   const safePeriode = String(snap.periodeId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
