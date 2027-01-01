@@ -6,6 +6,7 @@ import {
   deleteCplMappingSchema,
   getCplMappingSchema,
   getCplMatriksSchema,
+  setCplMappingSchema,
 } from '../schemas/cpl-mapping.schema';
 
 export const cplMappingRoutes = new Elysia({ prefix: '/cpl-mapping' })
@@ -13,4 +14,5 @@ export const cplMappingRoutes = new Elysia({ prefix: '/cpl-mapping' })
   .get('/', CplMappingController.getAll, getCplMappingSchema)
   .get('/matriks', CplMappingController.getMatriks, getCplMatriksSchema)
   .post('/', CplMappingController.create, createCplMappingSchema)
+  .put('/cpl/:cplId', CplMappingController.setForCpl, setCplMappingSchema)
   .delete('/:id', CplMappingController.delete, deleteCplMappingSchema);

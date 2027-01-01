@@ -6,6 +6,7 @@ import {
   deleteCpmkCplMappingSchema,
   getCpmkCplMappingSchema,
   getCpmkCplMatriksSchema,
+  setCpmkCplMappingSchema,
 } from '../schemas/cpmk-cpl-mapping.schema';
 
 export const cpmkCplMappingRoutes = new Elysia({ prefix: '/cpmk-cpl-mapping' })
@@ -13,4 +14,5 @@ export const cpmkCplMappingRoutes = new Elysia({ prefix: '/cpmk-cpl-mapping' })
   .get('/', CpmkCplMappingController.getAll, getCpmkCplMappingSchema)
   .get('/matriks', CpmkCplMappingController.getMatriks, getCpmkCplMatriksSchema)
   .post('/', CpmkCplMappingController.create, createCpmkCplMappingSchema)
+  .put('/cpmk/:cpmkId', CpmkCplMappingController.setForCpmk, setCpmkCplMappingSchema)
   .delete('/:id', CpmkCplMappingController.delete, deleteCpmkCplMappingSchema);

@@ -48,7 +48,7 @@ const mataKuliahObj = t.Object({
 
 export const cplBody = t.Object({
   programStudiId: t.Integer({ default: 1 }),
-  kode: t.String({ default: 'CPL-1' }),
+  kode: t.Optional(t.String({ default: '' })),
   deskripsi: t.String({ default: 'Deskripsi CPL' }),
   urutan: t.Optional(t.Integer({ default: 0 })),
   aspek: t.Optional(t.String({ default: 'pengetahuan' })),

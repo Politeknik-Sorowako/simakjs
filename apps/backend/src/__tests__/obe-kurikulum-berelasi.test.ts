@@ -17,8 +17,12 @@ import {
   versiKurikulum,
 } from '../models/schema';
 import { CplService } from '../services/cpl.service';
+import { CpmkService } from '../services/cpmk.service';
+import { CpmkCplMappingService } from '../services/cpmk-cpl-mapping.service';
 import { ObeReportService } from '../services/obe-report.service';
+import { ProfilLulusanService } from '../services/profil-lulusan.service';
 import { RpsTopikCpmkService } from '../services/rps-topik-cpmk.service';
+import { SubCpmkService } from '../services/sub-cpmk.service';
 import { VersiKurikulumService } from '../services/versi-kurikulum.service';
 import { db } from '../utils/db';
 import { clearDatabase } from './test-helper';
@@ -188,5 +192,51 @@ describe('OBE relasi berbobot: RPS→CPMK→CPL→PL', () => {
 
     const versiRow = await db.query.versiKurikulum.findFirst({ where: eq(versiKurikulum.id, draft.id) });
     expect(versiRow?.snapshotJson).toBeTruthy();
+  });
+
+  it('kodifikasi otomatis & setForCpmk atomik (bobot kosong = merata)', async () => {
+    const prodi = await seedProdi();
+    const [mk] = await db
+      .insert(mataKuliah)
+      .values({ programStudiId: prodi.id, kode: 'MKX', nama: 'MK X', sksTotal: 3 })
+      .returning();
+
+    const pl1 = await ProfilLulusanService.create({ programStudiId: prodi.id, kode: '', deskripsi: 'PL 1' });
+    const pl2 = await ProfilLulusanService.create({ programStudiId: prodi.id, kode: '  ', deskripsi: 'PL 2' });
+    expect(pl1.kode).toBe('PL-001');
+    expect(pl2.kode).toBe('PL-002');
+
+    const c1 = await CplService.create({
+      programStudiId: prodi.id,
+      kode: '',
+      deskripsi: 'CPL 1',
+      aspek: 'pengetahuan',
+    });
+    const c2 = await CplService.create({ programStudiId: prodi.id, kode: '', deskripsi: 'CPL 2', aspek: 'sikap' });
+    expect(c1.kode).toBe('CPL-001');
+    expect(c2.kode).toBe('CPL-002');
+
+    const cm1 = await CpmkService.create({ mataKuliahId: mk.id, kode: '', deskripsi: 'CPMK 1' });
+    const cm2 = await CpmkService.create({ mataKuliahId: mk.id, kode: '', deskripsi: 'CPMK 2' });
+    expect(cm1.kode).toBe('MKX-CPMK-001');
+    expect(cm2.kode).toBe('MKX-CPMK-002');
+
+    const sc1 = await SubCpmkService.create({ cpmkId: cm1.id, kode: '', deskripsi: 'Sub 1' });
+    expect(sc1.kode).toBe('MKX-CPMK-001.001');
+
+    await CpmkCplMappingService.setForCpmk(cm1.id, [
+      { cplId: c1.id, bobot: null },
+      { cplId: c2.id, bobot: 40 },
+    ]);
+    const mappings = await CpmkCplMappingService.getAll(cm1.id);
+    expect(mappings.length).toBe(2);
+    expect(mappings.find((m) => m.cplId === c1.id)?.bobot).toBeNull();
+    expect(Number(mappings.find((m) => m.cplId === c2.id)?.bobot)).toBe(40);
+
+    // replace-all: simpan ulang hanya c2 → c1 terhapus
+    await CpmkCplMappingService.setForCpmk(cm1.id, [{ cplId: c2.id, bobot: null }]);
+    const after = await CpmkCplMappingService.getAll(cm1.id);
+    expect(after.length).toBe(1);
+    expect(after[0].cplId).toBe(c2.id);
   });
 });

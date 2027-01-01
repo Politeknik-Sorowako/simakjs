@@ -24,6 +24,22 @@ export class CpmkCplMappingController {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async setForCpmk({ params, body, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!isAdminOrProdiOrDosen(user)) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+    try {
+      const result = await CpmkCplMappingService.setForCpmk(parseInt(params.cpmkId), body.items);
+      return result;
+    } catch (e: unknown) {
+      set.status = 400;
+      return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
   static async delete({ params, set, getCurrentUser }: AuthContext): Promise<any> {
     const user = await getCurrentUser();
     if (!isAdminOrProdi(user)) {

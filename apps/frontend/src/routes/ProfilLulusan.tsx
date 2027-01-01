@@ -95,8 +95,8 @@ export default function ProfilLulusan() {
 
   async function handleSave() {
     setErrorMsg('');
-    if (!kode() || !deskripsi() || !prodiId()) {
-      setErrorMsg('Kode, deskripsi, dan program studi harus diisi');
+    if (!deskripsi() || !prodiId()) {
+      setErrorMsg('Deskripsi dan program studi harus diisi');
       return;
     }
     try {
@@ -335,7 +335,12 @@ export default function ProfilLulusan() {
               ]}
             />
           </Show>
-          <Input label="Kode" placeholder="PL-1" value={kode()} onInput={(e) => setKode(e.currentTarget.value)} />
+          <Input
+            label="Kode"
+            placeholder="Otomatis (PL-001)"
+            value={kode()}
+            onInput={(e) => setKode(e.currentTarget.value)}
+          />
           <div>
             <label class="block text-sm font-medium text-secondary-700 dark:text-secondary-200 mb-1">Deskripsi</label>
             <textarea

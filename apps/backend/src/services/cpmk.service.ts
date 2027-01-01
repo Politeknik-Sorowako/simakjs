@@ -1,6 +1,7 @@
 import { and, count, eq, ilike, inArray, or } from 'drizzle-orm';
 import { cpmk, kurikulum, kurikulumMataKuliah, mataKuliah } from '../models/schema';
 import { db } from '../utils/db';
+import { KODE_PREFIX, nextSequenceCode } from '../utils/kode-otomatis';
 
 export interface ImportCpmkItem {
   kodeMataKuliah?: string;
@@ -120,10 +121,22 @@ export class CpmkService {
       }
     }
 
+    let kode = data.kode?.trim();
+    if (!kode) {
+      const mk = await db.query.mataKuliah.findFirst({ where: eq(mataKuliah.id, data.mataKuliahId) });
+      if (!mk) throw new Error('Mata Kuliah tidak ditemukan');
+      const existing = await db.select({ kode: cpmk.kode }).from(cpmk).where(eq(cpmk.mataKuliahId, data.mataKuliahId));
+      kode = nextSequenceCode(
+        existing.map((e) => e.kode),
+        KODE_PREFIX.cpmk(mk.kode),
+      );
+    }
+
     const [newCpmk] = await db
       .insert(cpmk)
       .values({
         ...data,
+        kode,
         bobotMk: data.bobotMk ? data.bobotMk.toString() : null,
       })
       .returning();

@@ -28,6 +28,25 @@ export const createCpmkCplMappingSchema = {
   body: cpmkCplMappingBody,
 };
 
+export const setCpmkCplMappingSchema = {
+  detail: {
+    tags: ['CPMK-CPL Mapping'],
+    summary: 'Simpan seluruh pemetaan CPL untuk satu CPMK',
+    description: 'Mengganti seluruh mapping CPL milik satu CPMK secara atomik. Bobot kosong = merata.',
+  },
+  params: t.Object({
+    cpmkId: t.Numeric(),
+  }),
+  body: t.Object({
+    items: t.Array(
+      t.Object({
+        cplId: t.Integer(),
+        bobot: t.Optional(t.Union([t.Numeric(), t.Null()])),
+      }),
+    ),
+  }),
+};
+
 export const deleteCpmkCplMappingSchema = {
   detail: {
     tags: ['CPMK-CPL Mapping'],

@@ -552,7 +552,7 @@ export const cpmk = pgTable(
     kurikulumMataKuliahId: integer('kurikulum_mata_kuliah_id').references(() => kurikulumMataKuliah.id, {
       onDelete: 'set null',
     }),
-    kode: varchar('kode', { length: 50 }).notNull(),
+    kode: varchar('kode', { length: 64 }).notNull(),
     deskripsi: text('deskripsi').notNull(),
     bobotMk: numeric('bobot_mk', { precision: 5, scale: 2 }),
     idPddikti: varchar('id_pddikti', { length: 50 }).unique(),
@@ -1673,7 +1673,7 @@ export const subCpmk = pgTable('sub_cpmk', {
   cpmkId: integer('cpmk_id')
     .notNull()
     .references(() => cpmk.id, { onDelete: 'cascade' }),
-  kode: varchar('kode', { length: 20 }).notNull(),
+  kode: varchar('kode', { length: 64 }).notNull(),
   deskripsi: text('deskripsi').notNull(),
   urutan: integer('urutan').default(0).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),

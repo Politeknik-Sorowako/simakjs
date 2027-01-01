@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { profilLulusan, programStudi } from '../models/schema';
 import { db } from '../utils/db';
+import { KODE_PREFIX, nextSequenceCode } from '../utils/kode-otomatis';
 
 export interface CreateProfilLulusanDto {
   programStudiId: number;
@@ -49,7 +50,21 @@ export class ProfilLulusanService {
   }
 
   static async create(data: CreateProfilLulusanDto) {
-    const [newData] = await db.insert(profilLulusan).values(data).returning();
+    let kode = data.kode?.trim();
+    if (!kode) {
+      const existing = await db
+        .select({ kode: profilLulusan.kode })
+        .from(profilLulusan)
+        .where(eq(profilLulusan.programStudiId, data.programStudiId));
+      kode = nextSequenceCode(
+        existing.map((e) => e.kode),
+        KODE_PREFIX.pl,
+      );
+    }
+    const [newData] = await db
+      .insert(profilLulusan)
+      .values({ ...data, kode })
+      .returning();
     return newData;
   }
 

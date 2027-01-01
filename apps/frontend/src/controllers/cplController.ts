@@ -138,6 +138,13 @@ export const cplController = {
     });
   },
 
+  async setForCpl(cplId: number, items: { profilLulusanId: number; bobot?: number | null }[]): Promise<CplMapping[]> {
+    return fetchApi<CplMapping[]>(`/cpl-mapping/cpl/${cplId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
+  },
+
   async deleteMapping(id: number): Promise<{ message: string }> {
     return fetchApi<{ message: string }>(`/cpl-mapping/${id}`, {
       method: 'DELETE',

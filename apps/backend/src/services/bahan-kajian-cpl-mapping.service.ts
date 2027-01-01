@@ -46,6 +46,32 @@ export class BahanKajianCplMappingService {
     return deleted || null;
   }
 
+  /** Ganti seluruh pemetaan CPL untuk satu Bahan Kajian secara atomik. Bobot kosong = merata. */
+  static async setForBahanKajian(bahanKajianId: number, items: { cplId: number; bobot?: number | null }[]) {
+    const parent = await db.query.bahanKajian.findFirst({ where: eq(bahanKajian.id, bahanKajianId) });
+    if (!parent) throw new Error('Bahan Kajian tidak ditemukan');
+    const uniqueIds = [...new Set(items.map((i) => i.cplId))];
+    if (uniqueIds.length !== items.length) throw new Error('CPL duplikat dalam satu Bahan Kajian');
+    if (uniqueIds.length > 0) {
+      const found = await db.select({ id: cpl.id }).from(cpl).where(inArray(cpl.id, uniqueIds));
+      if (found.length !== uniqueIds.length) throw new Error('Sebagian CPL tidak ditemukan');
+    }
+    return db.transaction(async (tx) => {
+      await tx.delete(bahanKajianCpl).where(eq(bahanKajianCpl.bahanKajianId, bahanKajianId));
+      if (items.length === 0) return [];
+      return tx
+        .insert(bahanKajianCpl)
+        .values(
+          items.map((i) => ({
+            bahanKajianId,
+            cplId: i.cplId,
+            bobot: i.bobot === null || i.bobot === undefined ? null : String(i.bobot),
+          })),
+        )
+        .returning();
+    });
+  }
+
   static async getMatriks(prodiId: number) {
     const allBk = await db.query.bahanKajian.findMany({
       where: eq(bahanKajian.programStudiId, prodiId),
