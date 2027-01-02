@@ -58,7 +58,7 @@ export const cpmkController = {
   async create(data: {
     mataKuliahId: number;
     kurikulumMataKuliahId?: number | null;
-    kode: string;
+    kode?: string;
     deskripsi: string;
     bobotMk?: number | null;
   }): Promise<Cpmk> {

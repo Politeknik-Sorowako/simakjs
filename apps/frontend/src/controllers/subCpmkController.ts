@@ -18,7 +18,7 @@ export const subCpmkController = {
     return fetchApi<SubCpmk>(`/sub-cpmk/${id}`);
   },
 
-  async create(data: { cpmkId: number; kode: string; deskripsi: string; urutan?: number }): Promise<SubCpmk> {
+  async create(data: { cpmkId: number; kode?: string; deskripsi: string; urutan?: number }): Promise<SubCpmk> {
     return fetchApi<SubCpmk>('/sub-cpmk', {
       method: 'POST',
       body: JSON.stringify(data),

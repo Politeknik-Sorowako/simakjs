@@ -13,7 +13,7 @@ export const rpsTopikBody = t.Object({
   subTopik: t.Optional(t.String()),
   metode: t.Optional(t.String({ maxLength: 100, default: 'Ceramah & Diskusi' })),
   cpmkId: t.Optional(t.Integer()),
-  subCpmkId: t.Optional(t.Integer()),
+  subCpmkId: t.Optional(t.Union([t.Integer(), t.Null()])),
   cpmkItems: t.Optional(
     t.Array(
       t.Object({
