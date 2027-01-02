@@ -1534,6 +1534,25 @@ export const rpsTopikCpmk = pgTable(
   }),
 );
 
+export const rpsTopikSubCpmk = pgTable(
+  'rps_topik_sub_cpmk',
+  {
+    id: serial('id').primaryKey(),
+    rpsTopikId: integer('rps_topik_id')
+      .notNull()
+      .references(() => rpsTopik.id, { onDelete: 'cascade' }),
+    subCpmkId: integer('sub_cpmk_id')
+      .notNull()
+      .references(() => subCpmk.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    unq: unique('rps_topik_sub_cpmk_unique').on(t.rpsTopikId, t.subCpmkId),
+    topikIdx: index('rps_topik_sub_cpmk_topik_idx').on(t.rpsTopikId),
+    subCpmkIdx: index('rps_topik_sub_cpmk_sub_cpmk_idx').on(t.subCpmkId),
+  }),
+);
+
 export const rpsTopikRelations = relations(rpsTopik, ({ one, many }) => ({
   rps: one(rps, {
     fields: [rpsTopik.rpsId],
@@ -1548,6 +1567,7 @@ export const rpsTopikRelations = relations(rpsTopik, ({ one, many }) => ({
     references: [subCpmk.id],
   }),
   cpmkMappings: many(rpsTopikCpmk),
+  subCpmkMappings: many(rpsTopikSubCpmk),
 }));
 
 export const rpsTopikCpmkRelations = relations(rpsTopikCpmk, ({ one }) => ({
@@ -1558,6 +1578,17 @@ export const rpsTopikCpmkRelations = relations(rpsTopikCpmk, ({ one }) => ({
   cpmk: one(cpmk, {
     fields: [rpsTopikCpmk.cpmkId],
     references: [cpmk.id],
+  }),
+}));
+
+export const rpsTopikSubCpmkRelations = relations(rpsTopikSubCpmk, ({ one }) => ({
+  rpsTopik: one(rpsTopik, {
+    fields: [rpsTopikSubCpmk.rpsTopikId],
+    references: [rpsTopik.id],
+  }),
+  subCpmk: one(subCpmk, {
+    fields: [rpsTopikSubCpmk.subCpmkId],
+    references: [subCpmk.id],
   }),
 }));
 

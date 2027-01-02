@@ -1051,6 +1051,13 @@
       "when": 1790040000000,
       "tag": "0149_widen_kode_obe",
       "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1790041000000,
+      "tag": "0150_rps_topik_sub_cpmk",
+      "breakpoints": true
     }
   ]
 }
