@@ -19,11 +19,21 @@ CREATE INDEX IF NOT EXISTS "rps_topik_sub_cpmk_topik_idx"
 CREATE INDEX IF NOT EXISTS "rps_topik_sub_cpmk_sub_cpmk_idx"
   ON "rps_topik_sub_cpmk" ("sub_cpmk_id");
 
+-- Bersihkan referensi yatim (legacy) yang menunjuk Sub-CPMK sudah tidak ada,
+-- agar backfill di bawah tidak gagal karena foreign key.
+UPDATE "rps_topik" rt
+SET "sub_cpmk_id" = NULL
+WHERE rt."sub_cpmk_id" IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM "sub_cpmk" sc WHERE sc."id" = rt."sub_cpmk_id"
+  );
+
 -- Backfill idempoten dari relasi tunggal lama (rps_topik.sub_cpmk_id).
 INSERT INTO "rps_topik_sub_cpmk" ("rps_topik_id", "sub_cpmk_id")
-SELECT "id", "sub_cpmk_id"
-FROM "rps_topik"
-WHERE "sub_cpmk_id" IS NOT NULL
+SELECT rt."id", rt."sub_cpmk_id"
+FROM "rps_topik" rt
+INNER JOIN "sub_cpmk" sc ON sc."id" = rt."sub_cpmk_id"
+WHERE rt."sub_cpmk_id" IS NOT NULL
 ON CONFLICT ("rps_topik_id", "sub_cpmk_id") DO NOTHING;
 
 -- Pastikan CPMK induk dari Sub-CPMK lama juga tertaut di pivot CPMK.
