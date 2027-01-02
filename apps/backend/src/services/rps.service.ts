@@ -11,10 +11,12 @@ import {
   rps,
   rpsTopik,
   rpsTopikCpmk,
+  rpsTopikSubCpmk,
   subCpmk,
 } from '../models/schema';
 import { db } from '../utils/db';
 import { RpsTopikCpmkService } from './rps-topik-cpmk.service';
+import { RpsTopikSubCpmkService } from './rps-topik-sub-cpmk.service';
 
 export interface CreateRpsDto {
   mataKuliahId: number;
@@ -30,8 +32,11 @@ export interface CreateRpsTopikDto {
   subTopik?: string;
   metode?: string;
   cpmkId?: number;
+  /** @deprecated gunakan `subCpmkIds`. Dipertahankan untuk kompatibilitas API lama. */
   subCpmkId?: number | null;
-  /** Pemetaan CPMK berbobot (many-to-many via rps_topik_cpmk). */
+  /** Sub-CPMK materi (banyak). CPMK induk diturunkan otomatis ke pivot `rps_topik_cpmk`. */
+  subCpmkIds?: number[];
+  /** Kontribusi langsung ke CPMK tanpa Sub-CPMK (opsional, legacy). */
   cpmkItems?: { cpmkId: number; bobot?: number | null }[];
 }
 
@@ -54,6 +59,9 @@ export class RpsService {
             subCpmk: true,
             cpmkMappings: {
               with: { cpmk: true },
+            },
+            subCpmkMappings: {
+              with: { subCpmk: true },
             },
           },
         },
@@ -84,27 +92,42 @@ export class RpsService {
     return updatedRps || null;
   }
 
+  private static resolveRequestedSubCpmkIds(data: Pick<CreateRpsTopikDto, 'subCpmkIds' | 'subCpmkId'>) {
+    if (data.subCpmkIds !== undefined) return data.subCpmkIds;
+    return data.subCpmkId ? [data.subCpmkId] : [];
+  }
+
+  private static mergeCpmkItems(directItems: { cpmkId: number; bobot?: number | null }[], parentCpmkIds: number[]) {
+    const merged = [...directItems];
+    for (const cpmkId of parentCpmkIds) {
+      if (!merged.some((i) => i.cpmkId === cpmkId)) {
+        merged.push({ cpmkId, bobot: null });
+      }
+    }
+    return merged;
+  }
+
   static async addTopik(rpsId: number, data: CreateRpsTopikDto) {
-    const { cpmkItems, ...topikData } = data;
+    const { cpmkItems, subCpmkIds: _subCpmkIds, subCpmkId: _subCpmkId, ...topikData } = data;
     const rpsRow = await db.query.rps.findFirst({ where: eq(rps.id, rpsId) });
     if (!rpsRow) throw new Error('RPS tidak ditemukan');
 
-    const items = cpmkItems ? [...cpmkItems] : [];
-    if (data.subCpmkId) {
-      const parentId = await RpsTopikCpmkService.resolveParentCpmkForSub(data.subCpmkId, rpsRow.mataKuliahId);
-      if (!items.some((i) => i.cpmkId === parentId)) {
-        items.push({ cpmkId: parentId, bobot: null });
-      }
-    }
+    const requestedSubIds = this.resolveRequestedSubCpmkIds(data);
+    const resolvedSub = await RpsTopikSubCpmkService.resolveSelection(rpsRow.mataKuliahId, requestedSubIds);
+    const items = this.mergeCpmkItems(cpmkItems ?? [], resolvedSub.parentCpmkIds);
 
     const [newTopik] = await db
       .insert(rpsTopik)
       .values({
         rpsId,
         ...topikData,
+        subCpmkId: resolvedSub.subCpmkIds[0] ?? null,
       })
       .returning();
 
+    if (resolvedSub.subCpmkIds.length > 0) {
+      await RpsTopikSubCpmkService.setForTopik(newTopik.id, resolvedSub.subCpmkIds);
+    }
     if (items.length > 0) {
       await RpsTopikCpmkService.setForTopik(newTopik.id, items);
     }
@@ -118,50 +141,67 @@ export class RpsService {
     });
     if (!current) return null;
 
-    const { cpmkItems, ...topikData } = data;
+    const { cpmkItems, subCpmkIds: _subCpmkIds, subCpmkId: _subCpmkId, ...topikData } = data;
+    const subSelectionProvided = data.subCpmkIds !== undefined || data.subCpmkId !== undefined;
+
+    let oldSubIds: number[];
+    const oldPivotRows = await RpsTopikSubCpmkService.getByTopik(topikId);
+    if (oldPivotRows.length > 0) {
+      oldSubIds = oldPivotRows.map((r) => r.subCpmkId);
+    } else if (current.subCpmkId) {
+      oldSubIds = [current.subCpmkId];
+    } else {
+      oldSubIds = [];
+    }
+
+    let resolvedSub: { subCpmkIds: number[]; parentCpmkIds: number[] } | null = null;
+    if (subSelectionProvided) {
+      const requestedIds = this.resolveRequestedSubCpmkIds(data);
+      resolvedSub = await RpsTopikSubCpmkService.resolveSelection(current.rps.mataKuliahId, requestedIds);
+    }
+
     let updatedTopik: typeof current | Omit<typeof current, 'rps'> = current;
-    if (Object.keys(topikData).length > 0) {
-      const [updatedRow] = await db.update(rpsTopik).set(topikData).where(eq(rpsTopik.id, topikId)).returning();
+    const nextTopikData: Record<string, unknown> = { ...topikData };
+    if (resolvedSub) nextTopikData.subCpmkId = resolvedSub.subCpmkIds[0] ?? null;
+    if (Object.keys(nextTopikData).length > 0) {
+      const [updatedRow] = await db.update(rpsTopik).set(nextTopikData).where(eq(rpsTopik.id, topikId)).returning();
       if (!updatedRow) return null;
       updatedTopik = updatedRow;
     }
 
-    const effectiveSubCpmkId = updatedTopik.subCpmkId ?? null;
-    const subCpmkChanged = data.subCpmkId !== undefined && effectiveSubCpmkId !== (current.subCpmkId ?? null);
-
-    let newParentId: number | null = null;
-    if (effectiveSubCpmkId) {
-      newParentId = await RpsTopikCpmkService.resolveParentCpmkForSub(effectiveSubCpmkId, current.rps.mataKuliahId);
+    if (resolvedSub) {
+      await RpsTopikSubCpmkService.setForTopik(topikId, resolvedSub.subCpmkIds);
     }
 
-    if (cpmkItems !== undefined) {
-      const items = [...cpmkItems];
-      if (newParentId && !items.some((i) => i.cpmkId === newParentId)) {
-        items.push({ cpmkId: newParentId, bobot: null });
+    if (subSelectionProvided || cpmkItems !== undefined) {
+      const effectiveSubIds = resolvedSub ? resolvedSub.subCpmkIds : oldSubIds;
+      let effectiveParentIds: number[];
+      if (resolvedSub) {
+        effectiveParentIds = resolvedSub.parentCpmkIds;
+      } else if (effectiveSubIds.length > 0) {
+        const resolvedExisting = await RpsTopikSubCpmkService.resolveSelection(
+          current.rps.mataKuliahId,
+          effectiveSubIds,
+        );
+        effectiveParentIds = resolvedExisting.parentCpmkIds;
+      } else {
+        effectiveParentIds = [];
       }
-      await RpsTopikCpmkService.setForTopik(topikId, items);
-    } else if (subCpmkChanged && newParentId) {
-      // Rewiring: pindah Sub-CPMK memastikan CPMK induk baru masuk pivot, dan
-      // membuang CPMK induk lama yang murni auto-link (bobot kosong).
-      const existing = await RpsTopikCpmkService.getByTopik(topikId);
-      let items = existing.map((m) => ({
-        cpmkId: m.cpmkId,
-        bobot: m.bobot === null ? null : Number(m.bobot),
-      }));
-      if (current.subCpmkId) {
-        const oldSub = await db.query.subCpmk.findFirst({ where: eq(subCpmk.id, current.subCpmkId) });
-        const oldParentId = oldSub?.cpmkId ?? null;
-        if (oldParentId && oldParentId !== newParentId) {
-          const oldItem = items.find((i) => i.cpmkId === oldParentId);
-          if (oldItem && oldItem.bobot === null) {
-            items = items.filter((i) => i.cpmkId !== oldParentId);
-          }
-        }
-      }
-      if (!items.some((i) => i.cpmkId === newParentId)) {
-        items.push({ cpmkId: newParentId, bobot: null });
-      }
-      await RpsTopikCpmkService.setForTopik(topikId, items);
+
+      const oldParents =
+        effectiveSubIds.length > 0
+          ? (await RpsTopikSubCpmkService.resolveSelection(current.rps.mataKuliahId, oldSubIds)).parentCpmkIds
+          : [];
+
+      const existingCpmk = await RpsTopikCpmkService.getByTopik(topikId);
+      const baseDirect =
+        cpmkItems ??
+        existingCpmk
+          .filter((m) => !subSelectionProvided || !oldParents.includes(m.cpmkId))
+          .map((m) => ({ cpmkId: m.cpmkId, bobot: m.bobot === null ? null : Number(m.bobot) }));
+
+      const merged = this.mergeCpmkItems(baseDirect, effectiveParentIds);
+      await RpsTopikCpmkService.setForTopik(topikId, merged);
     }
 
     return updatedTopik;
@@ -380,32 +420,49 @@ export class RpsService {
           )
           .returning({ id: rpsTopik.id, pertemuanKe: rpsTopik.pertemuanKe });
 
-        // Salin pemetaan CPMK berbobot (rps_topik_cpmk) mengikuti topik tujuan.
+        // Salin pemetaan CPMK & Sub-CPMK mengikuti topik tujuan.
         const sourceTopikIds = source.topik.map((t) => t.id);
         if (sourceTopikIds.length > 0) {
+          const topikIdMap = new Map<number, number>();
+          for (const st of source.topik) {
+            const match = insertedTopiks.find((it) => it.pertemuanKe === st.pertemuanKe);
+            if (match) topikIdMap.set(st.id, match.id);
+          }
+
           const sourceMappings = await tx
             .select()
             .from(rpsTopikCpmk)
             .where(inArray(rpsTopikCpmk.rpsTopikId, sourceTopikIds));
-          if (sourceMappings.length > 0) {
-            const topikIdMap = new Map<number, number>();
-            for (const st of source.topik) {
-              const match = insertedTopiks.find((it) => it.pertemuanKe === st.pertemuanKe);
-              if (match) topikIdMap.set(st.id, match.id);
-            }
-            const copiedMappings = sourceMappings
-              .map((m) => {
-                const newTopikId = topikIdMap.get(m.rpsTopikId);
-                if (!newTopikId) return null;
-                let newCpmkId: number | null = m.cpmkId;
-                if (isCrossMk) newCpmkId = cpmkMap.get(m.cpmkId) ?? null;
-                if (!newCpmkId) return null;
-                return { rpsTopikId: newTopikId, cpmkId: newCpmkId, bobot: m.bobot };
-              })
-              .filter((m): m is { rpsTopikId: number; cpmkId: number; bobot: string | null } => m !== null);
-            if (copiedMappings.length > 0) {
-              await tx.insert(rpsTopikCpmk).values(copiedMappings);
-            }
+          const copiedCpmkMappings = sourceMappings
+            .map((m) => {
+              const newTopikId = topikIdMap.get(m.rpsTopikId);
+              if (!newTopikId) return null;
+              let newCpmkId: number | null = m.cpmkId;
+              if (isCrossMk) newCpmkId = cpmkMap.get(m.cpmkId) ?? null;
+              if (!newCpmkId) return null;
+              return { rpsTopikId: newTopikId, cpmkId: newCpmkId, bobot: m.bobot };
+            })
+            .filter((m): m is { rpsTopikId: number; cpmkId: number; bobot: string | null } => m !== null);
+          if (copiedCpmkMappings.length > 0) {
+            await tx.insert(rpsTopikCpmk).values(copiedCpmkMappings);
+          }
+
+          const sourceSubMappings = await tx
+            .select()
+            .from(rpsTopikSubCpmk)
+            .where(inArray(rpsTopikSubCpmk.rpsTopikId, sourceTopikIds));
+          const copiedSubMappings = sourceSubMappings
+            .map((m) => {
+              const newTopikId = topikIdMap.get(m.rpsTopikId);
+              if (!newTopikId) return null;
+              let newSubCpmkId: number | null = m.subCpmkId;
+              if (isCrossMk) newSubCpmkId = subCpmkMap.get(m.subCpmkId) ?? null;
+              if (!newSubCpmkId) return null;
+              return { rpsTopikId: newTopikId, subCpmkId: newSubCpmkId };
+            })
+            .filter((m): m is { rpsTopikId: number; subCpmkId: number } => m !== null);
+          if (copiedSubMappings.length > 0) {
+            await tx.insert(rpsTopikSubCpmk).values(copiedSubMappings);
           }
         }
       }

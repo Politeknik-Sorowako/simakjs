@@ -1,5 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import { cpmk, rpsTopik, rpsTopikCpmk, subCpmk } from '../models/schema';
+import { cpmk, rpsTopik, rpsTopikCpmk } from '../models/schema';
 import { db } from '../utils/db';
 
 export interface RpsTopikCpmkInput {
@@ -46,22 +46,6 @@ export class RpsTopikCpmkService {
   static async delete(id: number) {
     const [deleted] = await db.delete(rpsTopikCpmk).where(eq(rpsTopikCpmk.id, id)).returning();
     return deleted || null;
-  }
-
-  /**
-   * Resolve CPMK induk dari sebuah Sub-CPMK dan pastikan berasal dari mata kuliah RPS.
-   * Dipakai untuk auto-link Sub-CPMK → CPMK induk pada pivot `rps_topik_cpmk`.
-   */
-  static async resolveParentCpmkForSub(subCpmkId: number, mataKuliahId: number): Promise<number> {
-    const sub = await db.query.subCpmk.findFirst({
-      where: eq(subCpmk.id, subCpmkId),
-      with: { cpmk: true },
-    });
-    if (!sub) throw new Error('Sub-CPMK tidak ditemukan');
-    if (sub.cpmk.mataKuliahId !== mataKuliahId) {
-      throw new Error('Sub-CPMK harus berasal dari mata kuliah yang sama dengan RPS');
-    }
-    return sub.cpmkId;
   }
 
   /**

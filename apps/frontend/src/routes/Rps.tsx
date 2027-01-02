@@ -186,8 +186,9 @@ export default function Rps() {
   const [topikText, setTopikText] = createSignal('');
   const [subTopik, setSubTopik] = createSignal('');
   const [metode, setMetode] = createSignal('');
-  const [cpmkSelections, setCpmkSelections] = createSignal<{ cpmkId: number; bobot: string }[]>([]);
-  const [subCpmkId, setSubCpmkId] = createSignal<number | null>(null);
+  const [subCpmkSelections, setSubCpmkSelections] = createSignal<number[]>([]);
+  const [directCpmkSelections, setDirectCpmkSelections] = createSignal<number[]>([]);
+  const [showDirectCpmk, setShowDirectCpmk] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal('');
 
   const [cpmkOptions, { refetch: refetchCpmkOptions }] = createResource(
@@ -199,7 +200,6 @@ export default function Rps() {
   const [showInlineCpmkForm, setShowInlineCpmkForm] = createSignal(false);
   const [inlineCpmkDeskripsi, setInlineCpmkDeskripsi] = createSignal('');
   const [inlineCpmkKode, setInlineCpmkKode] = createSignal('');
-  const [inlineCpmkBobot, setInlineCpmkBobot] = createSignal('');
   const [inlineCpmkError, setInlineCpmkError] = createSignal('');
   const [inlineCpmkSaving, setInlineCpmkSaving] = createSignal(false);
 
@@ -212,7 +212,6 @@ export default function Rps() {
   const resetInlineCpmkForm = () => {
     setInlineCpmkDeskripsi('');
     setInlineCpmkKode('');
-    setInlineCpmkBobot('');
     setInlineCpmkError('');
   };
 
@@ -229,31 +228,33 @@ export default function Rps() {
     resetInlineSubForm();
   };
 
-  const toggleCpmk = (cpmkId: number) => {
-    const list = cpmkSelections();
-    if (list.some((c) => c.cpmkId === cpmkId)) {
-      setCpmkSelections(list.filter((c) => c.cpmkId !== cpmkId));
-      const removed = (cpmkOptions() ?? []).find((c) => c.id === cpmkId);
-      if (removed?.subCpmk?.some((s) => s.id === subCpmkId())) setSubCpmkId(null);
-      if (inlineSubParentId() === cpmkId) {
-        setInlineSubParentId(null);
-        resetInlineSubForm();
-      }
+  const toggleSubCpmk = (subCpmkId: number) => {
+    const list = subCpmkSelections();
+    if (list.includes(subCpmkId)) {
+      setSubCpmkSelections(list.filter((id) => id !== subCpmkId));
     } else {
-      setCpmkSelections([...list, { cpmkId, bobot: '' }]);
+      setSubCpmkSelections([...list, subCpmkId]);
     }
   };
 
-  const setCpmkBobot = (cpmkId: number, bobot: string) => {
-    setCpmkSelections(cpmkSelections().map((c) => (c.cpmkId === cpmkId ? { ...c, bobot } : c)));
+  const toggleDirectCpmk = (cpmkId: number) => {
+    const list = directCpmkSelections();
+    if (list.includes(cpmkId)) {
+      setDirectCpmkSelections(list.filter((id) => id !== cpmkId));
+    } else {
+      setDirectCpmkSelections([...list, cpmkId]);
+    }
   };
 
-  const selectedSubCpmkGroups = () =>
-    (cpmkOptions() ?? [])
-      .filter((c) => cpmkSelections().some((s) => s.cpmkId === c.id) && (c.subCpmk?.length ?? 0) > 0)
-      .map((c) => ({ cpmk: c, subs: c.subCpmk ?? [] }));
+  const derivedParentCpmks = () => {
+    const selected = new Set(subCpmkSelections());
+    return (cpmkOptions() ?? []).filter((c) => (c.subCpmk ?? []).some((s) => selected.has(s.id)));
+  };
 
-  const inlineSubParent = () => (cpmkOptions() ?? []).find((c) => c.id === inlineSubParentId());
+  const directCpmkOptions = () => {
+    const derived = new Set(derivedParentCpmks().map((c) => c.id));
+    return (cpmkOptions() ?? []).filter((c) => !derived.has(c.id));
+  };
 
   const handleCreateInlineCpmk = async () => {
     setInlineCpmkError('');
@@ -262,26 +263,19 @@ export default function Rps() {
       setInlineCpmkError('Deskripsi CPMK wajib diisi.');
       return;
     }
-    const bobotRaw = inlineCpmkBobot().trim();
-    const bobotMk = bobotRaw === '' ? null : Number(bobotRaw);
-    if (bobotMk !== null && (Number.isNaN(bobotMk) || bobotMk < 0 || bobotMk > 100)) {
-      setInlineCpmkError('Bobot MK harus di antara 0 dan 100.');
-      return;
-    }
     setInlineCpmkSaving(true);
     try {
       const created = await cpmkController.create({
         mataKuliahId: selectedMk(),
         kode: inlineCpmkKode().trim(),
         deskripsi,
-        bobotMk,
       });
       await refetchCpmkOptions();
-      if (!cpmkSelections().some((c) => c.cpmkId === created.id)) {
-        setCpmkSelections([...cpmkSelections(), { cpmkId: created.id, bobot: '' }]);
-      }
       resetInlineCpmkForm();
       setShowInlineCpmkForm(false);
+      // Langsung buka form Sub-CPMK untuk CPMK baru agar alur tetap satu arah.
+      setInlineSubParentId(created.id);
+      resetInlineSubForm();
     } catch (e: unknown) {
       setInlineCpmkError(e instanceof Error ? e.message : 'Gagal menambah CPMK');
     } finally {
@@ -311,10 +305,9 @@ export default function Rps() {
         deskripsi,
       });
       await refetchCpmkOptions();
-      if (!cpmkSelections().some((c) => c.cpmkId === parentId)) {
-        setCpmkSelections([...cpmkSelections(), { cpmkId: parentId, bobot: '' }]);
+      if (!subCpmkSelections().includes(created.id)) {
+        setSubCpmkSelections([...subCpmkSelections(), created.id]);
       }
-      setSubCpmkId(created.id);
       setInlineSubParentId(null);
       resetInlineSubForm();
     } catch (e: unknown) {
@@ -426,8 +419,9 @@ export default function Rps() {
     setTopikText('');
     setSubTopik('');
     setMetode('Ceramah & Diskusi');
-    setCpmkSelections([]);
-    setSubCpmkId(null);
+    setSubCpmkSelections([]);
+    setDirectCpmkSelections([]);
+    setShowDirectCpmk(false);
     resetInlineForms();
     setErrorMsg('');
     setShowTopikModal(true);
@@ -439,15 +433,22 @@ export default function Rps() {
     setTopikText(topik.topik);
     setSubTopik(topik.subTopik || '');
     setMetode(topik.metode || '');
-    const mappings = topik.cpmkMappings ?? [];
-    setCpmkSelections(
-      mappings.length > 0
-        ? mappings.map((m) => ({ cpmkId: m.cpmkId, bobot: m.bobot ?? '' }))
-        : topik.cpmkId
-          ? [{ cpmkId: topik.cpmkId, bobot: '' }]
-          : [],
+
+    const subMappings = topik.subCpmkMappings ?? [];
+    const selectedSubIds =
+      subMappings.length > 0 ? subMappings.map((m) => m.subCpmkId) : topik.subCpmkId ? [topik.subCpmkId] : [];
+    setSubCpmkSelections(selectedSubIds);
+
+    const derivedParentIds = new Set(
+      subMappings.map((m) => m.subCpmk?.cpmkId).filter((id): id is number => typeof id === 'number'),
     );
-    setSubCpmkId(topik.subCpmkId ?? null);
+    const cpmkMappings = topik.cpmkMappings ?? [];
+    const directIds = cpmkMappings.filter((m) => !derivedParentIds.has(m.cpmkId)).map((m) => m.cpmkId);
+    if (directIds.length === 0 && cpmkMappings.length === 0 && topik.cpmkId) {
+      directIds.push(topik.cpmkId);
+    }
+    setDirectCpmkSelections(directIds);
+    setShowDirectCpmk(directIds.length > 0);
     resetInlineForms();
     setErrorMsg('');
     setShowTopikModal(true);
@@ -476,16 +477,16 @@ export default function Rps() {
       return;
     }
     try {
-      const items = cpmkSelections().map((c) => ({
-        cpmkId: c.cpmkId,
-        bobot: c.bobot.trim() === '' ? null : Number(c.bobot),
-      }));
+      const derivedIds = new Set(derivedParentCpmks().map((c) => c.id));
+      const items = directCpmkSelections()
+        .filter((id) => !derivedIds.has(id))
+        .map((cpmkId) => ({ cpmkId, bobot: null }));
       const payload = {
         pertemuanKe: Number(pertemuanKe()),
         topik,
         subTopik: subTopik(),
         metode: metodeVal,
-        subCpmkId: subCpmkId(),
+        subCpmkIds: subCpmkSelections(),
         cpmkItems: items,
       };
       if (editTopikId()) {
@@ -1036,10 +1037,10 @@ export default function Rps() {
                 placeholder="Contoh: Ceramah, Diskusi, Praktik, Project-Based Learning"
               />
             </div>
-            <div class="flex flex-col gap-2">
+            <div class="flex flex-col gap-3">
               <div class="flex items-center justify-between gap-2">
                 <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
-                  Kontribusi CPMK (bisa lebih dari satu, berbobot)
+                  Sub-CPMK Materi (bisa lebih dari satu)
                 </label>
                 <Button
                   variant="secondary"
@@ -1074,45 +1075,23 @@ export default function Rps() {
                       onInput={(e) => setInlineCpmkDeskripsi(e.currentTarget.value)}
                     />
                   </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div class="flex flex-col gap-1">
-                      <label
-                        for="inline-cpmk-kode"
-                        class="text-xs font-medium text-secondary-600 dark:text-secondary-300"
-                      >
-                        Kode (opsional)
-                      </label>
-                      <Input
-                        id="inline-cpmk-kode"
-                        type="text"
-                        placeholder="Otomatis, mis. MK101-CPMK-001"
-                        value={inlineCpmkKode()}
-                        onInput={(e) => setInlineCpmkKode(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') e.preventDefault();
-                        }}
-                      />
-                    </div>
-                    <div class="flex flex-col gap-1">
-                      <label
-                        for="inline-cpmk-bobot"
-                        class="text-xs font-medium text-secondary-600 dark:text-secondary-300"
-                      >
-                        Bobot MK % (opsional)
-                      </label>
-                      <Input
-                        id="inline-cpmk-bobot"
-                        type="number"
-                        min="0"
-                        max="100"
-                        placeholder="Kosong = merata"
-                        value={inlineCpmkBobot()}
-                        onInput={(e) => setInlineCpmkBobot(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') e.preventDefault();
-                        }}
-                      />
-                    </div>
+                  <div class="flex flex-col gap-1">
+                    <label
+                      for="inline-cpmk-kode"
+                      class="text-xs font-medium text-secondary-600 dark:text-secondary-300"
+                    >
+                      Kode (opsional)
+                    </label>
+                    <Input
+                      id="inline-cpmk-kode"
+                      type="text"
+                      placeholder="Otomatis, mis. MK101-CPMK-001"
+                      value={inlineCpmkKode()}
+                      onInput={(e) => setInlineCpmkKode(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.preventDefault();
+                      }}
+                    />
                   </div>
                   <Show when={inlineCpmkError()}>
                     <p class="text-xs text-danger-600 dark:text-danger-400">{inlineCpmkError()}</p>
@@ -1149,43 +1128,65 @@ export default function Rps() {
                   </p>
                 }
               >
-                <div class="max-h-52 overflow-y-auto rounded-lg border border-secondary-200 dark:border-secondary-700 p-2 space-y-1.5">
+                <div class="max-h-64 overflow-y-auto rounded-lg border border-secondary-200 dark:border-secondary-700 p-2 space-y-2">
                   <For each={cpmkOptions() ?? []}>
                     {(c) => {
-                      const selected = () => cpmkSelections().find((x) => x.cpmkId === c.id);
+                      const subs = () => c.subCpmk ?? [];
+                      const selectedCount = () => subs().filter((s) => subCpmkSelections().includes(s.id)).length;
                       return (
-                        <div class="flex flex-col gap-1">
-                          <div class="flex items-center gap-2 text-xs">
-                            <input
-                              type="checkbox"
-                              checked={!!selected()}
-                              aria-label={`Pilih CPMK ${c.kode}`}
-                              onChange={() => toggleCpmk(c.id)}
-                            />
-                            <span class="font-medium text-secondary-800 dark:text-white">{c.kode}</span>
-                            <span class="text-secondary-500 truncate flex-1">{c.deskripsi}</span>
-                            <Show when={selected()}>
-                              <button
-                                type="button"
-                                class="text-[11px] font-semibold text-action hover:underline focus:outline-none focus:ring-2 focus:ring-action-focus rounded px-1"
-                                onClick={() => openInlineSubForm(c.id)}
-                              >
-                                + Sub
-                              </button>
-                              <input
-                                type="number"
-                                min="0"
-                                max="100"
-                                placeholder="bobot%"
-                                aria-label={`Bobot CPMK ${c.kode}`}
-                                class="w-20 px-2 py-1 rounded border border-secondary-300 dark:border-secondary-600 bg-white dark:bg-secondary-800 text-secondary-800 dark:text-white"
-                                value={selected()?.bobot ?? ''}
-                                onInput={(e) => setCpmkBobot(c.id, e.currentTarget.value)}
-                              />
-                            </Show>
+                        <div class="rounded-lg border border-secondary-100 dark:border-secondary-800 p-2 flex flex-col gap-1.5">
+                          <div class="flex items-start gap-2">
+                            <div class="min-w-0 flex-1">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="text-[11px] font-semibold uppercase tracking-wider text-secondary-400">
+                                  {c.kode}
+                                </span>
+                                <Show when={selectedCount() > 0}>
+                                  <span class="inline-flex items-center rounded-full bg-action-50 dark:bg-brand-900/40 px-1.5 py-0.5 text-[10px] font-semibold text-action">
+                                    {selectedCount()} sub dipilih
+                                  </span>
+                                </Show>
+                              </div>
+                              <p class="text-xs text-secondary-600 dark:text-secondary-300">{c.deskripsi}</p>
+                            </div>
+                            <button
+                              type="button"
+                              class="text-[11px] font-semibold text-action hover:underline focus:outline-none focus:ring-2 focus:ring-action-focus rounded px-1 shrink-0"
+                              onClick={() => openInlineSubForm(c.id)}
+                            >
+                              + Sub
+                            </button>
                           </div>
+                          <Show
+                            when={subs().length > 0}
+                            fallback={
+                              <p class="text-[11px] text-secondary-400">
+                                Belum ada Sub-CPMK. Klik "+ Sub" untuk menambah.
+                              </p>
+                            }
+                          >
+                            <div class="flex flex-col gap-1">
+                              <For each={subs()}>
+                                {(sub) => (
+                                  <label class="flex items-start gap-2 text-xs cursor-pointer rounded px-1 py-0.5 hover:bg-secondary-50 dark:hover:bg-secondary-800/50">
+                                    <input
+                                      type="checkbox"
+                                      class="mt-0.5"
+                                      checked={subCpmkSelections().includes(sub.id)}
+                                      aria-label={`Pilih Sub-CPMK ${sub.kode}`}
+                                      onChange={() => toggleSubCpmk(sub.id)}
+                                    />
+                                    <span class="font-medium text-secondary-700 dark:text-secondary-200 shrink-0">
+                                      {sub.kode}
+                                    </span>
+                                    <span class="text-secondary-500 flex-1">{sub.deskripsi}</span>
+                                  </label>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
                           <Show when={inlineSubParentId() === c.id}>
-                            <div class="ml-5 rounded-lg border border-secondary-200 dark:border-secondary-700 bg-secondary-50/70 dark:bg-secondary-800/60 p-2.5 flex flex-col gap-2">
+                            <div class="rounded-lg border border-secondary-200 dark:border-secondary-700 bg-secondary-50/70 dark:bg-secondary-800/60 p-2.5 flex flex-col gap-2">
                               <p class="text-xs font-semibold text-secondary-700 dark:text-secondary-200">
                                 Tambah Sub-CPMK untuk {c.kode}
                               </p>
@@ -1256,46 +1257,69 @@ export default function Rps() {
                   </For>
                 </div>
                 <p class="text-[11px] text-secondary-400">
-                  Bobot kosong = merata. Total bobot per topik maksimal 100%.
+                  Centang satu atau beberapa Sub-CPMK. CPMK induknya otomatis tertaut merata ke topik ini di Peta OBE.
                 </p>
               </Show>
-              <Show when={selectedSubCpmkGroups().length > 0}>
-                <div class="flex flex-col gap-1">
-                  <label
-                    for="rps-sub-cpmk-select"
-                    class="text-sm font-semibold text-secondary-700 dark:text-secondary-200"
-                  >
-                    Sub-CPMK Materi (opsional)
-                  </label>
-                  <select
-                    id="rps-sub-cpmk-select"
-                    class="w-full px-3 py-2.5 rounded-xl border border-secondary-200 dark:border-secondary-700 bg-white dark:bg-secondary-900 text-table text-secondary-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-action-focus/20 focus:border-action"
-                    value={subCpmkId() ?? ''}
-                    onChange={(e) => {
-                      const val = e.currentTarget.value;
-                      setSubCpmkId(val ? Number(val) : null);
-                    }}
-                  >
-                    <option value="">— Langsung ke CPMK induk</option>
-                    <For each={selectedSubCpmkGroups()}>
-                      {(group) => (
-                        <optgroup label={group.cpmk.kode}>
-                          <For each={group.subs}>
-                            {(sub) => (
-                              <option value={sub.id}>
-                                {sub.kode} — {sub.deskripsi}
-                              </option>
-                            )}
-                          </For>
-                        </optgroup>
+              <Show when={derivedParentCpmks().length > 0}>
+                <div class="rounded-xl bg-action-50/50 dark:bg-secondary-800/60 border border-action/20 p-2.5">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-secondary-500">
+                    CPMK induk otomatis
+                  </p>
+                  <div class="mt-1.5 flex flex-wrap gap-1.5">
+                    <For each={derivedParentCpmks()}>
+                      {(c) => (
+                        <span
+                          class="inline-flex items-center rounded-full bg-white dark:bg-secondary-900 border border-hairline dark:border-secondary-700 px-2 py-0.5 text-[11px] font-medium text-secondary-700 dark:text-secondary-200"
+                          title={c.deskripsi}
+                        >
+                          {c.kode}
+                        </span>
                       )}
                     </For>
-                  </select>
-                  <p class="text-[11px] text-secondary-400">
-                    Memilih Sub-CPMK otomatis menautkan CPMK induknya ke topik ini di Peta OBE.
-                  </p>
+                  </div>
                 </div>
               </Show>
+              <div class="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  class="self-start text-[11px] font-semibold text-secondary-500 hover:text-action focus:outline-none focus:ring-2 focus:ring-action-focus rounded px-1"
+                  aria-expanded={showDirectCpmk()}
+                  onClick={() => setShowDirectCpmk(!showDirectCpmk())}
+                >
+                  {showDirectCpmk() ? 'Sembunyikan opsi lanjutan' : 'Opsi lanjutan: kontribusi langsung ke CPMK'}
+                </button>
+                <Show when={showDirectCpmk()}>
+                  <div class="rounded-lg border border-dashed border-secondary-300 dark:border-secondary-700 p-2">
+                    <p class="text-[11px] text-secondary-500 mb-1.5">
+                      Hanya bila materi ini tidak dirinci ke Sub-CPMK. Kontribusi langsung digabung merata dengan CPMK
+                      turunan Sub-CPMK.
+                    </p>
+                    <Show
+                      when={directCpmkOptions().length > 0}
+                      fallback={
+                        <p class="text-[11px] text-secondary-400">Semua CPMK sudah tercakup lewat Sub-CPMK terpilih.</p>
+                      }
+                    >
+                      <div class="flex flex-col gap-1">
+                        <For each={directCpmkOptions()}>
+                          {(c) => (
+                            <label class="flex items-center gap-2 text-xs cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={directCpmkSelections().includes(c.id)}
+                                aria-label={`Kontribusi langsung CPMK ${c.kode}`}
+                                onChange={() => toggleDirectCpmk(c.id)}
+                              />
+                              <span class="font-medium text-secondary-800 dark:text-white">{c.kode}</span>
+                              <span class="text-secondary-500 truncate flex-1">{c.deskripsi}</span>
+                            </label>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+                </Show>
+              </div>
             </div>
             <div class="flex justify-end gap-2 mt-4">
               <Button variant="secondary" type="button" onClick={() => setShowTopikModal(false)}>

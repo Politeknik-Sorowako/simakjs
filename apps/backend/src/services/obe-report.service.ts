@@ -462,16 +462,17 @@ export class ObeReportService {
           periodeId: r.periodeId,
           topik: r.topik.map((t) => {
             const mappings = t.cpmkMappings ?? [];
-            const norm = normalizeWeights(mappings);
+            // Kontribusi materi RPS → CPMK selalu merata (bobot tidak lagi diinput manual).
+            const equalWeight = mappings.length > 0 ? 1 / mappings.length : 0;
             return {
               id: t.id,
               pertemuanKe: t.pertemuanKe,
               topik: t.topik,
               subTopik: t.subTopik,
-              bobotKeCpmk: mappings.map((m, i) => ({
+              bobotKeCpmk: mappings.map((m) => ({
                 cpmkId: m.cpmkId,
-                bobot: m.bobot === null ? 0 : Number(m.bobot),
-                normalized: norm[i],
+                bobot: 0,
+                normalized: equalWeight,
               })),
             };
           }),

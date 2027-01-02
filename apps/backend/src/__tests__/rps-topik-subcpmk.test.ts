@@ -3,6 +3,7 @@ import { cpmk, mataKuliah, periodeAkademik, programStudi, rps, subCpmk } from '.
 import { ObeReportService } from '../services/obe-report.service';
 import { RpsService } from '../services/rps.service';
 import { RpsTopikCpmkService } from '../services/rps-topik-cpmk.service';
+import { RpsTopikSubCpmkService } from '../services/rps-topik-sub-cpmk.service';
 import { db } from '../utils/db';
 import { clearDatabase } from './test-helper';
 
@@ -62,6 +63,7 @@ describe('RPS topik → Sub-CPMK auto-link ke CPMK induk', () => {
     const loaded = await RpsService.getRps(mk.id, periode.id);
     const loadedTopik = loaded?.topik.find((t) => t.id === topik.id);
     expect(loadedTopik?.subCpmkId).toBe(sub1.id);
+    expect(loadedTopik?.subCpmkMappings.map((m) => m.subCpmkId)).toEqual([sub1.id]);
     expect(loadedTopik?.cpmkMappings.map((m) => m.cpmkId)).toContain(c1.id);
 
     const map = await ObeReportService.getObeMap(mk.programStudiId, periode.id);
@@ -82,6 +84,47 @@ describe('RPS topik → Sub-CPMK auto-link ke CPMK induk', () => {
     const mappings = await RpsTopikCpmkService.getByTopik(topik.id);
     expect(mappings.map((m) => m.cpmkId)).toEqual([c2.id]);
     expect(mappings[0].bobot).toBeNull();
+  });
+
+  it('beberapa Sub-CPMK lintas CPMK disimpan dan CPMK induknya diturunkan otomatis', async () => {
+    const { mk, periode, rpsRow, c1, c2, sub1, sub2 } = await seedRps();
+    const topik = await RpsService.addTopik(rpsRow.id, {
+      pertemuanKe: 1,
+      topik: 'Topik multi Sub-CPMK',
+      subCpmkIds: [sub1.id, sub2.id],
+    });
+
+    const subMappings = await RpsTopikSubCpmkService.getByTopik(topik.id);
+    expect(subMappings.map((m) => m.subCpmkId).sort((a, b) => a - b)).toEqual([sub1.id, sub2.id].sort((a, b) => a - b));
+
+    const cpmkMappings = await RpsTopikCpmkService.getByTopik(topik.id);
+    expect(cpmkMappings.map((m) => m.cpmkId).sort((a, b) => a - b)).toEqual([c1.id, c2.id].sort((a, b) => a - b));
+    expect(cpmkMappings.every((m) => m.bobot === null)).toBe(true);
+
+    const loaded = await RpsService.getRps(mk.id, periode.id);
+    const loadedTopik = loaded?.topik.find((t) => t.id === topik.id);
+    expect(loadedTopik?.subCpmkMappings.length).toBe(2);
+    expect(loadedTopik?.cpmkMappings.length).toBe(2);
+
+    await RpsService.updateTopik(topik.id, { subCpmkIds: [sub2.id, sub2.id] });
+    const afterUpdate = await RpsTopikSubCpmkService.getByTopik(topik.id);
+    expect(afterUpdate.map((m) => m.subCpmkId)).toEqual([sub2.id]);
+    const cpmkAfter = await RpsTopikCpmkService.getByTopik(topik.id);
+    expect(cpmkAfter.map((m) => m.cpmkId)).toEqual([c2.id]);
+  });
+
+  it('kontribusi langsung ke CPMK tanpa Sub-CPMK tetap didukung', async () => {
+    const { rpsRow, c2 } = await seedRps();
+    const topik = await RpsService.addTopik(rpsRow.id, {
+      pertemuanKe: 1,
+      topik: 'Topik kontribusi langsung',
+      cpmkItems: [{ cpmkId: c2.id, bobot: null }],
+    });
+
+    const mappings = await RpsTopikCpmkService.getByTopik(topik.id);
+    expect(mappings.map((m) => m.cpmkId)).toEqual([c2.id]);
+    const subMappings = await RpsTopikSubCpmkService.getByTopik(topik.id);
+    expect(subMappings.length).toBe(0);
   });
 
   it('cpmkItems eksplisit tetap dihormati dan induk Sub-CPMK tidak diduplikasi', async () => {
