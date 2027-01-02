@@ -10,6 +10,8 @@ export interface RpsTopik {
   metode?: string | null;
   cpmkId?: number | null;
   cpmk?: CPMK | null;
+  subCpmkId?: number | null;
+  subCpmk?: { id: number; cpmkId: number; kode: string; deskripsi: string; urutan: number } | null;
   cpmkMappings?: {
     id: number;
     rpsTopikId: number;

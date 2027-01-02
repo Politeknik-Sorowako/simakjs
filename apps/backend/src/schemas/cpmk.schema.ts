@@ -5,6 +5,7 @@ export const cpmkBody = t.Object({
   kurikulumMataKuliahId: t.Optional(t.Integer()),
   kode: t.Optional(t.String({ default: '' })),
   deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
+  bobotMk: t.Optional(t.Union([t.Number(), t.Null()])),
 });
 
 export const updateCpmkBody = t.Object({
@@ -97,6 +98,7 @@ export const createCpmkSchema = {
       kurikulumMataKuliahId: t.Nullable(t.Integer()),
       kode: t.String({ default: 'CPMK-1' }),
       deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
+      bobotMk: t.Optional(t.Union([t.Number(), t.Null()])),
     }),
     400: t.Object({
       error: t.String({ default: 'Kode CPMK sudah ada untuk mata kuliah ini' }),
