@@ -1,4 +1,5 @@
 import { BahanKajianCplMappingService } from '../services/bahan-kajian-cpl-mapping.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { isAdminOrProdi } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
@@ -31,8 +32,14 @@ export class BahanKajianCplMappingController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
+    const bahanKajianId = parseInt(params.bahanKajianId);
+    const prodiId = await BahanKajianCplMappingService.getBahanKajianProdiId(bahanKajianId);
+    if (prodiId != null && !(await ProdiScopeService.canAccessProdi(user, prodiId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Data di luar lingkup prodi Anda.' };
+    }
     try {
-      return await BahanKajianCplMappingService.setForBahanKajian(parseInt(params.bahanKajianId), body.items);
+      return await BahanKajianCplMappingService.setForBahanKajian(bahanKajianId, body.items);
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };

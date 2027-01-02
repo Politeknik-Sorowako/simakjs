@@ -1,6 +1,6 @@
 import { t } from 'elysia';
 
-const bobotField = t.Optional(t.Union([t.Number(), t.Null()]));
+const bobotField = t.Optional(t.Union([t.Number({ minimum: 0, maximum: 100 }), t.Null()]));
 
 export const getRpsTopikCpmkSchema = {
   detail: { tags: ['RPS'], summary: 'Daftar pemetaan topik RPS ke CPMK' },

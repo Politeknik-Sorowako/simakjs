@@ -1,5 +1,7 @@
 import { CpmkCplMappingService } from '../services/cpmk-cpl-mapping.service';
-import { isAdminOrProdi, isAdminOrProdiOrDosen } from '../utils/role';
+import { ProdiScopeService } from '../services/prodi-scope.service';
+import { guardMkScope } from '../utils/dosen-scope';
+import { hasRole, isAdminOrProdi, isAdminOrProdiOrDosen } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
 export class CpmkCplMappingController {
@@ -30,8 +32,21 @@ export class CpmkCplMappingController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
+    const cpmkId = parseInt(params.cpmkId);
+    const ctx = await CpmkCplMappingService.getCpmkScopeContext(cpmkId);
+    if (ctx) {
+      const scopeError = await guardMkScope(user, ctx.mataKuliahId);
+      if (scopeError) {
+        set.status = 403;
+        return { error: scopeError };
+      }
+      if (hasRole(user, ['prodi', 'kaprodi']) && !(await ProdiScopeService.canAccessProdi(user, ctx.programStudiId))) {
+        set.status = 403;
+        return { error: 'Akses ditolak. Data di luar lingkup prodi Anda.' };
+      }
+    }
     try {
-      const result = await CpmkCplMappingService.setForCpmk(parseInt(params.cpmkId), body.items);
+      const result = await CpmkCplMappingService.setForCpmk(cpmkId, body.items);
       return result;
     } catch (e: unknown) {
       set.status = 400;

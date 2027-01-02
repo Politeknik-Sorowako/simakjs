@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const bahanKajianCplMappingBody = t.Object({
   bahanKajianId: t.Integer({ default: 1 }),
   cplId: t.Integer({ default: 1 }),
-  bobot: t.Optional(t.Numeric()),
+  bobot: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
 });
 
 export const getBahanKajianCplMappingSchema = {
@@ -39,7 +39,7 @@ export const setBahanKajianCplMappingSchema = {
     items: t.Array(
       t.Object({
         cplId: t.Integer(),
-        bobot: t.Optional(t.Union([t.Numeric(), t.Null()])),
+        bobot: t.Optional(t.Union([t.Numeric({ minimum: 0, maximum: 100 }), t.Null()])),
       }),
     ),
   }),

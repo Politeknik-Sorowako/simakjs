@@ -1,4 +1,5 @@
 import { CplMappingService } from '../services/cpl-mapping.service';
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { isAdminOrProdi } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
@@ -31,8 +32,14 @@ export class CplMappingController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
+    const cplId = parseInt(params.cplId);
+    const prodiId = await CplMappingService.getCplProdiId(cplId);
+    if (prodiId != null && !(await ProdiScopeService.canAccessProdi(user, prodiId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Data di luar lingkup prodi Anda.' };
+    }
     try {
-      return await CplMappingService.setForCpl(parseInt(params.cplId), body.items);
+      return await CplMappingService.setForCpl(cplId, body.items);
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };

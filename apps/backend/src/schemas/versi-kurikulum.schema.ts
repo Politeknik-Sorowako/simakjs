@@ -17,7 +17,7 @@ export const createVersiKurikulumSchema = {
   detail: { tags: ['Versi Kurikulum'], summary: 'Buat draft versi kurikulum baru' },
   body: t.Object({
     kurikulumId: t.Integer(),
-    nomor: t.Optional(t.String()),
+    nomor: t.Optional(t.String({ maxLength: 100 })),
     catatanPengajuan: t.Optional(t.String()),
   }),
 };

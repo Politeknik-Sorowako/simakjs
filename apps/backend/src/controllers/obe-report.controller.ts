@@ -1,4 +1,5 @@
 import { ObeReportService } from '../services/obe-report.service';
+import { isStaff } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
 export class ObeReportController {
@@ -73,6 +74,10 @@ export class ObeReportController {
     if (!user) {
       set.status = 401;
       return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!isStaff(user)) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
     }
     const prodiId = parseInt(query.prodiId);
     if (!prodiId) {
