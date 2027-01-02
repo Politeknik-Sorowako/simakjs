@@ -2,7 +2,7 @@ import { t } from 'elysia';
 
 export const subCpmkBody = t.Object({
   cpmkId: t.Integer({ default: 1 }),
-  kode: t.String({ default: 'SubCPMK-1.1' }),
+  kode: t.Optional(t.String({ default: '' })),
   deskripsi: t.String({ default: 'Deskripsi SubCPMK' }),
   urutan: t.Optional(t.Integer({ default: 0 })),
 });

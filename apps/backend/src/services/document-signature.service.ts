@@ -37,7 +37,14 @@ import { type KopSuratConfig, type PejabatAkademikConfig, SystemParameterService
 
 export const TENANT_SIMAK = 'simak';
 
-export type DocType = 'KHS' | 'TRANSKRIP' | 'SKPI' | 'TL_COACHING' | 'TL_PEMANGGILAN_ORTU' | 'TL_BA_KOMDIS';
+export type DocType =
+  | 'KHS'
+  | 'TRANSKRIP'
+  | 'SKPI'
+  | 'TL_COACHING'
+  | 'TL_PEMANGGILAN_ORTU'
+  | 'TL_BA_KOMDIS'
+  | 'VERSI_KURIKULUM';
 
 export type KhsApprovalStatus = 'BELUM_DISETUJUI' | 'MENUNGGU_WADIR1' | 'DISAHKAN' | 'DICABUT';
 export type KhsApprovalStage = 'kaprodi' | 'wadir1' | 'override_full';
@@ -1027,6 +1034,56 @@ export class DocumentSignatureService {
       docType,
       refId,
       payload,
+      signer: {
+        userId: signer.userId,
+        nama: signer.nama,
+        jabatan: signer.jabatan,
+        nip: null,
+      },
+      withQr,
+    });
+  }
+
+  /**
+   * Membubuhkan paraf TTE QR pada versi kurikulum OBE yang disetujui Wadir 1.
+   * Idempoten per (docType, refId).
+   */
+  static async signVersiKurikulum(
+    versiId: number,
+    payload: {
+      nomor: string;
+      kurikulumId: number;
+      kurikulumKode: string;
+      kurikulumNama: string;
+      prodiId: number;
+      prodiNama: string;
+      snapshotSummary?: Record<string, unknown>;
+    },
+    signer: { userId: number; nama: string; jabatan: string | null },
+    opts: { withQr?: boolean } = {},
+  ): Promise<SignResult> {
+    const withQr = opts.withQr ?? true;
+    const refId = `versi:${versiId}`;
+    const signedPayload: Record<string, unknown> = {
+      tenant: TENANT_SIMAK,
+      docType: 'VERSI_KURIKULUM',
+      refId,
+      versiId,
+      nomor: payload.nomor,
+      kurikulumId: payload.kurikulumId,
+      kurikulumKode: payload.kurikulumKode,
+      kurikulumNama: payload.kurikulumNama,
+      prodiId: payload.prodiId,
+      prodiNama: payload.prodiNama,
+      snapshotSummary: payload.snapshotSummary ?? null,
+      signer: { nama: signer.nama, jabatan: signer.jabatan },
+      audit: { repository: TENANT_SIMAK },
+    };
+
+    return DocumentSignatureService.persistSignedSnapshot({
+      docType: 'VERSI_KURIKULUM',
+      refId,
+      payload: signedPayload,
       signer: {
         userId: signer.userId,
         nama: signer.nama,

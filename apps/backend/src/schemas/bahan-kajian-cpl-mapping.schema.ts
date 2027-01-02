@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const bahanKajianCplMappingBody = t.Object({
   bahanKajianId: t.Integer({ default: 1 }),
   cplId: t.Integer({ default: 1 }),
-  bobot: t.Optional(t.Numeric()),
+  bobot: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
 });
 
 export const getBahanKajianCplMappingSchema = {
@@ -26,6 +26,23 @@ export const createBahanKajianCplMappingSchema = {
     description: 'Menambahkan mapping BK ke CPL dengan bobot (Hanya Admin/Prodi).',
   },
   body: bahanKajianCplMappingBody,
+};
+
+export const setBahanKajianCplMappingSchema = {
+  detail: {
+    tags: ['Bahan Kajian CPL Mapping'],
+    summary: 'Simpan seluruh pemetaan CPL untuk satu Bahan Kajian',
+    description: 'Mengganti seluruh mapping CPL milik satu Bahan Kajian secara atomik. Bobot kosong = merata.',
+  },
+  params: t.Object({ bahanKajianId: t.Numeric() }),
+  body: t.Object({
+    items: t.Array(
+      t.Object({
+        cplId: t.Integer(),
+        bobot: t.Optional(t.Union([t.Numeric({ minimum: 0, maximum: 100 }), t.Null()])),
+      }),
+    ),
+  }),
 };
 
 export const deleteBahanKajianCplMappingSchema = {

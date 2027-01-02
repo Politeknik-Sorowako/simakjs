@@ -1,4 +1,5 @@
 import { ObeReportService } from '../services/obe-report.service';
+import { isStaff } from '../utils/role';
 import { AuthContext } from '../utils/types';
 
 export class ObeReportController {
@@ -63,6 +64,30 @@ export class ObeReportController {
     try {
       return await ObeReportService.getCplAchievement(kurikulumId, periodeId);
     } catch (e: unknown) {
+      return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
+    }
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: Elysia framework requirement — route inference needs any
+  static async getObeMap({ query, set, getCurrentUser }: AuthContext): Promise<any> {
+    const user = await getCurrentUser();
+    if (!user) {
+      set.status = 401;
+      return { error: 'Silakan login terlebih dahulu' };
+    }
+    if (!isStaff(user)) {
+      set.status = 403;
+      return { error: 'Akses ditolak.' };
+    }
+    const prodiId = parseInt(query.prodiId);
+    if (!prodiId) {
+      set.status = 400;
+      return { error: 'prodiId diperlukan' };
+    }
+    try {
+      return await ObeReportService.getObeMap(prodiId, query.periodeId || undefined);
+    } catch (e: unknown) {
+      set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
     }
   }

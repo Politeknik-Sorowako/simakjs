@@ -28,12 +28,18 @@ export class BahanKajianService {
     if (prodiId) {
       return db.query.bahanKajian.findMany({
         where: eq(bahanKajian.programStudiId, prodiId),
-        with: { programStudi: true },
+        with: {
+          programStudi: true,
+          cplMappings: { with: { cpl: true } },
+        },
         orderBy: (bk, { asc }) => [asc(bk.urutan)],
       });
     }
     return db.query.bahanKajian.findMany({
-      with: { programStudi: true },
+      with: {
+        programStudi: true,
+        cplMappings: { with: { cpl: true } },
+      },
       orderBy: (bk, { asc }) => [asc(bk.urutan)],
     });
   }

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { cpl, cplProfilLulusan, profilLulusan } from '../models/schema';
 import { db } from '../utils/db';
+import { assertValidObeWeights } from '../utils/obe-weight';
 
 export interface CreateCplMappingDto {
   cplId: number;
@@ -44,6 +45,47 @@ export class CplMappingService {
   static async delete(id: number) {
     const [deleted] = await db.delete(cplProfilLulusan).where(eq(cplProfilLulusan.id, id)).returning();
     return deleted || null;
+  }
+
+  static async getCplProdiId(cplId: number): Promise<number | null> {
+    const row = await db.query.cpl.findFirst({
+      where: eq(cpl.id, cplId),
+      columns: { programStudiId: true },
+    });
+    return row?.programStudiId ?? null;
+  }
+
+  /** Ganti seluruh pemetaan PL untuk satu CPL secara atomik. Bobot kosong = merata. */
+  static async setForCpl(cplId: number, items: { profilLulusanId: number; bobot?: number | null }[]) {
+    const parent = await db.query.cpl.findFirst({ where: eq(cpl.id, cplId) });
+    if (!parent) throw new Error('CPL tidak ditemukan');
+    assertValidObeWeights(items);
+    const uniqueIds = [...new Set(items.map((i) => i.profilLulusanId))];
+    if (uniqueIds.length !== items.length) throw new Error('Profil Lulusan duplikat dalam satu CPL');
+    if (uniqueIds.length > 0) {
+      const found = await db
+        .select({ id: profilLulusan.id, programStudiId: profilLulusan.programStudiId })
+        .from(profilLulusan)
+        .where(inArray(profilLulusan.id, uniqueIds));
+      if (found.length !== uniqueIds.length) throw new Error('Sebagian Profil Lulusan tidak ditemukan');
+      if (found.some((p) => p.programStudiId !== parent.programStudiId)) {
+        throw new Error('Profil Lulusan harus berasal dari program studi yang sama dengan CPL');
+      }
+    }
+    return db.transaction(async (tx) => {
+      await tx.delete(cplProfilLulusan).where(eq(cplProfilLulusan.cplId, cplId));
+      if (items.length === 0) return [];
+      return tx
+        .insert(cplProfilLulusan)
+        .values(
+          items.map((i) => ({
+            cplId,
+            profilLulusanId: i.profilLulusanId,
+            bobot: i.bobot === null || i.bobot === undefined ? null : String(i.bobot),
+          })),
+        )
+        .returning();
+    });
   }
 
   static async getMatriks(prodiId: number) {

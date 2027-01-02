@@ -13,7 +13,16 @@ export const rpsTopikBody = t.Object({
   subTopik: t.Optional(t.String()),
   metode: t.Optional(t.String({ maxLength: 100, default: 'Ceramah & Diskusi' })),
   cpmkId: t.Optional(t.Integer()),
-  subCpmkId: t.Optional(t.Integer()),
+  subCpmkId: t.Optional(t.Union([t.Integer(), t.Null()])),
+  subCpmkIds: t.Optional(t.Array(t.Integer())),
+  cpmkItems: t.Optional(
+    t.Array(
+      t.Object({
+        cpmkId: t.Integer(),
+        bobot: t.Optional(t.Union([t.Number(), t.Null()])),
+      }),
+    ),
+  ),
 });
 
 export const rencanaEvaluasiBody = t.Object({

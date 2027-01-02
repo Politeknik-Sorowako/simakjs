@@ -65,6 +65,7 @@ import { profilLulusanRoutes } from './routes/profil-lulusan.routes';
 import { rbacRoutes } from './routes/rbac.routes';
 import { rombelPraktikumPublicRoutes, rombelPraktikumRoutes } from './routes/rombel-praktikum.routes';
 import { rpsRoutes } from './routes/rps.routes';
+import { rpsTopikCpmkRoutes } from './routes/rps-topik-cpmk.routes';
 import { settingsRoutes } from './routes/settings.routes';
 import { skpiRoutes } from './routes/skpi.routes';
 import { subCpmkRoutes } from './routes/sub-cpmk.routes';
@@ -73,6 +74,7 @@ import { tagihanRoutes } from './routes/tagihan.routes';
 import { tugasAkhirRoutes } from './routes/tugas-akhir.routes';
 import { userRoutes } from './routes/user.routes';
 import { verifikasiUnknownRoutes } from './routes/verifikasi-unknown.routes';
+import { versiKurikulumRoutes } from './routes/versi-kurikulum.routes';
 import { visiMisiRoutes } from './routes/visi-misi.routes';
 import { yudisiumRoutes } from './routes/yudisium.routes';
 import { SystemParameterService } from './services/system-parameter.service';
@@ -573,6 +575,8 @@ export const app = new Elysia()
   .use(bahanKajianCplMappingRoutes)
   .use(mataKuliahBahanKajianRoutes)
   .use(cpmkRoutes)
+  .use(rpsTopikCpmkRoutes)
+  .use(versiKurikulumRoutes)
   .use(bapRoutes)
   .use(obeReportRoutes)
   .use(cplMataKuliahRoutes)

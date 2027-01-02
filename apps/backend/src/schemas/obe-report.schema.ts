@@ -66,3 +66,16 @@ export const getEvaluasiRekapSchema = {
     kurikulumId: t.Numeric(),
   }),
 };
+
+export const getObeMapSchema = {
+  detail: {
+    tags: ['Laporan OBE'],
+    summary: 'Peta OBE terhubung (RPS → CPMK → CPL → PL)',
+    description:
+      'Mengambil graf keterhubungan perangkat kurikulum OBE beserta bobot ternormalisasi untuk review Prodi & Wadir 1.',
+  },
+  query: t.Object({
+    prodiId: t.Numeric(),
+    periodeId: t.Optional(t.String()),
+  }),
+};

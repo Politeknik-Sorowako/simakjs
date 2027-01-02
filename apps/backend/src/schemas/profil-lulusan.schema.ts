@@ -2,7 +2,7 @@ import { t } from 'elysia';
 
 export const profilLulusanBody = t.Object({
   programStudiId: t.Integer({ default: 1 }),
-  kode: t.String({ default: 'PL-1' }),
+  kode: t.Optional(t.String({ default: '' })),
   deskripsi: t.String({ default: 'Deskripsi Profil Lulusan' }),
   urutan: t.Optional(t.Integer({ default: 0 })),
 });

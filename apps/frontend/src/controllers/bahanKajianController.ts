@@ -121,6 +121,16 @@ export const bahanKajianController = {
     return unwrap<BahanKajianCplMapping>(Promise.resolve(res));
   },
 
+  async setForBahanKajian(
+    bahanKajianId: number,
+    items: { cplId: number; bobot?: number | null }[],
+  ): Promise<BahanKajianCplMapping[]> {
+    return fetchApi<BahanKajianCplMapping[]>(`/bahan-kajian-cpl-mapping/bahan-kajian/${bahanKajianId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
+  },
+
   async deleteMapping(id: number): Promise<{ message: string }> {
     return fetchApi<{ message: string }>(`/bahan-kajian-cpl-mapping/${id}`, {
       method: 'DELETE',

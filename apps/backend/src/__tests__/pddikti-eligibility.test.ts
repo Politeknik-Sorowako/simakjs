@@ -535,6 +535,14 @@ describe('PDDIKTI Feeder & Exam Eligibility API', () => {
         'konversi-aktivitas',
       ]);
 
+      // Guard pemisahan struktural (Feeder) vs bobot kontribusi (lokal):
+      // tabel bobot/pivot OBE tidak boleh menjadi entitas pull Feeder.
+      const feederKeys = catBody.entities.map((e) => e.key);
+      const bobotPivotKeys = ['rps-topik-cpmk', 'cpl-profil-lulusan', 'cpmk-cpl', 'cpl-baku', 'versi-kurikulum'];
+      for (const key of bobotPivotKeys) {
+        expect(feederKeys).not.toContain(key);
+      }
+
       // 2. Preview & Apply Semester (20231 konflik nama, 20241 baru)
       const semPrevRes = await app.handle(
         new Request('http://localhost/pddikti/pull/preview?entity=semester', {

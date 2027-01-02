@@ -718,6 +718,25 @@ export function Sidebar(props: { isOpen: boolean; onClose: () => void; collapsed
                     Peta OBE
                   </A>
                 </Show>
+                <Show when={isAdminMgmt() || isProdi() || isDosen() || auth.hasRole(['kaprodi', 'instruktur'])}>
+                  <A
+                    href="/penyusunan-kurikulum"
+                    onClick={() => props.onClose()}
+                    activeClass="text-action-ondark font-semibold"
+                    inactiveClass="hover:text-white text-secondary-200"
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg text-table transition-colors duration-150"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
+                      />
+                    </svg>
+                    Penyusunan Kurikulum
+                  </A>
+                </Show>
 
                 <div class="px-3 pt-3 pb-1 text-fine font-bold text-action-ondark uppercase tracking-wider">
                   2. Mata Kuliah & Kurikulum

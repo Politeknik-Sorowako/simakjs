@@ -3,8 +3,9 @@ import { t } from 'elysia';
 export const cpmkBody = t.Object({
   mataKuliahId: t.Integer({ default: 1 }),
   kurikulumMataKuliahId: t.Optional(t.Integer()),
-  kode: t.String({ default: 'CPMK-1' }),
+  kode: t.Optional(t.String({ default: '' })),
   deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
+  bobotMk: t.Optional(t.Union([t.Number(), t.Null()])),
 });
 
 export const updateCpmkBody = t.Object({
@@ -35,6 +36,42 @@ export const getAllCpmkSchema = {
           kurikulumMataKuliahId: t.Nullable(t.Integer()),
           kode: t.String({ default: 'CPMK-1' }),
           deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
+          bobotMk: t.Optional(t.Union([t.Number(), t.Null()])),
+          mataKuliah: t.Optional(
+            t.Object({
+              id: t.Integer(),
+              kode: t.String(),
+              nama: t.String(),
+            }),
+          ),
+          subCpmk: t.Optional(
+            t.Array(
+              t.Object({
+                id: t.Integer(),
+                cpmkId: t.Integer(),
+                kode: t.String(),
+                deskripsi: t.String(),
+                urutan: t.Integer(),
+              }),
+            ),
+          ),
+          cplMappings: t.Optional(
+            t.Array(
+              t.Object({
+                id: t.Integer(),
+                cpmkId: t.Integer(),
+                cplId: t.Integer(),
+                bobot: t.Union([t.String(), t.Null()]),
+                cpl: t.Optional(
+                  t.Object({
+                    id: t.Integer(),
+                    kode: t.String(),
+                    deskripsi: t.String(),
+                  }),
+                ),
+              }),
+            ),
+          ),
         }),
       ),
       meta: t.Object({
@@ -61,6 +98,7 @@ export const createCpmkSchema = {
       kurikulumMataKuliahId: t.Nullable(t.Integer()),
       kode: t.String({ default: 'CPMK-1' }),
       deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
+      bobotMk: t.Optional(t.Union([t.Number(), t.Null()])),
     }),
     400: t.Object({
       error: t.String({ default: 'Kode CPMK sudah ada untuk mata kuliah ini' }),
@@ -85,6 +123,35 @@ export const getCpmkByMataKuliahSchema = {
         kurikulumMataKuliahId: t.Nullable(t.Integer()),
         kode: t.String({ default: 'CPMK-1' }),
         deskripsi: t.String({ default: 'Mampu menerapkan konsep dasar pemrograman' }),
+        bobotMk: t.Optional(t.Union([t.Number(), t.Null()])),
+        subCpmk: t.Optional(
+          t.Array(
+            t.Object({
+              id: t.Integer(),
+              cpmkId: t.Integer(),
+              kode: t.String(),
+              deskripsi: t.String(),
+              urutan: t.Integer(),
+            }),
+          ),
+        ),
+        cplMappings: t.Optional(
+          t.Array(
+            t.Object({
+              id: t.Integer(),
+              cpmkId: t.Integer(),
+              cplId: t.Integer(),
+              bobot: t.Union([t.String(), t.Null()]),
+              cpl: t.Optional(
+                t.Object({
+                  id: t.Integer(),
+                  kode: t.String(),
+                  deskripsi: t.String(),
+                }),
+              ),
+            }),
+          ),
+        ),
       }),
     ),
   },

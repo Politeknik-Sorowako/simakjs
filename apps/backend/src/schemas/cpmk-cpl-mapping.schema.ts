@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const cpmkCplMappingBody = t.Object({
   cpmkId: t.Integer({ default: 1 }),
   cplId: t.Integer({ default: 1 }),
-  bobot: t.Optional(t.Numeric()),
+  bobot: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
 });
 
 export const getCpmkCplMappingSchema = {
@@ -26,6 +26,25 @@ export const createCpmkCplMappingSchema = {
     description: 'Menambahkan mapping CPMK ke CPL dengan bobot (Hanya Admin/Dosen/Prodi).',
   },
   body: cpmkCplMappingBody,
+};
+
+export const setCpmkCplMappingSchema = {
+  detail: {
+    tags: ['CPMK-CPL Mapping'],
+    summary: 'Simpan seluruh pemetaan CPL untuk satu CPMK',
+    description: 'Mengganti seluruh mapping CPL milik satu CPMK secara atomik. Bobot kosong = merata.',
+  },
+  params: t.Object({
+    cpmkId: t.Numeric(),
+  }),
+  body: t.Object({
+    items: t.Array(
+      t.Object({
+        cplId: t.Integer(),
+        bobot: t.Optional(t.Union([t.Numeric({ minimum: 0, maximum: 100 }), t.Null()])),
+      }),
+    ),
+  }),
 };
 
 export const deleteCpmkCplMappingSchema = {

@@ -6,6 +6,7 @@ import {
   deleteBahanKajianCplMappingSchema,
   getBahanKajianCplMappingSchema,
   getBahanKajianCplMatriksSchema,
+  setBahanKajianCplMappingSchema,
 } from '../schemas/bahan-kajian-cpl-mapping.schema';
 
 export const bahanKajianCplMappingRoutes = new Elysia({ prefix: '/bahan-kajian-cpl-mapping' })
@@ -13,4 +14,9 @@ export const bahanKajianCplMappingRoutes = new Elysia({ prefix: '/bahan-kajian-c
   .get('/', BahanKajianCplMappingController.getAll, getBahanKajianCplMappingSchema)
   .get('/matriks', BahanKajianCplMappingController.getMatriks, getBahanKajianCplMatriksSchema)
   .post('/', BahanKajianCplMappingController.create, createBahanKajianCplMappingSchema)
+  .put(
+    '/bahan-kajian/:bahanKajianId',
+    BahanKajianCplMappingController.setForBahanKajian,
+    setBahanKajianCplMappingSchema,
+  )
   .delete('/:id', BahanKajianCplMappingController.delete, deleteBahanKajianCplMappingSchema);

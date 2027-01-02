@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { cpl, cpmk, cpmkCpl, kurikulum, kurikulumMataKuliah, mataKuliah } from '../models/schema';
 import { db } from '../utils/db';
+import { assertValidObeWeights } from '../utils/obe-weight';
 
 export interface CreateCpmkCplMappingDto {
   cpmkId: number;
@@ -34,6 +35,63 @@ export class CpmkCplMappingService {
   static async delete(id: number) {
     const [deleted] = await db.delete(cpmkCpl).where(eq(cpmkCpl.id, id)).returning();
     return deleted || null;
+  }
+
+  /** Konteks scope CPMK: mata kuliah & program studi pemiliknya. */
+  static async getCpmkScopeContext(cpmkId: number) {
+    const rows = await db
+      .select({
+        mataKuliahId: cpmk.mataKuliahId,
+        programStudiId: mataKuliah.programStudiId,
+      })
+      .from(cpmk)
+      .innerJoin(mataKuliah, eq(cpmk.mataKuliahId, mataKuliah.id))
+      .where(eq(cpmk.id, cpmkId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Ganti seluruh pemetaan CPL untuk satu CPMK secara atomik.
+   * Bobot kosong/null disimpan `null` (= merata, ditormalkan saat dibaca).
+   */
+  static async setForCpmk(cpmkId: number, items: { cplId: number; bobot?: number | null }[]) {
+    const parent = await db.query.cpmk.findFirst({
+      where: eq(cpmk.id, cpmkId),
+      with: { mataKuliah: true },
+    });
+    if (!parent) throw new Error('CPMK tidak ditemukan');
+    assertValidObeWeights(items);
+
+    const uniqueCplIds = [...new Set(items.map((i) => i.cplId))];
+    if (uniqueCplIds.length !== items.length) throw new Error('CPL duplikat dalam satu CPMK');
+
+    if (uniqueCplIds.length > 0) {
+      const found = await db
+        .select({ id: cpl.id, programStudiId: cpl.programStudiId })
+        .from(cpl)
+        .where(inArray(cpl.id, uniqueCplIds));
+      if (found.length !== uniqueCplIds.length) throw new Error('Sebagian CPL tidak ditemukan');
+      const prodiId = parent.mataKuliah.programStudiId;
+      if (found.some((c) => c.programStudiId !== prodiId)) {
+        throw new Error('CPL harus berasal dari program studi yang sama dengan CPMK');
+      }
+    }
+
+    return db.transaction(async (tx) => {
+      await tx.delete(cpmkCpl).where(eq(cpmkCpl.cpmkId, cpmkId));
+      if (items.length === 0) return [];
+      return tx
+        .insert(cpmkCpl)
+        .values(
+          items.map((i) => ({
+            cpmkId,
+            cplId: i.cplId,
+            bobot: i.bobot === null || i.bobot === undefined ? null : String(i.bobot),
+          })),
+        )
+        .returning();
+    });
   }
 
   static async getMatriksPerCpmk(cplId: number) {
