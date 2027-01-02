@@ -21,6 +21,7 @@ import { prodiController } from '../controllers/prodiController';
 import { RencanaEvaluasi, RpsSource, RpsTopik, rpsController } from '../controllers/rpsController';
 import { subCpmkController } from '../controllers/subCpmkController';
 import { usePagination } from '../hooks/usePagination';
+import { parseObeBulkInput } from '../utils/obe-bulk';
 
 export default function Rps() {
   const auth = useAuth();
@@ -209,6 +210,12 @@ export default function Rps() {
   const [inlineSubError, setInlineSubError] = createSignal('');
   const [inlineSubSaving, setInlineSubSaving] = createSignal(false);
 
+  const [showBulkForm, setShowBulkForm] = createSignal(false);
+  const [bulkText, setBulkText] = createSignal('');
+  const [bulkError, setBulkError] = createSignal('');
+  const [bulkResult, setBulkResult] = createSignal('');
+  const [bulkSaving, setBulkSaving] = createSignal(false);
+
   const resetInlineCpmkForm = () => {
     setInlineCpmkDeskripsi('');
     setInlineCpmkKode('');
@@ -226,6 +233,10 @@ export default function Rps() {
     resetInlineCpmkForm();
     setInlineSubParentId(null);
     resetInlineSubForm();
+    setShowBulkForm(false);
+    setBulkText('');
+    setBulkError('');
+    setBulkResult('');
   };
 
   const toggleSubCpmk = (subCpmkId: number) => {
@@ -314,6 +325,67 @@ export default function Rps() {
       setInlineSubError(e instanceof Error ? e.message : 'Gagal menambah Sub-CPMK');
     } finally {
       setInlineSubSaving(false);
+    }
+  };
+
+  const handleBulkCreate = async () => {
+    setBulkError('');
+    setBulkResult('');
+    const parsed = parseObeBulkInput(bulkText());
+    if (parsed.errors.length > 0) {
+      setBulkError(parsed.errors.slice(0, 3).join(' '));
+      if (parsed.items.length === 0) return;
+    }
+    if (parsed.items.length === 0) {
+      setBulkError('Tidak ada data CPMK/Sub-CPMK untuk ditambahkan.');
+      return;
+    }
+
+    setBulkSaving(true);
+    let createdCpmk = 0;
+    let createdSub = 0;
+    const failures: string[] = [];
+    const createdSubIds: number[] = [];
+    try {
+      for (const item of parsed.items) {
+        try {
+          const cpmk = await cpmkController.create({
+            mataKuliahId: selectedMk(),
+            kode: item.kode,
+            deskripsi: item.deskripsi,
+          });
+          createdCpmk++;
+          for (const sub of item.subs) {
+            try {
+              const created = await subCpmkController.create({
+                cpmkId: cpmk.id,
+                kode: sub.kode,
+                deskripsi: sub.deskripsi,
+              });
+              createdSub++;
+              createdSubIds.push(created.id);
+            } catch (e: unknown) {
+              failures.push(`Sub "${sub.deskripsi.slice(0, 30)}": ${e instanceof Error ? e.message : 'gagal'}`);
+            }
+          }
+        } catch (e: unknown) {
+          failures.push(`CPMK "${item.deskripsi.slice(0, 30)}": ${e instanceof Error ? e.message : 'gagal'}`);
+        }
+      }
+
+      await refetchCpmkOptions();
+      if (createdSubIds.length > 0) {
+        setSubCpmkSelections([...new Set([...subCpmkSelections(), ...createdSubIds])]);
+      }
+      setBulkResult(`Berhasil menambah ${createdCpmk} CPMK dan ${createdSub} Sub-CPMK.`);
+      if (failures.length > 0) {
+        setBulkError(`${failures.length} item gagal: ${failures.slice(0, 3).join('; ')}`);
+      } else {
+        setBulkText('');
+        setShowBulkForm(false);
+      }
+    } finally {
+      setBulkSaving(false);
     }
   };
 
@@ -1042,20 +1114,87 @@ export default function Rps() {
                 <label class="text-sm font-semibold text-secondary-700 dark:text-secondary-200">
                   Sub-CPMK Materi (bisa lebih dari satu)
                 </label>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  type="button"
-                  aria-expanded={showInlineCpmkForm()}
-                  onClick={() => {
-                    const next = !showInlineCpmkForm();
-                    setShowInlineCpmkForm(next);
-                    if (!next) resetInlineCpmkForm();
-                  }}
-                >
-                  {showInlineCpmkForm() ? 'Tutup Form' : '+ Tambah CPMK'}
-                </Button>
+                <div class="flex items-center gap-1.5">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    aria-expanded={showBulkForm()}
+                    onClick={() => {
+                      const next = !showBulkForm();
+                      setShowBulkForm(next);
+                      if (next) setShowInlineCpmkForm(false);
+                    }}
+                  >
+                    {showBulkForm() ? 'Tutup Massal' : 'Tambah Massal'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    aria-expanded={showInlineCpmkForm()}
+                    onClick={() => {
+                      const next = !showInlineCpmkForm();
+                      setShowInlineCpmkForm(next);
+                      if (next) setShowBulkForm(false);
+                      if (!next) resetInlineCpmkForm();
+                    }}
+                  >
+                    {showInlineCpmkForm() ? 'Tutup Form' : '+ Tambah CPMK'}
+                  </Button>
+                </div>
               </div>
+              <Show when={showBulkForm()}>
+                <div class="rounded-xl border border-action/30 bg-action-50/40 dark:bg-secondary-800 p-3 flex flex-col gap-2">
+                  <p class="text-xs font-semibold text-secondary-700 dark:text-secondary-200">
+                    Tambah CPMK & Sub-CPMK Massal
+                  </p>
+                  <p class="text-[11px] text-secondary-500">
+                    Satu CPMK per baris dengan awalan <code class="font-mono">CPMK:</code>, Sub-CPMK diawali{' '}
+                    <code class="font-mono">-</code>. Kode opsional setelah tanda <code class="font-mono">|</code>{' '}
+                    (kosong = otomatis).
+                  </p>
+                  <textarea
+                    rows="6"
+                    aria-label="Daftar CPMK dan Sub-CPMK massal"
+                    class="w-full p-2.5 rounded-lg border border-secondary-300 dark:border-secondary-700 bg-white dark:bg-secondary-900 dark:text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-action-focus"
+                    placeholder={
+                      'CPMK: Mampu menerapkan konsep dasar\n  - Menjelaskan definisi dasar\n  - Mengidentifikasi komponen\nCPMK: Mampu menganalisis kebutuhan\n  - Menentukan kebutuhan fungsional'
+                    }
+                    value={bulkText()}
+                    onInput={(e) => setBulkText(e.currentTarget.value)}
+                  />
+                  <Show when={bulkError()}>
+                    <p class="text-xs text-danger-600 dark:text-danger-400">{bulkError()}</p>
+                  </Show>
+                  <Show when={bulkResult()}>
+                    <p class="text-xs text-success-700 dark:text-success-400">{bulkResult()}</p>
+                  </Show>
+                  <div class="flex justify-end gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => {
+                        setShowBulkForm(false);
+                        setBulkError('');
+                        setBulkResult('');
+                      }}
+                    >
+                      Batal
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      type="button"
+                      loading={bulkSaving()}
+                      onClick={() => void handleBulkCreate()}
+                    >
+                      Proses Massal
+                    </Button>
+                  </div>
+                </div>
+              </Show>
               <Show when={showInlineCpmkForm()}>
                 <div class="rounded-xl border border-action/30 bg-action-50/40 dark:bg-secondary-800 p-3 flex flex-col gap-2">
                   <p class="text-xs font-semibold text-secondary-700 dark:text-secondary-200">Tambah CPMK Baru</p>

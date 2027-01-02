@@ -100,6 +100,7 @@ const Pengumuman = lazy(() => import('./routes/Pengumuman'));
 const PengumumanDetail = lazy(() => import('./routes/PengumumanDetail'));
 const PeriodeAkademik = lazy(() => import('./routes/PeriodeAkademik'));
 const PetaObe = lazy(() => import('./routes/PetaObe'));
+const PenyusunanKurikulum = lazy(() => import('./routes/PenyusunanKurikulum'));
 const PresensiMahasiswa = lazy(() => import('./routes/PresensiMahasiswa'));
 const Profil = lazy(() => import('./routes/Profil'));
 const ProfilLulusan = lazy(() => import('./routes/ProfilLulusan'));
@@ -1082,6 +1083,14 @@ function AppContent() {
             element={
               <ProtectedRoute allowedRoles={['admin', 'prodi', 'dosen']}>
                 <PetaObe />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/penyusunan-kurikulum"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'super_admin', 'prodi', 'kaprodi', 'dosen', 'instruktur']}>
+                <PenyusunanKurikulum />
               </ProtectedRoute>
             }
           />
