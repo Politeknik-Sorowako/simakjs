@@ -93,7 +93,23 @@ export class RpsTopikCpmkController {
       set.status = 403;
       return { error: 'Akses ditolak.' };
     }
-    const deleted = await RpsTopikCpmkService.delete(parseInt(params.id));
+    const mappingId = parseInt(params.id);
+    const mapping = await RpsTopikCpmkService.getById(mappingId);
+    if (!mapping) {
+      set.status = 404;
+      return { error: 'Mapping tidak ditemukan' };
+    }
+    const info = await getTopikRpsMataKuliah(mapping.rpsTopikId);
+    if (!info) {
+      set.status = 404;
+      return { error: 'Topik RPS tidak ditemukan' };
+    }
+    const scopeError = await guardMkScope(user, info.mataKuliahId, info.periodeId);
+    if (scopeError) {
+      set.status = 403;
+      return { error: scopeError };
+    }
+    const deleted = await RpsTopikCpmkService.delete(mappingId);
     if (!deleted) {
       set.status = 404;
       return { error: 'Mapping tidak ditemukan' };

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { bahanKajian, bahanKajianCpl, cpl } from '../models/schema';
 import { db } from '../utils/db';
+import { assertValidObeWeights } from '../utils/obe-weight';
 
 export interface CreateBahanKajianCplMappingDto {
   bahanKajianId: number;
@@ -46,15 +47,30 @@ export class BahanKajianCplMappingService {
     return deleted || null;
   }
 
+  static async getBahanKajianProdiId(bahanKajianId: number): Promise<number | null> {
+    const row = await db.query.bahanKajian.findFirst({
+      where: eq(bahanKajian.id, bahanKajianId),
+      columns: { programStudiId: true },
+    });
+    return row?.programStudiId ?? null;
+  }
+
   /** Ganti seluruh pemetaan CPL untuk satu Bahan Kajian secara atomik. Bobot kosong = merata. */
   static async setForBahanKajian(bahanKajianId: number, items: { cplId: number; bobot?: number | null }[]) {
     const parent = await db.query.bahanKajian.findFirst({ where: eq(bahanKajian.id, bahanKajianId) });
     if (!parent) throw new Error('Bahan Kajian tidak ditemukan');
+    assertValidObeWeights(items);
     const uniqueIds = [...new Set(items.map((i) => i.cplId))];
     if (uniqueIds.length !== items.length) throw new Error('CPL duplikat dalam satu Bahan Kajian');
     if (uniqueIds.length > 0) {
-      const found = await db.select({ id: cpl.id }).from(cpl).where(inArray(cpl.id, uniqueIds));
+      const found = await db
+        .select({ id: cpl.id, programStudiId: cpl.programStudiId })
+        .from(cpl)
+        .where(inArray(cpl.id, uniqueIds));
       if (found.length !== uniqueIds.length) throw new Error('Sebagian CPL tidak ditemukan');
+      if (found.some((c) => c.programStudiId !== parent.programStudiId)) {
+        throw new Error('CPL harus berasal dari program studi yang sama dengan Bahan Kajian');
+      }
     }
     return db.transaction(async (tx) => {
       await tx.delete(bahanKajianCpl).where(eq(bahanKajianCpl.bahanKajianId, bahanKajianId));

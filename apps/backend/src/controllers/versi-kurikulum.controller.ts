@@ -1,3 +1,4 @@
+import { ProdiScopeService } from '../services/prodi-scope.service';
 import { VersiKurikulumService } from '../services/versi-kurikulum.service';
 import { hasRole, isKurikulumTeam, isStaff, isWadir1 } from '../utils/role';
 import { AuthContext } from '../utils/types';
@@ -49,6 +50,15 @@ export class VersiKurikulumController {
       set.status = 403;
       return { error: 'Akses ditolak. Hanya tim kurikulum.' };
     }
+    const prodiId = await VersiKurikulumService.getKurikulumProdiId(body.kurikulumId);
+    if (prodiId == null) {
+      set.status = 404;
+      return { error: 'Kurikulum tidak ditemukan' };
+    }
+    if (!(await ProdiScopeService.canAccessProdi(user, prodiId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Data di luar lingkup prodi Anda.' };
+    }
     try {
       const created = await VersiKurikulumService.createDraft(body, user.id);
       set.status = 201;
@@ -70,8 +80,18 @@ export class VersiKurikulumController {
       set.status = 403;
       return { error: 'Akses ditolak. Hanya tim kurikulum.' };
     }
+    const versiId = parseInt(params.id);
+    const prodiId = await VersiKurikulumService.getVersiProdiId(versiId);
+    if (prodiId == null) {
+      set.status = 404;
+      return { error: 'Versi kurikulum tidak ditemukan' };
+    }
+    if (!(await ProdiScopeService.canAccessProdi(user, prodiId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Data di luar lingkup prodi Anda.' };
+    }
     try {
-      return await VersiKurikulumService.ajukan(parseInt(params.id), user.id, body?.catatan);
+      return await VersiKurikulumService.ajukan(versiId, user.id, body?.catatan);
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };
@@ -127,8 +147,18 @@ export class VersiKurikulumController {
       set.status = 403;
       return { error: 'Akses ditolak. Hanya tim kurikulum.' };
     }
+    const versiId = parseInt(params.id);
+    const prodiId = await VersiKurikulumService.getVersiProdiId(versiId);
+    if (prodiId == null) {
+      set.status = 404;
+      return { error: 'Versi kurikulum tidak ditemukan' };
+    }
+    if (!(await ProdiScopeService.canAccessProdi(user, prodiId))) {
+      set.status = 403;
+      return { error: 'Akses ditolak. Data di luar lingkup prodi Anda.' };
+    }
     try {
-      return await VersiKurikulumService.batalkan(parseInt(params.id), user.id, body?.alasan);
+      return await VersiKurikulumService.batalkan(versiId, user.id, body?.alasan);
     } catch (e: unknown) {
       set.status = 400;
       return { error: e instanceof Error ? e.message : 'Gagal memproses permintaan' };

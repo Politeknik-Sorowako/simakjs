@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, notInArray } from 'drizzle-orm';
 import { kurikulum, programStudi, users, versiKurikulum, versiKurikulumStatusLog } from '../models/schema';
 import { db } from '../utils/db';
 import { DocumentSignatureService } from './document-signature.service';
@@ -31,6 +31,22 @@ export class VersiKurikulumService {
     });
   }
 
+  static async getKurikulumProdiId(kurikulumId: number): Promise<number | null> {
+    const row = await db.query.kurikulum.findFirst({
+      where: eq(kurikulum.id, kurikulumId),
+      columns: { programStudiId: true },
+    });
+    return row?.programStudiId ?? null;
+  }
+
+  static async getVersiProdiId(versiId: number): Promise<number | null> {
+    const row = await db.query.versiKurikulum.findFirst({
+      where: eq(versiKurikulum.id, versiId),
+      columns: { programStudiId: true },
+    });
+    return row?.programStudiId ?? null;
+  }
+
   static async createDraft(data: { kurikulumId: number; nomor?: string; catatanPengajuan?: string }, userId?: number) {
     const kur = await db.query.kurikulum.findFirst({ where: eq(kurikulum.id, data.kurikulumId) });
     if (!kur) throw new Error('Kurikulum tidak ditemukan');
@@ -51,27 +67,29 @@ export class VersiKurikulumService {
       nomor = `${kur.kode}-R${existing.length + 1}`;
     }
 
-    const [created] = await db
-      .insert(versiKurikulum)
-      .values({
-        kurikulumId: data.kurikulumId,
-        programStudiId: kur.programStudiId,
-        nomor,
-        status: 'draft',
-        catatanPengajuan: data.catatanPengajuan,
-        diajukanOleh: userId ?? null,
-      })
-      .returning();
+    return db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(versiKurikulum)
+        .values({
+          kurikulumId: data.kurikulumId,
+          programStudiId: kur.programStudiId,
+          nomor,
+          status: 'draft',
+          catatanPengajuan: data.catatanPengajuan,
+          diajukanOleh: userId ?? null,
+        })
+        .returning();
 
-    await db.insert(versiKurikulumStatusLog).values({
-      versiKurikulumId: created.id,
-      dariStatus: null,
-      keStatus: 'draft',
-      alasan: data.catatanPengajuan,
-      olehUserId: userId ?? null,
+      await tx.insert(versiKurikulumStatusLog).values({
+        versiKurikulumId: created.id,
+        dariStatus: null,
+        keStatus: 'draft',
+        alasan: data.catatanPengajuan,
+        olehUserId: userId ?? null,
+      });
+
+      return created;
     });
-
-    return created;
   }
 
   static async ajukan(id: number, userId?: number, catatan?: string) {
@@ -82,27 +100,30 @@ export class VersiKurikulumService {
     const kur = await db.query.kurikulum.findFirst({ where: eq(kurikulum.id, versi.kurikulumId) });
     const snapshot = await ObeReportService.getObeMap(versi.programStudiId, kur?.semesterMulai);
 
-    const [updated] = await db
-      .update(versiKurikulum)
-      .set({
-        status: 'diajukan',
-        snapshotJson: snapshot,
-        catatanPengajuan: catatan ?? versi.catatanPengajuan,
-        diajukanOleh: userId ?? versi.diajukanOleh,
-        diajukanAt: new Date(),
-      })
-      .where(eq(versiKurikulum.id, id))
-      .returning();
+    return db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(versiKurikulum)
+        .set({
+          status: 'diajukan',
+          snapshotJson: snapshot,
+          catatanPengajuan: catatan ?? versi.catatanPengajuan,
+          diajukanOleh: userId ?? versi.diajukanOleh,
+          diajukanAt: new Date(),
+        })
+        .where(and(eq(versiKurikulum.id, id), eq(versiKurikulum.status, 'draft')))
+        .returning();
+      if (!updated) throw new Error('Versi kurikulum sudah berubah status');
 
-    await db.insert(versiKurikulumStatusLog).values({
-      versiKurikulumId: id,
-      dariStatus: versi.status,
-      keStatus: 'diajukan',
-      alasan: catatan,
-      olehUserId: userId ?? null,
+      await tx.insert(versiKurikulumStatusLog).values({
+        versiKurikulumId: id,
+        dariStatus: versi.status,
+        keStatus: 'diajukan',
+        alasan: catatan,
+        olehUserId: userId ?? null,
+      });
+
+      return updated;
     });
-
-    return updated;
   }
 
   static async setujui(id: number, userId?: number, catatan?: string) {
@@ -112,22 +133,33 @@ export class VersiKurikulumService {
       throw new Error('Hanya versi berstatus diajukan/diperiksa yang dapat disetujui');
     }
 
-    const [updated] = await db
-      .update(versiKurikulum)
-      .set({
-        status: 'disetujui',
-        disetujuiOleh: userId ?? null,
-        disetujuiAt: new Date(),
-      })
-      .where(eq(versiKurikulum.id, id))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(versiKurikulum)
+        .set({
+          status: 'disetujui',
+          disetujuiOleh: userId ?? null,
+          disetujuiAt: new Date(),
+        })
+        .where(and(eq(versiKurikulum.id, id), inArray(versiKurikulum.status, ['diajukan', 'diperiksa'])))
+        .returning();
+      if (!row) throw new Error('Versi kurikulum sudah berubah status');
 
-    // Versi disetujui mengunci kurikulum sebagai acuan resmi.
-    await db.update(kurikulum).set({ isAktif: true, isLocked: true }).where(eq(kurikulum.id, versi.kurikulumId));
+      // Versi disetujui mengunci kurikulum sebagai acuan resmi.
+      await tx.update(kurikulum).set({ isAktif: true, isLocked: true }).where(eq(kurikulum.id, versi.kurikulumId));
 
-    // Paraf TTE QR (opsional/best-effort): tidak menggagalkan approval bila
-    // kunci penandatanganan belum terkonfigurasi di environment.
-    let tteUuid: string | null = null;
+      await tx.insert(versiKurikulumStatusLog).values({
+        versiKurikulumId: id,
+        dariStatus: versi.status,
+        keStatus: 'disetujui',
+        alasan: catatan,
+        olehUserId: userId ?? null,
+      });
+
+      return row;
+    });
+
+    // Paraf TTE QR (opsional/best-effort) setelah commit transaksi status.
     if (userId) {
       try {
         const [kurRow, prodiRow, signerRow] = await Promise.all([
@@ -167,23 +199,19 @@ export class VersiKurikulumService {
               jabatan: 'Wakil Direktur I Bidang Akademik',
             },
           );
-          tteUuid = signed.verifyUuid ?? null;
-          if (tteUuid) {
-            await db.update(versiKurikulum).set({ tteUuid }).where(eq(versiKurikulum.id, id));
+          if (signed.verifyUuid) {
+            const [signedRow] = await db
+              .update(versiKurikulum)
+              .set({ tteUuid: signed.verifyUuid })
+              .where(eq(versiKurikulum.id, id))
+              .returning();
+            if (signedRow) return signedRow;
           }
         }
       } catch (err: unknown) {
         console.warn('[versi-kurikulum] Paraf TTE dilewati:', err instanceof Error ? err.message : String(err));
       }
     }
-
-    await db.insert(versiKurikulumStatusLog).values({
-      versiKurikulumId: id,
-      dariStatus: versi.status,
-      keStatus: 'disetujui',
-      alasan: catatan,
-      olehUserId: userId ?? null,
-    });
 
     return updated;
   }
@@ -197,21 +225,24 @@ export class VersiKurikulumService {
       throw new Error('Hanya versi berstatus diajukan/diperiksa yang dapat ditolak');
     }
 
-    const [updated] = await db
-      .update(versiKurikulum)
-      .set({ status: 'ditolak', alasanTolak: reason })
-      .where(eq(versiKurikulum.id, id))
-      .returning();
+    return db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(versiKurikulum)
+        .set({ status: 'ditolak', alasanTolak: reason })
+        .where(and(eq(versiKurikulum.id, id), inArray(versiKurikulum.status, ['diajukan', 'diperiksa'])))
+        .returning();
+      if (!updated) throw new Error('Versi kurikulum sudah berubah status');
 
-    await db.insert(versiKurikulumStatusLog).values({
-      versiKurikulumId: id,
-      dariStatus: versi.status,
-      keStatus: 'ditolak',
-      alasan: reason,
-      olehUserId: userId ?? null,
+      await tx.insert(versiKurikulumStatusLog).values({
+        versiKurikulumId: id,
+        dariStatus: versi.status,
+        keStatus: 'ditolak',
+        alasan: reason,
+        olehUserId: userId ?? null,
+      });
+
+      return updated;
     });
-
-    return updated;
   }
 
   static async batalkan(id: number, userId?: number, alasan?: string) {
@@ -221,21 +252,24 @@ export class VersiKurikulumService {
       throw new Error('Versi disetujui/dibatalkan tidak dapat dibatalkan');
     }
 
-    const [updated] = await db
-      .update(versiKurikulum)
-      .set({ status: 'dibatalkan', alasanTolak: alasan?.trim() || versi.alasanTolak })
-      .where(eq(versiKurikulum.id, id))
-      .returning();
+    return db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(versiKurikulum)
+        .set({ status: 'dibatalkan', alasanTolak: alasan?.trim() || versi.alasanTolak })
+        .where(and(eq(versiKurikulum.id, id), notInArray(versiKurikulum.status, ['disetujui', 'dibatalkan'])))
+        .returning();
+      if (!updated) throw new Error('Versi kurikulum sudah berubah status');
 
-    await db.insert(versiKurikulumStatusLog).values({
-      versiKurikulumId: id,
-      dariStatus: versi.status,
-      keStatus: 'dibatalkan',
-      alasan,
-      olehUserId: userId ?? null,
+      await tx.insert(versiKurikulumStatusLog).values({
+        versiKurikulumId: id,
+        dariStatus: versi.status,
+        keStatus: 'dibatalkan',
+        alasan,
+        olehUserId: userId ?? null,
+      });
+
+      return updated;
     });
-
-    return updated;
   }
 
   static async compare(idA: number, idB: number) {

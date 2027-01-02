@@ -3,7 +3,7 @@ import { t } from 'elysia';
 export const cplMappingBody = t.Object({
   cplId: t.Integer({ default: 1 }),
   profilLulusanId: t.Integer({ default: 1 }),
-  bobot: t.Optional(t.Numeric()),
+  bobot: t.Optional(t.Numeric({ minimum: 0, maximum: 100 })),
 });
 
 export const getCplMappingSchema = {
@@ -39,7 +39,7 @@ export const setCplMappingSchema = {
     items: t.Array(
       t.Object({
         profilLulusanId: t.Integer(),
-        bobot: t.Optional(t.Union([t.Numeric(), t.Null()])),
+        bobot: t.Optional(t.Union([t.Numeric({ minimum: 0, maximum: 100 }), t.Null()])),
       }),
     ),
   }),

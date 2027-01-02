@@ -27,7 +27,30 @@ export class RpsTopikCpmkService {
     });
   }
 
+  static async getById(id: number) {
+    return db.query.rpsTopikCpmk.findFirst({ where: eq(rpsTopikCpmk.id, id) });
+  }
+
   static async create(data: { rpsTopikId: number; cpmkId: number; bobot?: number | null }) {
+    const topik = await db.query.rpsTopik.findFirst({
+      where: eq(rpsTopik.id, data.rpsTopikId),
+      with: { rps: true },
+    });
+    if (!topik) throw new Error('Topik RPS tidak ditemukan');
+
+    const parentCpmk = await db.query.cpmk.findFirst({ where: eq(cpmk.id, data.cpmkId) });
+    if (!parentCpmk) throw new Error('CPMK tidak ditemukan');
+    if (parentCpmk.mataKuliahId !== topik.rps.mataKuliahId) {
+      throw new Error('CPMK harus berasal dari mata kuliah yang sama dengan RPS');
+    }
+
+    if (data.bobot !== undefined && data.bobot !== null) {
+      const bobot = Number(data.bobot);
+      if (!Number.isFinite(bobot) || bobot < 0 || bobot > 100) {
+        throw new Error('Bobot CPMK harus antara 0 dan 100');
+      }
+    }
+
     const existing = await db.query.rpsTopikCpmk.findFirst({
       where: and(eq(rpsTopikCpmk.rpsTopikId, data.rpsTopikId), eq(rpsTopikCpmk.cpmkId, data.cpmkId)),
     });
@@ -79,6 +102,12 @@ export class RpsTopikCpmkService {
     if (filled.length > 0) {
       const total = filled.reduce((s, i) => s + Number(i.bobot), 0);
       if (total > 100) throw new Error('Total bobot CPMK per topik maksimal 100');
+    }
+    for (const item of filled) {
+      const bobot = Number(item.bobot);
+      if (!Number.isFinite(bobot) || bobot < 0 || bobot > 100) {
+        throw new Error('Bobot CPMK harus antara 0 dan 100');
+      }
     }
 
     return db.transaction(async (tx) => {
